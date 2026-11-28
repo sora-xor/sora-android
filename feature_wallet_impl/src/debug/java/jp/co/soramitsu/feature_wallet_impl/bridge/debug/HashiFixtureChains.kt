@@ -591,11 +591,16 @@ internal class FixtureEthereum(private val world: FixtureWorld) : HashiEthereumG
         val data: ByteArray,
     )
 
-    /** `0x02 ‖ rlp([chainId, nonce, maxPriorityFeePerGas, maxFeePerGas, gasLimit, to, value, data, accessList, yParity, r, s])`. */
+    /**
+     * `0x02 ‖ rlp([chainId, nonce, maxPriorityFeePerGas, maxFeePerGas, gasLimit, to, value, data, accessList, yParity, r, s])`.
+     * The stand-in takes only transactions signed for its own chain id, never Ethereum mainnet's.
+     */
     private fun decode(raw: ByteArray): Fields {
         require(raw.isNotEmpty() && raw[0] == 2.toByte()) { "FIXTURE_NOT_EIP1559" }
         val items = RlpReader(raw, 1).list()
-        require(items.size == 12 && BigInteger(1, items[0]) == BigInteger.ONE) { "FIXTURE_TRANSACTION_INVALID" }
+        require(items.size == 12 && BigInteger(1, items[0]) == BigInteger.valueOf(HashiBridgeTestChains.STAND_IN_CHAIN_ID)) {
+            "FIXTURE_TRANSACTION_INVALID"
+        }
         return Fields(
             nonce = BigInteger(1, items[1]).toLong(),
             maxPriorityFeePerGas = BigInteger(1, items[2]),

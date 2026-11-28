@@ -218,4 +218,40 @@ class HashiBridgeReviewFixesTest {
         assertNull(refusal { service.quoteClaim(testAccount, ready.id) })
         assertNotNull(runCatching { service.quoteClaim(testAccount, ready.id) }.exceptionOrNull())
     }
+
+    /** The chain id inside a signed EIP-1559 transaction (`0x02 || rlp([chainId, …])`). */
+    private fun chainIdOf(rawHex: String): BigInteger {
+        val raw = EthHex.decode(rawHex)
+        assertEquals(2, raw[0].toInt())
+        val list = raw[1].toInt() and 0xff
+        val first = 2 + (if (list > 0xf7) list - 0xf7 else 0)
+        val head = raw[first].toInt() and 0xff
+        return if (head < 0x80) BigInteger.valueOf(head.toLong()) else BigInteger(1, raw.copyOfRange(first + 1, first + 1 + (head - 0x80)))
+    }
+
+    @Test
+    fun `a debug build's stand-in chains get transactions that are not valid on Ethereum mainnet`() = runBlocking {
+        // The real service signs for mainnet, as before.
+        val real = appStart()
+        val ready = real.readyToClaim()
+        val claim = real.sendClaim(testAccount, ready.id, real.quoteClaim(testAccount, ready.id))
+        assertEquals(BigInteger.ONE, chainIdOf(claim.step(HashiEthIntent.CLAIM)!!.latest.raw))
+        assertFalse(HashiBridgeTestChains.STAND_IN_CHAIN_ID == HashiBridgeContract.ETHEREUM_CHAIN_ID)
+
+        // With the stand-in's chain id, the first signature and a speed-up both carry it.
+        val standIn = HashiBridgeService(
+            sora, ethereum, accounts, InMemoryStore(), { clock }, { "s${++ids}" }, pollIntervalMillis = 0, backgroundMonitoring = false,
+            ethereumChainId = HashiBridgeTestChains.STAND_IN_CHAIN_ID,
+        )
+        ethereum.allowance = million
+        ethereum.latestNonce = ethereum.pendingNonce
+        ethereum.failNextSends(IOException("connection lost"))
+        val deposit = standIn.startIncoming(testAccount, standIn.quoteIncoming(testAccount, USDT_ID, BigDecimal.ONE), "USDT")
+        ethereum.sendFailure = null
+        val expected = BigInteger.valueOf(HashiBridgeTestChains.STAND_IN_CHAIN_ID)
+        assertEquals(expected, chainIdOf(deposit.step(HashiEthIntent.DEPOSIT)!!.latest.raw))
+        val faster = standIn.speedUpConfirmed(testAccount, deposit.id)
+        assertEquals(2, faster.step(HashiEthIntent.DEPOSIT)!!.attempts.size)
+        assertTrue(faster.step(HashiEthIntent.DEPOSIT)!!.attempts.all { chainIdOf(it.raw) == expected })
+    }
 }

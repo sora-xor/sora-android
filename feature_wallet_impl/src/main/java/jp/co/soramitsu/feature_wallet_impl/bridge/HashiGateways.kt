@@ -105,6 +105,15 @@ interface HashiBridgeTestChains {
      * re-sends the saved bytes of unfinished transfers). Null exactly when [gateways] is null.
      */
     fun transfersDirectory(): java.io.File?
+
+    companion object {
+        /**
+         * The chain id the stand-in's Ethereum transactions are signed for. Not Ethereum mainnet's
+         * (1) and no public network's: the wallet's real key signs them, and the signed bytes are
+         * saved, so they must be worthless anywhere else.
+         */
+        const val STAND_IN_CHAIN_ID = 1_337_001L
+    }
 }
 
 /** The wallet's Ethereum account (spec §1). */

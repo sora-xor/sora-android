@@ -173,6 +173,12 @@ class HashiBridgeService(
     private val backgroundScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     /** Off in tests that drive every read themselves. */
     private val backgroundMonitoring: Boolean = true,
+    /**
+     * The chain every Ethereum transaction is signed for: mainnet. Only a debug build's stand-in
+     * chains use another id ([HashiBridgeTestChains.STAND_IN_CHAIN_ID]), so that what is signed
+     * for them with a real key can never be valid on Ethereum mainnet.
+     */
+    private val ethereumChainId: Long = HashiBridgeContract.ETHEREUM_CHAIN_ID,
 ) {
     private val mutex = Mutex()
 
@@ -1138,7 +1144,7 @@ class HashiBridgeService(
         // say), whatever a lagging endpoint counts.
         val nonce = sameNonce ?: listOfNotNull(pendingCount, latestCount, usedFloor, seenPending, unsettled?.nonceValue?.add(BigInteger.ONE)).max()
         val transaction = Eip1559Transaction(
-            chainId = HashiBridgeContract.ETHEREUM_CHAIN_ID,
+            chainId = ethereumChainId,
             nonce = nonce,
             maxPriorityFeePerGas = fees.maxPriorityFeePerGas,
             maxFeePerGas = fees.maxFeePerGas,
@@ -1370,7 +1376,7 @@ class HashiBridgeService(
             val value = BigInteger(step.value)
             if (ethereum.balance(from) < value.add(fees.maximumCost)) throw HashiRefusal(HashiRefusal.Reason.INSUFFICIENT_ETH_FOR_GAS)
             val transaction = Eip1559Transaction(
-                HashiBridgeContract.ETHEREUM_CHAIN_ID, step.nonceValue, fees.maxPriorityFeePerGas, fees.maxFeePerGas,
+                ethereumChainId, step.nonceValue, fees.maxPriorityFeePerGas, fees.maxFeePerGas,
                 fees.gasLimit, EthHex.decode(step.to), value, EthHex.decode(step.data),
             )
             val signed = accounts.withPrivateKey(account, record.ethAccount) { key -> transaction.sign(key, expectedFrom = from) }

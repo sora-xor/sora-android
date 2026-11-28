@@ -15,6 +15,7 @@ import jp.co.soramitsu.common.hashi.BoundedHashiRpcTransport
 import jp.co.soramitsu.core_db.AppDatabase
 import jp.co.soramitsu.core_db.WalletSigningGate
 import jp.co.soramitsu.common.hashi.EthereumRpcClient
+import jp.co.soramitsu.common.hashi.HashiBridgeContract
 import jp.co.soramitsu.common.hashi.HashiSoraRpcClient
 import jp.co.soramitsu.common.network.BoundedHttpTextClient
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsRepository
@@ -94,6 +95,7 @@ object HashiBridgeModule {
                 walletInstalled = { wallet -> database.accountDao().getAccount(wallet) != null },
             ),
             store = store,
+            ethereumChainId = if (standIn != null) HashiBridgeTestChains.STAND_IN_CHAIN_ID else HashiBridgeContract.ETHEREUM_CHAIN_ID,
         )
     }
 
