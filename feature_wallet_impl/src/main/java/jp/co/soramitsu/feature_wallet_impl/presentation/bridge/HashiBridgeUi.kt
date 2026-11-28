@@ -156,7 +156,7 @@ class HashiTexts(private val resources: ResourceManager, private val numbers: Nu
             HashiBlock.RECOVERY_NOT_COMPLETE -> R.string.hashi_bridge_reason_recovery
             HashiBlock.GUARDIAN_HALT -> R.string.hashi_bridge_reason_guardian_halt
             // The bridge this app knows is not the one that is active on SORA.
-            HashiBlock.NOT_INITIALIZED, HashiBlock.CONTRACT_MISMATCH -> R.string.hashi_bridge_reason_not_active
+            HashiBlock.NOT_INITIALIZED, HashiBlock.CONTRACT_MISMATCH, HashiBlock.WRONG_CHAIN -> R.string.hashi_bridge_reason_not_active
             HashiBlock.STALLED_REQUESTS -> R.string.hashi_bridge_reason_stalled
             HashiBlock.SIGNERS_UNVERIFIED -> R.string.hashi_bridge_reason_signers_unverified
             HashiBlock.SIGNERS_DOWN -> R.string.hashi_bridge_reason_signers_down

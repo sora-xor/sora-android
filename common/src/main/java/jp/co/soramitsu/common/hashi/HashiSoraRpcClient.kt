@@ -107,7 +107,18 @@ class HashiSoraRpcClient(
         }
     }
 
+    /** The hash of block 0 of the chain this endpoint serves. */
+    suspend fun genesisHash(): String {
+        val hash = (request("chain_getBlockHash", buildJsonArray { add(0) }) as? JsonPrimitive)?.takeIf { it.isString }?.content
+            ?: throw IllegalArgumentException("HASHI_GENESIS_INVALID")
+        return EthHex.encode(EthHex.decodeFixed(hash, 32))
+    }
+
     private suspend fun readAvailability(signerReports: HashiSignerReportSource, now: Instant): HashiAvailability {
+        // Before any of its state is believed: the endpoint must serve SORA mainnet itself. Another
+        // chain with the same bridge addresses and its own halt flags and liquidity must never admit
+        // a transfer that Ethereum mainnet then takes.
+        if (genesisHash() != SORA_MAINNET_GENESIS) return HashiAvailability(setOf(HashiBlock.WRONG_CHAIN), null, null, null)
         val spec = specVersion()
         val (finalizedHash, finalizedNumber) = finalizedHead()
         val recoveryKeys = HashiRecoveryKeys.RECOVERY.associateWith(HashiRecoveryKeys::hex)
@@ -248,6 +259,9 @@ class HashiSoraRpcClient(
 
     companion object {
         const val SORA_MAINNET_RPC = "https://mof2.sora.org"
+
+        /** Block 0 of SORA mainnet (the same value the wallet binds its SORA signatures to). */
+        const val SORA_MAINNET_GENESIS = "0x7e4e32d0feafd4f9c9414b0be86373f9a1efa904809b683453a9af6856d38ad5"
         private const val MAXIMUM_KEYS_PER_READ = 32
         private const val MAXIMUM_QUEUE_CHECKED = 256
     }

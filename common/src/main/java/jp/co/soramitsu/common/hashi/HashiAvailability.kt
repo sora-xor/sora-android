@@ -195,6 +195,9 @@ enum class HashiBlock {
     /** A contract address on SORA is not the reviewed one. */
     CONTRACT_MISMATCH,
 
+    /** The SORA endpoint serves a chain whose first block is not SORA mainnet's. */
+    WRONG_CHAIN,
+
     /** A read failed: availability cannot be proven. */
     READ_FAILED,
 }

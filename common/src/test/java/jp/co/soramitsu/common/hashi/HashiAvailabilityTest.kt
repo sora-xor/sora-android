@@ -13,6 +13,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
@@ -146,12 +147,20 @@ class HashiAvailabilityTest {
                 HashiSoraStorage.peersKey() to "0x0c" + "11".repeat(32) + "22".repeat(32) + "33".repeat(32),
             ) + overrides
 
-    private fun client(values: Map<String, String?>, spec: Int = 142) = HashiSoraRpcClient(
+    private fun client(
+        values: Map<String, String?>,
+        spec: Int = 142,
+        genesis: String = HashiSoraRpcClient.SORA_MAINNET_GENESIS,
+    ) = HashiSoraRpcClient(
         { _, body ->
             val request = Json.parseToJsonElement(body).jsonObject
             val id = request.getValue("id").jsonPrimitive.long
             val params = request.getValue("params").jsonArray
             val result = when (request.getValue("method").jsonPrimitive.content) {
+                "chain_getBlockHash" -> {
+                    assertEquals(0, params[0].jsonPrimitive.int)
+                    JsonPrimitive(genesis)
+                }
                 "state_getRuntimeVersion" -> buildJsonObject { put("specVersion", spec) }
                 "chain_getFinalizedHead" -> JsonPrimitive(finalizedHash)
                 "chain_getHeader" -> buildJsonObject { put("number", "0x" + finalized.toString(16)) }
@@ -175,6 +184,15 @@ class HashiAvailabilityTest {
     )
 
     private val now: Instant = Instant.parse("2026-11-24T13:00:00Z")
+
+    @Test
+    fun `a SORA endpoint that serves another chain admits nothing, whatever its bridge state says`() = runBlocking {
+        // Everything else reads open: the same bridge addresses, no halt, signers up.
+        assertTrue(client(chainValues()).availability({ reportJson(3) }, now).newTransfersAllowed)
+        val other = client(chainValues(), genesis = "0x" + "ab".repeat(32)).availability({ reportJson(3) }, now)
+        assertEquals(setOf(HashiBlock.WRONG_CHAIN), other.blocks)
+        assertFalse(other.newTransfersAllowed)
+    }
 
     private fun reportJson(active: Int, reportedAt: Instant = now.minusSeconds(60)) =
         "{\"hashi_bridge_status\":{\"reportedAt\":\"$reportedAt\",\"activeSigners\":$active,\"registeredPeers\":3,\"requiredSignatures\":3}}"
