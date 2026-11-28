@@ -119,16 +119,30 @@ class HashiBridgeViewModel @Inject constructor(
         service.resumeMonitoring()
     }
 
-    private suspend fun loadAssets(preselected: String?) {
+    /**
+     * The tokens that can cross, with the balance the wallet has saved for each. Before an
+     * account's first balance read the wallet's saved row is a placeholder of 0, which cannot be
+     * told from an empty balance: a 0 is therefore not printed at all, so a funded token never
+     * reads "0". The list is read again each time the picker opens, once the balances are in.
+     */
+    private suspend fun readAssets(): List<HashiAssetItem> {
         val registered = runCatching { service.registeredAssets().map { it.assetId }.toSet() }.getOrDefault(emptySet())
-        val items = assetsInteractor.getWhitelistAssets()
+        return assetsInteractor.getWhitelistAssets()
             .filter { it.token.id.lowercase() in registered }
             .map { asset ->
                 HashiAssetItem(
                     token = asset.token,
-                    balance = asset.token.printBalance(asset.balance.transferable, numbers, AssetHolder.ROUNDING),
+                    balance = if (asset.balance.transferable.signum() > 0) {
+                        asset.token.printBalance(asset.balance.transferable, numbers, AssetHolder.ROUNDING)
+                    } else {
+                        ""
+                    },
                 )
             }
+    }
+
+    private suspend fun loadAssets(preselected: String?) {
+        val items = readAssets()
         _state.update { it.copy(assets = items) }
         val initial = items.firstOrNull { it.token.id.equals(preselected, ignoreCase = true) }
         if (initial != null) onSelectAsset(initial.token.id) else if (preselected == null) _state.update { it.copy(pickerOpen = items.isNotEmpty()) }
@@ -157,7 +171,13 @@ class HashiBridgeViewModel @Inject constructor(
         selected?.let { item -> viewModelScope.launch { applySelection(item) } }
     }
 
-    fun onOpenPicker() = _state.update { it.copy(pickerOpen = true) }
+    fun onOpenPicker() {
+        _state.update { it.copy(pickerOpen = true) }
+        // The balances may have been read since the screen opened: show them as they are now.
+        viewModelScope.launch {
+            runCatching { readAssets() }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { items -> _state.update { it.copy(assets = items) } }
+        }
+    }
 
     fun onClosePicker() = _state.update { it.copy(pickerOpen = false) }
 

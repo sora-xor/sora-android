@@ -258,4 +258,19 @@ class HashiBridgeViewModelsTest {
         advanceUntilIdle()
         assertTrue(checkNotNull(viewModel.state.value.confirm).notes.isEmpty())
     }
+
+    @Test
+    fun `the token picker never prints a 0 for a balance the wallet has not read yet`() = runTest {
+        // A newly imported account: the wallet's saved row is a placeholder of 0 until the first sync.
+        coEvery { assets.getWhitelistAssets() } returns listOf(Asset(usdt, false, 0, createAssetBalance(BigDecimal.ZERO), true))
+        val viewModel = bridgeViewModel(assetId = null)
+        advanceUntilIdle()
+        assertEquals("no figure, not a false 0", "", viewModel.state.value.assets.single().balance)
+
+        // The balance is read; the picker shows it the next time it opens.
+        coEvery { assets.getWhitelistAssets() } returns listOf(Asset(usdt, false, 0, createAssetBalance(BigDecimal.TEN), true))
+        viewModel.onOpenPicker()
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.assets.single().balance.contains("10"))
+    }
 }

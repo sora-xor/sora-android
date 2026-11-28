@@ -285,6 +285,16 @@ class HashiRpcClientsTest {
         )
     }
 
+    @Test
+    fun `an empty number from a node is unreadable, never a zero balance`() = runBlocking {
+        var reply = "0x"
+        val client = EthereumRpcClient(Scripted { _, method, _ -> if (method == "eth_chainId") "0x1" else reply }, endpoints)
+        // The balance is unknown: the read fails, nothing is shown as 0.
+        assertTrue(runCatching { client.balance(ByteArray(20)) }.isFailure)
+        reply = "0x0"
+        assertEquals(BigInteger.ZERO, client.balance(ByteArray(20)))
+    }
+
     // --- SORA ---------------------------------------------------------------------------------
 
     private fun soraClient(values: Map<String, String?>, fail: Boolean = false) = HashiSoraRpcClient(

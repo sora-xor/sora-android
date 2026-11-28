@@ -140,6 +140,8 @@ class EthereumRpcClient(
     private fun JsonElement.quantity(): BigInteger {
         val text = (this as? JsonPrimitive)?.takeIf { it.isString }?.content
             ?: throw IllegalArgumentException("ETH_QUANTITY_INVALID")
+        // A bare `0x` is no number: read as zero it would show a funded account as empty.
+        require(text.length > 2) { "ETH_QUANTITY_INVALID" }
         return EthHex.parseQuantity(text)
     }
 
