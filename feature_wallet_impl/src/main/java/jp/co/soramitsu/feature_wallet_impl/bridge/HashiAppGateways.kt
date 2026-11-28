@@ -81,8 +81,15 @@ class AppHashiSoraGateway(
 
     override suspend fun signTransfer(account: SoraAccount, assetId: String, to: ByteArray, amount: BigInteger): PreparedSoraTransfer {
         val keypair = credentials.retrieveKeyPair(account)
-        val prepared = extrinsicManager.prepareExtrinsic(account.substrateAddress, keypair) {
-            transferToSidechain(assetId, to, amount, HashiBridgeContract.NETWORK_ID)
+        val prepared = try {
+            extrinsicManager.prepareExtrinsic(account.substrateAddress, keypair) {
+                transferToSidechain(assetId, to, amount, HashiBridgeContract.NETWORK_ID)
+            }
+        } finally {
+            // The decrypted signing key is this call's own copy: it is wiped as soon as the
+            // transfer is signed, and also when signing is refused or fails.
+            keypair.privateKey.fill(0)
+            keypair.nonce.fill(0)
         }
         return PreparedSoraTransfer(prepared.transactionHash, prepared.encoded, prepared)
     }
