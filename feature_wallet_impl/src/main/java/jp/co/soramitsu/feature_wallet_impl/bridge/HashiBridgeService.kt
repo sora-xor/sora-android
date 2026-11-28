@@ -1377,7 +1377,10 @@ class HashiBridgeService(
         // looked up (receipts only, nothing is sent): a receipt that shows up late settles it, so a
         // deposit SORA credits is never left "could not be confirmed".
         record.ethSteps
-            .filter { it.intent == HashiEthIntent.DEPOSIT && it.state == HashiEthStepState.REPLACED && it.failure == NONCE_USED_ELSEWHERE }
+            .filter {
+                it.intent == HashiEthIntent.DEPOSIT && it.state == HashiEthStepState.REPLACED &&
+                    (it.failure == NONCE_USED_ELSEWHERE || it.failure == HELD_UNSENT)
+            }
             .forEach { step -> next = settleByReceipt(next, step) }
         next = when (next.direction) {
             HashiDirection.SORA_TO_ETHEREUM -> refreshOutgoing(next)
@@ -1500,6 +1503,10 @@ class HashiBridgeService(
                 }
             }
             record.ethSteps.any { it.state.isOpen } -> record
+            // Bytes that were held back and that no endpoint had: taken back unsent. The deposit
+            // waits for the person again, with the reason on its page.
+            record.ethSteps.last().let { it.state == HashiEthStepState.REPLACED && it.failure == HELD_UNSENT } ->
+                record.copy(state = HashiTransferState.READY_TO_DEPOSIT, failure = null)
             failed != null && record.ethSteps.last().state.let { it == HashiEthStepState.REVERTED || it == HashiEthStepState.REPLACED } ->
                 record.copy(
                     state = HashiTransferState.ETHEREUM_STEP_FAILED,
@@ -1519,7 +1526,9 @@ class HashiBridgeService(
      * Reads the receipts of every attempt of an open step. A receipt with status 1 and the
      * contract's event confirms it; status 0 means it reverted. No receipt while the nonce is
      * already used means another transaction took the nonce. Otherwise the saved bytes of the
-     * latest attempt are sent again (the same transaction; never a new signature).
+     * latest attempt are sent again (the same transaction; never a new signature), but only
+     * while the bridge would still take what they do ([sendingRefusal]); else they are held, or
+     * taken back when no node has them.
      */
     private suspend fun watchStep(record: HashiTransferRecord, step: HashiEthStep): HashiTransferRecord {
         for (attempt in step.attempts.asReversed()) {
@@ -1530,7 +1539,7 @@ class HashiBridgeService(
                 receipt.status == 1 -> step.copy(state = HashiEthStepState.REVERTED, confirmedHash = attempt.hash, failure = EVENT_MISSING)
                 else -> step.copy(state = HashiEthStepState.REVERTED, confirmedHash = attempt.hash, failure = "REVERTED")
             }
-            return record.withStep(next)
+            return record.withStep(next).released()
         }
         val from = parseAddress(record.ethAccount)
         val key = step.latest.hash
@@ -1556,15 +1565,85 @@ class HashiBridgeService(
             rebroadcastAt[key] = now()
             return record
         }
+        // Bytes held back are looked at again once a minute, like bytes waiting for a receipt.
+        if (record.refusal != null && last != null && now() - last < REBROADCAST_MILLIS) return record
         rebroadcastAt[key] = now()
+        // The PIN approved these bytes for the bridge as it was then. Before they go out now (after
+        // a restart, or a minute later) the checks of a signature are made again: a deposit must
+        // not reach Ethereum while SORA would no longer credit it.
+        val refused = sendingRefusal(record, step, from)
+        if (refused != null) {
+            if (refused.detail == WALLET_REMOVED) return record
+            // Not failed: nothing is sent, and the page says why.
+            val noted = record.copy(refusal = refused.reason.name, error = refused.detail)
+            // While a node may still have the bytes (pending or mined) the step stays open, held:
+            // they go out again when the checks pass. Bytes no endpoint has are taken back
+            // instead, and the deposit waits for the person again (a new sheet, a new PIN): an
+            // unsent transaction must not keep the account's other steps, a claim among them,
+            // waiting for as long as the bridge is paused.
+            return if (knownNowhere(step)) noted.withStep(step.copy(state = HashiEthStepState.REPLACED, failure = HELD_UNSENT)) else noted
+        }
         return try {
             ethereum.send(EthHex.decode(step.latest.raw), EthHex.decodeFixed(step.latest.hash, 32))
-            record.withStep(step.copy(state = HashiEthStepState.BROADCAST))
+            record.withStep(step.copy(state = HashiEthStepState.BROADCAST)).released()
         } catch (error: CancellationException) {
             throw error
+        } catch (error: HashiRpcErrorException) {
+            refusedByNode(record, step, error)
         } catch (_: Exception) {
             record
         }
+    }
+
+    /** No endpoint (at least two answered) has any attempt of [step] pending or mined. A failed read is "no". */
+    private suspend fun knownNowhere(step: HashiEthStep): Boolean = try {
+        step.attempts.all { ethereum.lookupEverywhere(EthHex.decodeFixed(it.hash, 32)) == EthTransactionLookup.Unknown }
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (_: Exception) {
+        false
+    }
+
+    /** [record] without the note of a send that was held back: it went out, or it is mined. */
+    private fun HashiTransferRecord.released(): HashiTransferRecord =
+        if (refusal != null) copy(refusal = null, error = null) else this
+
+    /**
+     * Why the saved bytes of [step] must not be sent now, or null when they may: the account was
+     * removed from this phone, or, for a deposit's approval or the deposit itself, the bridge is
+     * paused, SORA would no longer credit the deposit, or the allowance no longer covers it. A
+     * check that cannot be read throws: nothing is sent until it reads. Claims of withdrawals
+     * SORA approved are not held (they stay available while the bridge is paused).
+     */
+    private suspend fun sendingRefusal(record: HashiTransferRecord, step: HashiEthStep, from: ByteArray): HashiRefusal? {
+        if (!accounts.hasWallet(record.wallet)) return HashiRefusal(HashiRefusal.Reason.NOT_READY, WALLET_REMOVED)
+        return try {
+            requireStillWanted(record, step, from)
+            null
+        } catch (refusal: HashiRefusal) {
+            refusal
+        }
+    }
+
+    /**
+     * A node answered the saved bytes of [step] with a refusal (not enough Ether, a fee below the
+     * network's). For a step that was never taken by a node and has this one attempt, that is
+     * recorded, so the page offers the step again instead of waiting for ever. Only when no
+     * endpoint has the bytes pending or mined: an earlier send whose answer was lost may have
+     * delivered them, and "nonce too low" can be this very transaction, mined.
+     */
+    private suspend fun refusedByNode(record: HashiTransferRecord, step: HashiEthStep, error: HashiRpcErrorException): HashiTransferRecord {
+        if (step.state != HashiEthStepState.SIGNED || step.attempts.size != 1) return record
+        if (error.message.contains("nonce", ignoreCase = true)) return record
+        val known = try {
+            ethereum.lookupEverywhere(EthHex.decodeFixed(step.latest.hash, 32))
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            return record
+        }
+        if (known != EthTransactionLookup.Unknown) return record
+        return record.withStep(step.copy(state = HashiEthStepState.REPLACED, failure = error.message)).copy(refusal = null)
     }
 
     /** [step] confirmed or reverted by a receipt of one of its attempts, else unchanged. Never sends. */
@@ -1760,6 +1839,8 @@ class HashiBridgeService(
         const val REBROADCAST_MILLIS = 60_000L
         const val NONCE_USED_ELSEWHERE = "NONCE_USED_ELSEWHERE"
         const val EVENT_MISSING = "EVENT_MISSING"
+        const val WALLET_REMOVED = "WALLET_REMOVED"
+        const val HELD_UNSENT = "HELD_UNSENT"
         const val MONITOR_FAST_ROUNDS = 50
         const val MONITOR_MEDIUM_ROUNDS = 60
     }

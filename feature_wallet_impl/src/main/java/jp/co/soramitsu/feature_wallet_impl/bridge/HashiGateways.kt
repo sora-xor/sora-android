@@ -112,4 +112,10 @@ interface HashiEthereumAccounts {
      * before a transfer whose claim this account will have to sign.
      */
     suspend fun verifiedAddress(account: SoraAccount): String? = address(account)
+
+    /**
+     * Whether the SORA account [wallet] (SS58) is still one of this phone's accounts. The saved
+     * transactions of an account that was removed are never sent.
+     */
+    suspend fun hasWallet(wallet: String): Boolean = true
 }

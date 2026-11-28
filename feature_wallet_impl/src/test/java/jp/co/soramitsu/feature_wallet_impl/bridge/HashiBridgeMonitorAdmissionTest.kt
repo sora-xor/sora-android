@@ -1,0 +1,231 @@
+package jp.co.soramitsu.feature_wallet_impl.bridge
+
+import java.io.IOException
+import java.math.BigDecimal
+import java.math.BigInteger
+import jp.co.soramitsu.common.ethereum.EthHex
+import jp.co.soramitsu.common.hashi.HashiApprovedRequest
+import jp.co.soramitsu.common.hashi.HashiBlock
+import jp.co.soramitsu.common.hashi.HashiCurrency
+import jp.co.soramitsu.common.hashi.HashiPeerSignature
+import jp.co.soramitsu.common.hashi.HashiRequestStatus
+import jp.co.soramitsu.common.hashi.HashiRpcErrorException
+import jp.co.soramitsu.xsubstrate.ss58.SS58Encoder.toAccountId
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The monitor sends the saved bytes of a deposit (or of its approval) only while the bridge would
+ * still take what they do. A deposit signed while the bridge was open must not reach Ethereum
+ * days later, after a restart, while SORA would no longer credit it.
+ */
+class HashiBridgeMonitorAdmissionTest {
+
+    private val sora = FakeSora()
+    private val ethereum = FakeEthereum()
+    private val accounts = FakeAccounts()
+    private val store = InMemoryStore()
+    private var clock = 1_000_000L
+    private var ids = 0
+
+    /** A service as a fresh app start has it: the saved transfers and nothing in memory. */
+    private fun appStart() = HashiBridgeService(
+        sora, ethereum, accounts, store, { clock }, { "t${++ids}" }, pollIntervalMillis = 0, backgroundMonitoring = false,
+    )
+
+    private suspend fun saved(id: String) = checkNotNull(store.get(testAccount.substrateAddress, id))
+
+    /** A deposit whose signed bytes are saved and reached no node: the app stopped right there. */
+    private suspend fun signedUnsentDeposit(): HashiTransferRecord {
+        ethereum.allowance = BigInteger.valueOf(1_000_000)
+        ethereum.failNextSends(IOException("connection lost"))
+        val service = appStart()
+        val record = service.startIncoming(testAccount, service.quoteIncoming(testAccount, USDT_ID, BigDecimal.ONE), "USDT")
+        assertEquals(HashiEthStepState.SIGNED, record.step(HashiEthIntent.DEPOSIT)!!.state)
+        assertTrue(ethereum.sent.isEmpty())
+        ethereum.sendFailure = null
+        return record
+    }
+
+    /** A deposit a node took, with no receipt yet. */
+    private suspend fun broadcastDeposit(): HashiTransferRecord {
+        ethereum.allowance = BigInteger.valueOf(1_000_000)
+        val service = appStart()
+        val quote = service.quoteIncoming(testAccount, USDT_ID, BigDecimal.ONE)
+        val record = service.beginIncomingForTest(quote)
+        assertEquals(HashiEthStepState.BROADCAST, record.step(HashiEthIntent.DEPOSIT)!!.state)
+        assertEquals(1, ethereum.sent.size)
+        return record
+    }
+
+    /** Started and signed without waiting for the receipt (the wait would poll for a quarter of an hour). */
+    private suspend fun HashiBridgeService.beginIncomingForTest(quote: IncomingQuote): HashiTransferRecord {
+        ethereum.failNextSends(IOException("connection lost"))
+        val unsent = startIncoming(testAccount, quote, "USDT")
+        ethereum.sendFailure = null
+        // The first pass of the monitor delivers the saved bytes while the bridge is open.
+        refreshOpen()
+        return saved(unsent.id)
+    }
+
+    @Test
+    fun `a deposit signed before a stop is not sent while the bridge is paused, and comes back to the person`() = runBlocking {
+        val deposit = signedUnsentDeposit()
+        val step = deposit.step(HashiEthIntent.DEPOSIT)!!
+
+        // Days later the guardians have stopped the bridge. The app starts and the monitor runs.
+        sora.blocks = setOf(HashiBlock.GUARDIAN_HALT)
+        val restarted = appStart()
+        assertTrue(restarted.refreshOpen())
+        assertTrue("nothing reaches Ethereum while SORA would not credit it", ethereum.sent.isEmpty())
+        val back = saved(deposit.id)
+        // No node has the bytes: they are taken back. Not failed: the deposit waits for the
+        // person again, and its page says why.
+        assertEquals(HashiTransferState.READY_TO_DEPOSIT, back.state)
+        assertEquals(HashiEthStepState.REPLACED, back.step(HashiEthIntent.DEPOSIT)!!.state)
+        assertEquals(HashiRefusal.Reason.PAUSED.name, back.refusal)
+        assertEquals(HashiBlock.GUARDIAN_HALT.name, back.error)
+        assertNull(back.failure)
+        // So the account's other Ethereum steps (a claim, say) are not kept waiting by it.
+        assertEquals(0, HashiTransfersInFlight.count(store, setOf(testAccount.substrateAddress)))
+
+        // The bridge opens: nothing goes out on its own.
+        sora.blocks = emptySet()
+        clock += 61_000
+        restarted.refreshOpen()
+        assertTrue(ethereum.sent.isEmpty())
+
+        // The person continues: a new sheet, a new PIN, the same nonce (it is still free).
+        val derivations = accounts.derivations
+        val again = restarted.continueConfirmed(testAccount, deposit.id, waitForConfirmation = false)
+        assertEquals(derivations + 1, accounts.derivations)
+        assertEquals(1, ethereum.sent.size)
+        assertEquals(step.nonce, again.step(HashiEthIntent.DEPOSIT)!!.nonce)
+        assertEquals(HashiEthStepState.BROADCAST, again.step(HashiEthIntent.DEPOSIT)!!.state)
+        assertNull(again.refusal)
+    }
+
+    @Test
+    fun `a deposit a node may still have is held while the bridge is paused and goes out when it opens again`() = runBlocking {
+        val deposit = signedUnsentDeposit()
+        val step = deposit.step(HashiEthIntent.DEPOSIT)!!
+        // The first send's answer was lost, and an endpoint does have the transaction pending.
+        ethereum.pendingElsewhere += step.latest.hash
+
+        sora.blocks = setOf(HashiBlock.GUARDIAN_HALT)
+        val restarted = appStart()
+        restarted.refreshOpen()
+        assertTrue(ethereum.sent.isEmpty())
+        val held = saved(deposit.id)
+        // Held, not failed, still open: the step stays, and the page says why.
+        assertEquals(HashiTransferState.DEPOSIT_SUBMITTED, held.state)
+        assertEquals(HashiEthStepState.SIGNED, held.step(HashiEthIntent.DEPOSIT)!!.state)
+        assertEquals(HashiRefusal.Reason.PAUSED.name, held.refusal)
+        assertEquals(HashiBlock.GUARDIAN_HALT.name, held.error)
+        assertNull(held.failure)
+
+        // Looked at again a minute later, still paused: still nothing.
+        clock += 61_000
+        restarted.refreshOpen()
+        assertTrue(ethereum.sent.isEmpty())
+
+        // The bridge opens: the same bytes go out, nothing is signed again, the note is gone.
+        sora.blocks = emptySet()
+        clock += 61_000
+        val derivations = accounts.derivations
+        restarted.refreshOpen()
+        assertEquals(listOf(step.latest.raw), ethereum.sent)
+        assertEquals(derivations, accounts.derivations)
+        val out = saved(deposit.id)
+        assertEquals(HashiEthStepState.BROADCAST, out.step(HashiEthIntent.DEPOSIT)!!.state)
+        assertNull(out.refusal)
+        assertNull(out.error)
+    }
+
+    @Test
+    fun `a broadcast deposit is not sent again once SORA no longer lists the token or the allowance is gone`() = runBlocking {
+        val deposit = broadcastDeposit()
+        // A node took it: it is pending there.
+        ethereum.pendingElsewhere += deposit.step(HashiEthIntent.DEPOSIT)!!.latest.hash
+        val restarted = appStart()
+        restarted.refreshOpen()
+        assertEquals(1, ethereum.sent.size)
+
+        // SORA removed the token's registration: a deposit would be taken and never credited.
+        val registration = sora.registered.first { it.assetId == USDT_ID }
+        sora.registered.remove(registration)
+        clock += 61_000
+        restarted.refreshOpen()
+        assertEquals("not sent again", 1, ethereum.sent.size)
+        assertEquals(HashiRefusal.Reason.NOT_BRIDGEABLE.name, saved(deposit.id).refusal)
+
+        // Registered again, but the allowance was taken back meanwhile: the deposit would revert.
+        sora.registered.add(registration)
+        ethereum.allowance = BigInteger.ZERO
+        clock += 61_000
+        restarted.refreshOpen()
+        assertEquals(1, ethereum.sent.size)
+        assertEquals(HashiRefusal.Reason.NOT_READY.name, saved(deposit.id).refusal)
+
+        // Everything is as the person confirmed it again: the same bytes are sent again.
+        ethereum.allowance = BigInteger.valueOf(1_000_000)
+        clock += 61_000
+        restarted.refreshOpen()
+        assertEquals(2, ethereum.sent.size)
+        assertEquals(ethereum.sent[0], ethereum.sent[1])
+        assertNull(saved(deposit.id).refusal)
+    }
+
+    @Test
+    fun `a node's refusal of bytes no endpoint has is recorded, so the step can be tried again`() = runBlocking {
+        val deposit = signedUnsentDeposit()
+        val hash = deposit.step(HashiEthIntent.DEPOSIT)!!.latest.hash
+        ethereum.failNextSends(HashiRpcErrorException(-32000, "insufficient funds for gas * price + value", null))
+
+        // Another endpoint still has the bytes of the first send pending: the refusal says nothing.
+        ethereum.pendingElsewhere += hash
+        val restarted = appStart()
+        restarted.refreshOpen()
+        assertEquals(HashiEthStepState.SIGNED, saved(deposit.id).step(HashiEthIntent.DEPOSIT)!!.state)
+        assertEquals(HashiTransferState.DEPOSIT_SUBMITTED, saved(deposit.id).state)
+
+        // No endpoint knows them: the node's refusal is the answer. Before, it was swallowed and
+        // the deposit waited for ever, to go out whenever funds came back.
+        ethereum.pendingElsewhere.clear()
+        restarted.refreshOpen()
+        val refused = saved(deposit.id)
+        assertEquals(HashiEthStepState.REPLACED, refused.step(HashiEthIntent.DEPOSIT)!!.state)
+        assertEquals(HashiTransferState.ETHEREUM_STEP_FAILED, refused.state)
+        assertEquals(HashiFailure.ETHEREUM_REFUSED, refused.failure)
+        assertEquals("insufficient funds for gas * price + value", refused.error)
+        assertTrue(ethereum.sent.isEmpty())
+    }
+
+    @Test
+    fun `a claim SORA approved is still delivered while new transfers are paused`() = runBlocking {
+        // Claims stay available whatever the bridge's status: their bytes are not held.
+        val service = appStart()
+        val recipient = "0x94b3c5Fc67b0c63beFCC74D7Afcd333baa697B2A"
+        val sent = service.sendOutgoing(testAccount, service.quoteOutgoing(testAccount, USDT_ID, BigDecimal.ONE, recipient), "USDT")
+        val requestHash = ByteArray(32) { 0x11 }
+        sora.approved[EthHex.encode(requestHash)] = HashiApprovedRequest(
+            currency = HashiCurrency.TokenAddress(USDT_TOKEN),
+            amount = BigInteger.valueOf(1_000_000),
+            to = EthHex.decode(recipient),
+            from = testAccount.substrateAddress.toAccountId().copyOf(20),
+            txHash = requestHash,
+            signatures = listOf(HashiPeerSignature(ByteArray(32) { 1 }, ByteArray(32) { 2 }, 0)),
+        )
+        sora.status(requestHash, HashiRequestStatus.APPROVALS_READY)
+        service.refresh(testAccount, sent.id)
+        ethereum.failNextSends(IOException("connection lost"))
+        val claim = service.sendClaim(testAccount, sent.id, service.quoteClaim(testAccount, sent.id))
+        ethereum.sendFailure = null
+        sora.blocks = setOf(HashiBlock.GUARDIAN_HALT)
+        appStart().refreshOpen()
+        assertEquals(listOf(claim.step(HashiEthIntent.CLAIM)!!.latest.raw), ethereum.sent)
+    }
+}
