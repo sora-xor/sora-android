@@ -57,6 +57,13 @@ class HashiBridgeFinalityTest {
 
     /** A claim a node took, with no receipt yet. */
     private suspend fun HashiBridgeService.broadcastClaim(): HashiTransferRecord {
+        val ready = readyToClaim()
+        return sendClaim(testAccount, ready.id, quoteClaim(testAccount, ready.id)).also {
+            assertEquals(HashiEthStepState.BROADCAST, it.step(HashiEthIntent.CLAIM)!!.state)
+        }
+    }
+
+    private suspend fun HashiBridgeService.readyToClaim(): HashiTransferRecord {
         val sent = sendOutgoing(testAccount, quoteOutgoing(testAccount, USDT_ID, BigDecimal.ONE, recipient), "USDT")
         sora.approved[EthHex.encode(requestHash)] = HashiApprovedRequest(
             currency = HashiCurrency.TokenAddress(USDT_TOKEN),
@@ -67,10 +74,7 @@ class HashiBridgeFinalityTest {
             signatures = listOf(HashiPeerSignature(ByteArray(32) { 1 }, ByteArray(32) { 2 }, 0)),
         )
         sora.status(requestHash, HashiRequestStatus.APPROVALS_READY)
-        assertEquals(HashiTransferState.READY_TO_CLAIM, refresh(testAccount, sent.id)!!.state)
-        return sendClaim(testAccount, sent.id, quoteClaim(testAccount, sent.id)).also {
-            assertEquals(HashiEthStepState.BROADCAST, it.step(HashiEthIntent.CLAIM)!!.state)
-        }
+        return refresh(testAccount, sent.id)!!.also { assertEquals(HashiTransferState.READY_TO_CLAIM, it.state) }
     }
 
     // --- Failed and replaced ---------------------------------------------------------------------
@@ -134,5 +138,114 @@ class HashiBridgeFinalityTest {
         service.refreshOpen()
         assertEquals(HashiTransferState.ETHEREUM_STEP_FAILED, saved(claim.id).state)
         assertEquals(HashiFailure.ETHEREUM_REPLACED, saved(claim.id).failure)
+    }
+
+    // --- Received and already received -----------------------------------------------------------
+
+    @Test
+    fun `a claim mined in a block that can still be replaced is not done, and is sent again when that block goes`() = runBlocking {
+        val service = appStart()
+        val claim = service.broadcastClaim()
+        val step = claim.step(HashiEthIntent.CLAIM)!!
+        val derivations = accounts.derivations
+
+        ethereum.finalizedBlock = BigInteger.valueOf(90)
+        ethereum.confirm(step.latest.hash, listOf(Logs.withdrawal(requestHash)), block = 100)
+        service.refreshOpen()
+        assertEquals("not final: not done", HashiTransferState.CLAIM_SUBMITTED, saved(claim.id).state)
+        assertEquals(HashiEthStepState.BROADCAST, saved(claim.id).step(HashiEthIntent.CLAIM)!!.state)
+        // Mined and waiting to be final: there is nothing to speed up, and nothing is signed for it.
+        assertEquals(HashiRefusal.Reason.NOT_READY, refusal { service.quoteSpeedUp(testAccount, claim.id) })
+        assertEquals(derivations, accounts.derivations)
+
+        // The block is replaced and the claim is in none: the recipient was not paid.
+        ethereum.receipts.clear()
+        service.refreshOpen()
+        clock += 61_000
+        service.refreshOpen()
+        assertEquals("the same bytes go out again", listOf(step.latest.raw, step.latest.raw), ethereum.sent)
+        assertEquals(derivations, accounts.derivations)
+
+        ethereum.confirm(step.latest.hash, listOf(Logs.withdrawal(requestHash)), block = 105)
+        ethereum.finalizedBlock = BigInteger.valueOf(105)
+        service.refreshOpen()
+        assertEquals(HashiTransferState.DONE, saved(claim.id).state)
+    }
+
+    @Test
+    fun `a claim receipt from a finalized block counts only when the bridge shows the claim paid there`() = runBlocking {
+        val service = appStart()
+        val claim = service.broadcastClaim()
+        val step = claim.step(HashiEthIntent.CLAIM)!!
+        val derivations = accounts.derivations
+
+        // A lagging node still shows the claim's receipt from block 100, at or below the finalized
+        // block; on the chain that stays the bridge has not paid the request.
+        ethereum.notPaidOnChain += EthHex.encode(HashiBridgeContract.bridge) + EthHex.encode(requestHash)
+        ethereum.confirm(step.latest.hash, listOf(Logs.withdrawal(requestHash)), block = 100)
+        service.refreshOpen()
+        assertEquals("not paid at the finalized block: not done", HashiTransferState.CLAIM_SUBMITTED, saved(claim.id).state)
+        assertEquals(HashiEthStepState.BROADCAST, saved(claim.id).step(HashiEthIntent.CLAIM)!!.state)
+        assertEquals(derivations, accounts.derivations)
+
+        // Paid there after all: the transfer is done.
+        ethereum.notPaidOnChain.clear()
+        service.refreshOpen()
+        assertEquals(HashiTransferState.DONE, saved(claim.id).state)
+    }
+
+    @Test
+    fun `a claim found paid in a new block keeps its Claim button until that is final`() = runBlocking {
+        val service = appStart()
+        val ready = service.readyToClaim()
+        val key = EthHex.encode(HashiBridgeContract.bridge) + EthHex.encode(requestHash)
+
+        // The first node says used() = true, from a block that is not final.
+        ethereum.usedInNewBlocks += key
+        assertEquals(HashiRefusal.Reason.ALREADY_RECEIVED, refusal { service.quoteClaim(testAccount, ready.id) })
+        service.refreshOpen()
+        assertEquals("nothing is signed, and nothing is closed", HashiTransferState.READY_TO_CLAIM, saved(ready.id).state)
+        assertEquals(0, accounts.derivations)
+
+        // That block did not stay: the claim is still the person's to make.
+        ethereum.usedInNewBlocks.clear()
+        val sent = service.sendClaim(testAccount, ready.id, service.quoteClaim(testAccount, ready.id))
+        assertEquals(HashiTransferState.CLAIM_SUBMITTED, sent.state)
+
+        // Had it stayed and become final, the transfer would be done without a claim of ours.
+        val other = appStart()
+        ethereum.used(HashiBridgeContract.bridge, requestHash)
+        ethereum.confirm(sent.step(HashiEthIntent.CLAIM)!!.latest.hash, emptyList(), status = 0)
+        other.refreshOpen()
+        other.refreshOpen()
+        assertEquals(HashiTransferState.DONE, saved(ready.id).state)
+    }
+
+    @Test
+    fun `a deposit moves on to SORA only from a finalized block, an approval counts at once`() = runBlocking {
+        val service = appStart()
+        ethereum.finalizedBlock = BigInteger.valueOf(90)
+        // The approval: mined in block 100, not final. The deposit may follow (it reads the allowance itself).
+        ethereum.failNextSends(IOException("connection lost"))
+        val started = service.startIncoming(testAccount, service.quoteIncoming(testAccount, USDT_ID, BigDecimal.ONE), "USDT")
+        ethereum.sendFailure = null
+        service.refreshOpen()
+        val approval = saved(started.id).step(HashiEthIntent.APPROVE)!!
+        ethereum.confirm(approval.latest.hash, emptyList(), block = 100)
+        service.refreshOpen()
+        assertEquals(HashiTransferState.READY_TO_DEPOSIT, saved(started.id).state)
+
+        ethereum.allowance = amount
+        ethereum.latestNonce = ethereum.latestNonce.add(BigInteger.ONE)
+        val deposited = service.continueConfirmed(testAccount, started.id, waitForConfirmation = false)
+        val deposit = deposited.step(HashiEthIntent.DEPOSIT)!!
+        ethereum.confirm(deposit.latest.hash, listOf(Logs.deposit(destination, amount, USDT_TOKEN)), block = 101)
+        service.refreshOpen()
+        assertEquals("mined, not final", HashiTransferState.DEPOSIT_SUBMITTED, saved(started.id).state)
+        assertNull(saved(started.id).failure)
+        ethereum.finalizedBlock = BigInteger.valueOf(101)
+        service.refreshOpen()
+        assertEquals(HashiTransferState.WAITING_SORA, saved(started.id).state)
+        assertTrue(saved(started.id).step(HashiEthIntent.DEPOSIT)!!.state == HashiEthStepState.CONFIRMED)
     }
 }

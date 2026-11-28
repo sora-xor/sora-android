@@ -479,7 +479,7 @@ class HashiBridgeService(
         requireRepeatable(record)
         val claim = planClaim(record)
         if (ethereum.isUsed(claim.contract, claim.txHash)) {
-            markAlreadyReceived(record)
+            markAlreadyReceivedWhenFinal(record, claim)
             throw HashiRefusal(HashiRefusal.Reason.ALREADY_RECEIVED)
         }
         val from = parseAddress(record.ethAccount)
@@ -527,7 +527,7 @@ class HashiBridgeService(
         val again = planClaim(record)
         check(again.data.contentEquals(quote.claim.data)) { "HASHI_CLAIM_CHANGED" }
         if (ethereum.isUsed(again.contract, again.txHash)) {
-            markAlreadyReceived(record)
+            markAlreadyReceivedWhenFinal(record, again)
             throw HashiRefusal(HashiRefusal.Reason.ALREADY_RECEIVED)
         }
         return signAndBroadcast(
@@ -542,6 +542,12 @@ class HashiBridgeService(
      * copy read before the network call: a claim this wallet signed meanwhile (on another page)
      * keeps its step, so its nonce stays counted. Then it is DONE only once that claim is settled.
      */
+    private suspend fun markAlreadyReceivedWhenFinal(record: HashiTransferRecord, claim: HashiClaimCall) {
+        // Paid in a block Ethereum can still replace: nothing is signed now (the claim would
+        // revert), and the transfer keeps its Claim button in case that block does not stay.
+        if (ethereum.isUsedFinalized(claim.contract, claim.txHash)) markAlreadyReceived(record)
+    }
+
     private suspend fun markAlreadyReceived(record: HashiTransferRecord) {
         transition(record) { current ->
             when {
@@ -1214,6 +1220,15 @@ class HashiBridgeService(
     }
 
     /**
+     * A step that is mined and only waits for its block to be finalized is still open, but there
+     * is nothing left to make faster: a replacement at its nonce could never be mined.
+     */
+    private suspend fun requireNotMined(step: HashiEthStep) {
+        val mined = step.attempts.any { ethereum.receipt(EthHex.decodeFixed(it.hash, 32)) != null }
+        if (mined) throw HashiRefusal(HashiRefusal.Reason.NOT_READY, "MINED_NOT_FINAL")
+    }
+
+    /**
      * What replacing the transfer's pending transaction with a faster one costs at most, for its
      * page to show before the PIN: the same transaction at the same nonce with both fees at least
      * 12.5 % higher, and never below what the network asks now. Nothing is signed.
@@ -1222,6 +1237,7 @@ class HashiBridgeService(
         val record = store.get(account.substrateAddress, recordId) ?: throw HashiRefusal(HashiRefusal.Reason.NOT_READY)
         val step = record.ethSteps.lastOrNull { it.state.isOpen } ?: throw HashiRefusal(HashiRefusal.Reason.NOT_READY)
         val from = parseAddress(record.ethAccount)
+        requireNotMined(step)
         requireStillWanted(record, step, from)
         val old = feesOf(step)
         val current = HashiEthereumPolicy.fees(ethereum.baseFee(), ethereum.priorityFee(), old.gasLimit)
@@ -1249,6 +1265,7 @@ class HashiBridgeService(
                 throw HashiRefusal(HashiRefusal.Reason.EARLIER_TRANSACTION_PENDING)
             }
             val from = parseAddress(record.ethAccount)
+            requireNotMined(step)
             requireStillWanted(record, step, from)
             val fees = quote.fees
             check(HashiEthereumPolicy.isValidSpeedUp(feesOf(step), fees)) { "HASHI_SPEED_UP_INVALID" }
@@ -1444,7 +1461,8 @@ class HashiBridgeService(
                             HashiBridgeContract.bridge
                         }
                         when {
-                            ethereum.isUsed(contract, requestHash) -> withStatus.copy(
+                            // Done for good, so only from a block no reorganisation can undo.
+                            ethereum.isUsedFinalized(contract, requestHash) -> withStatus.copy(
                                 state = HashiTransferState.DONE,
                                 error = if (record.step(HashiEthIntent.CLAIM)?.state == HashiEthStepState.CONFIRMED) null else "ALREADY_RECEIVED",
                             )
@@ -1538,7 +1556,7 @@ class HashiBridgeService(
             val proven = receipt.status == 1 && proves(record, step, receipt)
             // In a block Ethereum can still replace: the step stays watched (and is not sent
             // again while a node shows it mined), and nothing is concluded from it yet.
-            if (!believed(step, proven, receipt)) return record.released()
+            if (!believed(record, step, proven, receipt)) return record.released()
             val next = when {
                 proven -> step.copy(state = HashiEthStepState.CONFIRMED, confirmedHash = attempt.hash, failure = null)
                 receipt.status == 1 -> step.copy(state = HashiEthStepState.REVERTED, confirmedHash = attempt.hash, failure = EVENT_MISSING)
@@ -1655,16 +1673,30 @@ class HashiBridgeService(
 
     /**
      * Whether [receipt] settles [step] now. A failure always waits for the receipt's block to be
-     * finalized, so no step is offered again while its first transaction can still come back.
+     * finalized, so no step is offered again while its first transaction can still come back. So
+     * does the success of a claim or a deposit: a transfer shown as received (or as on its way to
+     * SORA) must not rest on a block that can still be replaced. Until then the step stays open,
+     * and its saved bytes go out again if the block does not stay. A successful approval counts at
+     * once: the next step reads the allowance itself. A paid claim is also read from the bridge
+     * itself, `used()` at the finalized block: a node that still shows a receipt from a block the
+     * chain dropped must not finish a transfer whose recipient was not paid.
      */
-    private suspend fun believed(step: HashiEthStep, proven: Boolean, receipt: EthReceipt): Boolean =
-        proven || receipt.blockNumber <= ethereum.finalizedBlock()
+    private suspend fun believed(record: HashiTransferRecord, step: HashiEthStep, proven: Boolean, receipt: EthReceipt): Boolean {
+        val approval = step.intent == HashiEthIntent.APPROVE_ZERO || step.intent == HashiEthIntent.APPROVE
+        if (proven && approval) return true
+        if (receipt.blockNumber > ethereum.finalizedBlock()) return false
+        if (proven && step.intent == HashiEthIntent.CLAIM) {
+            val claim = claimProofOf(record)
+            return ethereum.isUsedFinalized(claim.contract, claim.txHash)
+        }
+        return true
+    }
 
     /** [step] confirmed or reverted by a receipt of one of its attempts, else unchanged. Never sends. */
     private suspend fun settleByReceipt(record: HashiTransferRecord, step: HashiEthStep): HashiTransferRecord {
         for (attempt in step.attempts.asReversed()) {
             val receipt = ethereum.receipt(EthHex.decodeFixed(attempt.hash, 32)) ?: continue
-            if (!believed(step, receipt.status == 1 && proves(record, step, receipt), receipt)) return record
+            if (!believed(record, step, receipt.status == 1 && proves(record, step, receipt), receipt)) return record
             val next = when {
                 receipt.status == 1 && proves(record, step, receipt) -> step.copy(state = HashiEthStepState.CONFIRMED, confirmedHash = attempt.hash, failure = null)
                 receipt.status == 1 -> step.copy(state = HashiEthStepState.REVERTED, confirmedHash = attempt.hash, failure = EVENT_MISSING)

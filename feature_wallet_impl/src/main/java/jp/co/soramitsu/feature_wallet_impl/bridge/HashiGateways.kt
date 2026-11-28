@@ -65,6 +65,9 @@ interface HashiEthereumGateway {
     suspend fun sidechainAssetOfToken(token: ByteArray): ByteArray
     suspend fun isAcceptedEthToken(token: ByteArray): Boolean
     suspend fun isUsed(contract: ByteArray, txHash: ByteArray): Boolean
+
+    /** [isUsed] as of Ethereum's finalized block: the claim is paid and that cannot be undone. */
+    suspend fun isUsedFinalized(contract: ByteArray, txHash: ByteArray): Boolean
     suspend fun hasNoCode(address: ByteArray): Boolean
     suspend fun pendingNonce(address: ByteArray): BigInteger
     suspend fun latestNonce(address: ByteArray): BigInteger

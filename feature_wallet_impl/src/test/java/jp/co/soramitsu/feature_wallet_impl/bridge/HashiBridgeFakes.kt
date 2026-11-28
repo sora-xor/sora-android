@@ -4,6 +4,7 @@ import java.io.IOException
 import java.math.BigInteger
 import jp.co.soramitsu.common.account.SoraAccount
 import jp.co.soramitsu.common.ethereum.EthAbi
+import jp.co.soramitsu.common.ethereum.EthAddress
 import jp.co.soramitsu.common.ethereum.EthHex
 import jp.co.soramitsu.common.hashi.EthCallRevertedException
 import jp.co.soramitsu.common.hashi.EthLog
@@ -138,7 +139,40 @@ internal class FakeEthereum : HashiEthereumGateway {
     var onIsUsed: (suspend () -> Unit)? = null
     override suspend fun isUsed(contract: ByteArray, txHash: ByteArray): Boolean {
         onIsUsed?.invoke()
-        return EthHex.encode(contract) + EthHex.encode(txHash) in used
+        val key = EthHex.encode(contract) + EthHex.encode(txHash)
+        return key in used || key in usedInNewBlocks
+    }
+
+    /** Claims paid in blocks that are not final yet (a reorganisation can still undo them). */
+    val usedInNewBlocks = mutableSetOf<String>()
+
+    /**
+     * Claims (contract + request hash) the chain has NOT paid, whatever receipt a node shows for
+     * them: a lagging node's receipt from a block that was dropped.
+     */
+    val notPaidOnChain = mutableSetOf<String>()
+
+    /**
+     * used() at the finalized block: marked [used], or paid by a successful claim receipt in a
+     * finalized block (the bridge's withdrawal event for the request, or a VAL mint by the VAL
+     * master), unless the test says the chain did not keep it.
+     */
+    override suspend fun isUsedFinalized(contract: ByteArray, txHash: ByteArray): Boolean {
+        val key = EthHex.encode(contract) + EthHex.encode(txHash)
+        if (key in used) return true
+        if (key in notPaidOnChain) return false
+        val isVal = EthAddress.equal(contract, HashiBridgeContract.valMaster)
+        return receipts.values.any { receipt ->
+            receipt.status == 1 && receipt.blockNumber <= finalizedBlock && receipt.logs.any { log ->
+                if (isVal) {
+                    EthAddress.equal(log.address, HashiBridgeContract.valToken)
+                } else {
+                    EthAddress.equal(log.address, HashiBridgeContract.bridge) &&
+                        log.topics.firstOrNull()?.contentEquals(HashiReceiptProof.WITHDRAWAL_TOPIC) == true &&
+                        log.data.contentEquals(txHash)
+                }
+            }
+        }
     }
     override suspend fun hasNoCode(address: ByteArray) = EthHex.encode(address) !in withCode
     /** Answers of the next pendingNonce reads, before [pendingNonce] (endpoints that disagree). */

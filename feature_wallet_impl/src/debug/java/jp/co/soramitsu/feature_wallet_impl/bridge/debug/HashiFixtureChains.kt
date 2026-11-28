@@ -474,6 +474,8 @@ internal class FixtureEthereum(private val world: FixtureWorld) : HashiEthereumG
     override suspend fun latestNonce(address: ByteArray): BigInteger = world.read { chain, _ -> BigInteger.valueOf(chain.ethNonce) }
 
     // The stand-in chain never reorganises: every block it has is final.
+    override suspend fun isUsedFinalized(contract: ByteArray, txHash: ByteArray): Boolean = isUsed(contract, txHash)
+
     override suspend fun finalizedBlock(): BigInteger = BigInteger.valueOf(Long.MAX_VALUE)
 
     override suspend fun finalizedNonce(address: ByteArray): BigInteger = latestNonce(address)

@@ -157,6 +157,7 @@ class AppHashiEthereumGateway(private val client: EthereumRpcClient) : HashiEthe
     override suspend fun sidechainAssetOfToken(token: ByteArray) = client.sidechainAssetOfToken(token)
     override suspend fun isAcceptedEthToken(token: ByteArray) = client.isAcceptedEthToken(token)
     override suspend fun isUsed(contract: ByteArray, txHash: ByteArray) = client.isUsed(contract, txHash)
+    override suspend fun isUsedFinalized(contract: ByteArray, txHash: ByteArray) = client.isUsedFinalized(contract, txHash)
     override suspend fun hasNoCode(address: ByteArray) = client.hasNoCode(address)
     override suspend fun pendingNonce(address: ByteArray) = client.pendingNonce(address)
     override suspend fun latestNonce(address: ByteArray) = client.latestNonce(address)
