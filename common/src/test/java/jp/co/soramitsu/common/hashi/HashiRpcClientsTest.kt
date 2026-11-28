@@ -286,6 +286,58 @@ class HashiRpcClientsTest {
     }
 
     @Test
+    fun `a finalized read one endpoint cannot answer is asked of the next one`() = runBlocking {
+        val client = EthereumRpcClient(
+            Scripted { endpoint, method, _ ->
+                when {
+                    method == "eth_chainId" -> "0x1"
+                    // The first endpoint has no finalized block to give (a null result) and no number.
+                    endpoint == endpoints[0] -> null
+                    method == "eth_getBlockByNumber" -> buildJsonObject { put("number", "0x64") }
+                    method == "eth_getTransactionCount" -> "0x7"
+                    method == "eth_call" -> EthHex.encode(EthAbi.uintWord(BigInteger.ONE))
+                    else -> error(method)
+                }
+            },
+            endpoints,
+        )
+        assertEquals(BigInteger.valueOf(100), client.finalizedBlockNumber())
+        assertEquals(BigInteger.valueOf(7), client.finalizedNonce(ByteArray(20)))
+        assertTrue(client.isUsedFinalized(HashiBridgeContract.bridge, ByteArray(32)))
+    }
+
+    @Test
+    fun `a receipt's block counts as the chain's only when most endpoints name it`() = runBlocking {
+        val kept = "0x" + "aa".repeat(32)
+        val dropped = "0x" + "bb".repeat(32)
+        var answers = listOf<String?>(kept, kept, dropped)
+        val three = endpoints + "https://c.example"
+        val client = EthereumRpcClient(
+            Scripted { endpoint, method, params ->
+                when (method) {
+                    "eth_chainId" -> "0x1"
+                    "eth_getBlockByNumber" -> {
+                        assertEquals("0x64", params[0].jsonPrimitive.content)
+                        answers[three.indexOf(endpoint)]?.let { hash -> buildJsonObject { put("hash", hash) } }
+                    }
+                    else -> error(method)
+                }
+            },
+            three,
+        )
+        val height = BigInteger.valueOf(100)
+        // One lagging node still has the dropped block: the two others outweigh it.
+        assertTrue(client.isCanonicalBlock(height, EthHex.decode(kept)))
+        assertFalse("the dropped block is not the chain's", client.isCanonicalBlock(height, EthHex.decode(dropped)))
+        // One for, one against, one without the height: not proven.
+        answers = listOf(kept, dropped, null)
+        assertFalse(client.isCanonicalBlock(height, EthHex.decode(kept)))
+        // Only one endpoint answers: unknown, never a yes.
+        answers = listOf(kept, null, null)
+        assertTrue(runCatching { client.isCanonicalBlock(height, EthHex.decode(kept)) }.exceptionOrNull() is HashiRpcUnavailableException)
+    }
+
+    @Test
     fun `an empty number from a node is unreadable, never a zero balance`() = runBlocking {
         var reply = "0x"
         val client = EthereumRpcClient(Scripted { _, method, _ -> if (method == "eth_chainId") "0x1" else reply }, endpoints)

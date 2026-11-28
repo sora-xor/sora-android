@@ -170,6 +170,7 @@ class AppHashiEthereumGateway(private val client: EthereumRpcClient) : HashiEthe
     override suspend fun latestNonce(address: ByteArray) = client.latestNonce(address)
     override suspend fun finalizedBlock() = client.finalizedBlockNumber()
     override suspend fun finalizedNonce(address: ByteArray) = client.finalizedNonce(address)
+    override suspend fun isCanonical(blockNumber: BigInteger, blockHash: ByteArray) = client.isCanonicalBlock(blockNumber, blockHash)
     override suspend fun estimateGas(from: ByteArray, to: ByteArray, data: ByteArray, value: BigInteger) =
         client.estimateGas(from, to, data, value)
     override suspend fun baseFee() = client.latestBaseFee()

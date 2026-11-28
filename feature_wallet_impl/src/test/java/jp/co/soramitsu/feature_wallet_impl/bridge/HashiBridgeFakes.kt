@@ -187,6 +187,13 @@ internal class FakeEthereum : HashiEthereumGateway {
     /** The account's count at the finalized block; follows [latestNonce] unless a test holds it back. */
     var finalizedNonce: BigInteger? = null
     override suspend fun finalizedNonce(address: ByteArray) = finalizedNonce ?: latestNonce
+
+    /** Blocks (hash, see [blockHashAt]) the chain dropped: a lagging node still serves receipts from them. */
+    val orphanedBlocks = mutableSetOf<String>()
+    override suspend fun isCanonical(blockNumber: BigInteger, blockHash: ByteArray) = EthHex.encode(blockHash) !in orphanedBlocks
+
+    /** The hash the fake gives the block at [block] (one block per height). */
+    fun blockHashAt(block: Long): ByteArray = EthHex.toFixed(BigInteger.valueOf(block), 32)
     /** Gas the node estimates per call; a test can raise it (a token whose transfer costs more). */
     var gasEstimate: (ByteArray) -> BigInteger = { data ->
         when (EthHex.encode(data.copyOfRange(0, 4))) {
@@ -225,7 +232,7 @@ internal class FakeEthereum : HashiEthereumGateway {
     }
 
     fun confirm(hash: String, logs: List<EthLog>, status: Int = 1, block: Long = 100) {
-        receipts[hash] = EthReceipt(status, BigInteger.valueOf(block), BigInteger.valueOf(50_000), logs, EthHex.decode(hash))
+        receipts[hash] = EthReceipt(status, BigInteger.valueOf(block), BigInteger.valueOf(50_000), logs, EthHex.decode(hash), blockHashAt(block))
     }
 
     fun failNextSends(error: Exception = IOException("timeout")) {

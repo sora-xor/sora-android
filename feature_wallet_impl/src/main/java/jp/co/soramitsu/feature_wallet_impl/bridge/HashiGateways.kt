@@ -80,6 +80,9 @@ interface HashiEthereumGateway {
 
     /** [latestNonce] as of the finalized block. */
     suspend fun finalizedNonce(address: ByteArray): BigInteger
+
+    /** Whether the chain's block at [blockNumber] is [blockHash] (most endpoints agree). */
+    suspend fun isCanonical(blockNumber: BigInteger, blockHash: ByteArray): Boolean
     suspend fun estimateGas(from: ByteArray, to: ByteArray, data: ByteArray, value: BigInteger): BigInteger
     suspend fun baseFee(): BigInteger
     suspend fun priorityFee(): BigInteger

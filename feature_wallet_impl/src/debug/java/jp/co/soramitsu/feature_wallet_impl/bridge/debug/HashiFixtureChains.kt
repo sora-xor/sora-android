@@ -480,6 +480,8 @@ internal class FixtureEthereum(private val world: FixtureWorld) : HashiEthereumG
 
     override suspend fun finalizedNonce(address: ByteArray): BigInteger = latestNonce(address)
 
+    override suspend fun isCanonical(blockNumber: BigInteger, blockHash: ByteArray): Boolean = true
+
     override suspend fun estimateGas(from: ByteArray, to: ByteArray, data: ByteArray, value: BigInteger): BigInteger = world.read { chain, controls ->
         val kind = kindOf(data)
         if (kind == FixtureWorld.KIND_CLAIM && (controls.alreadyPaid || chain.requests.keys.any { it in chain.paid && EthHex.encode(data).contains(it.removePrefix("0x")) })) {
@@ -569,7 +571,10 @@ internal class FixtureEthereum(private val world: FixtureWorld) : HashiEthereumG
                 .map { EthLog(HashiBridgeContract.bridge, listOf(HashiReceiptProof.WITHDRAWAL_TOPIC), EthHex.decode(it)) }
             else -> emptyList()
         }
-        EthReceipt(transaction.status ?: 0, BigInteger.valueOf(21_000_000L + transaction.nonce), BigInteger(transaction.gasLimit), logs, hash)
+        EthReceipt(
+            transaction.status ?: 0, BigInteger.valueOf(21_000_000L + transaction.nonce), BigInteger(transaction.gasLimit), logs, hash,
+            blockHash = EthHex.toFixed(BigInteger.valueOf(21_000_000L + transaction.nonce), 32),
+        )
     }
 
     override suspend fun lookupEverywhere(hash: ByteArray): EthTransactionLookup = world.read { chain, _ ->

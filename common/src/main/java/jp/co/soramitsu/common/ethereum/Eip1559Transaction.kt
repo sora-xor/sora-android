@@ -70,8 +70,40 @@ class Eip1559Transaction(
 
     companion object {
         const val TYPE: Byte = 0x02
+
+        /**
+         * Reads back a signed transaction this wallet saved (never bytes from the network): what it
+         * was signed for, and its hash. Throws [IllegalArgumentException] when [raw] is not one.
+         */
+        fun readSigned(raw: ByteArray): SavedEthTransaction {
+            require(raw.size > 1 && raw[0] == TYPE) { "ETH_TX_INVALID" }
+            val items = Rlp.readList(raw, 1)
+            require(items.size == 12 && items[8] == null && items.withIndex().all { (index, item) -> index == 8 || item != null }) {
+                "ETH_TX_INVALID"
+            }
+            val to = checkNotNull(items[5])
+            require(to.size == EthAddress.SIZE) { "ETH_TX_INVALID" }
+            return SavedEthTransaction(
+                chainId = BigInteger(1, checkNotNull(items[0])),
+                nonce = BigInteger(1, checkNotNull(items[1])),
+                to = to,
+                value = BigInteger(1, checkNotNull(items[6])),
+                data = checkNotNull(items[7]),
+                hash = raw.keccak256(),
+            )
+        }
     }
 }
+
+/** The fields of a saved signed transaction that say what it does (see [Eip1559Transaction.readSigned]). */
+class SavedEthTransaction(
+    val chainId: BigInteger,
+    val nonce: BigInteger,
+    val to: ByteArray,
+    val value: BigInteger,
+    val data: ByteArray,
+    val hash: ByteArray,
+)
 
 class SignedEthTransaction(raw: ByteArray, hash: ByteArray, val signature: EthSignature) {
     val raw: ByteArray = raw.copyOf()

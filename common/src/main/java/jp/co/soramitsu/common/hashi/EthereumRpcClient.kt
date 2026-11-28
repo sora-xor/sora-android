@@ -30,6 +30,8 @@ class EthReceipt(
     val gasUsed: BigInteger?,
     val logs: List<EthLog> = emptyList(),
     val transactionHash: ByteArray? = null,
+    /** The block the receipt comes from (see [EthereumRpcClient.isCanonicalBlock]). */
+    val blockHash: ByteArray? = null,
 )
 
 /** What the endpoints know of one transaction, asked of every one of them. */
@@ -65,7 +67,7 @@ class EthereumRpcClient(
         require(endpoints.isNotEmpty() && endpoints.all { it.startsWith("https://") }) { "ETH_RPC_ENDPOINTS_INVALID" }
     }
 
-    suspend fun request(method: String, params: JsonArray): JsonElement = request(method, params, broadcast = false)
+    suspend fun request(method: String, params: JsonArray): JsonElement = request(method, params, broadcast = false) { it }
 
     /**
      * [broadcast]: the call hands a transaction to the network. Once an earlier endpoint failed
@@ -73,7 +75,15 @@ class EthereumRpcClient(
      * says nothing about it (the bytes may be pending or mined already), so it is reported as
      * unknown ([HashiRpcUnavailableException]), never as a refusal.
      */
-    private suspend fun request(method: String, params: JsonArray, broadcast: Boolean): JsonElement {
+    private suspend fun request(method: String, params: JsonArray, broadcast: Boolean): JsonElement =
+        request(method, params, broadcast) { it }
+
+    /**
+     * [parse] runs on each endpoint's answer inside the loop: an answer it cannot read (a `null`
+     * block, say) moves on to the next endpoint, so one endpoint's malformed answer never stops a
+     * read the others would answer.
+     */
+    private suspend fun <T> request(method: String, params: JsonArray, broadcast: Boolean, parse: (JsonElement) -> T): T {
         var firstFailure: Throwable? = null
         // An earlier endpoint received the transaction and gave no final answer: it may have it.
         var mayHaveIt = false
@@ -91,7 +101,7 @@ class EthereumRpcClient(
                 continue
             }
             try {
-                return send(endpoint, method, params)
+                return parse(send(endpoint, method, params))
             } catch (error: CancellationException) {
                 throw error
             } catch (error: HashiRpcErrorException) {
@@ -183,15 +193,15 @@ class EthereumRpcClient(
      * The number of the newest block Ethereum has finalized. What is in a block at or below it no
      * reorganisation can undo; anything newer can still be replaced.
      */
-    suspend fun finalizedBlockNumber(): BigInteger {
-        val block = request("eth_getBlockByNumber", buildJsonArray { add(FINALIZED); add(false) }) as? JsonObject
-            ?: throw IllegalArgumentException("ETH_BLOCK_INVALID")
-        return (block["number"] ?: throw IllegalArgumentException("ETH_BLOCK_INVALID")).quantity()
-    }
+    suspend fun finalizedBlockNumber(): BigInteger =
+        request("eth_getBlockByNumber", buildJsonArray { add(FINALIZED); add(false) }, broadcast = false) { answer ->
+            val block = answer as? JsonObject ?: throw IllegalArgumentException("ETH_BLOCK_INVALID")
+            (block["number"] ?: throw IllegalArgumentException("ETH_BLOCK_INVALID")).quantity()
+        }
 
     /** The account's transaction count at the newest finalized block. */
     suspend fun finalizedNonce(address: ByteArray): BigInteger =
-        request("eth_getTransactionCount", buildJsonArray { add(EthHex.encode(address)); add(FINALIZED) }).quantity()
+        request("eth_getTransactionCount", buildJsonArray { add(EthHex.encode(address)); add(FINALIZED) }, broadcast = false) { it.quantity() }
 
     suspend fun pendingNonce(address: ByteArray): BigInteger =
         request("eth_getTransactionCount", buildJsonArray { add(EthHex.encode(address)); add("pending") }).quantity()
@@ -247,7 +257,8 @@ class EthereumRpcClient(
                 data = (log["data"] ?: throw IllegalArgumentException("ETH_RECEIPT_INVALID")).data(),
             )
         }
-        return EthReceipt(status.toInt(), block, receipt["gasUsed"]?.takeUnless { it is JsonNull }?.quantity(), logs, transactionHash)
+        val blockHash = receipt["blockHash"]?.takeUnless { it is JsonNull }?.data()?.also { require(it.size == 32) { "ETH_RECEIPT_INVALID" } }
+        return EthReceipt(status.toInt(), block, receipt["gasUsed"]?.takeUnless { it is JsonNull }?.quantity(), logs, transactionHash, blockHash)
     }
 
     /**
@@ -296,6 +307,37 @@ class EthereumRpcClient(
         return EthTransactionLookup.Unknown
     }
 
+    /**
+     * Whether the chain's block at height [number] is [hash], as most endpoints see it: at least
+     * [MINIMUM_UNANIMOUS] of them name that block and more name it than another. A receipt is only
+     * as good as its block: a lagging node can still serve a receipt from a block the chain
+     * dropped, at a height that is final by now. An endpoint that does not have the height yet
+     * does not count; fewer than [MINIMUM_UNANIMOUS] answers throw.
+     */
+    suspend fun isCanonicalBlock(number: BigInteger, hash: ByteArray): Boolean {
+        var same = 0
+        var other = 0
+        var failure: Throwable? = null
+        for (endpoint in endpoints) {
+            if (admitted[endpoint] == false) continue
+            try {
+                if (admitted[endpoint] != true) admit(endpoint)
+                val block = send(endpoint, "eth_getBlockByNumber", buildJsonArray { add(EthHex.quantity(number)); add(false) }) as? JsonObject
+                    ?: throw IllegalArgumentException("ETH_BLOCK_UNKNOWN")
+                val found = (block["hash"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                    ?: throw IllegalArgumentException("ETH_BLOCK_INVALID")
+                if (EthHex.decodeFixed(found, 32).contentEquals(hash)) same += 1 else other += 1
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                failure = failure?.also { it.addSuppressed(error) } ?: error
+            }
+        }
+        val needed = minOf(MINIMUM_UNANIMOUS, endpoints.size)
+        if (same + other < needed) throw HashiRpcUnavailableException(failure)
+        return same >= needed && same > other
+    }
+
     /** The nonce of the last mined transaction + 1 (`latest`, not `pending`). */
     suspend fun latestNonce(address: ByteArray): BigInteger =
         request("eth_getTransactionCount", buildJsonArray { add(EthHex.encode(address)); add("latest") }).quantity()
@@ -318,8 +360,10 @@ class EthereumRpcClient(
         EthAbi.decodeBool(call(contract, HashiBridgeCalls.used(txHash)))
 
     /** `used(txHash)` as of the newest finalized block: a claim no reorganisation can undo. */
-    suspend fun isUsedFinalized(contract: ByteArray, txHash: ByteArray): Boolean =
-        EthAbi.decodeBool(call(contract, HashiBridgeCalls.used(txHash), block = FINALIZED))
+    suspend fun isUsedFinalized(contract: ByteArray, txHash: ByteArray): Boolean = revertAware {
+        val params = buildJsonArray { add(callObject(null, contract, HashiBridgeCalls.used(txHash), null)); add(FINALIZED) }
+        request("eth_call", params, broadcast = false) { EthAbi.decodeBool(it.data()) }
+    }
 
     /** The ERC-20 of a `Thischain` asset, or null when the bridge has none (zero address). */
     /** `acceptedEthTokens(token)`: the bridge takes deposits of this Ethereum-native token. */

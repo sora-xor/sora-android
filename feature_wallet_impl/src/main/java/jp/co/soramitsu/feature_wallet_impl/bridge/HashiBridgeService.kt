@@ -17,6 +17,7 @@ import jp.co.soramitsu.common.hashi.EthTransactionLookup
 import jp.co.soramitsu.common.hashi.HashiAmounts
 import jp.co.soramitsu.common.hashi.HashiAssetKind
 import jp.co.soramitsu.common.hashi.HashiAvailability
+import jp.co.soramitsu.common.hashi.HashiBlock
 import jp.co.soramitsu.common.hashi.HashiBridgeAsset
 import jp.co.soramitsu.common.hashi.HashiBridgeCalls
 import jp.co.soramitsu.common.hashi.HashiBridgeContract
@@ -153,6 +154,8 @@ class SpeedUpQuote(
     val fees: EthFees,
     /** [HashiTransferRecord.confirmations] when this was shown. */
     val confirmationsBefore: Int = 0,
+    /** For a claim: the amount SORA approved, which the replacement pays (the sheet shows it). */
+    val claimAmount: BigInteger? = null,
 )
 
 /**
@@ -745,7 +748,7 @@ class HashiBridgeService(
         val record = save(newIncoming(account, quote, symbol))
         if (!beginWork(record.id)) throw HashiRefusal(HashiRefusal.Reason.EARLIER_TRANSACTION_PENDING)
         return try {
-            continueIncomingSteps(account, record.id, waitForConfirmation = true)
+            continueIncomingSteps(account, record.id, waitForConfirmation = true, approvalsOnSheet(quote.needsApproveZero, quote.needsApprove))
         } finally {
             endWork(record.id)
         }
@@ -785,7 +788,7 @@ class HashiBridgeService(
     suspend fun beginIncoming(account: SoraAccount, quote: IncomingQuote, symbol: String): HashiTransferRecord {
         requireOpen()
         val record = save(newIncoming(account, quote, symbol))
-        runIncomingInBackground(account, record.id, confirmed = null)
+        runIncomingInBackground(account, record.id, confirmed = null, approvalsOnSheet(quote.needsApproveZero, quote.needsApprove))
         return record
     }
 
@@ -839,13 +842,18 @@ class HashiBridgeService(
      * runs does nothing.
      */
     fun continueIncomingInBackground(account: SoraAccount, recordId: String, quote: IncomingStepsQuote) =
-        runIncomingInBackground(account, recordId, quote)
+        runIncomingInBackground(account, recordId, quote, approvalsOnSheet(quote.needsApproveZero, quote.needsApprove))
 
-    private fun runIncomingInBackground(account: SoraAccount, recordId: String, confirmed: IncomingStepsQuote?) {
+    private fun runIncomingInBackground(
+        account: SoraAccount,
+        recordId: String,
+        confirmed: IncomingStepsQuote?,
+        approvals: Set<HashiEthIntent>,
+    ) {
         if (!beginWork(recordId)) return
         backgroundScope.launch {
             try {
-                runConfirmedIncoming(account, recordId, confirmed)
+                runConfirmedIncoming(account, recordId, confirmed, approvals)
             } finally {
                 endWork(recordId)
             }
@@ -868,7 +876,12 @@ class HashiBridgeService(
         if (stale) throw HashiRefusal(HashiRefusal.Reason.EARLIER_TRANSACTION_PENDING)
     }
 
-    private suspend fun runConfirmedIncoming(account: SoraAccount, recordId: String, confirmed: IncomingStepsQuote?) {
+    private suspend fun runConfirmedIncoming(
+        account: SoraAccount,
+        recordId: String,
+        confirmed: IncomingStepsQuote?,
+        approvals: Set<HashiEthIntent>,
+    ) {
         if (confirmed != null) {
             try {
                 acceptConfirmation(account, recordId, confirmed)
@@ -879,7 +892,7 @@ class HashiBridgeService(
             }
         }
         try {
-            continueIncomingSteps(account, recordId, waitForConfirmation = true)
+            continueIncomingSteps(account, recordId, waitForConfirmation = true, approvals)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -911,13 +924,28 @@ class HashiBridgeService(
         if (!beginWork(recordId)) throw HashiRefusal(HashiRefusal.Reason.EARLIER_TRANSACTION_PENDING)
         return try {
             acceptConfirmation(account, recordId, quote)
-            continueIncomingSteps(account, recordId, waitForConfirmation)
+            continueIncomingSteps(account, recordId, waitForConfirmation, approvalsOnSheet(quote.needsApproveZero, quote.needsApprove))
         } finally {
             endWork(recordId)
         }
     }
 
-    private suspend fun continueIncomingSteps(account: SoraAccount, recordId: String, waitForConfirmation: Boolean): HashiTransferRecord {
+    /** The token approvals a confirmation sheet named: the only ones its PIN may sign. */
+    private fun approvalsOnSheet(approveZero: Boolean, approve: Boolean): Set<HashiEthIntent> = buildSet {
+        if (approveZero) add(HashiEthIntent.APPROVE_ZERO)
+        if (approve) add(HashiEthIntent.APPROVE)
+    }
+
+    /**
+     * [approvals]: the token approvals the confirmed sheet named. Another one the allowance asks for
+     * now (it changed since the sheet was shown) is not signed: the sheet is shown again with it.
+     */
+    private suspend fun continueIncomingSteps(
+        account: SoraAccount,
+        recordId: String,
+        waitForConfirmation: Boolean,
+        approvals: Set<HashiEthIntent>,
+    ): HashiTransferRecord {
         var record = store.get(account.substrateAddress, recordId) ?: throw HashiRefusal(HashiRefusal.Reason.NOT_READY)
         check(record.direction == HashiDirection.ETHEREUM_TO_SORA) { "HASHI_NOT_INCOMING" }
         requireRepeatable(record)
@@ -970,6 +998,7 @@ class HashiBridgeService(
                 delay(pollIntervalMillis)
                 return@repeat
             }
+            if (intent !in approvals) throw HashiRefusal(HashiRefusal.Reason.COST_CHANGED, "APPROVAL_NOT_ON_SHEET")
             val approved = if (intent == HashiEthIntent.APPROVE_ZERO) BigInteger.ZERO else amount
             record = signAndBroadcast(
                 account, record, intent, asset.ethToken, BigInteger.ZERO,
@@ -1123,9 +1152,21 @@ class HashiBridgeService(
         val pendingCount = ethereum.pendingNonce(from)
         val usedFloor = usedNonceFloor(record.ethAccount)
         val unsettled = previous?.takeIf { it.state != HashiEthStepState.CONFIRMED }
+        // The nonce of the step signed again is read from its saved bytes' own fields.
+        unsettled?.let(::requireAttemptsMatch)
         val sameNonce = unsettled?.let { old ->
             // Free means: not mined, nothing pending at it (another wallet's payment), not seen used.
             old.nonceValue.takeIf { latestCount <= it && pendingCount <= it && usedFloor <= it && (seenPending ?: BigInteger.ZERO) <= it }
+        }
+        // A deposit at a new nonce only once its old nonce is spent for good, by a transaction in a
+        // finalized block. While that nonce is only pending somewhere (another payment, or the first
+        // deposit itself on an endpoint that did not answer), or taken in a block that can still be
+        // replaced, the first deposit can still be mined, and a second one at the next nonce would
+        // pay twice.
+        if (intent == HashiEthIntent.DEPOSIT && unsettled != null && sameNonce == null &&
+            ethereum.finalizedNonce(from) <= unsettled.nonceValue
+        ) {
+            throw HashiRefusal(HashiRefusal.Reason.NOT_READY, "DEPOSIT_NONCE_NOT_FINAL")
         }
         val budget = record.gasBudget?.let(::BigInteger)
         val fees = if (quotedFees != null) {
@@ -1271,17 +1312,29 @@ class HashiBridgeService(
         EthFees(BigInteger(step.latest.maxPriorityFeePerGas), BigInteger(step.latest.maxFeePerGas), BigInteger(step.gasLimit))
 
     /**
-     * A faster approval or deposit is still one: only while SORA would credit the deposit, and a
-     * deposit only while the allowance still covers it.
+     * A faster (or a saved) approval or deposit is still one: only while SORA would credit the
+     * deposit; a deposit only while the allowance still covers it; an approval only while it is
+     * still the step the allowance asks for (a reset to 0 while a smaller allowance is there, the
+     * approval while there is none). A claim only while SORA shows its request approved, not
+     * frozen or broken since.
      */
     private suspend fun requireStillWanted(record: HashiTransferRecord, step: HashiEthStep, from: ByteArray) {
-        if (record.direction != HashiDirection.ETHEREUM_TO_SORA) return
+        if (record.direction != HashiDirection.ETHEREUM_TO_SORA) {
+            if (step.intent == HashiEthIntent.CLAIM) requireApprovedOnSora(record)
+            return
+        }
         requireOpen()
         val asset = requireIncomingStillCredited(record)
-        if (step.intent == HashiEthIntent.DEPOSIT && !asset.isNativeEther &&
-            ethereum.allowance(asset.ethToken, from, HashiBridgeContract.bridge) < record.ethUnits
-        ) {
-            throw HashiRefusal(HashiRefusal.Reason.NOT_READY, "ALLOWANCE_CHANGED")
+        if (asset.isNativeEther) return
+        val allowance = ethereum.allowance(asset.ethToken, from, HashiBridgeContract.bridge)
+        val stillNeeded = when (step.intent) {
+            HashiEthIntent.DEPOSIT -> allowance >= record.ethUnits
+            HashiEthIntent.APPROVE_ZERO -> allowance.signum() > 0 && allowance < record.ethUnits
+            HashiEthIntent.APPROVE -> allowance.signum() == 0
+            HashiEthIntent.CLAIM -> true
+        }
+        if (!stillNeeded) {
+            throw HashiRefusal(HashiRefusal.Reason.NOT_READY, if (step.intent == HashiEthIntent.DEPOSIT) "ALLOWANCE_CHANGED" else "APPROVAL_NOT_NEEDED")
         }
     }
 
@@ -1319,6 +1372,29 @@ class HashiBridgeService(
                     EthHex.decode(step.data).contentEquals(expected.third)
             }.getOrDefault(false)
         if (!same) throw HashiRefusal(HashiRefusal.Reason.NOT_READY, "STEP_NOT_OF_TRANSFER")
+        requireAttemptsMatch(step)
+    }
+
+    /**
+     * Every saved attempt of [step] is the transaction the step's fields say: signed for this
+     * chain, at the step's nonce, to its contract with its value and call data, under its hash. A
+     * replacement or a new signature takes its nonce and its call from those fields, so fields that
+     * no longer match the saved bytes (a damaged or altered file) could sign a second transaction
+     * beside the first instead of one in its place.
+     */
+    private fun requireAttemptsMatch(step: HashiEthStep) {
+        val same = step.attempts.isNotEmpty() && runCatching {
+            val to = EthHex.decodeFixed(step.to, EthAddress.SIZE)
+            val value = BigInteger(step.value)
+            val data = EthHex.decode(step.data)
+            step.attempts.all { attempt ->
+                val saved = Eip1559Transaction.readSigned(EthHex.decode(attempt.raw))
+                saved.chainId == BigInteger.valueOf(ethereumChainId) && saved.nonce == step.nonceValue &&
+                    EthAddress.equal(saved.to, to) && saved.value == value && saved.data.contentEquals(data) &&
+                    saved.hash.contentEquals(EthHex.decodeFixed(attempt.hash, 32))
+            }
+        }.getOrDefault(false)
+        if (!same) throw HashiRefusal(HashiRefusal.Reason.NOT_READY, "STEP_NOT_OF_TRANSFER")
     }
 
     /**
@@ -1349,7 +1425,8 @@ class HashiBridgeService(
         if (ethereum.balance(from) < BigInteger(step.value).add(fees.maximumCost)) {
             throw HashiRefusal(HashiRefusal.Reason.INSUFFICIENT_ETH_FOR_GAS)
         }
-        return SpeedUpQuote(step.intent, step.nonceValue, step.latest.hash, fees, record.confirmations)
+        val claimAmount = if (step.intent == HashiEthIntent.CLAIM) planClaim(record).amount else null
+        return SpeedUpQuote(step.intent, step.nonceValue, step.latest.hash, fees, record.confirmations, claimAmount)
     }
 
     /**
@@ -1627,7 +1704,7 @@ class HashiBridgeService(
             record.ethSteps.any { it.state.isOpen } -> record
             // Bytes that were held back and that no endpoint had: taken back unsent. The deposit
             // waits for the person again, with the reason on its page.
-            record.ethSteps.last().let { it.state == HashiEthStepState.REPLACED && it.failure == HELD_UNSENT } ->
+            record.ethSteps.lastOrNull().let { it != null && it.state == HashiEthStepState.REPLACED && it.failure == HELD_UNSENT } ->
                 record.copy(state = HashiTransferState.READY_TO_DEPOSIT, failure = null)
             failed != null && record.ethSteps.last().state.let { it == HashiEthStepState.REVERTED || it == HashiEthStepState.REPLACED } ->
                 record.copy(
@@ -1702,15 +1779,22 @@ class HashiBridgeService(
         // not reach Ethereum while SORA would no longer credit it.
         val refused = sendingRefusal(record, step, from)
         if (refused != null) {
-            if (refused.detail == WALLET_REMOVED) return record
+            val takenBack = step.copy(state = HashiEthStepState.REPLACED, failure = HELD_UNSENT)
+            // A removed account's bytes are never sent. Those no endpoint has are taken back, so
+            // that they do not keep another account of the same Ethereum address waiting.
+            if (refused.detail == WALLET_REMOVED) return if (knownNowhere(step)) record.withStep(takenBack) else record
             // Not failed: nothing is sent, and the page says why.
             val noted = record.copy(refusal = refused.reason.name, error = refused.detail)
             // While a node may still have the bytes (pending or mined) the step stays open, held:
-            // they go out again when the checks pass. Bytes no endpoint has are taken back
-            // instead, and the deposit waits for the person again (a new sheet, a new PIN): an
+            // they go out again when the checks pass. A deposit's bytes no endpoint has are taken
+            // back instead, and the deposit waits for the person again (a new sheet, a new PIN): an
             // unsent transaction must not keep the account's other steps, a claim among them,
-            // waiting for as long as the bridge is paused.
-            return if (knownNowhere(step)) noted.withStep(step.copy(state = HashiEthStepState.REPLACED, failure = HELD_UNSENT)) else noted
+            // waiting for as long as the bridge is paused. Never on a read that failed (the bridge
+            // may be open), and never a claim: a claim SORA approves again goes out as signed.
+            val definite = refused.reason != HashiRefusal.Reason.READ_FAILED &&
+                refused.detail?.split(", ")?.contains(HashiBlock.READ_FAILED.name) != true
+            val incoming = record.direction == HashiDirection.ETHEREUM_TO_SORA
+            return if (definite && incoming && knownNowhere(step)) noted.withStep(takenBack) else noted
         }
         return try {
             ethereum.send(EthHex.decode(step.latest.raw), EthHex.decodeFixed(step.latest.hash, 32))
@@ -1781,7 +1865,8 @@ class HashiBridgeService(
      * does the success of a claim or a deposit: a transfer shown as received (or as on its way to
      * SORA) must not rest on a block that can still be replaced. Until then the step stays open,
      * and its saved bytes go out again if the block does not stay. A successful approval counts at
-     * once: the next step reads the allowance itself. A paid claim is also read from the bridge
+     * once: the next step reads the allowance itself. A receipt's block must be the one the chain
+     * kept at that height (a lagging node can serve one from a dropped block). A paid claim is also read from the bridge
      * itself, `used()` at the finalized block: a node that still shows a receipt from a block the
      * chain dropped must not finish a transfer whose recipient was not paid.
      */
@@ -1789,6 +1874,9 @@ class HashiBridgeService(
         val approval = step.intent == HashiEthIntent.APPROVE_ZERO || step.intent == HashiEthIntent.APPROVE
         if (proven && approval) return true
         if (receipt.blockNumber > ethereum.finalizedBlock()) return false
+        // The height is final; the receipt's block must also be the one the chain kept.
+        val blockHash = receipt.blockHash ?: return false
+        if (!ethereum.isCanonical(receipt.blockNumber, blockHash)) return false
         if (proven && step.intent == HashiEthIntent.CLAIM) {
             val claim = claimProofOf(record)
             return ethereum.isUsedFinalized(claim.contract, claim.txHash)

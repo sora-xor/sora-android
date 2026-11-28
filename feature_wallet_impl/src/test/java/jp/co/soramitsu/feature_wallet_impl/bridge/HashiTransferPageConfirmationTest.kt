@@ -286,6 +286,30 @@ class HashiTransferPageConfirmationTest {
     }
 
     @Test
+    fun `speeding up a claim shows what SORA approved, the amount its replacement pays`() = runTest {
+        every { resources.getString(R.string.hashi_bridge_claim_amount_changed) } returns "approved %1\$s expected %2\$s"
+        val service = service()
+        val record = service.readyToClaim()
+        // The token's denomination changed before SORA took the transfer: SORA approved tenfold.
+        sora.factors[USDT_ID] = BigInteger.TEN
+        sora.approved[EthHex.encode(requestHash)] = HashiApprovedRequest(
+            HashiCurrency.TokenAddress(USDT_TOKEN), million.multiply(BigInteger.TEN), TestEthAccount.address,
+            ByteArray(20) { 3 }, requestHash, listOf(HashiPeerSignature(ByteArray(32) { 1 }, ByteArray(32) { 2 }, 1)),
+        )
+        // The claim of the approved amount is out, not mined yet.
+        service.sendClaim(testAccount, record.id, service.quoteClaim(testAccount, record.id))
+        val page = page(service, record.id)
+        advanceUntilIdle()
+        page.onSpeedUp()
+        advanceUntilIdle()
+        val sheet = page.state.value.confirm!!
+        assertEquals("10 USDT", sheet.amount)
+        assertEquals("10 USDT", sheet.receive)
+        assertEquals("approved 10 USDT expected 1 USDT", sheet.warning)
+        finish()
+    }
+
+    @Test
     fun `a claim of another amount than the transfer's sheet showed says so`() = runTest {
         every { resources.getString(R.string.hashi_bridge_claim_amount_changed) } returns "approved %1\$s expected %2\$s"
         val service = service()

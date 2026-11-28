@@ -189,6 +189,30 @@ class HashiRulesTest {
     }
 
     @Test
+    fun `the wallet's own RLP reads back item for item, and anything damaged is refused`() {
+        val long = ByteArray(60) { it.toByte() }
+        val encoded = Rlp.encode(
+            Rlp.list(Rlp.scalar(1), Rlp.scalar(0), Rlp.bytes(long), Rlp.list(emptyList()), Rlp.bytes("dog".toByteArray())),
+        )
+        val items = Rlp.readList(encoded)
+        assertEquals(5, items.size)
+        assertArrayEquals(byteArrayOf(1), items[0])
+        assertArrayEquals(ByteArray(0), items[1])
+        assertArrayEquals(long, items[2])
+        assertNull("a nested list", items[3])
+        assertArrayEquals("dog".toByteArray(), items[4])
+        // With a type byte in front (EIP-1559), read from offset 1.
+        assertEquals(5, Rlp.readList(byteArrayOf(2) + encoded, 1).size)
+        // Cut short, with bytes after it, a length past the end, not a list, empty.
+        for (damaged in listOf(encoded.copyOf(encoded.size - 1), encoded + 0, byteArrayOf(0xc3.toByte(), 0x83.toByte(), 1), byteArrayOf(0x83.toByte(), 1, 2, 3), ByteArray(0))) {
+            assertTrue(runCatching { Rlp.readList(damaged) }.exceptionOrNull() is IllegalArgumentException)
+        }
+        // A long length that does not need the long form, or a length of length too big.
+        assertTrue(runCatching { Rlp.readList(byteArrayOf(0xf8.toByte(), 1, 0x01)) }.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { Rlp.readList(byteArrayOf(0xff.toByte(), 0x7f, -1, -1, -1, -1, -1, -1, -1)) }.exceptionOrNull() is IllegalArgumentException)
+    }
+
+    @Test
     fun `revert reasons are read from Error(string) data`() {
         val data = EthAbi.selector("Error(string)") +
             EthAbi.uintWord(BigInteger.valueOf(32)) + EthAbi.uintWord(BigInteger.valueOf(19)) +

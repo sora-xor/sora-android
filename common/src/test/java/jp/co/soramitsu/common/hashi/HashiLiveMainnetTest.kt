@@ -158,6 +158,19 @@ class HashiLiveMainnetTest {
         assertTrue(latest.subtract(finalized) < java.math.BigInteger.valueOf(1_000))
         assertTrue(finalizedNonce <= ethereum.latestNonce(account))
         assertEquals(HashiSoraRpcClient.SORA_MAINNET_GENESIS, sora.genesisHash())
+        // Each public endpoint on its own: every one answers the finalized reads, and the finalized
+        // block is the same block on all of them (the canonical check asks them all).
+        val block = HashiBridgeContract.ETHEREUM_RPC_ENDPOINTS.map { endpoint ->
+            val one = EthereumRpcClient(transport, listOf(endpoint))
+            val number = one.finalizedBlockNumber()
+            assertTrue(endpoint, one.finalizedNonce(account) <= one.latestNonce(account))
+            println("LIVE $endpoint finalized=$number")
+            number
+        }.minOrNull()!!
+        val hash = (ethereum.request("eth_getBlockByNumber", kotlinx.serialization.json.buildJsonArray { add(EthHex.quantity(block)); add(false) })
+            as kotlinx.serialization.json.JsonObject)["hash"]!!.let { (it as kotlinx.serialization.json.JsonPrimitive).content }
+        assertTrue(ethereum.isCanonicalBlock(block, EthHex.decodeFixed(hash, 32)))
+        assertFalse(ethereum.isCanonicalBlock(block, ByteArray(32) { 1 }))
     }
 
     @Test

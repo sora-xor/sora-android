@@ -135,18 +135,7 @@ class HashiTransferViewModel @Inject constructor(
             quoteThenAsk(Pending.CLAIM) { current ->
                 val quote = service.quoteClaim(current, transferId)
                 claimQuote = quote
-                sheet(shown, title, texts.gas(quote.fees.maximumCost), quote.claim.amount).copy(
-                    // SORA approved another amount than the transfer's sheet showed (the token's
-                    // denomination changed in between): the claim pays what SORA approved, and says so.
-                    warning = if (quote.claim.amount == shown.ethUnits) {
-                        null
-                    } else {
-                        texts.string(R.string.hashi_bridge_claim_amount_changed).format(
-                            texts.amountExact(quote.claim.amount, shown.ethDecimals, shown.symbol),
-                            texts.amountExact(shown.ethUnits, shown.ethDecimals, shown.symbol),
-                        )
-                    },
-                )
+                sheet(shown, title, texts.gas(quote.fees.maximumCost), quote.claim.amount)
             }
         } else {
             quoteThenAsk(Pending.CONTINUE) { current ->
@@ -187,7 +176,8 @@ class HashiTransferViewModel @Inject constructor(
                     toLabel = texts.string(R.string.hashi_bridge_spender),
                     fees = listOf(gas),
                 )
-                else -> sheet(shown, title, gas)
+                // A faster claim pays what SORA approved, as the claim's own sheet does.
+                else -> sheet(shown, title, gas, quote.claimAmount)
             }
         }
     }
@@ -196,6 +186,14 @@ class HashiTransferViewModel @Inject constructor(
     private fun sheet(shown: HashiTransferRecord, title: String, gas: HashiFeeUi, claimAmount: java.math.BigInteger? = null): HashiConfirmUi {
         val onEthereum = texts.amountExact(claimAmount ?: shown.ethUnits, shown.ethDecimals, shown.symbol)
         val outgoing = shown.direction == HashiDirection.SORA_TO_ETHEREUM
+        // SORA approved another amount than the transfer's sheet showed (the token's denomination
+        // changed in between): the claim pays what SORA approved, and says so.
+        val changed = claimAmount?.takeIf { it != shown.ethUnits }?.let { approved ->
+            texts.string(R.string.hashi_bridge_claim_amount_changed).format(
+                texts.amountExact(approved, shown.ethDecimals, shown.symbol),
+                texts.amountExact(shown.ethUnits, shown.ethDecimals, shown.symbol),
+            )
+        }
         return HashiConfirmUi(
             title = title,
             amount = onEthereum,
@@ -203,6 +201,7 @@ class HashiTransferViewModel @Inject constructor(
             from = shown.ethAccount,
             to = if (outgoing) shown.recipient else shown.wallet,
             fees = listOf(gas),
+            warning = changed,
         )
     }
 

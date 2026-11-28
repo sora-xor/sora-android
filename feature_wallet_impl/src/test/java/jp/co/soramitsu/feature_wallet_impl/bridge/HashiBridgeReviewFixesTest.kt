@@ -120,8 +120,75 @@ class HashiBridgeReviewFixesTest {
         assertEquals("STEP_NOT_OF_TRANSFER", refusal { service.quoteSpeedUp(testAccount, deposit.id) }?.detail)
         assertEquals(derivations, accounts.derivations)
 
+        // The saved nonce no longer the one its bytes were signed at: a "replacement" at it would
+        // be a second deposit beside the first.
+        store.put(deposit.withStep(step.copy(nonce = step.nonceValue.add(BigInteger.ONE).toString())))
+        assertEquals("STEP_NOT_OF_TRANSFER", refusal { service.quoteSpeedUp(testAccount, deposit.id) }?.detail)
+        assertEquals(derivations, accounts.derivations)
+
         store.put(deposit)
         assertEquals(2, service.speedUp(testAccount, deposit.id, quote).step(HashiEthIntent.DEPOSIT)!!.attempts.size)
+    }
+
+    // --- Second review of the fixes ---------------------------------------------------------------
+
+    @Test
+    fun `a deposit's PIN signs no token approval its sheet did not name`() = runBlocking {
+        val service = appStart()
+        // The sheet: the allowance covers the deposit, so only the deposit is named.
+        ethereum.allowance = million
+        val quote = service.quoteIncoming(testAccount, USDT_ID, BigDecimal.ONE)
+        assertFalse(quote.needsApprove)
+        // The allowance is taken back before the PIN.
+        ethereum.allowance = BigInteger.ZERO
+        assertEquals(HashiRefusal.Reason.COST_CHANGED, refusal { service.startIncoming(testAccount, quote, "USDT") }?.reason)
+        assertEquals("nothing was signed", 0, accounts.derivations)
+        assertTrue(ethereum.sent.isEmpty())
+
+        // The sheet shown again names the approval; that one may be signed.
+        val record = store.transfers(testAccount.substrateAddress).single()
+        val steps = service.quoteContinueIncoming(testAccount, record.id)
+        assertTrue(steps.needsApprove)
+        val continued = service.continueIncoming(testAccount, record.id, steps, waitForConfirmation = false)
+        assertEquals(HashiEthStepState.BROADCAST, continued.step(HashiEthIntent.APPROVE)!!.state)
+    }
+
+    @Test
+    fun `a deposit's PIN signs no reset to 0 its sheet did not name`() = runBlocking {
+        val service = appStart()
+        // The sheet: no allowance, so one approval and the deposit.
+        ethereum.allowance = BigInteger.ZERO
+        val quote = service.quoteIncoming(testAccount, USDT_ID, BigDecimal.ONE)
+        assertTrue(quote.needsApprove && !quote.needsApproveZero)
+        // A smaller allowance appears before the PIN: it would need a reset to 0 first.
+        ethereum.allowance = BigInteger.TEN
+        assertEquals(HashiRefusal.Reason.COST_CHANGED, refusal { service.startIncoming(testAccount, quote, "USDT") }?.reason)
+        assertEquals(0, accounts.derivations)
+        assertTrue(ethereum.sent.isEmpty())
+    }
+
+    @Test
+    fun `a receipt from a block the chain dropped never moves a deposit on`() = runBlocking {
+        val service = appStart()
+        val deposit = service.broadcastDeposit()
+        val hash = deposit.step(HashiEthIntent.DEPOSIT)!!.latest.hash
+        // A lagging node serves the receipt from block 100, at a height that is final by now; the
+        // chain kept another block at that height.
+        ethereum.confirm(hash, listOf(Logs.deposit(destination, million, USDT_TOKEN)), block = 100)
+        ethereum.orphanedBlocks += EthHex.encode(ethereum.blockHashAt(100))
+        service.refreshOpen()
+        assertEquals(HashiTransferState.DEPOSIT_SUBMITTED, saved(deposit.id).state)
+        assertEquals(HashiEthStepState.BROADCAST, saved(deposit.id).step(HashiEthIntent.DEPOSIT)!!.state)
+
+        // The same for a failure: not "failed", no "Try again".
+        ethereum.confirm(hash, emptyList(), status = 0, block = 100)
+        service.refreshOpen()
+        assertEquals(HashiTransferState.DEPOSIT_SUBMITTED, saved(deposit.id).state)
+
+        // In the block the chain kept: on its way to SORA.
+        ethereum.confirm(hash, listOf(Logs.deposit(destination, million, USDT_TOKEN)), block = 101)
+        service.refreshOpen()
+        assertEquals(HashiTransferState.WAITING_SORA, saved(deposit.id).state)
     }
 
     // --- The payout is the one the sheet showed (A-h) ---------------------------------------------
