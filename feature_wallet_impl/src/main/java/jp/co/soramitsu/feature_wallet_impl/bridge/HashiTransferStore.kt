@@ -42,6 +42,24 @@ interface HashiTransferStore {
 }
 
 /**
+ * The bridge transfers of an account that have a signed transaction on its way: a SORA transfer
+ * whose result is not known yet, or an Ethereum transaction that is not settled. While there is
+ * one, the account is not removed from the phone (see [WalletBridgeTransfersInFlight]). A transfer
+ * that only waits (for the bridge, or for the person to claim) does not count: its file stays on
+ * the phone and it is there again when the account is imported again.
+ */
+object HashiTransfersInFlight {
+    fun isInFlight(record: HashiTransferRecord): Boolean =
+        !record.state.isFinal && (record.state.isSoraUnresolved || record.ethSteps.any { it.state.isOpen })
+
+    suspend fun count(store: HashiTransferStore, wallets: Set<String>): Int {
+        // A saved file that cannot be read may hold exactly such a transfer.
+        check(store.isComplete()) { "HASHI_STORE_UNREADABLE" }
+        return wallets.sumOf { wallet -> store.transfers(wallet).count(::isInFlight) }
+    }
+}
+
+/**
  * One JSON file per SORA account in `no_backup/hashi-bridge/` (not in cloud backups), replaced
  * atomically: written to a temporary file, synced, then renamed over the old one. The data is
  * public chain data plus the signed raw Ethereum transactions of the account's own transfers.

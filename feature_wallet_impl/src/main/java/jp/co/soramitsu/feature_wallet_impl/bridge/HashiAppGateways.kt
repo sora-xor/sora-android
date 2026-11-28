@@ -188,6 +188,8 @@ class AppHashiEthereumAccounts(
      * [SoraAccount] may sign, else the reason it may not (recovery mode, read-only account).
      */
     private val signingRefusal: suspend (SoraAccount) -> String? = { null },
+    /** Whether a SORA account (SS58) is still on this phone; a removed one's transfers are never sent. */
+    private val walletInstalled: suspend (String) -> Boolean = { true },
     /** Key derivation (PBKDF2, secp256k1) is CPU work: never on the screen's thread. */
     private val keyWork: CoroutineDispatcher = Dispatchers.Default,
 ) : HashiEthereumAccounts {
@@ -203,6 +205,8 @@ class AppHashiEthereumAccounts(
             }
         }
     }
+
+    override suspend fun hasWallet(wallet: String): Boolean = walletInstalled(wallet)
 
     override suspend fun verifiedAddress(account: SoraAccount): String? = withContext(keyWork) {
         // A key is derived here too: the same gates as a signature.

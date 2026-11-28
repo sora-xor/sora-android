@@ -258,6 +258,10 @@ internal class FakeAccounts(var address: String? = TestEthAccount.ADDRESS) : Has
 
     override suspend fun address(account: SoraAccount) = address
 
+    /** SORA accounts (SS58) that were removed from the phone. */
+    val removed = mutableSetOf<String>()
+    override suspend fun hasWallet(wallet: String) = wallet !in removed
+
     override suspend fun <T> withPrivateKey(account: SoraAccount, expectedAddress: String, block: (ByteArray) -> T): T {
         beforeKey?.invoke()
         derivations += 1

@@ -228,4 +228,47 @@ class HashiBridgeMonitorAdmissionTest {
         appStart().refreshOpen()
         assertEquals(listOf(claim.step(HashiEthIntent.CLAIM)!!.latest.raw), ethereum.sent)
     }
+
+    // --- A removed account -----------------------------------------------------------------------
+
+    @Test
+    fun `the saved transactions of an account that was removed from the phone are never sent`() = runBlocking {
+        val deposit = signedUnsentDeposit()
+        // "Forget account": the bridge's file of the account is still there.
+        accounts.removed += testAccount.substrateAddress
+        val restarted = appStart()
+        restarted.refreshOpen()
+        clock += 61_000
+        restarted.refreshOpen()
+        assertTrue("a forgotten account's deposit stays unsent", ethereum.sent.isEmpty())
+        assertEquals(HashiEthStepState.SIGNED, saved(deposit.id).step(HashiEthIntent.DEPOSIT)!!.state)
+
+        // Imported again, it is the person's deposit again.
+        accounts.removed.clear()
+        clock += 61_000
+        restarted.refreshOpen()
+        assertEquals(1, ethereum.sent.size)
+    }
+
+    @Test
+    fun `an account with a signed bridge transaction on its way counts as in flight, a waiting claim does not`() = runBlocking {
+        val wallets = setOf(testAccount.substrateAddress)
+        assertEquals(0, HashiTransfersInFlight.count(store, wallets))
+        val deposit = signedUnsentDeposit()
+        assertEquals(1, HashiTransfersInFlight.count(store, wallets))
+        assertEquals(0, HashiTransfersInFlight.count(store, setOf("another account")))
+        // Settled on Ethereum and waiting for SORA: nothing of the account is on its way any more.
+        store.put(
+            deposit.copy(
+                state = HashiTransferState.WAITING_SORA,
+                ethSteps = deposit.ethSteps.map { it.copy(state = HashiEthStepState.CONFIRMED) },
+            )
+        )
+        assertEquals(0, HashiTransfersInFlight.count(store, wallets))
+        // A SORA transfer whose result is not known yet.
+        store.put(deposit.copy(id = "sora", direction = HashiDirection.SORA_TO_ETHEREUM, state = HashiTransferState.SORA_SUBMITTED, ethSteps = emptyList()))
+        assertEquals(1, HashiTransfersInFlight.count(store, wallets))
+        store.put(deposit.copy(id = "sora", direction = HashiDirection.SORA_TO_ETHEREUM, state = HashiTransferState.READY_TO_CLAIM, ethSteps = emptyList()))
+        assertEquals(0, HashiTransfersInFlight.count(store, wallets))
+    }
 }

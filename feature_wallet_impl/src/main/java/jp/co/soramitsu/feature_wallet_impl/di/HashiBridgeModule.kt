@@ -18,6 +18,7 @@ import jp.co.soramitsu.common.hashi.EthereumRpcClient
 import jp.co.soramitsu.common.hashi.HashiSoraRpcClient
 import jp.co.soramitsu.common.network.BoundedHttpTextClient
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsRepository
+import jp.co.soramitsu.feature_account_api.domain.interfaces.WalletBridgeTransfersInFlight
 import jp.co.soramitsu.feature_assets_api.domain.AssetsInteractor
 import jp.co.soramitsu.feature_wallet_api.domain.interfaces.HashiBridgeAssets
 import jp.co.soramitsu.feature_wallet_impl.bridge.AppHashiEthereumAccounts
@@ -28,6 +29,7 @@ import jp.co.soramitsu.feature_wallet_impl.bridge.HashiBridgeAssetsImpl
 import jp.co.soramitsu.feature_wallet_impl.bridge.HashiBridgeService
 import jp.co.soramitsu.feature_wallet_impl.bridge.HashiBridgeTestChains
 import jp.co.soramitsu.feature_wallet_impl.bridge.HashiTransferStore
+import jp.co.soramitsu.feature_wallet_impl.bridge.HashiTransfersInFlight
 import jp.co.soramitsu.feature_wallet_impl.bridge.RemoteConfigSignerReports
 import jp.co.soramitsu.sora.substrate.runtime.Sora2BoundedRuntimeRpcClient
 import jp.co.soramitsu.sora.substrate.substrate.EthBridgeChainSupport
@@ -76,18 +78,29 @@ object HashiBridgeModule {
                 pendingSubmissions = pendingSubmissions,
             ),
             ethereum = standIn?.second ?: AppHashiEthereumGateway(EthereumRpcClient(transport)),
-            accounts = AppHashiEthereumAccounts(credentials, store, signingRefusal = { account ->
-                // Exactly the rule of the SORA signer (ExtrinsicManager): recovery mode signs
-                // nothing, and an account whose keys are unavailable is read-only.
-                if (WalletRecoveryCapabilityGate.isUserMutationBlocked()) {
-                    "WALLET_RECOVERY_READ_ONLY"
-                } else {
-                    WalletSigningGate.unavailableReason(database, account.substrateAddress)
-                }
-            }),
+            accounts = AppHashiEthereumAccounts(
+                credentials, store,
+                signingRefusal = { account ->
+                    // Exactly the rule of the SORA signer (ExtrinsicManager): recovery mode signs
+                    // nothing, and an account whose keys are unavailable is read-only.
+                    if (WalletRecoveryCapabilityGate.isUserMutationBlocked()) {
+                        "WALLET_RECOVERY_READ_ONLY"
+                    } else {
+                        WalletSigningGate.unavailableReason(database, account.substrateAddress)
+                    }
+                },
+                // The bridge's files outlive "Forget account": what they hold is never sent for
+                // an account that is no longer in the wallet's list.
+                walletInstalled = { wallet -> database.accountDao().getAccount(wallet) != null },
+            ),
             store = store,
         )
     }
+
+    @Provides
+    @Singleton
+    fun provideBridgeTransfersInFlight(store: HashiTransferStore): WalletBridgeTransfersInFlight =
+        WalletBridgeTransfersInFlight { wallets -> HashiTransfersInFlight.count(store, wallets) }
 
     @Provides
     @Singleton

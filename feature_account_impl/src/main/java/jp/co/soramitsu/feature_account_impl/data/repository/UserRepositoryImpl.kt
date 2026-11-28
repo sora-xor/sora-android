@@ -56,6 +56,7 @@ import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsDatasour
 import jp.co.soramitsu.feature_account_api.domain.interfaces.StoredCredential
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserDatasource
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserRepository
+import jp.co.soramitsu.feature_account_api.domain.interfaces.WalletBridgeTransfersInFlight
 import jp.co.soramitsu.feature_account_api.domain.model.OnboardingState
 import jp.co.soramitsu.feature_account_api.domain.model.RetainedWallet
 import jp.co.soramitsu.feature_account_api.domain.model.UnavailableWalletOptions
@@ -132,6 +133,7 @@ class UserRepositoryImpl(
     private val sora2AddressCodec: Sora2AddressCodec,
     private val userRepositorySr25519Crypto: UserRepositorySr25519Crypto,
     private val phoneScreenLock: PhoneScreenLock,
+    private val bridgeTransfersInFlight: WalletBridgeTransfersInFlight = WalletBridgeTransfersInFlight { 0 },
 ) : UserRepository {
 
     private companion object {
@@ -1497,6 +1499,16 @@ class UserRepositoryImpl(
             )
         }
         deletionRequire(unresolved == 0, unresolvedCode)
+        // The bridge's transfers are not in that journal. One with a signed transaction on its
+        // way blocks the removal in the same way (and says the same on the screen).
+        val bridge = try {
+            bridgeTransfersInFlight.count(walletIds)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            throw WalletDeletionInvariantException("WALLET_DELETION_BRIDGE_TRANSFERS_UNREADABLE")
+        }
+        deletionRequire(bridge == 0, unresolvedCode)
     }
 
     private suspend fun requireDeletionPreferenceCoverage(
