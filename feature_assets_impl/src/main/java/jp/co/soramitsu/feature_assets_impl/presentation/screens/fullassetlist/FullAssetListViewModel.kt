@@ -144,7 +144,7 @@ class FullAssetListViewModel @Inject constructor(
                     group[false] ?: emptyList(),
                     numbersFormatter
                 ),
-                fiatSum = headerSum(visAssets, visAssets.fiatSymbol()),
+                fiatSum = headerSum(visAssets, visAssets.fiatSymbol(), shownNotListed(filter)),
             )
         } else {
             val topFilter = visAssets.filter { it.token.isMatchFilter(filter) }
@@ -153,24 +153,38 @@ class FullAssetListViewModel @Inject constructor(
                 searchMode = true,
                 topList = mapAssetsToCardState(topFilter, numbersFormatter) + notListedCards(filter),
                 bottomList = mapAssetsToCardState(bottomFilter, numbersFormatter),
-                fiatSum = headerSum(topFilter + bottomFilter, topFilter.fiatSymbol()),
+                fiatSum = headerSum(topFilter + bottomFilter, topFilter.fiatSymbol(), shownNotListed(filter)),
             )
         }
     }
 
     /**
      * The list's total as its rows print values: "<$0.01" for a positive total under a cent, nothing when none of the
-     * listed holdings has a price (never "$0" over rows that show no value).
+     * listed holdings has a price (never "$0" over rows that show no value). Nothing either when the priced rows are
+     * all empty while a token that is held has no price: that list is not worth "$0", its worth is not known.
      */
-    private fun headerSum(assets: List<Asset>, symbol: String): String =
-        if (assets.none { it.fiat != null }) "" else AmountFormat.fiatAtLeastCent(assets.fiatSum(), symbol, numbersFormatter)
+    private fun headerSum(assets: List<Asset>, symbol: String, alsoShown: List<Asset> = emptyList()): String {
+        val sum = assets.fiatSum()
+        // Every holding on the screen counts here, the held tokens Polkaswap does not list among them.
+        // Held: anything on the account, a reserved or frozen balance as well as a transferable one.
+        val heldWithoutPrice = (assets + alsoShown).any {
+            it.fiat == null && (it.balance.transferable.signum() > 0 || it.balance.total.signum() > 0)
+        }
+        return when {
+            assets.none { it.fiat != null } -> ""
+            sum <= 0.0 && heldWithoutPrice -> ""
+            else -> AmountFormat.fiatAtLeastCent(sum, symbol, numbersFormatter)
+        }
+    }
 
     /**
      * Held tokens that Polkaswap's blacklist hides: listed on top whatever their fiat value, since
      * the account holds them, and marked as not listed.
      */
+    private fun shownNotListed(filter: String) = notListedAssets.filter { filter.isBlank() || it.token.isMatchFilter(filter) }
+
     private fun notListedCards(filter: String) = mapAssetsToCardState(
-        notListedAssets.filter { filter.isBlank() || it.token.isMatchFilter(filter) },
+        shownNotListed(filter),
         numbersFormatter,
     ).map { it.copy(notListed = true) }
 
