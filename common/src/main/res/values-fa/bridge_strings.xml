@@ -70,6 +70,12 @@
     <string name="hashi_bridge_error_allowance">تأیید اعمال نشد. چیزی واریز نشد.</string>
     <string name="hashi_bridge_error_pending">یک تراکنش قبلی هنوز در انتظار است. پس از تأیید آن دوباره تلاش کنید.</string>
     <string name="hashi_bridge_error_cost_changed">هزینه بالا رفت. آن را بررسی کنید و دوباره تأیید کنید.</string>
+    <string name="hashi_bridge_error_payout_changed">مقداری که در Ethereum دریافت می‌کنید تغییر کرد. آن را بررسی کنید و دوباره تأیید کنید.</string>
+    <string name="hashi_bridge_confirm_approval">این تأیید یک تأیید توکن را هم امضا می‌کند: قرارداد پل %2$s می‌تواند %1$s را از حساب Ethereum شما برداشت کند.</string>
+    <string name="hashi_bridge_confirm_approval_reset">ابتدا تأیید قبلی در یک تراکنش جداگانه روی 0 گذاشته می‌شود.</string>
+    <string name="hashi_bridge_spender">مجاز به برداشت (قرارداد پل)</string>
+    <string name="hashi_bridge_ethereum_backup">فقط عبارت بازیابی این حساب Ethereum را بازمی‌گرداند. دانه خام (Raw seed) یا پشتیبان JSON فقط حساب SORA را بازمی‌گرداند.</string>
+    <string name="hashi_bridge_claim_amount_changed">پل %1$s را تأیید کرد. هنگام تأیید انتقال، %2$s مورد انتظار بود.</string>
     <string name="hashi_bridge_error_limit">سقف پل برای این توکن پر شده است. مقدار کمتری را امتحان کنید یا بعداً دوباره تلاش کنید.</string>
     <string name="hashi_bridge_fee_sora">کارمزد شبکه SORA</string>
     <string name="hashi_bridge_fee_ethereum">گاز Ethereum</string>

@@ -70,6 +70,12 @@
     <string name="hashi_bridge_error_allowance">האישור לא נכנס לתוקף. דבר לא הופקד.</string>
     <string name="hashi_bridge_error_pending">עסקה קודמת עדיין ממתינה. נסה שוב לאחר שתאושר.</string>
     <string name="hashi_bridge_error_cost_changed">העלות עלתה. בדקו אותה ואשרו שוב.</string>
+    <string name="hashi_bridge_error_payout_changed">הסכום שתקבלו ב-Ethereum השתנה. בדקו אותו ואשרו שוב.</string>
+    <string name="hashi_bridge_confirm_approval">האישור הזה חותם גם על אישור טוקן: חוזה הגשר %2$s יוכל למשוך %1$s מחשבון ה-Ethereum שלכם.</string>
+    <string name="hashi_bridge_confirm_approval_reset">קודם כול האישור הקודם מאופס ל-0 בעסקה נפרדת.</string>
+    <string name="hashi_bridge_spender">מורשה למשוך (חוזה הגשר)</string>
+    <string name="hashi_bridge_ethereum_backup">רק ביטוי השחזור משחזר את חשבון ה-Ethereum הזה. קוד סיד או גיבוי JSON משחזרים רק את חשבון SORA.</string>
+    <string name="hashi_bridge_claim_amount_changed">הגשר אישר %1$s. כשאישרתם את ההעברה, הצפוי היה %2$s.</string>
     <string name="hashi_bridge_error_limit">הגעת למגבלת הגשר עבור הטוקן הזה. נסה סכום קטן יותר או נסה שוב מאוחר יותר.</string>
     <string name="hashi_bridge_fee_sora">עמלת רשת SORA</string>
     <string name="hashi_bridge_fee_ethereum">גז Ethereum</string>

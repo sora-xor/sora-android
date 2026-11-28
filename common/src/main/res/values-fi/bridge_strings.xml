@@ -70,6 +70,12 @@
     <string name="hashi_bridge_error_allowance">Hyväksyntä ei tullut voimaan. Mitään ei talletettu.</string>
     <string name="hashi_bridge_error_pending">Aiempi tapahtuma on vielä kesken. Yritä uudelleen, kun se on vahvistettu.</string>
     <string name="hashi_bridge_error_cost_changed">Kustannus nousi. Tarkista se ja vahvista uudelleen.</string>
+    <string name="hashi_bridge_error_payout_changed">Ethereumissa saamasi määrä muuttui. Tarkista se ja vahvista uudelleen.</string>
+    <string name="hashi_bridge_confirm_approval">Tämä vahvistus allekirjoittaa myös tokenin hyväksynnän: sillan sopimus %2$s voi veloittaa %1$s Ethereum-tililtäsi.</string>
+    <string name="hashi_bridge_confirm_approval_reset">Ensin aiempi hyväksyntä asetetaan nollaan erillisellä tapahtumalla.</string>
+    <string name="hashi_bridge_spender">Hyväksytty käyttäjä (sillan sopimus)</string>
+    <string name="hashi_bridge_ethereum_backup">Vain palautuslause palauttaa tämän Ethereum-tilin. Raw seed tai JSON-varmuuskopio palauttaa vain SORA-tilin.</string>
+    <string name="hashi_bridge_claim_amount_changed">Silta hyväksyi %1$s. Kun vahvistit siirron, odotettiin %2$s.</string>
     <string name="hashi_bridge_error_limit">Sillan raja tälle tokenille on täynnä. Kokeile pienempää määrää tai yritä myöhemmin.</string>
     <string name="hashi_bridge_fee_sora">SORA-verkkomaksu</string>
     <string name="hashi_bridge_fee_ethereum">Ethereum-kaasu</string>

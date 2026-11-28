@@ -70,6 +70,12 @@
     <string name="hashi_bridge_error_allowance">Godkjenningen trådte ikke i kraft. Ingenting ble satt inn.</string>
     <string name="hashi_bridge_error_pending">En tidligere transaksjon venter fortsatt. Prøv igjen når den er bekreftet.</string>
     <string name="hashi_bridge_error_cost_changed">Kostnaden har økt. Sjekk den og bekreft på nytt.</string>
+    <string name="hashi_bridge_error_payout_changed">Beløpet du mottar på Ethereum har endret seg. Sjekk det og bekreft på nytt.</string>
+    <string name="hashi_bridge_confirm_approval">Denne bekreftelsen signerer også en token-godkjenning: brokontrakten %2$s kan trekke %1$s fra Ethereum-kontoen din.</string>
+    <string name="hashi_bridge_confirm_approval_reset">Først settes den tidligere godkjenningen til 0 i en egen transaksjon.</string>
+    <string name="hashi_bridge_spender">Godkjent mottaker (brokontrakten)</string>
+    <string name="hashi_bridge_ethereum_backup">Bare gjenopprettingsfrasen gjenoppretter denne Ethereum-kontoen. En raw seed eller en JSON-sikkerhetskopi gjenoppretter bare SORA-kontoen.</string>
+    <string name="hashi_bridge_claim_amount_changed">Broen godkjente %1$s. Da du bekreftet overføringen, var %2$s forventet.</string>
     <string name="hashi_bridge_error_limit">Broens grense for denne tokenen er nådd. Prøv et mindre beløp, eller prøv igjen senere.</string>
     <string name="hashi_bridge_fee_sora">SORA-nettverksgebyr</string>
     <string name="hashi_bridge_fee_ethereum">Ethereum-gass</string>

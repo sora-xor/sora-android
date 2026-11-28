@@ -70,6 +70,12 @@
     <string name="hashi_bridge_error_allowance">授权未生效。未存入任何资产。</string>
     <string name="hashi_bridge_error_pending">之前的一笔交易仍在处理中。请在其确认后重试。</string>
     <string name="hashi_bridge_error_cost_changed">费用已上涨。请检查后再次确认。</string>
+    <string name="hashi_bridge_error_payout_changed">您将在 Ethereum 上收到的数量已变化。请检查后再次确认。</string>
+    <string name="hashi_bridge_confirm_approval">此确认还会签署一笔代币授权：跨链桥合约 %2$s 可从您的 Ethereum 账户中划转 %1$s。</string>
+    <string name="hashi_bridge_confirm_approval_reset">会先用一笔单独的交易把之前的授权设为 0。</string>
+    <string name="hashi_bridge_spender">被授权方（跨链桥合约）</string>
+    <string name="hashi_bridge_ethereum_backup">只有助记词能恢复此 Ethereum 账户。原始种子或 JSON 备份只能恢复 SORA 账户。</string>
+    <string name="hashi_bridge_claim_amount_changed">跨链桥批准的是 %1$s。您确认转账时预期为 %2$s。</string>
     <string name="hashi_bridge_error_limit">该代币已达到跨链桥限额。请减少数量或稍后重试。</string>
     <string name="hashi_bridge_fee_sora">SORA 网络费用</string>
     <string name="hashi_bridge_fee_ethereum">Ethereum Gas 费</string>

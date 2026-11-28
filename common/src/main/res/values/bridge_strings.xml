@@ -70,6 +70,12 @@
     <string name="hashi_bridge_error_allowance">The approval did not take effect. Nothing was deposited.</string>
     <string name="hashi_bridge_error_pending">An earlier transaction is still pending. Try again once it is confirmed.</string>
     <string name="hashi_bridge_error_cost_changed">The cost went up. Check it and confirm again.</string>
+    <string name="hashi_bridge_error_payout_changed">The amount you would receive on Ethereum changed. Check it and confirm again.</string>
+    <string name="hashi_bridge_confirm_approval">This confirmation also signs a token approval: the bridge contract %2$s may take %1$s from your Ethereum account.</string>
+    <string name="hashi_bridge_confirm_approval_reset">The earlier approval is set to 0 first, in a transaction of its own.</string>
+    <string name="hashi_bridge_spender">Approved spender (bridge contract)</string>
+    <string name="hashi_bridge_ethereum_backup">Only the recovery phrase restores this Ethereum account. A raw seed or a JSON backup restores the SORA account alone.</string>
+    <string name="hashi_bridge_claim_amount_changed">The bridge approved %1$s. When you confirmed the transfer, %2$s was expected.</string>
     <string name="hashi_bridge_error_limit">The bridge limit for this token is reached. Try a smaller amount or try again later.</string>
     <string name="hashi_bridge_fee_sora">SORA network fee</string>
     <string name="hashi_bridge_fee_ethereum">Ethereum gas</string>
