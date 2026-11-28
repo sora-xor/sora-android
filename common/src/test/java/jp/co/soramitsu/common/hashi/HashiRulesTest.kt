@@ -210,6 +210,35 @@ class HashiRulesTest {
         // A long length that does not need the long form, or a length of length too big.
         assertTrue(runCatching { Rlp.readList(byteArrayOf(0xf8.toByte(), 1, 0x01)) }.exceptionOrNull() is IllegalArgumentException)
         assertTrue(runCatching { Rlp.readList(byteArrayOf(0xff.toByte(), 0x7f, -1, -1, -1, -1, -1, -1, -1)) }.exceptionOrNull() is IllegalArgumentException)
+        // One byte below 0x80 written with a length in front.
+        assertTrue(runCatching { Rlp.readList(byteArrayOf(0xc2.toByte(), 0x81.toByte(), 0x05)) }.exceptionOrNull() is IllegalArgumentException)
+    }
+
+    @Test
+    fun `a saved transaction reads back only when it is exactly what the wallet writes`() {
+        val to = ByteArray(20) { 7 }
+        val signature = jp.co.soramitsu.common.ethereum.EthSignature(ByteArray(32) { 2 }, ByteArray(32) { 3 }, 1)
+        val transaction = jp.co.soramitsu.common.ethereum.Eip1559Transaction(
+            1_337_001L, BigInteger.ZERO, BigInteger.ONE, BigInteger.TEN, BigInteger.valueOf(60_000), to, BigInteger.ZERO, ByteArray(0),
+        )
+        val raw = transaction.signedSerialized(signature)
+        val saved = jp.co.soramitsu.common.ethereum.Eip1559Transaction.readSigned(raw)
+        assertEquals(BigInteger.valueOf(1_337_001), saved.chainId)
+        assertEquals(BigInteger.ZERO, saved.nonce)
+        assertEquals(BigInteger.valueOf(60_000), saved.gasLimit)
+        assertArrayEquals(to, saved.to)
+        assertEquals(0, saved.data.size)
+        fun signed(nonce: Rlp.Item, accessList: Rlp.Item) = byteArrayOf(2) + Rlp.encode(
+            Rlp.list(
+                Rlp.scalar(1_337_001L), nonce, Rlp.scalar(1), Rlp.scalar(10), Rlp.scalar(60_000), Rlp.bytes(to), Rlp.scalar(0),
+                Rlp.bytes(ByteArray(0)), accessList, Rlp.scalar(1), Rlp.bytes(ByteArray(32) { 2 }), Rlp.bytes(ByteArray(32) { 3 }),
+            ),
+        )
+        assertArrayEquals(raw, signed(Rlp.scalar(0), Rlp.list(emptyList())))
+        // A nonce with a leading zero, or an access list that is not empty: not the wallet's bytes.
+        for (damaged in listOf(signed(Rlp.bytes(byteArrayOf(0, 5)), Rlp.list(emptyList())), signed(Rlp.scalar(0), Rlp.list(Rlp.bytes(to))))) {
+            assertTrue(runCatching { jp.co.soramitsu.common.ethereum.Eip1559Transaction.readSigned(damaged) }.exceptionOrNull() is IllegalArgumentException)
+        }
     }
 
     @Test

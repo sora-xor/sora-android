@@ -124,6 +124,9 @@ class HashiBridgeReviewFixesTest {
         // be a second deposit beside the first.
         store.put(deposit.withStep(step.copy(nonce = step.nonceValue.add(BigInteger.ONE).toString())))
         assertEquals("STEP_NOT_OF_TRANSFER", refusal { service.quoteSpeedUp(testAccount, deposit.id) }?.detail)
+        // Or a gas limit too low to run (the replacement would take the fee and do nothing).
+        store.put(deposit.withStep(step.copy(gasLimit = "21000")))
+        assertEquals("STEP_NOT_OF_TRANSFER", refusal { service.quoteSpeedUp(testAccount, deposit.id) }?.detail)
         assertEquals(derivations, accounts.derivations)
 
         store.put(deposit)
@@ -151,6 +154,38 @@ class HashiBridgeReviewFixesTest {
         assertTrue(steps.needsApprove)
         val continued = service.continueIncoming(testAccount, record.id, steps, waitForConfirmation = false)
         assertEquals(HashiEthStepState.BROADCAST, continued.step(HashiEthIntent.APPROVE)!!.state)
+    }
+
+    @Test
+    fun `a deposit's PIN signs the approval its sheet named once, not again after it was taken back`() = runBlocking {
+        val service = appStart()
+        // Allowance reads in order: the sheet's, the run's first, the monitor's (another wallet's
+        // approval shows for a moment, so the unsent approval is taken back), the run's next.
+        ethereum.staleAllowances.addAll(listOf(BigInteger.ZERO, BigInteger.ZERO, million, BigInteger.ZERO))
+        ethereum.allowance = BigInteger.ZERO
+        val quote = service.quoteIncoming(testAccount, USDT_ID, BigDecimal.ONE)
+        assertTrue(quote.needsApprove && !quote.needsApproveZero)
+        // The approval's first send gets no answer.
+        ethereum.failNextSends(IOException("connection lost"))
+        val result = runCatching { service.startIncoming(testAccount, quote, "USDT") }
+        ethereum.sendFailure = null
+        assertEquals("one approval for one PIN", 1, accounts.derivations)
+        assertEquals(HashiRefusal.Reason.COST_CHANGED, (result.exceptionOrNull() as? HashiRefusal)?.reason)
+    }
+
+    @Test
+    fun `a speed-up whose receipt is from a dropped block does not hide the attempt that was mined`() = runBlocking {
+        val service = appStart()
+        val deposit = service.broadcastDeposit()
+        val faster = service.speedUpConfirmed(testAccount, deposit.id)
+        val (first, second) = faster.step(HashiEthIntent.DEPOSIT)!!.attempts
+        // A lagging node shows the speed-up in a block the chain dropped; the chain kept the first.
+        ethereum.confirm(second.hash, listOf(Logs.deposit(destination, million, USDT_TOKEN)), block = 100)
+        ethereum.orphanedBlocks += EthHex.encode(ethereum.blockHashAt(100))
+        ethereum.confirm(first.hash, listOf(Logs.deposit(destination, million, USDT_TOKEN)), block = 101)
+        service.refreshOpen()
+        assertEquals(HashiTransferState.WAITING_SORA, saved(deposit.id).state)
+        assertEquals(first.hash, saved(deposit.id).step(HashiEthIntent.DEPOSIT)!!.confirmedHash)
     }
 
     @Test

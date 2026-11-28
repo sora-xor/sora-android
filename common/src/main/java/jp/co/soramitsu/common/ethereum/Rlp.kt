@@ -89,7 +89,13 @@ object Rlp {
         val first = bytes[position].toInt() and 0xff
         val (start, length, isList) = when {
             first < SHORT_STRING -> Triple(position, 1, false)
-            first <= LONG_STRING -> Triple(position + 1, first - SHORT_STRING, false)
+            first <= LONG_STRING -> {
+                // One byte below 0x80 is written as itself, never with a length in front.
+                require(first != SHORT_STRING + 1 || position + 1 >= bytes.size || (bytes[position + 1].toInt() and 0xff) >= SHORT_STRING) {
+                    "RLP_INVALID"
+                }
+                Triple(position + 1, first - SHORT_STRING, false)
+            }
             first < SHORT_LIST -> longHeader(bytes, position, first - LONG_STRING, false)
             first <= LONG_LIST -> Triple(position + 1, first - SHORT_LIST, true)
             else -> longHeader(bytes, position, first - LONG_LIST, true)

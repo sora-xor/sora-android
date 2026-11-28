@@ -307,6 +307,96 @@ class HashiBridgeMonitorAdmissionTest {
     }
 
     @Test
+    fun `a deposit signed again in place of refused bytes still finds the first bytes if they are mined after all`() = runBlocking {
+        val service = appStart()
+        ethereum.allowance = BigInteger.valueOf(1_000_000)
+        // The node refuses the deposit (too little Ether for the gas at that moment).
+        ethereum.failNextSends(HashiRpcErrorException(-32000, "insufficient funds for gas * price + value", null))
+        val refused = service.startIncoming(testAccount, service.quoteIncoming(testAccount, USDT_ID, BigDecimal.ONE), "USDT")
+        ethereum.sendFailure = null
+        val first = refused.step(HashiEthIntent.DEPOSIT)!!
+        assertEquals(HashiTransferState.ETHEREUM_STEP_FAILED, refused.state)
+
+        // Try again at the same nonce with other fees: refused too.
+        ethereum.baseFee = ethereum.baseFee.add(BigInteger.ONE)
+        ethereum.failNextSends(HashiRpcErrorException(-32000, "insufficient funds for gas * price + value", null))
+        val second = service.continueConfirmed(testAccount, refused.id, waitForConfirmation = false)
+        ethereum.sendFailure = null
+        val replaced = second.step(HashiEthIntent.DEPOSIT)!!
+        assertEquals(first.nonce, replaced.nonce)
+        assertTrue("signed anew", replaced.latest.hash != first.latest.hash)
+        assertEquals("the first bytes are still looked up", listOf(first.latest.hash), replaced.superseded.map { it.hash })
+
+        // The first bytes reached a node after all and are mined (final): the nonce is spent by them.
+        ethereum.confirm(first.latest.hash, listOf(Logs.deposit(testAccount.substrateAddress.toAccountId(), BigInteger.valueOf(1_000_000), USDT_TOKEN)))
+        ethereum.latestNonce = first.nonceValue.add(BigInteger.ONE)
+        ethereum.pendingNonce = ethereum.latestNonce
+        val derivations = accounts.derivations
+        // The monitor finds them on its own (the step was closed by the refusal) and settles the
+        // transfer with the first bytes: on its way to SORA, nothing to try again.
+        service.refreshOpen()
+        assertEquals(HashiTransferState.WAITING_SORA, saved(refused.id).state)
+        assertEquals(first.latest.hash, saved(refused.id).step(HashiEthIntent.DEPOSIT)!!.confirmedHash)
+        assertTrue(runCatching { service.continueConfirmed(testAccount, refused.id, waitForConfirmation = false) }.isFailure)
+        assertEquals("no second deposit", derivations, accounts.derivations)
+    }
+
+    @Test
+    fun `a saved claim is held, never taken back, while SORA's status of its request is not known`() = runBlocking {
+        val service = appStart()
+        val recipient = "0x94b3c5Fc67b0c63beFCC74D7Afcd333baa697B2A"
+        val sent = service.sendOutgoing(testAccount, service.quoteOutgoing(testAccount, USDT_ID, BigDecimal.ONE, recipient), "USDT")
+        val requestHash = ByteArray(32) { 0x11 }
+        sora.approved[EthHex.encode(requestHash)] = HashiApprovedRequest(
+            currency = HashiCurrency.TokenAddress(USDT_TOKEN),
+            amount = BigInteger.valueOf(1_000_000),
+            to = EthHex.decode(recipient),
+            from = testAccount.substrateAddress.toAccountId().copyOf(20),
+            txHash = requestHash,
+            signatures = listOf(HashiPeerSignature(ByteArray(32) { 1 }, ByteArray(32) { 2 }, 0)),
+        )
+        sora.status(requestHash, HashiRequestStatus.APPROVALS_READY)
+        service.refresh(testAccount, sent.id)
+        ethereum.failNextSends(IOException("connection lost"))
+        val claim = service.sendClaim(testAccount, sent.id, service.quoteClaim(testAccount, sent.id))
+        ethereum.sendFailure = null
+        // A lagging SORA node has no status for the request yet; no Ethereum node has the bytes.
+        sora.statuses.remove(EthHex.encode(requestHash))
+        val restarted = appStart()
+        restarted.refreshOpen()
+        assertTrue(ethereum.sent.isEmpty())
+        assertEquals("held, not taken back", HashiEthStepState.SIGNED, saved(sent.id).step(HashiEthIntent.CLAIM)!!.state)
+        // The status shows again: the same bytes go out, without a new PIN.
+        sora.status(requestHash, HashiRequestStatus.APPROVALS_READY)
+        clock += 61_000
+        restarted.refreshOpen()
+        assertEquals(listOf(claim.step(HashiEthIntent.CLAIM)!!.latest.raw), ethereum.sent)
+    }
+
+    @Test
+    fun `a deposit is not signed at a new nonce when the first one was mined while the count was read`() = runBlocking {
+        val deposit = signedUnsentDeposit()
+        val step = deposit.step(HashiEthIntent.DEPOSIT)!!
+        sora.blocks = setOf(HashiBlock.GUARDIAN_HALT)
+        val restarted = appStart()
+        restarted.refreshOpen()
+        sora.blocks = emptySet()
+        assertEquals(HashiTransferState.READY_TO_DEPOSIT, saved(deposit.id).state)
+        // The nonce is spent and final by the time it is read, by the first deposit itself, mined
+        // while the app was suspended between its reads.
+        ethereum.latestNonce = step.nonceValue.add(BigInteger.ONE)
+        ethereum.pendingNonce = ethereum.latestNonce
+        ethereum.onFinalizedNonce = {
+            ethereum.confirm(step.latest.hash, listOf(Logs.deposit(testAccount.substrateAddress.toAccountId(), BigInteger.valueOf(1_000_000), USDT_TOKEN)))
+        }
+        val derivations = accounts.derivations
+        val refused = runCatching { restarted.continueConfirmed(testAccount, deposit.id, waitForConfirmation = false) }.exceptionOrNull()
+        assertEquals("ATTEMPT_MINED_OR_PENDING", (refused as? HashiRefusal)?.detail)
+        assertEquals(derivations, accounts.derivations)
+        assertTrue(ethereum.sent.isEmpty())
+    }
+
+    @Test
     fun `bytes are not taken back when the bridge's state could not be read`() = runBlocking {
         val deposit = signedUnsentDeposit()
         val step = deposit.step(HashiEthIntent.DEPOSIT)!!
@@ -374,17 +464,33 @@ class HashiBridgeMonitorAdmissionTest {
         val claim = service.sendClaim(testAccount, sent.id, service.quoteClaim(testAccount, sent.id))
         ethereum.sendFailure = null
 
+        val nonce = claim.step(HashiEthIntent.CLAIM)!!.nonce
         sora.status(requestHash, HashiRequestStatus.FROZEN)
+        // A node may still have the bytes: held, and no speed-up either.
+        ethereum.pendingElsewhere += claim.step(HashiEthIntent.CLAIM)!!.latest.hash
         val restarted = appStart()
         restarted.refreshOpen()
         assertTrue("not delivered while frozen", ethereum.sent.isEmpty())
         assertEquals("REQUEST_FROZEN", saved(sent.id).error)
         assertEquals("REQUEST_FROZEN", (runCatching { restarted.quoteSpeedUp(testAccount, sent.id) }.exceptionOrNull() as? HashiRefusal)?.detail)
 
-        sora.status(requestHash, HashiRequestStatus.APPROVALS_READY)
+        // No node has them: taken back, so this Ethereum account's other steps are not kept waiting.
+        ethereum.pendingElsewhere.clear()
         clock += 61_000
         restarted.refreshOpen()
-        assertEquals(listOf(claim.step(HashiEthIntent.CLAIM)!!.latest.raw), ethereum.sent)
+        restarted.refreshOpen()
+        assertTrue(ethereum.sent.isEmpty())
+        assertEquals(HashiEthStepState.REPLACED, saved(sent.id).step(HashiEthIntent.CLAIM)!!.state)
+        assertEquals(HashiTransferState.PAUSED_BY_BRIDGE, saved(sent.id).state)
+        assertEquals(0, HashiTransfersInFlight.count(store, setOf(testAccount.substrateAddress)))
+
+        // Approved again: the claim is the person's to make again, at the same nonce.
+        sora.status(requestHash, HashiRequestStatus.APPROVALS_READY)
+        restarted.refreshOpen()
+        assertEquals(HashiTransferState.READY_TO_CLAIM, saved(sent.id).state)
+        val again = restarted.sendClaim(testAccount, sent.id, restarted.quoteClaim(testAccount, sent.id))
+        assertEquals(1, ethereum.sent.size)
+        assertEquals(nonce, again.step(HashiEthIntent.CLAIM)!!.nonce)
     }
 
     @Test

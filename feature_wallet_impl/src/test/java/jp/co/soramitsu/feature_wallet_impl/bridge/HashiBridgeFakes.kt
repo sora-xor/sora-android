@@ -186,7 +186,13 @@ internal class FakeEthereum : HashiEthereumGateway {
 
     /** The account's count at the finalized block; follows [latestNonce] unless a test holds it back. */
     var finalizedNonce: BigInteger? = null
-    override suspend fun finalizedNonce(address: ByteArray) = finalizedNonce ?: latestNonce
+
+    /** Runs inside the next finalizedNonce() read (the chain moves on while it is out). */
+    var onFinalizedNonce: (() -> Unit)? = null
+    override suspend fun finalizedNonce(address: ByteArray): BigInteger {
+        onFinalizedNonce?.let { onFinalizedNonce = null; it() }
+        return finalizedNonce ?: latestNonce
+    }
 
     /** Blocks (hash, see [blockHashAt]) the chain dropped: a lagging node still serves receipts from them. */
     val orphanedBlocks = mutableSetOf<String>()

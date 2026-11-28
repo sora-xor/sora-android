@@ -81,14 +81,34 @@ class Eip1559Transaction(
             require(items.size == 12 && items[8] == null && items.withIndex().all { (index, item) -> index == 8 || item != null }) {
                 "ETH_TX_INVALID"
             }
-            val to = checkNotNull(items[5])
-            require(to.size == EthAddress.SIZE) { "ETH_TX_INVALID" }
-            return SavedEthTransaction(
-                chainId = BigInteger(1, checkNotNull(items[0])),
-                nonce = BigInteger(1, checkNotNull(items[1])),
-                to = to,
-                value = BigInteger(1, checkNotNull(items[6])),
+            fun scalar(index: Int): BigInteger = BigInteger(1, checkNotNull(items[index]))
+            val chainId = scalar(0)
+            require(chainId.bitLength() < 63 && checkNotNull(items[10]).size <= 32 && checkNotNull(items[11]).size <= 32) { "ETH_TX_INVALID" }
+            val transaction = Eip1559Transaction(
+                chainId = chainId.toLong(),
+                nonce = scalar(1),
+                maxPriorityFeePerGas = scalar(2),
+                maxFeePerGas = scalar(3),
+                gasLimit = scalar(4),
+                to = checkNotNull(items[5]),
+                value = scalar(6),
                 data = checkNotNull(items[7]),
+            )
+            val parity = scalar(9)
+            require(parity <= BigInteger.ONE) { "ETH_TX_INVALID" }
+            val signature = EthSignature(EthHex.toFixed(scalar(10), 32), EthHex.toFixed(scalar(11), 32), parity.toInt())
+            // Exactly the bytes the wallet writes for these fields: canonical lengths and scalars,
+            // an empty access list, nothing else.
+            require(transaction.signedSerialized(signature).contentEquals(raw)) { "ETH_TX_INVALID" }
+            return SavedEthTransaction(
+                chainId = chainId,
+                nonce = transaction.nonce,
+                maxPriorityFeePerGas = transaction.maxPriorityFeePerGas,
+                maxFeePerGas = transaction.maxFeePerGas,
+                gasLimit = transaction.gasLimit,
+                to = transaction.to,
+                value = transaction.value,
+                data = transaction.data,
                 hash = raw.keccak256(),
             )
         }
@@ -99,6 +119,9 @@ class Eip1559Transaction(
 class SavedEthTransaction(
     val chainId: BigInteger,
     val nonce: BigInteger,
+    val maxPriorityFeePerGas: BigInteger,
+    val maxFeePerGas: BigInteger,
+    val gasLimit: BigInteger,
     val to: ByteArray,
     val value: BigInteger,
     val data: ByteArray,
