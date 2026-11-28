@@ -274,9 +274,28 @@ class HashiBridgeService(
      * Ether to leave in the account when the whole balance is deposited: twice the most the
      * deposit's gas can cost now, since the base fee moves between this and the signature.
      */
-    suspend fun etherDepositReserve(): BigInteger =
-        HashiEthereumPolicy.fees(ethereum.baseFee(), ethereum.priorityFee(), HashiBridgeContract.GAS_SEND_ETH_TO_SIDECHAIN)
-            .maximumCost.shiftLeft(1)
+    suspend fun etherDepositReserve(account: SoraAccount): BigInteger {
+        val from = accounts.address(account)?.let(::parseAddress) ?: throw HashiRefusal(HashiRefusal.Reason.NO_ETHEREUM_ACCOUNT)
+        // Priced like the deposit will be signed: the gas does not depend on the amount.
+        val gas = etherDepositGas(from, BigInteger.ONE, account.substrateAddress.toAccountId())
+        return HashiEthereumPolicy.fees(ethereum.baseFee(), ethereum.priorityFee(), gas).maximumCost.shiftLeft(1)
+    }
+
+    /**
+     * The gas of an Ether deposit as the chain estimates it now, the figure its signature will
+     * use. A sheet priced with a fixed figure below it could never be confirmed ("the cost went
+     * up", again and again). Only when the estimate cannot be read the web app's figure stands
+     * in, and the deposit is then still never signed above what the sheet showed.
+     */
+    private suspend fun etherDepositGas(from: ByteArray, value: BigInteger, destination: ByteArray): BigInteger = try {
+        ethereum.estimateGas(from, HashiBridgeContract.bridge, HashiBridgeCalls.sendEthToSidechain(destination), value)
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (revert: EthCallRevertedException) {
+        throw HashiRefusal(HashiRefusal.Reason.CALL_REVERTED, revert.reason)
+    } catch (_: Exception) {
+        HashiBridgeContract.GAS_SEND_ETH_TO_SIDECHAIN
+    }
 
     // --- SORA → Ethereum ----------------------------------------------------------------------
 
@@ -622,7 +641,7 @@ class HashiBridgeService(
         var needsApproveZero = false
         var needsApprove = false
         if (asset.isNativeEther) {
-            gas = HashiBridgeContract.GAS_SEND_ETH_TO_SIDECHAIN
+            gas = etherDepositGas(from, ethAmount, account.substrateAddress.toAccountId())
             val fees = HashiEthereumPolicy.fees(baseFee, priority, gas)
             if (ethBalance < ethAmount.add(fees.maximumCost)) throw HashiRefusal(HashiRefusal.Reason.INSUFFICIENT_BALANCE)
         } else {
@@ -769,7 +788,7 @@ class HashiBridgeService(
         val balance = ethereum.balance(from)
         val destination = EthHex.decodeFixed(record.recipient, 32)
         val cost = if (asset.isNativeEther) {
-            val fees = HashiEthereumPolicy.fees(baseFee, priority, HashiBridgeContract.GAS_SEND_ETH_TO_SIDECHAIN)
+            val fees = HashiEthereumPolicy.fees(baseFee, priority, etherDepositGas(from, record.ethUnits, destination))
             if (balance < record.ethUnits.add(fees.maximumCost)) throw HashiRefusal(HashiRefusal.Reason.INSUFFICIENT_BALANCE)
             fees.maximumCost
         } else {

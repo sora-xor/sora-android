@@ -146,4 +146,39 @@ class HashiBridgeReviewFixesTest {
         sora.status(requestHash, HashiRequestStatus.APPROVALS_READY)
         assertEquals(HashiTransferState.CLAIM_SUBMITTED, service.sendClaim(testAccount, ready.id, quote).state)
     }
+
+    // --- An Ether deposit is priced as it will be signed (A-q) ------------------------------------
+
+    @Test
+    fun `an Ether deposit is priced with the gas the chain estimates, so its sheet can be confirmed`() = runBlocking {
+        val gwei = BigInteger.valueOf(1_000_000_000)
+        ethereum.baseFee = gwei
+        ethereum.priority = gwei
+        // The chain asks more than the fixed 26,093 the sheet used to be priced with.
+        ethereum.gasEstimate = { BigInteger.valueOf(40_000) }
+        val service = appStart()
+        val quote = service.quoteIncoming(testAccount, HashiBridgeContract.ETH_ASSET_ID, BigDecimal("0.01"))
+        val expected = jp.co.soramitsu.common.hashi.HashiEthereumPolicy.fees(gwei, gwei, BigInteger.valueOf(40_000)).maximumCost
+        assertEquals(expected, quote.gasCostEstimate)
+        // Max leaves twice that in the account.
+        assertEquals(expected.shiftLeft(1), service.etherDepositReserve(testAccount))
+
+        ethereum.onSend = { _ ->
+            val step = store.history.last().ethSteps.last()
+            ethereum.confirm(step.latest.hash, listOf(Logs.deposit(destination, BigInteger.TEN.pow(16), ByteArray(20))))
+        }
+        // Confirmed once, signed within what the sheet showed: no "the cost went up".
+        val record = service.startIncoming(testAccount, quote, "ETH")
+        val deposit = record.step(HashiEthIntent.DEPOSIT)!!
+        assertEquals(HashiEthStepState.CONFIRMED, deposit.state)
+        assertNull(record.refusal)
+        assertTrue(deposit.maximumCostOfAllAttempts <= expected)
+
+        // Only when the estimate cannot be read does the fixed figure stand in.
+        ethereum.gasEstimate = { throw IOException("down") }
+        assertEquals(
+            jp.co.soramitsu.common.hashi.HashiEthereumPolicy.fees(gwei, gwei, HashiBridgeContract.GAS_SEND_ETH_TO_SIDECHAIN).maximumCost,
+            appStart().quoteIncoming(testAccount, HashiBridgeContract.ETH_ASSET_ID, BigDecimal("0.01")).gasCostEstimate,
+        )
+    }
 }

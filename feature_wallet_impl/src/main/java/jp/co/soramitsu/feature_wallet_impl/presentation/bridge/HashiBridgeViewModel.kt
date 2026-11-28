@@ -234,7 +234,7 @@ class HashiBridgeViewModel @Inject constructor(
                 _state.value.ethereumAccount?.let { address ->
                     runCatching {
                         // Ether pays its own gas: Max leaves the deposit's gas in the account.
-                        val reserve = if (asset.isNativeEther) service.etherDepositReserve() else java.math.BigInteger.ZERO
+                        val reserve = if (asset.isNativeEther) service.etherDepositReserve(checkNotNull(account)) else java.math.BigInteger.ZERO
                         service.tokenBalance(asset, address).subtract(reserve)
                     }.getOrNull()?.takeIf { it.signum() > 0 }?.let { HashiAmounts.fromUnits(it, asset.ethDecimals) }
                 }
