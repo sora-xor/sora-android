@@ -1,7 +1,9 @@
 package jp.co.soramitsu.feature_wallet_impl.bridge
 
 import java.io.File
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -73,5 +75,67 @@ class FileHashiTransferStoreTest {
         fileB.writeText(good)
         assertEquals(setOf("a", "c"), reopened.openTransfers().map { it.id }.toSet())
         assertTrue(reopened.isComplete())
+    }
+
+    @Test
+    fun `a save whose caller is cancelled right after the file is written still reaches memory`() {
+        val directory = File(folder.root, "hashi-bridge")
+        val store = FileHashiTransferStore(directory)
+        // The caller runs on a dispatcher this test steps by hand; the file is written on a real
+        // I/O thread. So the caller can be cancelled exactly between the write and its return.
+        val scheduler = kotlinx.coroutines.test.TestCoroutineScheduler()
+        val caller = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.test.StandardTestDispatcher(scheduler))
+        val seed = caller.launch { store.put(record("a")) }
+        fun runUntil(done: () -> Boolean) {
+            val deadline = System.currentTimeMillis() + 30_000
+            while (!done()) {
+                scheduler.runCurrent()
+                check(System.currentTimeMillis() < deadline) { "timed out" }
+                Thread.sleep(5)
+            }
+        }
+        runUntil { seed.isCompleted }
+
+        val files = { directory.listFiles { file -> file.name.endsWith(".json") }.orEmpty() }
+        // The caller is cancelled while the save of "b" has written its file and not yet returned.
+        // Real I/O can rarely finish inside the one step below; that try is repeated with another
+        // transfer (a save that returned first proves nothing either way).
+        var cancelledInTime = false
+        var id = "b"
+        for (attempt in 1..5) {
+            id = "b$attempt"
+            val before = files().single().readText()
+            val save = caller.launch { store.put(record(id, createdAt = 1L + attempt)) }
+            // One step of the caller: the save runs until it hands the file write to an I/O thread.
+            scheduler.runCurrent()
+            // Wait until the file on disk has the new transfer (and no temporary file is left).
+            val deadline = System.currentTimeMillis() + 30_000
+            while (files().single().readText() == before || directory.listFiles().orEmpty().any { it.name.endsWith(".tmp") }) {
+                check(System.currentTimeMillis() < deadline) { "timed out" }
+                Thread.sleep(5)
+            }
+            if (save.isCompleted) continue
+            // The screen that asked for the save closes now, while the save has not returned to it.
+            save.cancel()
+            runUntil { save.isCompleted }
+            cancelledInTime = true
+            break
+        }
+        assertTrue("a save was cancelled between its write and its return", cancelledInTime)
+
+        // The file has the cancelled save's transfer, and memory has what the file has: the next
+        // save keeps every transfer.
+        val onDisk = runBlocking { FileHashiTransferStore(directory).transfers("cnA").map { it.id } }
+        assertTrue(id in onDisk)
+        val check = caller.launch {
+            assertEquals(onDisk, store.transfers("cnA").map { it.id })
+            store.put(record("c", createdAt = 100))
+        }
+        runUntil { check.isCompleted }
+        assertTrue(!check.isCancelled)
+        runBlocking {
+            assertEquals(listOf("c") + onDisk, FileHashiTransferStore(directory).transfers("cnA").map { it.id })
+        }
+        caller.cancel()
     }
 }

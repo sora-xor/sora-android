@@ -5,6 +5,7 @@ import java.io.IOException
 import java.security.MessageDigest
 import jp.co.soramitsu.common.ethereum.EthHex
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emitAll
@@ -167,8 +168,12 @@ class FileHashiTransferStore(private val directory: File) : HashiTransferStore {
         val flow = state(record.wallet)
         val others = flow.value.transfers.filterNot { it.id == record.id }
         val next = flow.value.copy(transfers = others + record)
-        write(record.wallet, next)
-        flow.value = next
+        // The file and the copy in memory change together, whatever cancels the caller (a screen
+        // that closes): a file ahead of memory would lose its newest transfer with the next save.
+        withContext(NonCancellable) {
+            write(record.wallet, next)
+            flow.value = next
+        }
     }
 
     override suspend fun ethereumAddress(wallet: String): String? = mutex.withLock { state(wallet).value.ethereumAddress }
@@ -176,7 +181,9 @@ class FileHashiTransferStore(private val directory: File) : HashiTransferStore {
     override suspend fun putEthereumAddress(wallet: String, address: String) = mutex.withLock {
         val flow = state(wallet)
         val next = flow.value.copy(ethereumAddress = address)
-        write(wallet, next)
-        flow.value = next
+        withContext(NonCancellable) {
+            write(wallet, next)
+            flow.value = next
+        }
     }
 }
