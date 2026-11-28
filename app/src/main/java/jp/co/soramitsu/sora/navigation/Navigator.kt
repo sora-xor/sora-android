@@ -238,11 +238,12 @@ class Navigator :
         navController?.navigate(R.id.hashiBridgeFragment, HashiBridgeFragment.createBundle(assetId))
     }
 
-    override fun openHashiBridgeTransfer(transferId: String) {
+    override fun openHashiBridgeTransfer(transferId: String, replacingForm: Boolean) {
         val navController = navController ?: return
-        // A transfer opened from the form replaces the form: Back returns to where the bridge was opened.
+        // A transfer just started from the form replaces the form: Back returns to where the bridge
+        // was opened. One opened from the form's history keeps the form under it.
         val options = NavOptions.Builder()
-            .setPopUpTo(R.id.hashiTransferFragment, true)
+            .setPopUpTo(if (replacingForm) R.id.hashiBridgeFragment else R.id.hashiTransferFragment, true)
             .build()
         navController.navigate(R.id.hashiTransferFragment, HashiTransferFragment.createBundle(transferId), options)
     }

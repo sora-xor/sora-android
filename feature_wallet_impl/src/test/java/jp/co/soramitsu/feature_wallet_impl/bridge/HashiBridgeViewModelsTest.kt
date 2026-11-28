@@ -150,7 +150,8 @@ class HashiBridgeViewModelsTest {
         val record = store.transfers(testAccount.substrateAddress).single()
         assertEquals("1500000", record.ethAmount)
         viewModel.onScreenResumed()
-        verify { walletRouter.openHashiBridgeTransfer(record.id) }
+        // The new transfer's page replaces the form: Back does not return to a form that could start it again.
+        verify { walletRouter.openHashiBridgeTransfer(record.id, replacingForm = true) }
     }
 
     @Test

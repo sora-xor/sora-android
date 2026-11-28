@@ -371,7 +371,7 @@ class HashiBridgeViewModel @Inject constructor(
                 }
                 clearQuote()
                 showWhenInFront {
-                    walletRouter.openHashiBridgeTransfer(record.id)
+                    walletRouter.openHashiBridgeTransfer(record.id, replacingForm = true)
                     true
                 }
             } catch (cancel: CancellationException) {
