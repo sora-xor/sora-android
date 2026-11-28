@@ -12,6 +12,7 @@ import jp.co.soramitsu.common.domain.Token
 import jp.co.soramitsu.common.hashi.HashiAmounts
 import jp.co.soramitsu.common.hashi.HashiAvailability
 import jp.co.soramitsu.common.hashi.HashiBlock
+import jp.co.soramitsu.common.hashi.HashiBridgeContract
 import jp.co.soramitsu.common.util.NumbersFormatter
 import jp.co.soramitsu.feature_wallet_impl.bridge.HashiDirection
 import jp.co.soramitsu.feature_wallet_impl.bridge.HashiEthIntent
@@ -50,12 +51,17 @@ data class HashiConfirmUi(
     /** What is being confirmed: the direction, or the step's name (receive, continue, speed up). */
     val title: String? = null,
     val amount: String,
-    val receive: String,
+    /** What arrives on the other chain; null for a step that moves nothing (a token approval). */
+    val receive: String?,
     val from: String,
     val to: String,
     /** Each fee with its own name: the SORA network fee in XOR, Ethereum gas in ETH. */
     val fees: List<HashiFeeUi>,
     val warning: String? = null,
+    /** The name of the [to] row when it is not a recipient: the spender of a token approval. */
+    val toLabel: String? = null,
+    /** What else the confirmation signs, one line each: the token approvals before a deposit. */
+    val notes: List<String> = emptyList(),
 )
 
 data class HashiFeeUi(val label: String, val value: String)
@@ -130,11 +136,28 @@ class HashiTexts(private val resources: ResourceManager, private val numbers: Nu
 
     fun amount(value: BigDecimal, symbol: String): String = "${numbers.formatBigDecimal(value, 8)} $symbol"
 
+    /**
+     * An amount on a confirmation sheet: every digit that will be signed, never cut to the 8
+     * decimals of a list row (1.000000009 ETH must not read "1 ETH" above the Confirm button).
+     */
+    fun amountExact(units: BigInteger, decimals: Int, symbol: String): String =
+        "${numbers.formatBigDecimal(HashiAmounts.fromUnits(units, decimals), decimals.coerceAtLeast(0))} $symbol"
+
+    /**
+     * The token approvals a deposit's confirmation also signs, in the order they are signed:
+     * the reset of an older approval when there is one, then the approval of [amount] to the
+     * bridge contract, named by its address.
+     */
+    fun approvalNotes(amount: String, resetFirst: Boolean): List<String> = listOfNotNull(
+        resources.getString(R.string.hashi_bridge_confirm_approval).format(amount, HashiBridgeContract.BRIDGE_ADDRESS),
+        resources.getString(R.string.hashi_bridge_confirm_approval_reset).takeIf { resetFirst },
+    )
+
     fun eth(wei: BigInteger): String = amount(wei, 18, "ETH")
 
     fun string(id: Int): String = resources.getString(id)
 
-    fun sorafee(units: BigInteger): HashiFeeUi = HashiFeeUi(resources.getString(R.string.hashi_bridge_fee_sora), amount(units, 18, "XOR"))
+    fun sorafee(units: BigInteger): HashiFeeUi = HashiFeeUi(resources.getString(R.string.hashi_bridge_fee_sora), amountExact(units, 18, "XOR"))
 
     /**
      * An Ethereum gas ceiling: rounded UP to the 8 decimals shown, so what a sheet shows is never

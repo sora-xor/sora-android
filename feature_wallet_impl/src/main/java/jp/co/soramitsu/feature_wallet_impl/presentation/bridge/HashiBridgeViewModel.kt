@@ -298,8 +298,8 @@ class HashiBridgeViewModel @Inject constructor(
 
     private fun confirmOf(quote: OutgoingQuote, item: HashiAssetItem) = HashiConfirmUi(
         title = resources.getString(R.string.hashi_bridge_to_ethereum),
-        amount = texts.amount(quote.soraAmount, quote.asset.soraPrecision, item.token.symbol),
-        receive = texts.amount(quote.ethAmount, quote.asset.ethDecimals, item.token.symbol),
+        amount = texts.amountExact(quote.soraAmount, quote.asset.soraPrecision, item.token.symbol),
+        receive = texts.amountExact(quote.ethAmount, quote.asset.ethDecimals, item.token.symbol),
         from = account?.substrateAddress.orEmpty(),
         // What will be signed, not what the field shows now.
         to = EthAddress.checksum(quote.recipient),
@@ -309,11 +309,17 @@ class HashiBridgeViewModel @Inject constructor(
 
     private fun confirmOf(quote: IncomingQuote, item: HashiAssetItem) = HashiConfirmUi(
         title = resources.getString(R.string.hashi_bridge_to_sora),
-        amount = texts.amount(quote.ethAmount, quote.asset.ethDecimals, item.token.symbol),
-        receive = texts.amount(quote.soraAmount, quote.asset.soraPrecision, item.token.symbol),
+        amount = texts.amountExact(quote.ethAmount, quote.asset.ethDecimals, item.token.symbol),
+        receive = texts.amountExact(quote.soraAmount, quote.asset.soraPrecision, item.token.symbol),
         from = _state.value.ethereumAccount.orEmpty(),
         to = account?.substrateAddress.orEmpty(),
         fees = listOf(texts.gas(quote.gasCostEstimate)),
+        // The one PIN also signs the token approvals the deposit needs: they are named here.
+        notes = if (quote.needsApprove) {
+            texts.approvalNotes(texts.amountExact(quote.ethAmount, quote.asset.ethDecimals, item.token.symbol), quote.needsApproveZero)
+        } else {
+            emptyList()
+        },
     )
 
     fun onDismissConfirm() {

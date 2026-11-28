@@ -417,10 +417,19 @@ fun HashiConfirmDialog(confirm: HashiConfirmUi, busy: Boolean, onConfirm: () -> 
                         color = MaterialTheme.customColors.fgPrimary,
                     )
                 }
-                HashiDetail(stringResource(R.string.hashi_bridge_you_receive), confirm.receive)
+                confirm.receive?.let { HashiDetail(stringResource(R.string.hashi_bridge_you_receive), it) }
                 HashiDetail(stringResource(R.string.hashi_bridge_from), confirm.from, mono = true)
-                HashiDetail(stringResource(R.string.hashi_bridge_to), confirm.to, mono = true)
+                HashiDetail(confirm.toLabel ?: stringResource(R.string.hashi_bridge_to), confirm.to, mono = true)
                 confirm.fees.forEach { fee -> HashiDetail(fee.label, fee.value) }
+                // Everything the PIN authorises is on the sheet: the approvals a deposit signs too.
+                confirm.notes.forEach { note ->
+                    Text(
+                        note,
+                        modifier = Modifier.testTagAsId("HashiConfirmNote"),
+                        style = MaterialTheme.customTypography.paragraphS,
+                        color = MaterialTheme.customColors.fgPrimary,
+                    )
+                }
                 confirm.warning?.let {
                     Text(
                         it,

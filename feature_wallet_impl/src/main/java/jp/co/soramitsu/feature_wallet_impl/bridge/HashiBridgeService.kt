@@ -131,6 +131,10 @@ class IncomingStepsQuote(
     val signedBefore: List<String>,
     /** [HashiTransferRecord.confirmations] when this was shown. */
     val confirmationsBefore: Int = 0,
+    /** The confirmation also signs a reset of an older token approval to 0. */
+    val needsApproveZero: Boolean = false,
+    /** The confirmation also signs the token approval of the deposit's amount to the bridge. */
+    val needsApprove: Boolean = false,
 )
 
 /** A faster replacement of one pending transaction, as its page shows it before the PIN. */
@@ -787,6 +791,8 @@ class HashiBridgeService(
         val priority = ethereum.priorityFee()
         val balance = ethereum.balance(from)
         val destination = EthHex.decodeFixed(record.recipient, 32)
+        var needsApprove = false
+        var needsApproveZero = false
         val cost = if (asset.isNativeEther) {
             val fees = HashiEthereumPolicy.fees(baseFee, priority, etherDepositGas(from, record.ethUnits, destination))
             if (balance < record.ethUnits.add(fees.maximumCost)) throw HashiRefusal(HashiRefusal.Reason.INSUFFICIENT_BALANCE)
@@ -799,13 +805,15 @@ class HashiBridgeService(
                 fees(from, HashiBridgeContract.bridge, HashiBridgeCalls.sendErc20ToSidechain(destination, record.ethUnits, asset.ethToken), BigInteger.ZERO)
                     .maximumCost
             } else {
+                needsApprove = true
+                needsApproveZero = allowance.signum() > 0
                 var gas = HashiBridgeContract.GAS_APPROVE.add(HashiBridgeContract.GAS_SEND_ERC20_TO_SIDECHAIN)
                 if (allowance.signum() > 0) gas = gas.add(HashiBridgeContract.GAS_APPROVE)
                 HashiEthereumPolicy.fees(baseFee, priority, gas).maximumCost
             }
         }
         if (balance < cost) throw HashiRefusal(HashiRefusal.Reason.INSUFFICIENT_ETH_FOR_GAS)
-        return IncomingStepsQuote(cost, record.signedHashes, record.confirmations)
+        return IncomingStepsQuote(cost, record.signedHashes, record.confirmations, needsApproveZero, needsApprove)
     }
 
     /**

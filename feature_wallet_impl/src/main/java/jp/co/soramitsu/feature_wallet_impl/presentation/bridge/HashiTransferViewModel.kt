@@ -8,6 +8,7 @@ import jp.co.soramitsu.androidfoundation.fragment.trigger
 import jp.co.soramitsu.androidfoundation.phone.BasicClipboardManager
 import jp.co.soramitsu.androidfoundation.resource.ResourceManager
 import jp.co.soramitsu.common.R
+import jp.co.soramitsu.common.hashi.HashiBridgeContract
 import jp.co.soramitsu.common.account.SoraAccount
 import jp.co.soramitsu.common.presentation.compose.components.initSmallTitle2
 import jp.co.soramitsu.common.presentation.viewmodel.BaseViewModel
@@ -18,6 +19,7 @@ import jp.co.soramitsu.feature_main_api.launcher.MainRouter
 import jp.co.soramitsu.feature_wallet_impl.bridge.ClaimQuote
 import jp.co.soramitsu.feature_wallet_impl.bridge.HashiBridgeService
 import jp.co.soramitsu.feature_wallet_impl.bridge.HashiDirection
+import jp.co.soramitsu.feature_wallet_impl.bridge.HashiEthIntent
 import jp.co.soramitsu.feature_wallet_impl.bridge.HashiRefusal
 import jp.co.soramitsu.feature_wallet_impl.bridge.HashiTransferRecord
 import jp.co.soramitsu.feature_wallet_impl.bridge.IncomingStepsQuote
@@ -139,7 +141,13 @@ class HashiTransferViewModel @Inject constructor(
             quoteThenAsk(Pending.CONTINUE) { current ->
                 val quote = service.quoteContinueIncoming(current, transferId)
                 stepsQuote = quote
-                sheet(shown, title, texts.gas(quote.gasCost))
+                sheet(shown, title, texts.gas(quote.gasCost)).copy(
+                    notes = if (quote.needsApprove) {
+                        texts.approvalNotes(texts.amountExact(shown.ethUnits, shown.ethDecimals, shown.symbol), quote.needsApproveZero)
+                    } else {
+                        emptyList()
+                    },
+                )
             }
         }
     }
@@ -151,18 +159,36 @@ class HashiTransferViewModel @Inject constructor(
         quoteThenAsk(Pending.SPEED_UP) { current ->
             val quote = service.quoteSpeedUp(current, transferId)
             speedUpQuote = quote
-            sheet(shown, texts.string(R.string.hashi_bridge_speed_up), texts.gas(quote.fees.maximumCost))
+            val title = texts.string(R.string.hashi_bridge_speed_up)
+            val gas = texts.gas(quote.fees.maximumCost)
+            when (quote.intent) {
+                // A faster token approval moves nothing to SORA: its sheet shows what is approved
+                // (0 for the reset) and to whom, the bridge contract, not the SORA destination.
+                HashiEthIntent.APPROVE_ZERO, HashiEthIntent.APPROVE -> HashiConfirmUi(
+                    title = "$title · ${texts.string(R.string.hashi_bridge_step_allowance)}",
+                    amount = texts.amountExact(
+                        if (quote.intent == HashiEthIntent.APPROVE) shown.ethUnits else java.math.BigInteger.ZERO,
+                        shown.ethDecimals, shown.symbol,
+                    ),
+                    receive = null,
+                    from = shown.ethAccount,
+                    to = HashiBridgeContract.BRIDGE_ADDRESS,
+                    toLabel = texts.string(R.string.hashi_bridge_spender),
+                    fees = listOf(gas),
+                )
+                else -> sheet(shown, title, gas)
+            }
         }
     }
 
     /** The sheet of one Ethereum step: what moves, between which accounts, and the most its gas can cost. */
     private fun sheet(shown: HashiTransferRecord, title: String, gas: HashiFeeUi, claimAmount: java.math.BigInteger? = null): HashiConfirmUi {
-        val onEthereum = texts.amount(claimAmount ?: shown.ethUnits, shown.ethDecimals, shown.symbol)
+        val onEthereum = texts.amountExact(claimAmount ?: shown.ethUnits, shown.ethDecimals, shown.symbol)
         val outgoing = shown.direction == HashiDirection.SORA_TO_ETHEREUM
         return HashiConfirmUi(
             title = title,
             amount = onEthereum,
-            receive = if (outgoing) onEthereum else texts.amount(shown.soraUnits, shown.soraPrecision, shown.symbol),
+            receive = if (outgoing) onEthereum else texts.amountExact(shown.soraUnits, shown.soraPrecision, shown.symbol),
             from = shown.ethAccount,
             to = if (outgoing) shown.recipient else shown.wallet,
             fees = listOf(gas),

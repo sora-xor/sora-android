@@ -11,6 +11,7 @@ import java.math.BigInteger
 import jp.co.soramitsu.androidfoundation.phone.BasicClipboardManager
 import jp.co.soramitsu.androidfoundation.resource.ResourceManager
 import jp.co.soramitsu.androidfoundation.testing.MainCoroutineRule
+import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.domain.Asset
 import jp.co.soramitsu.common.domain.createAssetBalance
 import jp.co.soramitsu.common.domain.Token
@@ -226,5 +227,35 @@ class HashiBridgeViewModelsTest {
         assertEquals(HashiTransferState.CLAIM_SUBMITTED, store.get(testAccount.substrateAddress, record.id)!!.state)
         assertTrue(viewModel.state.value.canSpeedUp)
         assertEquals(HashiBridgeContract.BRIDGE_ADDRESS.lowercase(), store.get(testAccount.substrateAddress, record.id)!!.step(HashiEthIntent.CLAIM)!!.to)
+    }
+
+    @Test
+    fun `the deposit sheet names the token approvals its one PIN also signs`() = runTest {
+        every { resources.getString(R.string.hashi_bridge_confirm_approval) } returns "approve %1\$s to %2\$s"
+        // An older, smaller allowance exists: it is reset to 0 first, then the amount is approved.
+        ethereum.allowance = java.math.BigInteger.TEN
+        val viewModel = bridgeViewModel()
+        advanceUntilIdle()
+        viewModel.onDirection(HashiDirection.ETHEREUM_TO_SORA)
+        advanceUntilIdle()
+        viewModel.onAmount(BigDecimal("1.000009"))
+        viewModel.onContinue()
+        advanceUntilIdle()
+        val sheet = checkNotNull(viewModel.state.value.confirm)
+        assertEquals("1.000009 USDT", sheet.amount)
+        assertEquals(
+            listOf(
+                "approve 1.000009 USDT to ${jp.co.soramitsu.common.hashi.HashiBridgeContract.BRIDGE_ADDRESS}",
+                "s${R.string.hashi_bridge_confirm_approval_reset}",
+            ),
+            sheet.notes,
+        )
+
+        // With the allowance in place the PIN signs the deposit alone: nothing else is named.
+        viewModel.onDismissConfirm()
+        ethereum.allowance = java.math.BigInteger.valueOf(2_000_000)
+        viewModel.onContinue()
+        advanceUntilIdle()
+        assertTrue(checkNotNull(viewModel.state.value.confirm).notes.isEmpty())
     }
 }
