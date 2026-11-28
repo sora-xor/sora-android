@@ -68,6 +68,15 @@ interface HashiEthereumGateway {
     suspend fun hasNoCode(address: ByteArray): Boolean
     suspend fun pendingNonce(address: ByteArray): BigInteger
     suspend fun latestNonce(address: ByteArray): BigInteger
+
+    /**
+     * The number of the newest block Ethereum has finalized. What is in a block at or below it no
+     * reorganisation can undo; a receipt from a newer block can still disappear or change.
+     */
+    suspend fun finalizedBlock(): BigInteger
+
+    /** [latestNonce] as of the finalized block. */
+    suspend fun finalizedNonce(address: ByteArray): BigInteger
     suspend fun estimateGas(from: ByteArray, to: ByteArray, data: ByteArray, value: BigInteger): BigInteger
     suspend fun baseFee(): BigInteger
     suspend fun priorityFee(): BigInteger

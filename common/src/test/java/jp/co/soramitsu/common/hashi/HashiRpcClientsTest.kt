@@ -183,9 +183,10 @@ class HashiRpcClientsTest {
         // Only then does the reverted receipt count.
         b = { null }
         assertEquals(EthTransactionLookup.Mined(0), client.lookupEverywhere(hash))
-        // The other endpoint has it mined but no receipt to show: the same mined transaction.
+        // The other endpoint has it mined but no receipt to show: during a reorganisation that can
+        // be another block, where it succeeded. It is live, never "reverted, sign it again".
         b = { method -> if (method == "eth_getTransactionByHash") buildJsonObject { put("hash", EthHex.encode(hash)); put("blockNumber", "0x10") } else null }
-        assertEquals(EthTransactionLookup.Mined(0), client.lookupEverywhere(hash))
+        assertEquals(EthTransactionLookup.Pending, client.lookupEverywhere(hash))
         // The other endpoint does not answer: a reverted receipt alone is not enough to sign again.
         b = { IOException("timeout") }
         assertTrue(runCatching { client.lookupEverywhere(hash) }.exceptionOrNull() is HashiRpcUnavailableException)
@@ -247,6 +248,41 @@ class HashiRpcClientsTest {
         assertTrue(runCatching { client.receipt(ByteArray(31) + byteArrayOf(2)) }.isFailure)
         assertEquals(BigInteger.valueOf(1_000_000_000), client.latestBaseFee())
         assertTrue(client.isUsed(HashiBridgeContract.bridge, ByteArray(32)))
+    }
+
+    @Test
+    fun `what is final is read at Ethereum's finalized block`() = runBlocking {
+        val asked = mutableListOf<Pair<String, String>>()
+        val client = EthereumRpcClient(
+            Scripted { _, method, params ->
+                when (method) {
+                    "eth_chainId" -> "0x1"
+                    "eth_getBlockByNumber" -> {
+                        asked += method to params[0].jsonPrimitive.content
+                        buildJsonObject { put("number", "0x64"); put("baseFeePerGas", "0x1") }
+                    }
+                    "eth_getTransactionCount" -> {
+                        asked += method to params[1].jsonPrimitive.content
+                        "0x7"
+                    }
+                    "eth_call" -> {
+                        asked += method to params[1].jsonPrimitive.content
+                        // Claimed in the newest block, not yet in the finalized one.
+                        EthHex.encode(EthAbi.uintWord(if (params[1].jsonPrimitive.content == "latest") BigInteger.ONE else BigInteger.ZERO))
+                    }
+                    else -> error(method)
+                }
+            },
+            endpoints,
+        )
+        assertEquals(BigInteger.valueOf(100), client.finalizedBlockNumber())
+        assertEquals(BigInteger.valueOf(7), client.finalizedNonce(ByteArray(20)))
+        assertTrue(client.isUsed(HashiBridgeContract.bridge, ByteArray(32)))
+        assertFalse(client.isUsedFinalized(HashiBridgeContract.bridge, ByteArray(32)))
+        assertEquals(
+            listOf("eth_getBlockByNumber" to "finalized", "eth_getTransactionCount" to "finalized", "eth_call" to "latest", "eth_call" to "finalized"),
+            asked,
+        )
     }
 
     // --- SORA ---------------------------------------------------------------------------------

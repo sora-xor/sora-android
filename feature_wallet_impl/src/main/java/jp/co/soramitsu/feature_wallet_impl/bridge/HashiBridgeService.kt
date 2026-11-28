@@ -1525,7 +1525,9 @@ class HashiBridgeService(
     /**
      * Reads the receipts of every attempt of an open step. A receipt with status 1 and the
      * contract's event confirms it; status 0 means it reverted. No receipt while the nonce is
-     * already used means another transaction took the nonce. Otherwise the saved bytes of the
+     * already used means another transaction took the nonce. A failure (reverted, replaced) is
+     * believed only from what Ethereum has finalized: "Try again" signs the step anew, and a
+     * reorganisation could otherwise bring the first one back beside it. Otherwise the saved bytes of the
      * latest attempt are sent again (the same transaction; never a new signature), but only
      * while the bridge would still take what they do ([sendingRefusal]); else they are held, or
      * taken back when no node has them.
@@ -1534,6 +1536,9 @@ class HashiBridgeService(
         for (attempt in step.attempts.asReversed()) {
             val receipt = ethereum.receipt(EthHex.decodeFixed(attempt.hash, 32)) ?: continue
             val proven = receipt.status == 1 && proves(record, step, receipt)
+            // In a block Ethereum can still replace: the step stays watched (and is not sent
+            // again while a node shows it mined), and nothing is concluded from it yet.
+            if (!believed(step, proven, receipt)) return record.released()
             val next = when {
                 proven -> step.copy(state = HashiEthStepState.CONFIRMED, confirmedHash = attempt.hash, failure = null)
                 receipt.status == 1 -> step.copy(state = HashiEthStepState.REVERTED, confirmedHash = attempt.hash, failure = EVENT_MISSING)
@@ -1548,7 +1553,9 @@ class HashiBridgeService(
             // It must be seen for a while before it counts: two endpoints can briefly disagree,
             // and a step marked replaced may be signed again at a new nonce.
             val firstSeen = nonceUsedSince.getOrPut(key) { now() }
-            return if (now() - firstSeen >= REPLACED_AFTER_MILLIS) {
+            // And the transaction that took the nonce must be in a finalized block: one in a block
+            // that is replaced again leaves the nonce to this step after all.
+            return if (now() - firstSeen >= REPLACED_AFTER_MILLIS && ethereum.finalizedNonce(from) > step.nonceValue) {
                 nonceUsedSince.remove(key)
                 record.withStep(step.copy(state = HashiEthStepState.REPLACED, failure = NONCE_USED_ELSEWHERE))
             } else {
@@ -1646,10 +1653,18 @@ class HashiBridgeService(
         return record.withStep(step.copy(state = HashiEthStepState.REPLACED, failure = error.message)).copy(refusal = null)
     }
 
+    /**
+     * Whether [receipt] settles [step] now. A failure always waits for the receipt's block to be
+     * finalized, so no step is offered again while its first transaction can still come back.
+     */
+    private suspend fun believed(step: HashiEthStep, proven: Boolean, receipt: EthReceipt): Boolean =
+        proven || receipt.blockNumber <= ethereum.finalizedBlock()
+
     /** [step] confirmed or reverted by a receipt of one of its attempts, else unchanged. Never sends. */
     private suspend fun settleByReceipt(record: HashiTransferRecord, step: HashiEthStep): HashiTransferRecord {
         for (attempt in step.attempts.asReversed()) {
             val receipt = ethereum.receipt(EthHex.decodeFixed(attempt.hash, 32)) ?: continue
+            if (!believed(step, receipt.status == 1 && proves(record, step, receipt), receipt)) return record
             val next = when {
                 receipt.status == 1 && proves(record, step, receipt) -> step.copy(state = HashiEthStepState.CONFIRMED, confirmedHash = attempt.hash, failure = null)
                 receipt.status == 1 -> step.copy(state = HashiEthStepState.REVERTED, confirmedHash = attempt.hash, failure = EVENT_MISSING)

@@ -145,6 +145,14 @@ internal class FakeEthereum : HashiEthereumGateway {
     val pendingNonceAnswers = ArrayDeque<BigInteger>()
     override suspend fun pendingNonce(address: ByteArray) = pendingNonceAnswers.removeFirstOrNull() ?: pendingNonce
     override suspend fun latestNonce(address: ByteArray) = latestNonce
+
+    /** The newest block no reorganisation can undo. Receipts of [confirm] are in block 100: final unless a test says otherwise. */
+    var finalizedBlock: BigInteger = BigInteger.valueOf(1_000_000)
+    override suspend fun finalizedBlock() = finalizedBlock
+
+    /** The account's count at the finalized block; follows [latestNonce] unless a test holds it back. */
+    var finalizedNonce: BigInteger? = null
+    override suspend fun finalizedNonce(address: ByteArray) = finalizedNonce ?: latestNonce
     /** Gas the node estimates per call; a test can raise it (a token whose transfer costs more). */
     var gasEstimate: (ByteArray) -> BigInteger = { data ->
         when (EthHex.encode(data.copyOfRange(0, 4))) {
@@ -182,8 +190,8 @@ internal class FakeEthereum : HashiEthereumGateway {
         used += EthHex.encode(contract) + EthHex.encode(txHash)
     }
 
-    fun confirm(hash: String, logs: List<EthLog>, status: Int = 1) {
-        receipts[hash] = EthReceipt(status, BigInteger.valueOf(100), BigInteger.valueOf(50_000), logs, EthHex.decode(hash))
+    fun confirm(hash: String, logs: List<EthLog>, status: Int = 1, block: Long = 100) {
+        receipts[hash] = EthReceipt(status, BigInteger.valueOf(block), BigInteger.valueOf(50_000), logs, EthHex.decode(hash))
     }
 
     fun failNextSends(error: Exception = IOException("timeout")) {

@@ -51,7 +51,8 @@ sealed class EthTransactionLookup {
  * one that reports another chain is never used again. A transport failure or a malformed answer
  * moves on to the next endpoint. An answer that is an error from the node (a revert, "nonce too
  * low", …) is final: another node would say the same, so it is not asked again.
- * Only `latest`/`pending` state is read: public nodes refuse archive requests.
+ * Only `latest`/`pending` state is read, and the newest `finalized` block (about a quarter of an
+ * hour old, still within what public nodes keep): they refuse archive requests.
  */
 class EthereumRpcClient(
     private val transport: HashiRpcTransport,
@@ -172,9 +173,23 @@ class EthereumRpcClient(
     suspend fun balance(address: ByteArray): BigInteger =
         request("eth_getBalance", buildJsonArray { add(EthHex.encode(address)); add("latest") }).quantity()
 
-    suspend fun call(to: ByteArray, data: ByteArray, from: ByteArray? = null): ByteArray = revertAware {
-        request("eth_call", buildJsonArray { add(callObject(from, to, data, null)); add("latest") }).data()
+    suspend fun call(to: ByteArray, data: ByteArray, from: ByteArray? = null, block: String = LATEST): ByteArray = revertAware {
+        request("eth_call", buildJsonArray { add(callObject(from, to, data, null)); add(block) }).data()
     }
+
+    /**
+     * The number of the newest block Ethereum has finalized. What is in a block at or below it no
+     * reorganisation can undo; anything newer can still be replaced.
+     */
+    suspend fun finalizedBlockNumber(): BigInteger {
+        val block = request("eth_getBlockByNumber", buildJsonArray { add(FINALIZED); add(false) }) as? JsonObject
+            ?: throw IllegalArgumentException("ETH_BLOCK_INVALID")
+        return (block["number"] ?: throw IllegalArgumentException("ETH_BLOCK_INVALID")).quantity()
+    }
+
+    /** The account's transaction count at the newest finalized block. */
+    suspend fun finalizedNonce(address: ByteArray): BigInteger =
+        request("eth_getTransactionCount", buildJsonArray { add(EthHex.encode(address)); add(FINALIZED) }).quantity()
 
     suspend fun pendingNonce(address: ByteArray): BigInteger =
         request("eth_getTransactionCount", buildJsonArray { add(EthHex.encode(address)); add("pending") }).quantity()
@@ -235,10 +250,10 @@ class EthereumRpcClient(
 
     /**
      * What every reachable endpoint knows of the transaction [hash], the most live answer winning:
-     * a receipt with status 1 anywhere; else KNOWN when one has it pending (also over another
-     * endpoint's status-0 receipt, which a reorganisation can leave behind on a lagging node); else
-     * that status-0 receipt; else KNOWN when one has it mined but cannot show its receipt (status
-     * unknown, so it counts as live); else UNKNOWN. Anything but a status-1 receipt needs at least
+     * a receipt with status 1 anywhere; else KNOWN when one has it pending or has it mined but
+     * cannot show its receipt (status unknown, so it counts as live), also over another endpoint's
+     * status-0 receipt, which a reorganisation can leave behind on a lagging node; else that
+     * status-0 receipt; else UNKNOWN. Anything but a status-1 receipt needs at least
      * [MINIMUM_UNANIMOUS] endpoints to have answered in full, else this throws: a lagging or missing
      * endpoint must never make a mined or pending transaction look absent or reverted.
      */
@@ -271,9 +286,11 @@ class EthereumRpcClient(
             }
         }
         if (answers < minOf(MINIMUM_UNANIMOUS, endpoints.size)) throw HashiRpcUnavailableException(failure)
-        if (pending) return EthTransactionLookup.Pending
+        // An endpoint that has it in a block but cannot show the receipt yet outweighs another
+        // endpoint's status-0 receipt: during a reorganisation the two can be different blocks,
+        // and the one without a receipt may be the one that stays (its status is not known).
+        if (pending || minedWithoutReceipt) return EthTransactionLookup.Pending
         reverted?.let { return it }
-        if (minedWithoutReceipt) return EthTransactionLookup.Pending
         return EthTransactionLookup.Unknown
     }
 
@@ -298,6 +315,10 @@ class EthereumRpcClient(
     suspend fun isUsed(contract: ByteArray, txHash: ByteArray): Boolean =
         EthAbi.decodeBool(call(contract, HashiBridgeCalls.used(txHash)))
 
+    /** `used(txHash)` as of the newest finalized block: a claim no reorganisation can undo. */
+    suspend fun isUsedFinalized(contract: ByteArray, txHash: ByteArray): Boolean =
+        EthAbi.decodeBool(call(contract, HashiBridgeCalls.used(txHash), block = FINALIZED))
+
     /** The ERC-20 of a `Thischain` asset, or null when the bridge has none (zero address). */
     /** `acceptedEthTokens(token)`: the bridge takes deposits of this Ethereum-native token. */
     suspend fun isAcceptedEthToken(token: ByteArray): Boolean =
@@ -317,6 +338,8 @@ class EthereumRpcClient(
 
     private companion object {
         const val MINIMUM_UNANIMOUS = 2
+        const val LATEST = "latest"
+        const val FINALIZED = "finalized"
         val FINAL_ERROR_MARKERS = listOf(
             "revert",
             "nonce",

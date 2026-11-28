@@ -473,6 +473,11 @@ internal class FixtureEthereum(private val world: FixtureWorld) : HashiEthereumG
 
     override suspend fun latestNonce(address: ByteArray): BigInteger = world.read { chain, _ -> BigInteger.valueOf(chain.ethNonce) }
 
+    // The stand-in chain never reorganises: every block it has is final.
+    override suspend fun finalizedBlock(): BigInteger = BigInteger.valueOf(Long.MAX_VALUE)
+
+    override suspend fun finalizedNonce(address: ByteArray): BigInteger = latestNonce(address)
+
     override suspend fun estimateGas(from: ByteArray, to: ByteArray, data: ByteArray, value: BigInteger): BigInteger = world.read { chain, controls ->
         val kind = kindOf(data)
         if (kind == FixtureWorld.KIND_CLAIM && (controls.alreadyPaid || chain.requests.keys.any { it in chain.paid && EthHex.encode(data).contains(it.removePrefix("0x")) })) {
