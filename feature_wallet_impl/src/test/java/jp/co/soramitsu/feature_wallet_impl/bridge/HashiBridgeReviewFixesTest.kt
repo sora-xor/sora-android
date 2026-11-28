@@ -123,4 +123,27 @@ class HashiBridgeReviewFixesTest {
         store.put(deposit)
         assertEquals(2, service.speedUp(testAccount, deposit.id, quote).step(HashiEthIntent.DEPOSIT)!!.attempts.size)
     }
+
+    // --- No claim while the bridge holds the request (I-M) ----------------------------------------
+
+    @Test
+    fun `a withdrawal the bridge froze or marked broken after it was ready is not claimed`() = runBlocking {
+        val service = appStart()
+        val ready = service.readyToClaim()
+        val quote = service.quoteClaim(testAccount, ready.id)
+
+        // The page still shows "ready" (its saved state is older than the chain).
+        sora.status(requestHash, HashiRequestStatus.FROZEN)
+        assertEquals(HashiTransferState.READY_TO_CLAIM, saved(ready.id).state)
+        assertEquals("REQUEST_FROZEN", refusal { service.quoteClaim(testAccount, ready.id) }?.detail)
+        assertEquals("REQUEST_FROZEN", refusal { service.sendClaim(testAccount, ready.id, quote) }?.detail)
+        sora.status(requestHash, HashiRequestStatus.BROKEN)
+        assertEquals("REQUEST_BROKEN", refusal { service.sendClaim(testAccount, ready.id, quote) }?.detail)
+        assertEquals("nothing was signed", 0, accounts.derivations)
+        assertTrue(ethereum.sent.isEmpty())
+
+        // Approved again: the same sheet is taken.
+        sora.status(requestHash, HashiRequestStatus.APPROVALS_READY)
+        assertEquals(HashiTransferState.CLAIM_SUBMITTED, service.sendClaim(testAccount, ready.id, quote).state)
+    }
 }

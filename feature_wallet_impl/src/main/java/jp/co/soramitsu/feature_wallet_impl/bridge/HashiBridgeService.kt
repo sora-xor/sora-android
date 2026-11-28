@@ -477,6 +477,7 @@ class HashiBridgeService(
             throw HashiRefusal(HashiRefusal.Reason.NOT_READY)
         }
         requireRepeatable(record)
+        requireApprovedOnSora(record)
         val claim = planClaim(record)
         if (ethereum.isUsed(claim.contract, claim.txHash)) {
             markAlreadyReceivedWhenFinal(record, claim)
@@ -490,6 +491,19 @@ class HashiBridgeService(
         val fees = fees(from, claim.contract, claim.data, BigInteger.ZERO)
         if (ethereum.balance(from) < fees.maximumCost) throw HashiRefusal(HashiRefusal.Reason.INSUFFICIENT_ETH_FOR_GAS)
         return ClaimQuote(claim, fees, ethereum.pendingNonce(from), record.signedHashes, record.confirmations)
+    }
+
+    /**
+     * A claim is signed only while SORA's request is approved now. The saved state can be older
+     * than the chain: a request the bridge has frozen or marked broken since keeps its signatures
+     * on SORA, but it must wait for the bridge, not be claimed.
+     */
+    private suspend fun requireApprovedOnSora(record: HashiTransferRecord) {
+        val requestHash = EthHex.decodeFixed(record.requestHash ?: throw HashiRefusal(HashiRefusal.Reason.NOT_READY), 32)
+        val status = sora.requestStatus(requestHash)?.status
+        if (status != HashiRequestStatus.APPROVALS_READY && status != HashiRequestStatus.DONE) {
+            throw HashiRefusal(HashiRefusal.Reason.NOT_READY, "REQUEST_${status?.name ?: "UNKNOWN"}")
+        }
     }
 
     /** Mined without its proof, or a deposit whose nonce went elsewhere: again could pay twice. */
@@ -522,6 +536,7 @@ class HashiBridgeService(
             throw HashiRefusal(HashiRefusal.Reason.NOT_READY)
         }
         requireRepeatable(record)
+        requireApprovedOnSora(record)
         // The same claim at a new nonce only when the old nonce was consumed by another
         // transaction or ours reverted (the step is then REPLACED or REVERTED, never open).
         val again = planClaim(record)
