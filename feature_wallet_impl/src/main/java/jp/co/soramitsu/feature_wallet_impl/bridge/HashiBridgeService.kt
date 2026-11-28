@@ -79,6 +79,12 @@ class HashiRefusal(val reason: Reason, val detail: String? = null) : Exception(r
          * Nothing was signed; the page shows the new cost and asks again.
          */
         COST_CHANGED,
+
+        /**
+         * What would arrive on Ethereum is no longer what the sheet showed (the token's
+         * denomination changed since). Nothing was signed; the form shows the new amount.
+         */
+        PAYOUT_CHANGED,
         READ_FAILED,
     }
 }
@@ -394,6 +400,11 @@ class HashiBridgeService(
         // account's key, so an address of a phrase the wallet no longer has must not be used.
         val ethAccount = accounts.verifiedAddress(account) ?: throw HashiRefusal(HashiRefusal.Reason.NO_ETHEREUM_ACCOUNT)
         check(HashiSoraCalls.isU128(quote.soraAmount)) { "HASHI_AMOUNT_RANGE_INVALID" }
+        // The sheet showed what arrives on Ethereum at the denomination read for the quote. SORA
+        // converts at the denomination of the block that takes the transfer: read again right
+        // before the signature, a changed one means another payout than the person confirmed.
+        val payoutNow = HashiAmounts.expectedEthAmount(quote.soraAmount, quote.asset, sora.denominationFactor(quote.asset.assetId))
+        if (payoutNow != quote.ethAmount) throw HashiRefusal(HashiRefusal.Reason.PAYOUT_CHANGED)
         val prepared = sora.signTransfer(account, quote.asset.assetId, quote.recipient, quote.soraAmount)
         val record = HashiTransferRecord(
             id = newId(),

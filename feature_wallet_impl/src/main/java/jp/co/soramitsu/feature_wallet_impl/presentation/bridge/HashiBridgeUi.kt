@@ -217,6 +217,7 @@ class HashiTexts(private val resources: ResourceManager, private val numbers: Nu
         HashiRefusal.Reason.ALREADY_RECEIVED -> resources.getString(R.string.hashi_bridge_state_already_received)
         HashiRefusal.Reason.EARLIER_TRANSACTION_PENDING -> resources.getString(R.string.hashi_bridge_error_pending)
         HashiRefusal.Reason.COST_CHANGED -> resources.getString(R.string.hashi_bridge_error_cost_changed)
+        HashiRefusal.Reason.PAYOUT_CHANGED -> resources.getString(R.string.hashi_bridge_error_payout_changed)
         HashiRefusal.Reason.READ_FAILED -> resources.getString(R.string.hashi_bridge_error_read)
     }
 

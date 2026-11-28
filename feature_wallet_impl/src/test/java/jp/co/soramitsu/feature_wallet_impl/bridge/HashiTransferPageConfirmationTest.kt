@@ -284,4 +284,30 @@ class HashiTransferPageConfirmationTest {
         assertTrue(page.state.value.confirm!!.notes.isEmpty())
         finish()
     }
+
+    @Test
+    fun `a claim of another amount than the transfer's sheet showed says so`() = runTest {
+        every { resources.getString(R.string.hashi_bridge_claim_amount_changed) } returns "approved %1\$s expected %2\$s"
+        val service = service()
+        val record = service.readyToClaim()
+        val page = page(service, record.id)
+        advanceUntilIdle()
+        page.onPrimaryAction()
+        advanceUntilIdle()
+        assertEquals("the approved amount is the confirmed one: no note", null, page.state.value.confirm!!.warning)
+        page.onDismissConfirm()
+
+        // The token's denomination changed before SORA took the transfer: SORA approved tenfold.
+        sora.factors[USDT_ID] = BigInteger.TEN
+        sora.approved[EthHex.encode(requestHash)] = HashiApprovedRequest(
+            HashiCurrency.TokenAddress(USDT_TOKEN), million.multiply(BigInteger.TEN), TestEthAccount.address,
+            ByteArray(20) { 3 }, requestHash, listOf(HashiPeerSignature(ByteArray(32) { 1 }, ByteArray(32) { 2 }, 1)),
+        )
+        page.onPrimaryAction()
+        advanceUntilIdle()
+        val sheet = page.state.value.confirm!!
+        assertEquals("10 USDT", sheet.amount)
+        assertEquals("approved 10 USDT expected 1 USDT", sheet.warning)
+        finish()
+    }
 }

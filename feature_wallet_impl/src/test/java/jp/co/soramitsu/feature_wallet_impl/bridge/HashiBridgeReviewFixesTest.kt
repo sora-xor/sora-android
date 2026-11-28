@@ -124,6 +124,27 @@ class HashiBridgeReviewFixesTest {
         assertEquals(2, service.speedUp(testAccount, deposit.id, quote).step(HashiEthIntent.DEPOSIT)!!.attempts.size)
     }
 
+    // --- The payout is the one the sheet showed (A-h) ---------------------------------------------
+
+    @Test
+    fun `a withdrawal is not signed when the payout its sheet showed changed before the PIN`() = runBlocking {
+        val service = appStart()
+        val quote = service.quoteOutgoing(testAccount, USDT_ID, BigDecimal.ONE, recipient)
+        assertEquals(million, quote.ethAmount)
+        // The token's denomination changes while the sheet is open.
+        sora.factors[USDT_ID] = BigInteger.TEN
+        assertEquals(HashiRefusal.Reason.PAYOUT_CHANGED, refusal { service.sendOutgoing(testAccount, quote, "USDT") }?.reason)
+        assertTrue("nothing was signed", sora.signed.isEmpty())
+        assertTrue(sora.submitted.isEmpty())
+        assertTrue(store.transfers(testAccount.substrateAddress).isEmpty())
+
+        // The form shows the new payout, and that one can be confirmed.
+        val again = service.quoteOutgoing(testAccount, USDT_ID, BigDecimal.ONE, recipient)
+        assertEquals(million.multiply(BigInteger.TEN), again.ethAmount)
+        service.sendOutgoing(testAccount, again, "USDT")
+        assertEquals(1, sora.submitted.size)
+    }
+
     // --- No claim while the bridge holds the request (I-M) ----------------------------------------
 
     @Test

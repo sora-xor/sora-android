@@ -135,7 +135,18 @@ class HashiTransferViewModel @Inject constructor(
             quoteThenAsk(Pending.CLAIM) { current ->
                 val quote = service.quoteClaim(current, transferId)
                 claimQuote = quote
-                sheet(shown, title, texts.gas(quote.fees.maximumCost), quote.claim.amount)
+                sheet(shown, title, texts.gas(quote.fees.maximumCost), quote.claim.amount).copy(
+                    // SORA approved another amount than the transfer's sheet showed (the token's
+                    // denomination changed in between): the claim pays what SORA approved, and says so.
+                    warning = if (quote.claim.amount == shown.ethUnits) {
+                        null
+                    } else {
+                        texts.string(R.string.hashi_bridge_claim_amount_changed).format(
+                            texts.amountExact(quote.claim.amount, shown.ethDecimals, shown.symbol),
+                            texts.amountExact(shown.ethUnits, shown.ethDecimals, shown.symbol),
+                        )
+                    },
+                )
             }
         } else {
             quoteThenAsk(Pending.CONTINUE) { current ->
