@@ -1220,6 +1220,42 @@ class HashiBridgeService(
     }
 
     /**
+     * A faster replacement signs the contract, the Ether value and the call data of the saved
+     * step again. They must be exactly what the transfer on the sheet means: the token and the
+     * bridge for an approval of its amount, the bridge and the saved SORA account for its deposit,
+     * the claim SORA approved for this transfer. Anything else in the saved step (a damaged or
+     * altered file) is never signed.
+     */
+    private suspend fun requireStepOfTransfer(record: HashiTransferRecord, step: HashiEthStep) {
+        val incoming = record.direction == HashiDirection.ETHEREUM_TO_SORA
+        val token = EthHex.decodeFixed(record.ethToken, EthAddress.SIZE)
+        val expected: Triple<ByteArray, BigInteger, ByteArray>? = when (step.intent) {
+            HashiEthIntent.APPROVE_ZERO -> Triple(token, BigInteger.ZERO, HashiBridgeCalls.approve(HashiBridgeContract.bridge, BigInteger.ZERO))
+                .takeIf { incoming }
+            HashiEthIntent.APPROVE -> Triple(token, BigInteger.ZERO, HashiBridgeCalls.approve(HashiBridgeContract.bridge, record.ethUnits))
+                .takeIf { incoming }
+            HashiEthIntent.DEPOSIT -> if (!incoming) {
+                null
+            } else {
+                val destination = EthHex.decodeFixed(record.recipient, 32)
+                if (EthAddress.equal(token, EthAddress.ZERO)) {
+                    Triple(HashiBridgeContract.bridge, record.ethUnits, HashiBridgeCalls.sendEthToSidechain(destination))
+                } else {
+                    Triple(HashiBridgeContract.bridge, BigInteger.ZERO, HashiBridgeCalls.sendErc20ToSidechain(destination, record.ethUnits, token))
+                }
+            }
+            HashiEthIntent.CLAIM -> if (incoming) null else planClaim(record).let { Triple(it.contract, BigInteger.ZERO, it.data) }
+        }
+        val same = expected != null &&
+            runCatching {
+                EthAddress.equal(EthHex.decodeFixed(step.to, EthAddress.SIZE), expected.first) &&
+                    BigInteger(step.value) == expected.second &&
+                    EthHex.decode(step.data).contentEquals(expected.third)
+            }.getOrDefault(false)
+        if (!same) throw HashiRefusal(HashiRefusal.Reason.NOT_READY, "STEP_NOT_OF_TRANSFER")
+    }
+
+    /**
      * A step that is mined and only waits for its block to be finalized is still open, but there
      * is nothing left to make faster: a replacement at its nonce could never be mined.
      */
@@ -1237,6 +1273,7 @@ class HashiBridgeService(
         val record = store.get(account.substrateAddress, recordId) ?: throw HashiRefusal(HashiRefusal.Reason.NOT_READY)
         val step = record.ethSteps.lastOrNull { it.state.isOpen } ?: throw HashiRefusal(HashiRefusal.Reason.NOT_READY)
         val from = parseAddress(record.ethAccount)
+        requireStepOfTransfer(record, step)
         requireNotMined(step)
         requireStillWanted(record, step, from)
         val old = feesOf(step)
@@ -1265,6 +1302,7 @@ class HashiBridgeService(
                 throw HashiRefusal(HashiRefusal.Reason.EARLIER_TRANSACTION_PENDING)
             }
             val from = parseAddress(record.ethAccount)
+            requireStepOfTransfer(record, step)
             requireNotMined(step)
             requireStillWanted(record, step, from)
             val fees = quote.fees

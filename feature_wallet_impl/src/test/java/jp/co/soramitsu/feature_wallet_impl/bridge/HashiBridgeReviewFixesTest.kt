@@ -1,0 +1,126 @@
+package jp.co.soramitsu.feature_wallet_impl.bridge
+
+import java.io.IOException
+import java.math.BigDecimal
+import java.math.BigInteger
+import jp.co.soramitsu.common.ethereum.EthHex
+import jp.co.soramitsu.common.hashi.HashiApprovedRequest
+import jp.co.soramitsu.common.hashi.HashiBridgeCalls
+import jp.co.soramitsu.common.hashi.HashiBridgeContract
+import jp.co.soramitsu.common.hashi.HashiCurrency
+import jp.co.soramitsu.common.hashi.HashiPeerSignature
+import jp.co.soramitsu.common.hashi.HashiRequestStatus
+import jp.co.soramitsu.xsubstrate.ss58.SS58Encoder.toAccountId
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The defects the independent reviews of 2026-11-27 found in the bridge's service, one test each. */
+class HashiBridgeReviewFixesTest {
+
+    private val sora = FakeSora()
+    private val ethereum = FakeEthereum()
+    private val accounts = FakeAccounts()
+    private val store = InMemoryStore()
+    private var clock = 1_000_000L
+    private var ids = 0
+
+    private fun appStart() = HashiBridgeService(
+        sora, ethereum, accounts, store, { clock }, { "t${++ids}" }, pollIntervalMillis = 0, backgroundMonitoring = false,
+    )
+
+    private val recipient = "0x94b3c5Fc67b0c63beFCC74D7Afcd333baa697B2A"
+    private val requestHash = ByteArray(32) { 0x11 }
+    private val destination: ByteArray get() = testAccount.substrateAddress.toAccountId()
+    private val million = BigInteger.valueOf(1_000_000)
+
+    private suspend fun saved(id: String) = checkNotNull(store.get(testAccount.substrateAddress, id))
+
+    private fun refusal(block: suspend () -> Unit): HashiRefusal? =
+        runCatching { runBlocking { block() } }.exceptionOrNull() as? HashiRefusal
+
+    private fun approve(amount: BigInteger = million, currency: HashiCurrency = HashiCurrency.TokenAddress(USDT_TOKEN)) {
+        sora.approved[EthHex.encode(requestHash)] = HashiApprovedRequest(
+            currency = currency,
+            amount = amount,
+            to = EthHex.decode(recipient),
+            from = destination.copyOf(20),
+            txHash = requestHash,
+            signatures = listOf(HashiPeerSignature(ByteArray(32) { 1 }, ByteArray(32) { 2 }, 0)),
+        )
+        sora.status(requestHash, HashiRequestStatus.APPROVALS_READY)
+    }
+
+    private suspend fun HashiBridgeService.readyToClaim(): HashiTransferRecord {
+        val sent = sendOutgoing(testAccount, quoteOutgoing(testAccount, USDT_ID, BigDecimal.ONE, recipient), "USDT")
+        approve()
+        return refresh(testAccount, sent.id)!!.also { assertEquals(HashiTransferState.READY_TO_CLAIM, it.state) }
+    }
+
+    /** A deposit a node took, with no receipt yet. */
+    private suspend fun HashiBridgeService.broadcastDeposit(): HashiTransferRecord {
+        ethereum.allowance = million
+        ethereum.failNextSends(IOException("connection lost"))
+        val unsent = startIncoming(testAccount, quoteIncoming(testAccount, USDT_ID, BigDecimal.ONE), "USDT")
+        ethereum.sendFailure = null
+        refreshOpen()
+        return saved(unsent.id).also { assertEquals(HashiEthStepState.BROADCAST, it.step(HashiEthIntent.DEPOSIT)!!.state) }
+    }
+
+    // --- Speed up signs only what the transfer means (I-B) ----------------------------------------
+
+    @Test
+    fun `speed up refuses a saved claim whose destination or call data is not the transfer's`() = runBlocking {
+        val service = appStart()
+        val ready = service.readyToClaim()
+        val claim = service.sendClaim(testAccount, ready.id, service.quoteClaim(testAccount, ready.id))
+        val step = claim.step(HashiEthIntent.CLAIM)!!
+        // The sheet was made from the transfer as it is.
+        val quote = service.quoteSpeedUp(testAccount, claim.id)
+        val derivations = accounts.derivations
+
+        // The saved step now names another contract (a damaged or altered file).
+        val elsewhere = "0x" + "be".repeat(20)
+        store.put(claim.withStep(step.copy(to = elsewhere)))
+        assertEquals("STEP_NOT_OF_TRANSFER", refusal { service.quoteSpeedUp(testAccount, claim.id) }?.detail)
+        assertEquals("STEP_NOT_OF_TRANSFER", refusal { service.speedUp(testAccount, claim.id, quote) }?.detail)
+
+        // Or other call data, or Ether attached.
+        store.put(claim.withStep(step.copy(data = step.data.dropLast(2) + "ff")))
+        assertEquals("STEP_NOT_OF_TRANSFER", refusal { service.speedUp(testAccount, claim.id, quote) }?.detail)
+        store.put(claim.withStep(step.copy(value = "1000000000000000000")))
+        assertEquals("STEP_NOT_OF_TRANSFER", refusal { service.speedUp(testAccount, claim.id, quote) }?.detail)
+        assertEquals("nothing was signed", derivations, accounts.derivations)
+
+        // The step as it was saved is still sped up.
+        store.put(claim)
+        val faster = service.speedUp(testAccount, claim.id, quote)
+        assertEquals(2, faster.step(HashiEthIntent.CLAIM)!!.attempts.size)
+    }
+
+    @Test
+    fun `speed up refuses a saved deposit or approval that is not this transfer's`() = runBlocking {
+        val service = appStart()
+        val deposit = service.broadcastDeposit()
+        val step = deposit.step(HashiEthIntent.DEPOSIT)!!
+        val quote = service.quoteSpeedUp(testAccount, deposit.id)
+        val derivations = accounts.derivations
+
+        // The same call with another SORA destination.
+        val other = HashiBridgeCalls.sendErc20ToSidechain(ByteArray(32) { 0x77 }, million, USDT_TOKEN)
+        store.put(deposit.withStep(step.copy(data = EthHex.encode(other))))
+        assertEquals("STEP_NOT_OF_TRANSFER", refusal { service.speedUp(testAccount, deposit.id, quote) }?.detail)
+        // An approval for another spender, saved under the deposit's place.
+        val approval = HashiBridgeCalls.approve(EthHex.decode("0x" + "be".repeat(20)), million)
+        store.put(deposit.withStep(step.copy(to = EthHex.encode(USDT_TOKEN), data = EthHex.encode(approval))))
+        assertEquals("STEP_NOT_OF_TRANSFER", refusal { service.quoteSpeedUp(testAccount, deposit.id) }?.detail)
+        assertEquals(derivations, accounts.derivations)
+
+        store.put(deposit)
+        assertEquals(2, service.speedUp(testAccount, deposit.id, quote).step(HashiEthIntent.DEPOSIT)!!.attempts.size)
+    }
+}
