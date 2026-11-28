@@ -137,11 +137,27 @@ class HashiLiveMainnetTest {
             val claim = HashiClaimPlanner.plan(asset, request, request.to, request.amount)
             assertEquals(case.getValue("calldata").jsonPrimitive.content, EthHex.encode(claim.data))
             assertTrue(ethereum.isUsed(claim.contract, claim.txHash))
+            // Paid long ago: also as of the finalized block (the read that closes a transfer for good).
+            assertTrue(ethereum.isUsedFinalized(claim.contract, claim.txHash))
             val revert = runCatching { ethereum.estimateGas(request.to, claim.contract, claim.data) }.exceptionOrNull()
             println("LIVE claim ${case.getValue("requestHash").jsonPrimitive.content}: $revert ${(revert as? EthCallRevertedException)?.reason}")
             assertTrue(revert is EthCallRevertedException)
             assertEquals("txHash already used", (revert as EthCallRevertedException).reason)
         }
+    }
+
+    @Test
+    fun `the public Ethereum endpoints answer at the finalized block, and SORA's node is SORA mainnet`() = runBlocking {
+        val latest = ethereum.blockNumber()
+        val finalized = ethereum.finalizedBlockNumber()
+        val account = EthHex.decode("0x9858EfFD232B4033E47d90003D41EC34EcaEda94")
+        val finalizedNonce = ethereum.finalizedNonce(account)
+        println("LIVE latest=$latest finalized=$finalized (behind by ${latest.subtract(finalized)}) finalizedNonce=$finalizedNonce genesis=${sora.genesisHash()}")
+        // Two epochs or more behind the head, and within what a public node keeps state for.
+        assertTrue(finalized < latest)
+        assertTrue(latest.subtract(finalized) < java.math.BigInteger.valueOf(1_000))
+        assertTrue(finalizedNonce <= ethereum.latestNonce(account))
+        assertEquals(HashiSoraRpcClient.SORA_MAINNET_GENESIS, sora.genesisHash())
     }
 
     @Test
