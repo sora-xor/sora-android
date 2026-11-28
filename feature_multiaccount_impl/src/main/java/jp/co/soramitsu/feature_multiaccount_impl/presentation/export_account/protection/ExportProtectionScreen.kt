@@ -69,6 +69,17 @@ internal fun ExportProtection(
                 style = MaterialTheme.customTypography.paragraphM,
                 color = MaterialTheme.customColors.fgPrimary,
             )
+            state.noteResource?.let { note ->
+                Text(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .wrapContentHeight()
+                        .padding(bottom = Dimens.x3),
+                    text = stringResource(id = note),
+                    style = MaterialTheme.customTypography.paragraphM,
+                    color = MaterialTheme.customColors.fgPrimary,
+                )
+            }
 
             ExportProtectionItems(
                 state,

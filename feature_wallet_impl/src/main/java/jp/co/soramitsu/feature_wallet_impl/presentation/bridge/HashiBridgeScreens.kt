@@ -244,6 +244,15 @@ private fun HashiEthereumAccountCard(state: HashiBridgeUiState, onCopyAddress: (
                 color = MaterialTheme.customColors.fgSecondary,
             )
             val address = state.ethereumAccount
+            if (address != null) {
+                // Before anything is sent to this address: what restores it, and what does not.
+                Text(
+                    modifier = Modifier.testTagAsId("HashiEthereumBackupNote"),
+                    text = stringResource(R.string.hashi_bridge_ethereum_backup),
+                    style = MaterialTheme.customTypography.paragraphXS,
+                    color = MaterialTheme.customColors.fgSecondary,
+                )
+            }
             if (address == null) {
                 val loading = stringResource(R.string.common_loading)
                 Text(

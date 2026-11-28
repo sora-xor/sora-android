@@ -195,7 +195,14 @@ class AppHashiEthereumAccounts(
 ) : HashiEthereumAccounts {
 
     override suspend fun address(account: SoraAccount): String? {
-        store.ethereumAddress(account.substrateAddress)?.let { return it }
+        val cached = store.ethereumAddress(account.substrateAddress)
+        if (cached != null) {
+            // The saved address is shown as a receiving address only while this account still has
+            // the phrase that makes its key. An account imported again from a raw seed or a JSON
+            // file keeps its bridge file, but can no longer sign for that address: funds sent
+            // there could not be moved from this phone.
+            return cached.takeIf { withContext(keyWork) { hasPhrase(account) } }
+        }
         return withContext(keyWork) {
             val key = deriveOrNull(account) ?: return@withContext null
             try {
@@ -245,6 +252,10 @@ class AppHashiEthereumAccounts(
         if (!material.hasPhrase) return null
         return EthereumKeyDerivation.derive(material.phraseWords.joinToString(" "))
     }
+
+    /** The account still has the recovery phrase that re-derives it (and so its Ethereum key). */
+    private suspend fun hasPhrase(account: SoraAccount): Boolean =
+        !credentials.isExplicitWatchOnly(account) && credentials.retrieveBackupMaterial(account).hasPhrase
 }
 
 /** The operators' signer report from the app's remote config document, read fresh each time. */
