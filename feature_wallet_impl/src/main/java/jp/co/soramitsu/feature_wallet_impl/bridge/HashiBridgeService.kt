@@ -1014,6 +1014,13 @@ class HashiBridgeService(
             ethereum.estimateGas(from, to, data, value)
         } catch (revert: EthCallRevertedException) {
             throw HashiRefusal(HashiRefusal.Reason.CALL_REVERTED, revert.reason)
+        } catch (error: HashiRpcErrorException) {
+            // The node cannot price the call because the account lacks the Ether for it: that is
+            // what the person is told, not "could not read".
+            if (error.message.contains("insufficient funds", ignoreCase = true)) {
+                throw HashiRefusal(HashiRefusal.Reason.INSUFFICIENT_ETH_FOR_GAS)
+            }
+            throw error
         }
         val baseFee = ethereum.baseFee()
         return HashiEthereumPolicy.fees(baseFee, ethereum.priorityFee(), estimate) to baseFee

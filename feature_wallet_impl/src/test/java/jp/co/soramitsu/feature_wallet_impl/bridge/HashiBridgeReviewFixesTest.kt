@@ -202,4 +202,20 @@ class HashiBridgeReviewFixesTest {
             appStart().quoteIncoming(testAccount, HashiBridgeContract.ETH_ASSET_ID, BigDecimal("0.01")).gasCostEstimate,
         )
     }
+
+    // --- Robustness -------------------------------------------------------------------------------
+
+    @Test
+    fun `too little Ether to price a step is said as that, not as a failed read`() = runBlocking {
+        val service = appStart()
+        val ready = service.readyToClaim()
+        ethereum.gasEstimate = {
+            throw jp.co.soramitsu.common.hashi.HashiRpcErrorException(-32000, "insufficient funds for gas * price + value", null)
+        }
+        assertEquals(HashiRefusal.Reason.INSUFFICIENT_ETH_FOR_GAS, refusal { service.quoteClaim(testAccount, ready.id) }?.reason)
+        // Any other answer of the node is still an error of the read, never a made-up reason.
+        ethereum.gasEstimate = { throw jp.co.soramitsu.common.hashi.HashiRpcErrorException(-32000, "header not found", null) }
+        assertNull(refusal { service.quoteClaim(testAccount, ready.id) })
+        assertNotNull(runCatching { service.quoteClaim(testAccount, ready.id) }.exceptionOrNull())
+    }
 }
