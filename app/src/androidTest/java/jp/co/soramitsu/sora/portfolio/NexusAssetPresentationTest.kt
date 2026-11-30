@@ -22,6 +22,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendRecipientRow
+import jp.co.soramitsu.feature_wallet_api.domain.interfaces.SendRecipientBook
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -41,6 +43,10 @@ class NexusAssetPresentationTest {
         FileManagerImpl(context),
         resources,
         DateTimeFormatter(LanguagesHolder(), resources, context),
+        object : SendRecipientBook {
+            override suspend fun suggestions(network: WalletNetworkId, walletId: String, sentTo: List<String>) = emptyList<SendRecipientRow>()
+            override fun isAddress(network: WalletNetworkId, text: String) = false
+        },
     )
     private val address = IrohaAddressCodec.encode(ByteArray(32) { (it * 7 + 3).toByte() },
         NexusNetworks.taira.chainDiscriminant)

@@ -34,7 +34,6 @@ import jp.co.soramitsu.feature_select_node_impl.presentation.select.SelectNodeVi
 import jp.co.soramitsu.feature_select_node_impl.presentation.select.model.*
 import jp.co.soramitsu.feature_select_node_impl.presentation.select.ui.SelectNodeScreen
 import jp.co.soramitsu.feature_select_node_impl.presentation.details.*
-import jp.co.soramitsu.feature_wallet_impl.presentation.contacts.*
 import jp.co.soramitsu.feature_wallet_impl.presentation.claim.*
 import jp.co.soramitsu.ui_core.component.input.InputTextState
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -206,23 +205,6 @@ class SettingsAndAccountsInteractionTest {
         node(R.string.select_node_how_to_run_node).performClick()
         verify(exactly = 1) { vm.onSubmit() }
         verify(exactly = 1) { vm.onHowToRunNode() }
-    }
-    @Test fun contactsForwardTheExactChosenAddressAndEditedSearch() {
-        val edits = mutableListOf<String>()
-        show(false) { ContactsScreen(InputTextState(label = "Find an address"), { edits += it.text }, R.string.address_not_found_1,
-            listOf(ContactsListItem(addressA, ColorDrawable(Color.RED)), ContactsListItem(addressB, ColorDrawable(Color.BLUE))),
-            isMyAddress = false, onScanClick = {}, onCloseSearchClick = {}, onAccountClick = { events += it }) }
-        compose.onNode(hasSetTextAction()).performTextReplacement("Alice")
-        compose.onNodeWithTag("jp.co.soramitsu.sora.develop:id/SearchItemN1").performClick()
-        compose.runOnIdle { assertEquals(listOf("Alice"), edits); assertEquals(listOf(addressB), events) }
-    }
-    @Test fun contactsExplainWhenTheRecipientIsTheCurrentWallet() {
-        val same = mutableStateOf(true)
-        show(false) { ContactsScreen(InputTextState(), {}, R.string.address_not_found_1, emptyList(),
-            isMyAddress = same.value, onScanClick = {}, onCloseSearchClick = {}, onAccountClick = {}) }
-        node(R.string.invoice_scan_error_match).assertExists()
-        compose.runOnIdle { same.value = false }
-        node(R.string.invoice_scan_error_match).assertDoesNotExist()
     }
     @Test fun legacyClaimRequiresExplicitConfirmationAndWritableWallet() {
         show { ClaimScreen(ClaimState(false), { events += "claim" }, {}) }

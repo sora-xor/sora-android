@@ -194,17 +194,18 @@ class PortfolioHostFlowTest {
             verify(exactly = 1) { hub.onPoolClick("xor" to "val"); hub.onStartReferral(); hub.onBackupBannerClick(); hub.onEditViewClick() }
         }
     }
-    @Test fun soraOnlySendUsesExistingPortfolioFlow() {
-        choose(WalletNetworkId.SORA2); show(); click(R.string.common_send)
-        compose.runOnIdle { verify(exactly = 1) { portfolio.onQuickSend() }; verify(exactly = 0) { hub.openNexusSend(any()) } }
+    // Send asks nothing first: its form has the networks on top, whatever the wallet has.
+    @Test fun sendOpensItsFormAtOnceWhateverNetworksTheWalletHas() {
+        show()
+        for (networks in listOf(arrayOf(WalletNetworkId.SORA2), arrayOf(WalletNetworkId.SORA2, WalletNetworkId.TAIRA), arrayOf(WalletNetworkId.MINAMOTO))) {
+            choose(*networks); click(R.string.common_send)
+            for (network in networks) compose.onNodeWithTag("NetworkChoice${network.wireId}").assertDoesNotExist()
+        }
+        compose.runOnIdle { verify(exactly = 3) { portfolio.onQuickSend() }; verify(exactly = 0) { hub.openNexusSend(any()) } }
     }
     @Test fun noNetworkChoicesUsesDashboardReceive() {
         show(); click(R.string.common_receive)
         compose.runOnIdle { verify(exactly = 1) { portfolio.onQuickReceive() } }
-    }
-    @Test fun singleNexusSendUsesMatchingCurrentBalance() {
-        choose(WalletNetworkId.MINAMOTO); show(); click(R.string.common_send)
-        compose.runOnIdle { verify(exactly = 1) { hub.openNexusSend(balances.value.single()) }; verify(exactly = 0) { portfolio.onQuickSend() } }
     }
     @Test fun singleNexusReceiveOpensThatNetworksReceivePage() {
         choose(WalletNetworkId.MINAMOTO); show(); click(R.string.common_receive)
@@ -212,29 +213,15 @@ class PortfolioHostFlowTest {
         compose.runOnIdle { verify(exactly = 0) { hub.openNexusSend(any()) } }
     }
     @Test fun multiNetworkPickerSoraChoiceReturnsToDashboard() {
-        choose(WalletNetworkId.SORA2, WalletNetworkId.MINAMOTO); show(); click(R.string.common_send)
+        choose(WalletNetworkId.SORA2, WalletNetworkId.MINAMOTO); show(); click(R.string.common_receive)
         compose.onNodeWithTag("NetworkChoicesora2").performClick()
-        compose.runOnIdle { verify(exactly = 1) { portfolio.openSora2Action(WalletAction.SEND) } }
+        compose.runOnIdle { verify(exactly = 1) { portfolio.openSora2Action(WalletAction.RECEIVE) } }
         compose.onNodeWithTag("NetworkChoiceminamoto").assertDoesNotExist()
     }
     @Test fun multiNetworkPickerNexusChoiceSelectsExactNetwork() {
-        choose(WalletNetworkId.SORA2, WalletNetworkId.MINAMOTO); show(); click(R.string.common_send)
+        choose(WalletNetworkId.SORA2, WalletNetworkId.MINAMOTO); show(); click(R.string.common_receive)
         compose.onNodeWithTag("NetworkChoiceminamoto").performClick()
-        compose.runOnIdle { verify(exactly = 1) { hub.openNexusSend(balances.value.single()) } }
-    }
-    @Test fun pausedLiveNetworkStaysInPickerAndBecomesAvailableWhenItsReadRecovers() {
-        choose(WalletNetworkId.SORA2, WalletNetworkId.TAIRA)
-        choices = choices.map { if (it.id == WalletNetworkId.TAIRA) it.copy(unavailable = WalletNetworkUnavailable.PAUSED) else it }
-        balances.value = listOf(balance(network = WalletNetworkId.TAIRA, address = "main-taira", available = false))
-        show(); click(R.string.common_send)
-        compose.onNodeWithTag("NetworkChoicetaira").assertIsNotEnabled()
-        compose.runOnIdle {
-            verify(exactly = 0) { portfolio.onQuickSend(); portfolio.openSora2Action(any()) }
-            choose(WalletNetworkId.SORA2, WalletNetworkId.TAIRA)
-            balances.value = listOf(balance(network = WalletNetworkId.TAIRA, address = "main-taira"))
-        }
-        compose.onNodeWithTag("NetworkChoicetaira").assertIsEnabled().performClick()
-        compose.runOnIdle { verify(exactly = 1) { hub.openNexusSend(balances.value.single()) } }
+        compose.onNodeWithText("${NexusRoutes.RECEIVE}:minamoto").assertIsDisplayed()
     }
     @Test fun allWalletScopeKeepsWalletChoiceBeforeNetworkChoice() {
         current.value = model(scope = PortfolioScope.ALL); choose(WalletNetworkId.SORA2, WalletNetworkId.MINAMOTO)
@@ -242,22 +229,22 @@ class PortfolioHostFlowTest {
         compose.onNodeWithTag("NetworkChoiceminamoto").assertDoesNotExist()
         compose.runOnIdle { verify { portfolio.onQuickSend(); portfolio.onQuickReceive() }; verify(exactly = 0) { hub.networkChoices(any()) } }
     }
-    @Test fun staleNetworkChoiceCannotSendFromChangedWallet() {
-        choose(WalletNetworkId.SORA2, WalletNetworkId.MINAMOTO); show(); click(R.string.common_send)
+    @Test fun staleNetworkChoiceCannotReceiveForAChangedWallet() {
+        choose(WalletNetworkId.SORA2, WalletNetworkId.MINAMOTO); show(); click(R.string.common_receive)
         compose.runOnIdle { sora.value = Sora2PortfolioBalance("savings", "0"); balances.value = listOf(balance("savings", address = "savings-minamoto")) }
         compose.waitForIdle()
         compose.onNodeWithTag("NetworkChoiceminamoto").assertDoesNotExist()
-        compose.runOnIdle { verify(exactly = 0) { hub.openNexusSend(any()) } }
+        compose.runOnIdle { assertEquals(theOnlyRoute, nav.currentDestination?.route) }
     }
-    @Test fun removedNetworkChoiceCannotStartSend() {
-        choose(WalletNetworkId.MINAMOTO); balances.value = emptyList(); show(); click(R.string.common_send)
-        compose.runOnIdle { verify(exactly = 0) { hub.openNexusSend(any()) } }
+    @Test fun removedNetworkChoiceCannotStartReceive() {
+        choose(WalletNetworkId.MINAMOTO); balances.value = emptyList(); show(); click(R.string.common_receive)
+        compose.runOnIdle { assertEquals(theOnlyRoute, nav.currentDestination?.route) }
     }
     @Test fun changingSelectedScopeUpdatesRememberedQuickAction() {
         choose(WalletNetworkId.MINAMOTO); show()
         compose.runOnIdle { current.value = model(scope = PortfolioScope.ALL) }
-        click(R.string.common_send)
-        compose.runOnIdle { verify(exactly = 1) { portfolio.onQuickSend() }; verify(exactly = 0) { hub.openNexusSend(any()) } }
+        click(R.string.common_receive)
+        compose.runOnIdle { verify(exactly = 1) { portfolio.onQuickReceive() }; assertEquals(theOnlyRoute, nav.currentDestination?.route) }
     }
     @Test fun selectedAccountReadOnlyNoticeOpensRepair() {
         readOnly.value = true; show()
@@ -281,11 +268,13 @@ class PortfolioHostFlowTest {
     }
     /** The rows of every network the wallet has in this class's model. */
     private fun everyNetworkRow() = listOf(balance(), balance(network = WalletNetworkId.TAIRA, address = "main-taira"))
-    @Test fun afterPickingAWalletSendAsksWhichNetworkWhenItHasAChoice() {
-        choose(WalletNetworkId.SORA2, WalletNetworkId.MINAMOTO); balances.value = everyNetworkRow(); show()
-        emit(PortfolioEffect.ContinueAction(WalletAction.SEND, "main"))
-        compose.onNodeWithTag("NetworkChoiceminamoto").performClick()
-        compose.runOnIdle { verify(exactly = 1) { hub.openNexusSend(balance()) }; verify(exactly = 0) { portfolio.openSora2Action(any()) } }
+    @Test fun afterPickingAWalletSendOpensItsFormOnceTheHomeShowsThatWallet() {
+        choose(WalletNetworkId.SORA2, WalletNetworkId.MINAMOTO); show()
+        emit(PortfolioEffect.ContinueAction(WalletAction.SEND, "savings"))
+        compose.runOnIdle { verify(exactly = 0) { portfolio.openSora2Action(any()) }; sora.value = Sora2PortfolioBalance("savings", "0") }
+        compose.waitForIdle()
+        compose.runOnIdle { verify(exactly = 1) { portfolio.openSora2Action(WalletAction.SEND) }; verify(exactly = 0) { hub.openNexusSend(any()) } }
+        compose.onNodeWithTag("NetworkChoiceminamoto").assertDoesNotExist()
     }
     @Test fun afterPickingAWalletWithOnlySora2ItsOwnFlowOpens() {
         choose(WalletNetworkId.SORA2); balances.value = everyNetworkRow(); show()
@@ -391,21 +380,21 @@ class PortfolioHostFlowTest {
         compose.runOnIdle { verify(exactly = 1) { portfolio.manageAssets() } }
     }
     @Test fun reopenedPickerUsesReplacementWalletChoices() {
-        choose(WalletNetworkId.SORA2, WalletNetworkId.MINAMOTO); show(); click(R.string.common_send)
+        choose(WalletNetworkId.SORA2, WalletNetworkId.MINAMOTO); show(); click(R.string.common_receive)
         compose.runOnIdle {
             sora.value = Sora2PortfolioBalance("savings", "0")
             balances.value = listOf(balance("savings", address = "savings-minamoto"))
-            choices = WalletNetworkChoices.make(WalletNetworkAction.SEND,
+            choices = WalletNetworkChoices.make(WalletNetworkAction.RECEIVE,
                 mapOf(WalletNetworkId.SORA2 to "savings-sora2", WalletNetworkId.MINAMOTO to "savings-minamoto"),
                 emptyMap(), { true }, directory = WalletNetworkDirectory { true })
         }
         compose.onNodeWithTag("NetworkChoiceminamoto").assertDoesNotExist()
-        click(R.string.common_send)
+        click(R.string.common_receive)
         compose.onNodeWithTag("NetworkChoiceminamoto").performClick()
-        compose.runOnIdle { verify(exactly = 1) { hub.openNexusSend(balances.value.single()) } }
+        compose.onNodeWithText("${NexusRoutes.RECEIVE}:minamoto").assertIsDisplayed()
     }
     @Test fun returningToOriginalWalletDoesNotResurrectClosedPicker() {
-        choose(WalletNetworkId.SORA2, WalletNetworkId.MINAMOTO); show(); click(R.string.common_send)
+        choose(WalletNetworkId.SORA2, WalletNetworkId.MINAMOTO); show(); click(R.string.common_receive)
         compose.runOnIdle { sora.value = Sora2PortfolioBalance("savings", "0") }
         compose.onNodeWithTag("NetworkChoiceminamoto").assertDoesNotExist()
         compose.runOnIdle { sora.value = Sora2PortfolioBalance("main", "20") }
