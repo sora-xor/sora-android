@@ -2,8 +2,7 @@ package jp.co.soramitsu.common_wallet.presentation.compose.send
 
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -35,7 +34,6 @@ import jp.co.soramitsu.ui_core.theme.customTypography
  * Which network the form sends on, with the app's own segments: a track let into the page and the
  * chosen network raised out of it. The testnet says so on its pill.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SendNetworkPills(
     networks: SendNetworks,
@@ -55,7 +53,9 @@ internal fun SendNetworkPills(
     ) {
         networks.pills.forEach { pill ->
             val active = pill.id == networks.selected
-            FlowRow(
+            // The tag under the name: beside it, larger text would leave no room for both, and which
+            // network is a testnet is never what gives way.
+            Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
@@ -69,10 +69,9 @@ internal fun SendNetworkPills(
                         }
                     )
                     .selectable(selected = active, enabled = enabled, role = Role.RadioButton) { onNetwork(pill.id) }
-                    .padding(horizontal = Dimens.x1, vertical = Dimens.x1),
-                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    .padding(horizontal = Dimens.x1, vertical = Dimens.x1_2),
                 verticalArrangement = Arrangement.Center,
-                itemVerticalAlignment = Alignment.CenterVertically,
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
                     text = pill.name,

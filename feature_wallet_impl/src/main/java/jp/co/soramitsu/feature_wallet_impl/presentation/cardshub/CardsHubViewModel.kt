@@ -484,7 +484,10 @@ class CardsHubViewModel @Inject constructor(
             // Nor can one that stopped being sendable after its checks had passed.
             bound.sendAvailable && !current.sendAvailable -> resetNexusSend()
             else -> {
-                if (!bound.sendAvailable) _nexusSend.value = send.copy(network = current, rechecking = false)
+                // The form shows what was read last; a review and what follows keep what they were made from.
+                if (send.step() == NexusSendStep.FORM && !send.preparing) {
+                    _nexusSend.value = send.copy(network = current, rechecking = false)
+                }
                 suggestNexusRecipients(current)
             }
         }
@@ -809,7 +812,6 @@ class CardsHubViewModel @Inject constructor(
     fun openSora2Receive(walletId: String) {
         if (isCurrentSora2Wallet(walletId)) router.openQrCodeFlow()
     }
-
 
     /**
      * What Send or Receive can offer for the selected wallet, main network first. Only that

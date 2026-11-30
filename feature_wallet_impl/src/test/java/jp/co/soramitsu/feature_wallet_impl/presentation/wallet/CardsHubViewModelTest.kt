@@ -1039,6 +1039,14 @@ class CardsHubViewModelTest {
         assertEquals("7", send.network!!.xorQuantity)
         assertEquals("test-friend" to "0.25", send.recipient to send.amount)
     }
+    @Test fun `an open form shows the balance that was read last, a review keeps the one it was made from`() = runTest {
+        openForm(taira()); rows(taira().copy(xorQuantity = "9"))
+        assertEquals("9", send.network!!.xorQuantity)
+        reviewNexusSend()
+        val reviewed = send
+        rows(reviewed.network!!.copy(xorQuantity = "3"))
+        assertEquals(reviewed, send)
+    }
     @Test fun `nothing is prepared before the checks have passed`() = runTest {
         openForm(unchecked())
         cardsHubViewModel.setNexusRecipient("test-friend"); cardsHubViewModel.setNexusAmount("0.25")

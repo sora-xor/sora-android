@@ -41,7 +41,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
@@ -83,6 +82,7 @@ import jp.co.soramitsu.common.util.testTagAsId
 import jp.co.soramitsu.ui_core.component.button.LoaderWrapper
 import jp.co.soramitsu.ui_core.component.button.properties.Order
 import jp.co.soramitsu.ui_core.component.button.properties.Size
+import jp.co.soramitsu.ui_core.component.text.FittedText
 import jp.co.soramitsu.ui_core.lit.Lit
 import jp.co.soramitsu.ui_core.resources.Dimens
 import jp.co.soramitsu.ui_core.theme.customColors
@@ -124,7 +124,7 @@ fun SendConfirmScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .verticalScroll(scrollState)
+                .scrollsBehindButton(scrollState)
                 .padding(horizontal = Dimens.x2)
                 .padding(bottom = Dimens.x2),
         ) {
@@ -136,12 +136,17 @@ fun SendConfirmScreen(
                     inputState?.token?.let { token ->
                         TokenBadge(assetId = token.id, symbol = token.symbol, uri = token.iconFile, size = 56.dp)
                     }
-                    Text(
-                        text = amount,
+                    // Every digit of it: a long amount is set smaller, and never cut.
+                    FittedText(
+                        text = AnnotatedString(amount),
+                        style = MaterialTheme.customTypography.displayL.copy(
+                            color = MaterialTheme.customColors.fgPrimary,
+                            textAlign = TextAlign.Center,
+                        ),
                         modifier = Modifier.padding(top = Dimens.x1).testTagAsId("SendReviewAmount"),
-                        style = MaterialTheme.customTypography.displayL,
-                        color = MaterialTheme.customColors.fgPrimary,
-                        textAlign = TextAlign.Center,
+                        maxLines = Int.MAX_VALUE,
+                        steps = AMOUNT_STEPS,
+                        smallest = MaterialTheme.customTypography.textM.fontSize,
                     )
                     if (!inputState?.amountFiat.isNullOrBlank()) {
                         Text(
@@ -250,6 +255,7 @@ internal fun addressInGroups(address: String, ends: SpanStyle): AnnotatedString 
 }
 
 private const val ADDRESS_GROUP = 4
+private const val AMOUNT_STEPS = 18
 
 /** A short line from the amount to its recipient, with light running down it. */
 @Composable

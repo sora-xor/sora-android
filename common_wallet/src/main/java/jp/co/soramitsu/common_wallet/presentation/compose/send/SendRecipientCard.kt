@@ -60,6 +60,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
@@ -76,6 +77,7 @@ import jp.co.soramitsu.common.presentation.compose.theme.neon.LocalFx
 import jp.co.soramitsu.common.presentation.compose.theme.neon.neon
 import jp.co.soramitsu.common.util.testTagAsId
 import jp.co.soramitsu.ui_core.component.button.properties.Size
+import jp.co.soramitsu.ui_core.component.text.FittedText
 import jp.co.soramitsu.ui_core.lit.Lit
 import jp.co.soramitsu.ui_core.lit.litPad
 import jp.co.soramitsu.ui_core.lit.litWell
@@ -158,6 +160,7 @@ private fun AnimatedContentTransitionScope<*>.cardChange(still: Boolean): Conten
 }
 
 private const val CARD_MILLIS = 280
+private const val ADDRESS_STEPS = 8
 
 @Composable
 private fun RecipientField(
@@ -194,13 +197,16 @@ private fun RecipientField(
             value = field,
             onValueChange = { changed ->
                 val line = changed.copy(text = changed.text.replace("\n", ""))
+                val edited = line.text != field.text
                 field = line
-                actions.onEdit(line.text)
+                // Moving the cursor is no edit.
+                if (edited) actions.onEdit(line.text)
             },
             modifier = Modifier
                 .weight(1f)
                 .testTagAsId("SendRecipientInput")
-                .semantics { contentDescription = label }
+                // Spoken while it is empty; what is in it is read out instead.
+                .semantics { if (field.text.isEmpty()) contentDescription = label }
                 .focusRequester(focusRequester)
                 .onFocusChanged {
                     if (focused && !it.isFocused) actions.onLeave()
@@ -351,12 +357,16 @@ private fun RecipientNames(item: SendRecipientItem, modifier: Modifier = Modifie
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Text(
-            text = shortAddress(item.address),
+        // Both ends of it or it says nothing: with larger text it is set smaller, never cut.
+        FittedText(
+            text = AnnotatedString(shortAddress(item.address)),
             modifier = Modifier.semantics { contentDescription = item.address },
-            style = if (item.name == null) MaterialTheme.customTypography.textM else MaterialTheme.customTypography.textXS,
-            color = if (item.name == null) MaterialTheme.customColors.fgPrimary else MaterialTheme.customColors.fgSecondary,
-            maxLines = 1,
+            style = if (item.name == null) {
+                MaterialTheme.customTypography.textM.copy(color = MaterialTheme.customColors.fgPrimary)
+            } else {
+                MaterialTheme.customTypography.textXS.copy(color = MaterialTheme.customColors.fgSecondary)
+            },
+            steps = ADDRESS_STEPS,
         )
     }
 }
