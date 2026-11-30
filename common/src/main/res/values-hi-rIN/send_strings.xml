@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="send_paste">पेस्ट करें</string>
+    <string name="send_amount">%1$s भेजें</string>
+    <string name="send_other_network">%1$s का पता</string>
+    <string name="send_not_enough">पर्याप्त %1$s नहीं है</string>
+    <string name="send_address_invalid">पता मान्य नहीं है</string>
+    <string name="send_checking">जाँच हो रही है…</string>
+    <string name="send_total">कुल</string>
+</resources>
