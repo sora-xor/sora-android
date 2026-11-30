@@ -4,11 +4,7 @@
     <string name="network_tag_coming_soon">Sắp ra mắt</string>
     <string name="network_tag_testnet">Mạng thử nghiệm</string>
     <string name="wallet_receive_on">Nhận trên</string>
-    <string name="wallet_send_on">Gửi trên</string>
     <string name="wallet_receive_on_notice">Mỗi mạng có địa chỉ riêng. Hãy chia sẻ địa chỉ của mạng mà người gửi sử dụng.</string>
-    <string name="wallet_send_on_notice">Người nhận cần có địa chỉ trên mạng bạn chọn.</string>
-    <string name="wallet_send_not_live">Tính năng gửi trên %1$s sẽ mở khi mạng ra mắt.</string>
-    <string name="wallet_send_paused">Tính năng gửi trên %1$s hiện đang tạm dừng.</string>
     <string name="network_address_ready">Địa chỉ đã sẵn sàng</string>
     <string name="wallet_other_networks">XOR trên các mạng khác</string>
     <string name="portfolio_title">Danh mục tài sản</string>

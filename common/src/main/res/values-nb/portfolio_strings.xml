@@ -4,11 +4,7 @@
     <string name="network_tag_coming_soon">Kommer snart</string>
     <string name="network_tag_testnet">Testnett</string>
     <string name="wallet_receive_on">Motta på</string>
-    <string name="wallet_send_on">Send på</string>
     <string name="wallet_receive_on_notice">Hvert nettverk har sin egen adresse. Del adressen til nettverket avsenderen bruker.</string>
-    <string name="wallet_send_on_notice">Mottakeren trenger en adresse på nettverket du velger.</string>
-    <string name="wallet_send_not_live">Sending på %1$s blir tilgjengelig når nettverket lanseres.</string>
-    <string name="wallet_send_paused">Sending på %1$s er satt på pause nå.</string>
     <string name="network_address_ready">Adresse klar</string>
     <string name="wallet_other_networks">XOR på andre nettverk</string>
     <string name="portfolio_title">Portefølje</string>

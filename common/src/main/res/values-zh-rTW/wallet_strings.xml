@@ -41,10 +41,6 @@
     <string name="wallet_technical_details">技術詳情</string>
     <string name="wallet_hide_details">隱藏技術詳情</string>
     <string name="wallet_receive_notice">請僅將%1$s上的資產發送到此地址。</string>
-    <string name="wallet_available_xor">可用：%1$s XOR</string>
-    <string name="wallet_send_xor">發送XOR</string>
-    <string name="wallet_total_xor">總計：%1$s XOR</string>
-    <string name="wallet_review_network">發送前請檢查收款人和網路。</string>
     <string name="wallet_submission_uncertain">網路尚未確認結果。為避免重複轉帳，請在再次發送前檢查活動記錄。</string>
     <string name="wallet_pending_notice">您的轉帳已提交。狀態將在活動記錄中更新。等待確認期間請勿再次發送。</string>
     <string name="wallet_submission_failed">轉帳未完成。請在重試前檢查活動記錄。</string>
@@ -158,7 +154,6 @@
     <string name="wallet_market_minimum">最低 %1$s</string>
     <string name="wallet_market_claim_payouts">領取付款（%1$d）</string>
     <string name="wallet_market_activity">活躍市場：%1$d · 交易者：%2$d</string>
-    <string name="wallet_send_network_notice">請使用%1$s的收款地址。</string>
     <string name="wallet_assets_unavailable">資產不可用</string>
     <string name="asset_reorder">重新排列項目</string>
     <string name="asset_move_up">上移</string>

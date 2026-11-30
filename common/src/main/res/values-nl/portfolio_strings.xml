@@ -4,11 +4,7 @@
     <string name="network_tag_coming_soon">Binnenkort beschikbaar</string>
     <string name="network_tag_testnet">Testnetwerk</string>
     <string name="wallet_receive_on">Ontvangen op</string>
-    <string name="wallet_send_on">Verzenden op</string>
     <string name="wallet_receive_on_notice">Elk netwerk heeft een eigen adres. Deel het adres van het netwerk dat de afzender gebruikt.</string>
-    <string name="wallet_send_on_notice">De ontvanger heeft een adres nodig op het netwerk dat je kiest.</string>
-    <string name="wallet_send_not_live">Verzenden op %1$s wordt beschikbaar zodra het netwerk start.</string>
-    <string name="wallet_send_paused">Verzenden op %1$s is momenteel gepauzeerd.</string>
     <string name="network_address_ready">Adres gereed</string>
     <string name="wallet_other_networks">XOR op andere netwerken</string>
     <string name="portfolio_title">Portefeuille</string>

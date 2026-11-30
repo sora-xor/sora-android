@@ -42,10 +42,6 @@
     <string name="wallet_technical_details">Technische Details</string>
     <string name="wallet_hide_details">Technische Details ausblenden</string>
     <string name="wallet_receive_notice">Sende nur Vermögenswerte aus %1$s an diese Adresse.</string>
-    <string name="wallet_available_xor">Verfügbar: %1$s XOR</string>
-    <string name="wallet_send_xor">XOR senden</string>
-    <string name="wallet_total_xor">Gesamt: %1$s XOR</string>
-    <string name="wallet_review_network">Prüfe vor dem Senden den Empfänger und das Netzwerk.</string>
     <string name="wallet_submission_uncertain">Das Netzwerk hat das Ergebnis noch nicht bestätigt. Prüfe die Aktivitäten vor einem erneuten Senden, um eine doppelte Überweisung zu vermeiden.</string>
     <string name="wallet_pending_notice">Deine Überweisung wurde übermittelt. Ihr Status wird unter Aktivitäten aktualisiert. Sende sie nicht erneut, solange die Bestätigung aussteht.</string>
     <string name="wallet_submission_failed">Die Überweisung wurde nicht abgeschlossen. Prüfe die Aktivitäten, bevor du es erneut versuchst.</string>
@@ -159,7 +155,6 @@
     <string name="wallet_market_minimum">Mindestens %1$s</string>
     <string name="wallet_market_claim_payouts">Auszahlungen anfordern (%1$d)</string>
     <string name="wallet_market_activity">Aktive Märkte: %1$d · Händler: %2$d</string>
-    <string name="wallet_send_network_notice">Verwende eine Empfängeradresse aus %1$s.</string>
     <string name="wallet_assets_unavailable">Vermögenswerte nicht verfügbar</string>
     <string name="asset_reorder">Element neu anordnen</string>
     <string name="asset_move_up">Nach oben verschieben</string>

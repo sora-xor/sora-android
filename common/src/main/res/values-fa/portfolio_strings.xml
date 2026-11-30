@@ -4,11 +4,7 @@
     <string name="network_tag_coming_soon">به‌زودی</string>
     <string name="network_tag_testnet">شبکه آزمایشی</string>
     <string name="wallet_receive_on">دریافت در</string>
-    <string name="wallet_send_on">ارسال در</string>
     <string name="wallet_receive_on_notice">هر شبکه نشانی مخصوص خود را دارد. نشانی شبکه‌ای را به اشتراک بگذارید که فرستنده از آن استفاده می‌کند.</string>
-    <string name="wallet_send_on_notice">گیرنده به نشانی‌ای در شبکه انتخابی شما نیاز دارد.</string>
-    <string name="wallet_send_not_live">ارسال در %1$s پس از راه‌اندازی شبکه آغاز می‌شود.</string>
-    <string name="wallet_send_paused">ارسال در %1$s اکنون موقتاً متوقف است.</string>
     <string name="network_address_ready">نشانی آماده است</string>
     <string name="wallet_other_networks">XOR در شبکه‌های دیگر</string>
     <string name="portfolio_title">سبد دارایی</string>

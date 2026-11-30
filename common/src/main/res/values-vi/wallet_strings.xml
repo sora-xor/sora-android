@@ -38,10 +38,6 @@
     <string name="wallet_technical_details">Chi tiết kỹ thuật</string>
     <string name="wallet_hide_details">Ẩn chi tiết kỹ thuật</string>
     <string name="wallet_receive_notice">Chỉ gửi tài sản trên %1$s đến địa chỉ này.</string>
-    <string name="wallet_available_xor">Khả dụng: %1$s XOR</string>
-    <string name="wallet_send_xor">Gửi XOR</string>
-    <string name="wallet_total_xor">Tổng: %1$s XOR</string>
-    <string name="wallet_review_network">Kiểm tra người nhận và mạng trước khi gửi.</string>
     <string name="wallet_submission_uncertain">Mạng chưa xác nhận kết quả. Kiểm tra Hoạt động trước khi gửi lại để tránh chuyển tiền trùng lặp.</string>
     <string name="wallet_pending_notice">Yêu cầu chuyển tiền đã được gửi. Trạng thái sẽ cập nhật trong Hoạt động. Không gửi lại khi đang chờ xác nhận.</string>
     <string name="wallet_submission_failed">Chuyển tiền chưa hoàn tất. Kiểm tra Hoạt động trước khi thử lại.</string>
@@ -153,7 +149,6 @@
     <string name="wallet_market_minimum">Tối thiểu %1$s</string>
     <string name="wallet_market_claim_payouts">Nhận các khoản chi trả (%1$d)</string>
     <string name="wallet_market_activity">Thị trường hoạt động: %1$d · Nhà giao dịch: %2$d</string>
-    <string name="wallet_send_network_notice">Dùng địa chỉ người nhận thuộc %1$s.</string>
     <string name="wallet_assets_unavailable">Tài sản không khả dụng</string>
     <string name="asset_reorder">Sắp xếp lại mục</string>
     <string name="asset_move_up">Di chuyển lên</string>

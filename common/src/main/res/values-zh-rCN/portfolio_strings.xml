@@ -4,11 +4,7 @@
     <string name="network_tag_coming_soon">即将推出</string>
     <string name="network_tag_testnet">测试网</string>
     <string name="wallet_receive_on">接收网络</string>
-    <string name="wallet_send_on">发送网络</string>
     <string name="wallet_receive_on_notice">每个网络都有自己的地址。请分享发送方所用网络的地址。</string>
-    <string name="wallet_send_on_notice">接收方需要您所选网络上的地址。</string>
-    <string name="wallet_send_not_live">%1$s上的发送功能将在网络上线后开放。</string>
-    <string name="wallet_send_paused">%1$s上的发送功能目前已暂停。</string>
     <string name="network_address_ready">地址已就绪</string>
     <string name="wallet_other_networks">其他网络上的XOR</string>
     <string name="portfolio_title">资产组合</string>

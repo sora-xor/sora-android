@@ -38,10 +38,6 @@
     <string name="wallet_technical_details">技術的な詳細</string>
     <string name="wallet_hide_details">技術的な詳細を隠す</string>
     <string name="wallet_receive_notice">%1$sの資産専用です。</string>
-    <string name="wallet_available_xor">利用可能：%1$s XOR</string>
-    <string name="wallet_send_xor">XORを送金</string>
-    <string name="wallet_total_xor">合計：%1$s XOR</string>
-    <string name="wallet_review_network">送信前に受取人とネットワークを確認してください。</string>
     <string name="wallet_submission_uncertain">ネットワークで結果が確認されていません。二重送金を避けるため、再送信する前に履歴を確認してください。</string>
     <string name="wallet_pending_notice">送金を送信しました。状態は履歴に反映されます。承認待ちの間は再送信しないでください。</string>
     <string name="wallet_submission_failed">送金は完了しませんでした。再試行する前に履歴を確認してください。</string>
@@ -154,7 +150,6 @@
     <string name="wallet_market_minimum">最低 %1$s</string>
     <string name="wallet_market_claim_payouts">支払いを受け取る（%1$d）</string>
     <string name="wallet_market_activity">取引中の市場：%1$d · 取引者：%2$d</string>
-    <string name="wallet_send_network_notice">%1$sの受取アドレスを使用してください。</string>
     <string name="wallet_assets_unavailable">資産を取得できません</string>
     <string name="asset_reorder">項目を並べ替え</string>
     <string name="asset_move_up">上へ移動</string>

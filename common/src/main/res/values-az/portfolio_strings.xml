@@ -4,11 +4,7 @@
     <string name="network_tag_coming_soon">Tezliklə</string>
     <string name="network_tag_testnet">Sınaq şəbəkəsi</string>
     <string name="wallet_receive_on">Qəbul ediləcək şəbəkə</string>
-    <string name="wallet_send_on">Göndəriləcək şəbəkə</string>
     <string name="wallet_receive_on_notice">Hər şəbəkənin öz ünvanı var. Göndərənin istifadə etdiyi şəbəkənin ünvanını paylaşın.</string>
-    <string name="wallet_send_on_notice">Alıcının seçdiyiniz şəbəkədə ünvanı olmalıdır.</string>
-    <string name="wallet_send_not_live">%1$s üzərindən göndəriş şəbəkə işə salındıqda başlayacaq.</string>
-    <string name="wallet_send_paused">%1$s üzərindən göndəriş hazırda dayandırılıb.</string>
     <string name="network_address_ready">Ünvan hazırdır</string>
     <string name="wallet_other_networks">Digər şəbəkələrdəki XOR</string>
     <string name="portfolio_title">Portfel</string>

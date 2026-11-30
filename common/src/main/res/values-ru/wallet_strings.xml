@@ -38,10 +38,6 @@
     <string name="wallet_technical_details">Технические сведения</string>
     <string name="wallet_hide_details">Скрыть технические сведения</string>
     <string name="wallet_receive_notice">Отправляйте на этот адрес только активы сети %1$s.</string>
-    <string name="wallet_available_xor">Доступно: %1$s XOR</string>
-    <string name="wallet_send_xor">Отправить XOR</string>
-    <string name="wallet_total_xor">Итого: %1$s XOR</string>
-    <string name="wallet_review_network">Перед отправкой проверьте получателя и сеть.</string>
     <string name="wallet_submission_uncertain">Сеть ещё не подтвердила результат. Перед повторной отправкой проверьте историю, чтобы избежать двойного перевода.</string>
     <string name="wallet_pending_notice">Ваш перевод отправлен. Его статус будет обновляться в истории. Не отправляйте его повторно, пока ожидается подтверждение.</string>
     <string name="wallet_submission_failed">Перевод не завершён. Перед повторной попыткой проверьте историю.</string>
@@ -154,7 +150,6 @@
     <string name="wallet_market_minimum">Минимум %1$s</string>
     <string name="wallet_market_claim_payouts">Получить выплаты (%1$d)</string>
     <string name="wallet_market_activity">Активные рынки: %1$d · Трейдеры: %2$d</string>
-    <string name="wallet_send_network_notice">Используйте адрес получателя из сети %1$s.</string>
     <string name="wallet_assets_unavailable">Активы недоступны</string>
     <string name="asset_reorder">Изменить порядок элементов</string>
     <string name="asset_move_up">Переместить вверх</string>

@@ -361,10 +361,6 @@
     <string name="wallet_receive_on_notice">Each network has its own address. Share the address of the network the sender uses.</string>
     <string name="wallet_restore_backup_confirm">I have a recovery phrase or a working backup for every wallet on this phone.</string>
     <string name="wallet_restore_cancel_pending">Cancel restart and restore</string>
-    <string name="wallet_send_not_live">Sending on %1$s starts when the network launches.</string>
-    <string name="wallet_send_on">Send on</string>
-    <string name="wallet_send_on_notice">The recipient needs an address on the network you choose.</string>
-    <string name="wallet_send_paused">Sending on %1$s is paused right now.</string>
     <string name="asset_add_to_favorites">Add %1$s to favorites</string>
     <string name="asset_remove_from_favorites">Remove %1$s from favorites</string>
     <string name="asset_show">Show %1$s</string>

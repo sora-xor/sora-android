@@ -38,10 +38,6 @@
     <string name="wallet_technical_details">التفاصيل التقنية</string>
     <string name="wallet_hide_details">إخفاء التفاصيل التقنية</string>
     <string name="wallet_receive_notice">أرسل فقط الأصول الموجودة على %1$s إلى هذا العنوان.</string>
-    <string name="wallet_available_xor">المتاح: %1$s XOR</string>
-    <string name="wallet_send_xor">إرسال XOR</string>
-    <string name="wallet_total_xor">الإجمالي: %1$s XOR</string>
-    <string name="wallet_review_network">تحقق من المستلم والشبكة قبل الإرسال.</string>
     <string name="wallet_submission_uncertain">لم تؤكد الشبكة النتيجة. تحقق من النشاط قبل الإرسال مجددًا لتجنب تكرار التحويل.</string>
     <string name="wallet_pending_notice">تم إرسال تحويلك. ستُحدّث حالته في النشاط. لا ترسله مرة أخرى أثناء انتظار التأكيد.</string>
     <string name="wallet_submission_failed">لم يكتمل التحويل. تحقق من النشاط قبل إعادة المحاولة.</string>
@@ -154,7 +150,6 @@
     <string name="wallet_market_minimum">الحد الأدنى %1$s</string>
     <string name="wallet_market_claim_payouts">المطالبة بالدفعات (%1$d)</string>
     <string name="wallet_market_activity">الأسواق النشطة: %1$d · المتداولون: %2$d</string>
-    <string name="wallet_send_network_notice">استخدم عنوان مستلم من %1$s.</string>
     <string name="wallet_assets_unavailable">الأصول غير متاحة</string>
     <string name="asset_reorder">إعادة ترتيب العنصر</string>
     <string name="asset_move_up">نقل إلى أعلى</string>

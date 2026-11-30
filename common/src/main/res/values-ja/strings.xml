@@ -30,7 +30,6 @@
   <string name="add_liquidity_alert_text">流動性を供給して、プールシェアに比例した手数料を獲得できます</string>
   <string name="add_liquidity_confirmation_title">供給の確認</string>
   <string name="add_node_name_already_existing">この名前のノードは既に追加されています</string>
-  <string name="address_not_found_1">受信者が見つかりません</string>
   <string name="amount_error_no_funds">指定された金額を送金するための十分な残高がありません</string>
   <string name="appearance_title">外観</string>
   <string name="apr_description">APR in farming denotes the annualized return on investment for participating in DeFi liquidity provision or staking activities.</string>
@@ -183,7 +182,6 @@
   <string name="common_yesterday">昨日</string>
   <string name="confirm_sending">送信の確認</string>
   <string name="confirn_supply_liquidity_first_provider_warning">You are the first liquidity provider. The ratio of tokens you add will set the price of this pool.</string>
-  <string name="contacts_search_results">検索結果</string>
   <string name="copy_to_clipboard">クリップボードにコピー</string>
   <string name="create_account_title">アカウントを作成</string>
   <string name="create_backup_password_button_text">Set backup password</string>
@@ -205,7 +203,6 @@
   <string name="discovery_polkaswap_pools">Polkaswapのプール</string>
   <string name="edit_farm">Edit farm</string>
   <string name="edit_view">Edit view</string>
-  <string name="empty_recent_recipients_2">受信者はここに表示されます</string>
   <string name="enter_backup_password_title">Enter backup password</string>
   <string name="enter_password_description">Enter backup password for the selected account to import</string>
   <string name="enter_password_title">Enter password</string>
@@ -337,7 +334,6 @@
   <string name="qr_code">QRコード</string>
   <string name="receive_tokens">受け取り</string>
   <string name="received_from_adar">Received from ADAR</string>
-  <string name="recent_recipients">最近の受信者</string>
   <string name="recipient_address">受信者アドレス</string>
   <string name="recovery_enter_passphrase_title">秘密のパスフレーズを入力してください</string>
   <string name="recovery_enter_seed_title">秘密のシードを入力してください</string>
@@ -385,7 +381,6 @@
   <string name="scan_qr_show_my_qr">自分のQRコード</string>
   <string name="search_empty_state">検索結果が存在しません</string>
   <string name="search_token_placeholder">Search by Asset ID, Name or Ticker Symbol</string>
-  <string name="select_account_address_1">検索または新規アドレスを追加</string>
   <string name="select_account_import">Select account to import</string>
   <string name="select_node_add_custom_node">カスタムノードの追加</string>
   <string name="select_node_custom_node_edit_node">ノードの編集</string>
@@ -668,11 +663,7 @@
   <string name="network_tag_coming_soon">近日公開</string>
   <string name="network_tag_testnet">テストネット</string>
   <string name="wallet_receive_on">受け取るネットワーク</string>
-  <string name="wallet_send_on">送るネットワーク</string>
   <string name="wallet_receive_on_notice">送信元と同じネットワークのアドレスを共有してください。</string>
-  <string name="wallet_send_on_notice">選択したネットワークの受取アドレスを使用してください。</string>
-  <string name="wallet_send_not_live">%1$sは開始前です。</string>
-  <string name="wallet_send_paused">%1$sでの送信は一時停止中です。</string>
   <string name="network_address_ready">アドレス準備済み</string>
   <string name="wallet_other_networks">他のネットワークの XOR</string>
   <!-- English fallback for new Nexus and recovery copy pending translation. -->

@@ -4,11 +4,7 @@
     <string name="network_tag_coming_soon">قريبًا</string>
     <string name="network_tag_testnet">شبكة الاختبار</string>
     <string name="wallet_receive_on">الاستلام على</string>
-    <string name="wallet_send_on">الإرسال على</string>
     <string name="wallet_receive_on_notice">لكل شبكة عنوانها الخاص. شارك عنوان الشبكة التي يستخدمها المرسل.</string>
-    <string name="wallet_send_on_notice">يحتاج المستلم إلى عنوان على الشبكة التي تختارها.</string>
-    <string name="wallet_send_not_live">يبدأ الإرسال على %1$s عند إطلاق الشبكة.</string>
-    <string name="wallet_send_paused">الإرسال على %1$s متوقف مؤقتًا الآن.</string>
     <string name="network_address_ready">العنوان جاهز</string>
     <string name="wallet_other_networks">XOR على شبكات أخرى</string>
     <string name="portfolio_title">محفظة الأصول</string>

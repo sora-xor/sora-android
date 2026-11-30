@@ -40,10 +40,6 @@
     <string name="wallet_technical_details">Texniki təfərrüatlar</string>
     <string name="wallet_hide_details">Texniki təfərrüatları gizlət</string>
     <string name="wallet_receive_notice">Bu ünvana yalnız %1$s şəbəkəsindəki aktivləri göndərin.</string>
-    <string name="wallet_available_xor">Mövcud: %1$s XOR</string>
-    <string name="wallet_send_xor">XOR göndər</string>
-    <string name="wallet_total_xor">Cəmi: %1$s XOR</string>
-    <string name="wallet_review_network">Göndərməzdən əvvəl alıcını və şəbəkəni yoxlayın.</string>
     <string name="wallet_submission_uncertain">Şəbəkə nəticəni təsdiqləməyib. İkiqat köçürmənin qarşısını almaq üçün yenidən göndərməzdən əvvəl fəaliyyət tarixçəsini yoxlayın.</string>
     <string name="wallet_pending_notice">Köçürməniz göndərilib. Vəziyyəti fəaliyyət tarixçəsində yenilənəcək. Təsdiq gözlənilərkən yenidən göndərməyin.</string>
     <string name="wallet_submission_failed">Köçürmə tamamlanmadı. Yenidən cəhd etməzdən əvvəl fəaliyyət tarixçəsini yoxlayın.</string>
@@ -157,7 +153,6 @@
     <string name="wallet_market_minimum">Minimum %1$s</string>
     <string name="wallet_market_claim_payouts">Ödənişləri al (%1$d)</string>
     <string name="wallet_market_activity">Aktiv bazarlar: %1$d · Treyderlər: %2$d</string>
-    <string name="wallet_send_network_notice">%1$s şəbəkəsindən alıcı ünvanı istifadə edin.</string>
     <string name="wallet_assets_unavailable">Aktivlər əlçatan deyil</string>
     <string name="asset_reorder">Elementin sırasını dəyiş</string>
     <string name="asset_move_up">Yuxarı köçür</string>

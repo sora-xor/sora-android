@@ -30,7 +30,6 @@
   <string name="add_liquidity_alert_text">आप Liquidity प्रावधान से पूल के अपने हिस्से के अनुपात में शुल्क अर्जित करेंगे।</string>
   <string name="add_liquidity_confirmation_title">आपूर्ति की पुष्टि करें</string>
   <string name="add_node_name_already_existing">इस नाम का नोड पहले ही जोड़ा जा चुका है</string>
-  <string name="address_not_found_1">प्राप्तकर्ता नहीं मिले</string>
   <string name="amount_error_no_funds">क्षमा करें, आपके पास निर्दिष्ट राशि स्थानांतरित करने के लिए पर्याप्त धन नहीं है।</string>
   <string name="appearance_title">उपस्थिति</string>
   <string name="apr_description">APR in farming denotes the annualized return on investment for participating in DeFi liquidity provision or staking activities.</string>
@@ -183,7 +182,6 @@
   <string name="common_yesterday">बिता हुआ कल</string>
   <string name="confirm_sending">भेजने की पुष्टि करें</string>
   <string name="confirn_supply_liquidity_first_provider_warning">You are the first liquidity provider. The ratio of tokens you add will set the price of this pool.</string>
-  <string name="contacts_search_results">परिणाम खोजें</string>
   <string name="copy_to_clipboard">क्लिपबोर्ड पर कॉपी करें</string>
   <string name="create_account_title">खाता बनाएं</string>
   <string name="create_backup_password_button_text">Set backup password</string>
@@ -205,7 +203,6 @@
   <string name="discovery_polkaswap_pools">पोलकस्वैप पूल</string>
   <string name="edit_farm">Edit farm</string>
   <string name="edit_view">Edit view</string>
-  <string name="empty_recent_recipients_2">प्राप्तकर्ता यहां दिखाई देंगे</string>
   <string name="enter_backup_password_title">Enter backup password</string>
   <string name="enter_password_description">Enter backup password for the selected account to import</string>
   <string name="enter_password_title">Enter password</string>
@@ -336,7 +333,6 @@
   <string name="qr_code">क्यूआर कोड</string>
   <string name="receive_tokens">टोकन प्राप्त करें</string>
   <string name="received_from_adar">Received from ADAR</string>
-  <string name="recent_recipients">हाल के प्राप्तकर्ता</string>
   <string name="recipient_address">प्राप्तकर्ता का पता</string>
   <string name="recovery_enter_passphrase_title">अपना गुप्त passphrase दर्ज करें</string>
   <string name="recovery_enter_seed_title">अपना गुप्त Raw Seed दर्ज करें</string>
@@ -385,7 +381,6 @@
   <string name="scan_qr_show_my_qr">Show my QR code</string>
   <string name="search_empty_state">खोजने पर कोई परिणाम नहीं मिला</string>
   <string name="search_token_placeholder">Search by Asset ID, Name or Ticker Symbol</string>
-  <string name="select_account_address_1">नया पता खोजें या जोड़ें</string>
   <string name="select_account_import">Select account to import</string>
   <string name="select_node_add_custom_node">कस्टम नोड जोड़ें</string>
   <string name="select_node_custom_node_edit_node">नोड संपादित करें</string>

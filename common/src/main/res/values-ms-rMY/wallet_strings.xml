@@ -38,10 +38,6 @@
     <string name="wallet_technical_details">Butiran teknikal</string>
     <string name="wallet_hide_details">Sembunyikan butiran teknikal</string>
     <string name="wallet_receive_notice">Hanya hantar aset di %1$s ke alamat ini.</string>
-    <string name="wallet_available_xor">Tersedia: %1$s XOR</string>
-    <string name="wallet_send_xor">Hantar XOR</string>
-    <string name="wallet_total_xor">Jumlah: %1$s XOR</string>
-    <string name="wallet_review_network">Semak penerima dan rangkaian sebelum menghantar.</string>
     <string name="wallet_submission_uncertain">Rangkaian belum mengesahkan hasilnya. Semak Aktiviti sebelum menghantar lagi agar pemindahan tidak terjadi dua kali.</string>
     <string name="wallet_pending_notice">Pemindahan anda telah dihantar. Statusnya akan dikemas kini di Aktiviti. Jangan hantar semula selama menunggu pengesahan.</string>
     <string name="wallet_submission_failed">Pemindahan tidak selesai. Semak Aktiviti sebelum mencuba lagi.</string>
@@ -153,7 +149,6 @@
     <string name="wallet_market_minimum">Minimum %1$s</string>
     <string name="wallet_market_claim_payouts">Tuntut pembayaran (%1$d)</string>
     <string name="wallet_market_activity">Pasaran aktif: %1$d · Pedagang: %2$d</string>
-    <string name="wallet_send_network_notice">Gunakan alamat penerima dari %1$s.</string>
     <string name="wallet_assets_unavailable">Aset tidak tersedia</string>
     <string name="asset_reorder">Susun semula item</string>
     <string name="asset_move_up">Alihkan ke atas</string>

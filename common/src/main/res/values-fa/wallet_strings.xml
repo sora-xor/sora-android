@@ -40,10 +40,6 @@
     <string name="wallet_technical_details">جزئیات فنی</string>
     <string name="wallet_hide_details">پنهان کردن جزئیات فنی</string>
     <string name="wallet_receive_notice">فقط دارایی‌های شبکه %1$s را به این نشانی بفرستید.</string>
-    <string name="wallet_available_xor">قابل استفاده: %1$s XOR</string>
-    <string name="wallet_send_xor">ارسال XOR</string>
-    <string name="wallet_total_xor">مجموع: %1$s XOR</string>
-    <string name="wallet_review_network">پیش از ارسال، گیرنده و شبکه را بررسی کنید.</string>
     <string name="wallet_submission_uncertain">شبکه هنوز نتیجه را تأیید نکرده است. برای جلوگیری از انتقال تکراری، پیش از ارسال دوباره فعالیت‌ها را بررسی کنید.</string>
     <string name="wallet_pending_notice">انتقال شما ارسال شده است. وضعیت آن در بخش فعالیت به‌روز می‌شود. تا زمانی که تأیید در انتظار است، دوباره ارسال نکنید.</string>
     <string name="wallet_submission_failed">انتقال تکمیل نشد. پیش از تلاش مجدد، فعالیت‌ها را بررسی کنید.</string>
@@ -157,7 +153,6 @@
     <string name="wallet_market_minimum">حداقل %1$s</string>
     <string name="wallet_market_claim_payouts">دریافت پرداخت‌ها (%1$d)</string>
     <string name="wallet_market_activity">بازارهای فعال: %1$d · معامله‌گران: %2$d</string>
-    <string name="wallet_send_network_notice">از نشانی گیرنده در شبکه %1$s استفاده کنید.</string>
     <string name="wallet_assets_unavailable">دارایی‌ها در دسترس نیستند</string>
     <string name="asset_reorder">تغییر ترتیب مورد</string>
     <string name="asset_move_up">انتقال به بالا</string>
