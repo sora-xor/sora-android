@@ -501,10 +501,10 @@ internal fun NexusSendScreen(
     onReview: () -> Unit,
     onConfirm: () -> Unit,
     onClose: () -> Unit,
-    onDetails: () -> Unit,
     onCopy: (String) -> Unit,
     onOpenExplorer: (String) -> Unit,
     onRecovery: () -> Unit,
+    onDetails: (() -> Unit)? = null,
 ) {
     val network = state.network ?: return
     val step = state.step()

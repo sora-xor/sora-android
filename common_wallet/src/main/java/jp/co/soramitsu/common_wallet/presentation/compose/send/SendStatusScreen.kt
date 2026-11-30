@@ -266,6 +266,7 @@ private fun SendStatusText(model: SendStatusModel, motion: Boolean) {
     val word = stringResource(step.word)
     Box(
         modifier = Modifier
+            .fillMaxWidth()
             .testTagAsId("send.status.word")
             .clearAndSetSemantics {
                 text = AnnotatedString(word)
@@ -317,6 +318,8 @@ private fun SendStatusWord(step: SendStatusStep) {
     val ink = LocalLitPalette.current
     Text(
         text = stringResource(step.word),
+        // As wide as the screen, so that two words of different lengths fade where they both stand.
+        modifier = Modifier.fillMaxWidth(),
         style = MaterialTheme.customTypography.headline2,
         color = if (step == SendStatusStep.SUCCEEDED) ink.redText else ink.ink,
         textAlign = TextAlign.Center,
@@ -324,7 +327,7 @@ private fun SendStatusWord(step: SendStatusStep) {
 }
 
 @Composable
-private fun currentLocale(): Locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+private fun currentLocale(): Locale = LocalConfiguration.current.locales[0]
 
 /**
  * Whole and usable from the frame they come; they only slide into place. They are not faded in: red

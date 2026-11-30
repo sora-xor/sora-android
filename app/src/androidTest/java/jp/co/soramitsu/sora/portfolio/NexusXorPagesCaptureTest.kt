@@ -137,7 +137,7 @@ class NexusXorPagesCaptureTest {
     private fun send(state: NexusSendUiState, toolbar: SoramitsuToolbarState, name: String) = shoot(name) {
         Page(toolbar) { scroll ->
             NexusSendScreen(state, DEFAULT_ICON_URI, "SORA", scroll, { null }, { "08 Nov. 2026, 04:30" },
-                {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
+                {}, {}, {}, {}, {}, {}, {}, {}, {})
         }
     }
 
