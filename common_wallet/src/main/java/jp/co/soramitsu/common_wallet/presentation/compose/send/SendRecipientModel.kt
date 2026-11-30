@@ -176,6 +176,9 @@ class SendRecipientModel(
     companion object {
         /** How many people stand under the field. */
         const val MAX_ROWS = 5
+
+        /** The size every recipient's avatar is made for and shown at: an avatar's picture is not scaled. */
+        const val AVATAR_SIZE_DP = 40
         private const val TYPED_AT_ONCE = 2
     }
 }

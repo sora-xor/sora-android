@@ -188,7 +188,7 @@ class TransferAmountViewModel @AssistedInject constructor(
     internal val sendState = _sendState.asStateFlow()
 
     private val recipientModel = SendRecipientModel(
-        avatar = { avatarGenerator.createAvatar(it, AVATAR_SIZE_DP) },
+        avatar = { avatarGenerator.createAvatar(it, SendRecipientModel.AVATAR_SIZE_DP) },
         onRecipient = ::onRecipient,
         onRequest = ::onPaymentRequest,
     )
@@ -1026,6 +1026,5 @@ class TransferAmountViewModel @AssistedInject constructor(
         // requireExactSora2TransferFee: the fee at signing is not the reviewed one.
         const val FEE_CHANGED_CODE = "SORA2_TRANSFER_FEE_CHANGED"
         const val MAX_CAUSE_DEPTH = 16
-        const val AVATAR_SIZE_DP = 40
     }
 }

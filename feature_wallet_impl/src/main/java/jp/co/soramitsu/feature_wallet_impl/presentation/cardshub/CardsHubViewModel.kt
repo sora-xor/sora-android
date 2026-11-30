@@ -797,7 +797,8 @@ class CardsHubViewModel @Inject constructor(
     }
 
     /** The avatar of an address on [network], for Send's recipients. */
-    fun nexusAvatar(network: WalletNetworkId, address: String) = nexusPresentation.avatar(network, address)
+    fun nexusAvatar(network: WalletNetworkId, address: String) =
+        nexusPresentation.avatar(network, address, SendRecipientModel.AVATAR_SIZE_DP)
 
     /** A date in the format of the SORA2 transaction page. */
     fun nexusDateTime(timestampMillis: Long): String = nexusPresentation.dateTime(timestampMillis)

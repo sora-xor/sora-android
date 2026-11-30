@@ -1010,7 +1010,7 @@ class CardsHubViewModelTest {
         every { nexusPresentation.dateTime(1L) } returns "01 Jan. 1970, 00:00"
         assertEquals("01 Jan. 1970, 00:00", cardsHubViewModel.nexusDateTime(1L))
         cardsHubViewModel.nexusAvatar(WalletNetworkId.TAIRA, "recipient")
-        verify(exactly = 1) { nexusPresentation.avatar(WalletNetworkId.TAIRA, "recipient") }
+        verify(exactly = 1) { nexusPresentation.avatar(WalletNetworkId.TAIRA, "recipient", 40) }
     }
 
     // ── The Send form of Taira: open at once, checked behind ──────────────────────────────────

@@ -60,7 +60,7 @@ class SendFlowCaptureTest {
 
     private fun avatar(seed: Int): Drawable = android.graphics.drawable.GradientDrawable().apply {
         shape = android.graphics.drawable.GradientDrawable.OVAL
-        setColor(listOf(0xffc21c26.toInt(), 0xff8a8f98.toInt(), 0xff4a4e57.toInt())[seed % 3]); setSize(96, 96)
+        setColor(listOf(0xffc21c26.toInt(), 0xff8a8f98.toInt(), 0xff4a4e57.toInt())[seed % 3]); setSize(120, 120)
     }
     private fun item(address: String, name: String? = null, seed: Int = 0) = SendRecipientItem(address, name, avatar(seed))
     private val rows get() = listOf(item(savings, compose.activity.getString(R.string.portfolio_to).let { "Savings" }, 0), item(friend, null, 1),
@@ -95,6 +95,9 @@ class SendFlowCaptureTest {
         compose.waitForIdle()
         before()
         Thread.sleep(2_000)
+        // Compose draws what the keyboard changed only when it is asked to settle again.
+        compose.waitForIdle()
+        Thread.sleep(500)
         val bitmap = NativeDisplayCapture.capture()
         try { File(directory, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } } finally { bitmap.recycle() }
     }

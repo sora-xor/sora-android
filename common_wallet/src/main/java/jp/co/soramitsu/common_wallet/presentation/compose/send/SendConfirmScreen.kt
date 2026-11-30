@@ -156,7 +156,7 @@ fun SendConfirmScreen(
                         )
                     }
                     LineOfLight(Modifier.padding(vertical = Dimens.x1))
-                    AccountIcon(drawable = icon, size = 48.dp)
+                    AccountIcon(drawable = icon, size = SendRecipientModel.AVATAR_SIZE_DP.dp)
                     if (!name.isNullOrBlank()) {
                         Text(
                             text = name,
@@ -274,25 +274,27 @@ private fun LineOfLight(modifier: Modifier = Modifier) {
     }
     Canvas(modifier.width(3.dp).height(36.dp)) {
         val x = size.width / 2
-        drawLine(line, Offset(x, 0f), Offset(x, size.height), strokeWidth = size.width, cap = StrokeCap.Round)
+        fun line(brush: Brush) =
+            drawLine(brush, Offset(x, 0f), Offset(x, size.height), strokeWidth = size.width, cap = StrokeCap.Round)
+        // It points at the recipient, with or without motion.
+        line(Brush.verticalGradient(listOf(line, light.copy(alpha = LIT_END))))
         // Read while drawing: the light moves without laying anything out again.
-        val at = phase?.value
-        val brush = if (at == null) {
-            Brush.verticalGradient(listOf(light.copy(alpha = 0f), light))
-        } else {
+        phase?.let {
             val reach = size.height * LIGHT_REACH
-            val head = -reach + (size.height + 2 * reach) * at
-            Brush.verticalGradient(
-                0f to Color.Transparent, 0.5f to light, 1f to Color.Transparent,
-                startY = head - reach, endY = head + reach,
+            val head = -reach + (size.height + 2 * reach) * it.value
+            line(
+                Brush.verticalGradient(
+                    0f to Color.Transparent, 0.5f to light, 1f to Color.Transparent,
+                    startY = head - reach, endY = head + reach,
+                )
             )
         }
-        drawLine(brush, Offset(x, 0f), Offset(x, size.height), strokeWidth = size.width, cap = StrokeCap.Round)
     }
 }
 
 private const val LIGHT_MILLIS = 1_600
 private const val LIGHT_REACH = 0.45f
+private const val LIT_END = 0.6f
 
 @Preview(showBackground = true)
 @Composable

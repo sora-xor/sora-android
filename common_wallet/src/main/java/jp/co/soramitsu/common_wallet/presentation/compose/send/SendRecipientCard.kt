@@ -339,7 +339,7 @@ private fun RecipientRow(item: SendRecipientItem, enabled: Boolean, onClick: () 
             .padding(vertical = Dimens.x1_2),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AccountIcon(drawable = item.avatar, size = 36.dp)
+        AccountIcon(drawable = item.avatar, size = SendRecipientModel.AVATAR_SIZE_DP.dp)
         RecipientNames(item, Modifier.weight(1f).padding(start = 12.dp))
     }
 }
@@ -383,7 +383,7 @@ private fun ChosenRecipient(item: SendRecipientItem, enabled: Boolean, onClear: 
             .combinedClickable(onClick = {}, onLongClick = onCopy),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AccountIcon(drawable = item.avatar, size = 40.dp)
+        AccountIcon(drawable = item.avatar, size = SendRecipientModel.AVATAR_SIZE_DP.dp)
         RecipientNames(item, Modifier.weight(1f).padding(horizontal = 12.dp))
         Box(
             modifier = Modifier
