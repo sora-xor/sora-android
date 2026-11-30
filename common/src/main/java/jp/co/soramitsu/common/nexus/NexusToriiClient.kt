@@ -967,6 +967,24 @@ class NexusToriiClient internal constructor(
     }
 
     /**
+     * Taira's XOR balance, checked as [getXorBalance] checks it, without asking for the definition
+     * first: on Taira that is pinned. Who needs the definition's own answer reads it beside this.
+     */
+    suspend fun getPinnedXorBalance(
+        network: NexusNetwork,
+        accountId: String,
+    ): NexusAssetBalance {
+        check(network == NexusNetworks.taira) { "TAIRA_CONTRACT_MISMATCH" }
+        return getAssetBalance(
+            network = network,
+            accountId = accountId,
+            assetDefinitionId = TairaTestnetContract.XOR_ASSET_DEFINITION_ID,
+            expectedAssetName = NexusAssetDefinitionIdentity.XOR_NAME,
+            expectedAssetAlias = NexusToriiRoutes.XOR_ASSET_ALIAS,
+        )
+    }
+
+    /**
      * Reads the exact definition journaled before submission. This must not resolve a mutable alias
      * during restart recovery, otherwise an alias rebind can make a valid transaction unrecoverable.
      */
@@ -1319,6 +1337,7 @@ class NexusToriiClient internal constructor(
         readTransport?.get(url, requireFanout)
             ?: requestBytes(method = "GET", url = url, requireFanout = requireFanout)
 
+    /** A read is given up with its caller; a submission is always waited for. */
     private suspend fun requestBytes(
         method: String,
         url: String,
@@ -1327,7 +1346,23 @@ class NexusToriiClient internal constructor(
         requestHeaders: Map<String, String> = emptyMap(),
         submission: Boolean = false,
         requireFanout: Boolean = false,
-    ): ByteArray = withContext(Dispatchers.IO) {
+    ): ByteArray {
+        val exchange = { opened: (HttpURLConnection) -> Unit ->
+            exchange(method, url, requestBody, requestContentType, requestHeaders, submission, requireFanout, opened)
+        }
+        return if (submission) withContext(Dispatchers.IO) { exchange {} } else abandonableRequest(exchange)
+    }
+
+    private fun exchange(
+        method: String,
+        url: String,
+        requestBody: ByteArray?,
+        requestContentType: String?,
+        requestHeaders: Map<String, String>,
+        submission: Boolean,
+        requireFanout: Boolean,
+        opened: (HttpURLConnection) -> Unit,
+    ): ByteArray = run {
         var bodyWriteStarted = false
         val expectedRequestContentType = NexusToriiRoutes.requestContentType(method, url)
         check(
@@ -1337,10 +1372,11 @@ class NexusToriiClient internal constructor(
         val connection = connectionFactory(URL(url)).apply {
             requestMethod = method
             connectTimeout = CONNECT_TIMEOUT_MILLIS
-            readTimeout = if (submission && url.endsWith("/v1/mcp")) {
-                SUBMIT_AND_WAIT_READ_TIMEOUT_MILLIS
-            } else {
-                READ_TIMEOUT_MILLIS
+            readTimeout = when {
+                submission && url.endsWith("/v1/mcp") -> SUBMIT_AND_WAIT_READ_TIMEOUT_MILLIS
+                // One that hangs (a connection the network dropped) holds back every read after it.
+                TRANSACTION_STATUS_PATH in url -> STATUS_READ_TIMEOUT_MILLIS
+                else -> READ_TIMEOUT_MILLIS
             }
             instanceFollowRedirects = false
             setRequestProperty("Accept", NexusToriiRoutes.responseAccept(url))
@@ -1357,6 +1393,7 @@ class NexusToriiClient internal constructor(
         }
 
         try {
+            opened(connection)
             if (requestBody != null) {
                 bodyWriteStarted = true
                 connection.outputStream.use { it.write(requestBody) }
@@ -1474,6 +1511,8 @@ class NexusToriiClient internal constructor(
         const val CONNECT_TIMEOUT_MILLIS = 15_000
         const val READ_TIMEOUT_MILLIS = 30_000
         const val SUBMIT_AND_WAIT_READ_TIMEOUT_MILLIS = 135_000
+        const val STATUS_READ_TIMEOUT_MILLIS = 5_000
+        const val TRANSACTION_STATUS_PATH = "/v1/pipeline/transactions/status"
         const val MAX_PAGES = 20
         const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
         const val MAX_ERROR_BYTES = 16 * 1024
