@@ -469,7 +469,7 @@ class PortfolioViewModel @Inject constructor(
         if (current.scope == PortfolioScope.ALL) {
             openSheet(PortfolioSheet.PickWallet(WalletAction.SEND))
         } else {
-            assetsRouter.showContacts(AssetHolder.XOR_ASSET_ID)
+            assetsRouter.showSend(AssetHolder.XOR_ASSET_ID, anyNetwork = true)
         }
     }
 
@@ -490,10 +490,10 @@ class PortfolioViewModel @Inject constructor(
         }
     }
 
-    /** SORA2's own Send or Receive for the selected wallet. */
+    /** Send (which has the networks on top), or SORA2's own Receive, for the selected wallet. */
     fun openSora2Action(action: WalletAction) {
         when (action) {
-            WalletAction.SEND -> assetsRouter.showContacts(AssetHolder.XOR_ASSET_ID)
+            WalletAction.SEND -> assetsRouter.showSend(AssetHolder.XOR_ASSET_ID, anyNetwork = true)
             WalletAction.RECEIVE -> walletRouter.openQrCodeFlow()
         }
     }
@@ -582,7 +582,7 @@ class PortfolioViewModel @Inject constructor(
             }
             if (!ensureSelected(holding.walletId)) return@launch
             when (holding.network) {
-                WalletNetworkId.SORA2 -> assetsRouter.showContacts(holding.token.id)
+                WalletNetworkId.SORA2 -> assetsRouter.showSend(holding.token.id, anyNetwork = false)
                 WalletNetworkId.MINAMOTO, WalletNetworkId.TAIRA -> _effects.send(
                     PortfolioEffect.OpenNexusSend(holding.walletId, holding.network, holding.address, null, null)
                 )

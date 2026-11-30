@@ -15,6 +15,7 @@ import jp.co.soramitsu.common.nexus.IrohaAddressCodec
 import jp.co.soramitsu.common.nexus.NexusNetworks
 import jp.co.soramitsu.common.nexus.WalletNetworkId
 import jp.co.soramitsu.common.util.QrCodeGenerator
+import jp.co.soramitsu.feature_wallet_api.domain.interfaces.SendRecipientBook
 
 /**
  * What the XOR pages of SORA Nexus and Taira need besides the wallet state, done the way the
@@ -28,6 +29,8 @@ class NexusAssetPresentation @Inject constructor(
     private val fileManager: FileManager,
     private val resourceManager: ResourceManager,
     private val dateTimeFormatter: DateTimeFormatter,
+    /** Who Send offers as a recipient, and which texts are addresses. */
+    val recipients: SendRecipientBook,
 ) {
 
     fun copy(text: String) = clipboardManager.addToClipboard(text)

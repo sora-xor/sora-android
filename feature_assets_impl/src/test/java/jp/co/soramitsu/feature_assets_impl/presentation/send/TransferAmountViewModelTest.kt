@@ -47,10 +47,13 @@ import jp.co.soramitsu.common.network.BoundedHttpTextException
 import jp.co.soramitsu.common.presentation.transaction.TransactionResultBadge
 import jp.co.soramitsu.common.util.NumbersFormatter
 import jp.co.soramitsu.feature_assets_api.domain.AssetsInteractor
+import jp.co.soramitsu.feature_assets_api.domain.QrCodeInteractor
 import jp.co.soramitsu.feature_assets_api.presentation.AssetsRouter
+import jp.co.soramitsu.feature_assets_api.presentation.OtherNetworkSends
 import jp.co.soramitsu.feature_assets_api.presentation.TransactionScreen
 import jp.co.soramitsu.feature_assets_impl.presentation.screens.send.Sora2TransferFeePreviewRequest
 import jp.co.soramitsu.feature_assets_impl.presentation.screens.send.TransferAmountViewModel
+import jp.co.soramitsu.feature_wallet_api.domain.interfaces.SendRecipientBook
 import jp.co.soramitsu.feature_wallet_api.launcher.WalletRouter
 import jp.co.soramitsu.test_data.PolkaswapTestData
 import jp.co.soramitsu.test_data.TestAssets
@@ -106,6 +109,15 @@ class TransferAmountViewModelTest {
     @MockK
     private lateinit var clipboardManager: BasicClipboardManager
 
+    @MockK(relaxed = true)
+    private lateinit var recipientBook: SendRecipientBook
+
+    @MockK
+    private lateinit var qrCodeInteractor: QrCodeInteractor
+
+    @MockK
+    private lateinit var otherNetworks: OtherNetworkSends
+
     private val recipientId =
         "recipientIdrecipientIdrecipientIdrecipientIdrecipientIdrecipientIdrecipientId"
     private val recipientFullName = "recipientFull Name"
@@ -115,6 +127,7 @@ class TransferAmountViewModelTest {
     @Before
     fun setUp() = runTest {
         every { resourceManager.getString(R.string.error_transaction_fee_title) } returns "Not enough funds"
+        every { resourceManager.getString(R.string.amount_error_no_funds) } returns "Not enough of it"
         every { resourceManager.getString(R.string.send_locked_balance_note) } returns
             "%1\$s is locked"
         every { avatarGenerator.createAvatar(any(), any()) } returns drawable
@@ -137,6 +150,8 @@ class TransferAmountViewModelTest {
         )
         coEvery { assetsInteractor.getCurSoraAccount() } returns
             SoraAccount(WALLET_ID, "Primary")
+        every { otherNetworks.networks } returns flowOf(emptyList())
+        every { otherNetworks.current } returns flowOf(null)
     }
 
     @Test
@@ -1031,9 +1046,13 @@ class TransferAmountViewModelTest {
             clipboardManager = clipboardManager,
             resourceManager = resourceManager,
             avatarGenerator = avatarGenerator,
-            recipientId = recipientId,
+            recipientBook = recipientBook,
+            qrCodeInteractor = qrCodeInteractor,
+            otherNetworks = otherNetworks,
+            initialRecipientId = recipientId,
             assetId = firstTokenId ?: TestTokens.xorToken.id,
-            initialSendAmount = initialSendAmount
+            initialSendAmount = initialSendAmount,
+            anyNetwork = false,
         )
     }
 
@@ -1143,10 +1162,11 @@ class TransferAmountViewModelTest {
         }
 
     @Test
-    fun `fee preview request is bound to wallet token amount and revision`() {
+    fun `fee preview request is bound to wallet recipient token amount and revision`() {
         val request = Sora2TransferFeePreviewRequest(
             revision = 7L,
             walletId = WALLET_ID,
+            recipientId = recipientId,
             tokenId = TestTokens.xorToken.id,
             amount = BigDecimal("1.00"),
         )
@@ -1155,6 +1175,7 @@ class TransferAmountViewModelTest {
             request.matches(
                 currentRevision = 7L,
                 currentWalletId = WALLET_ID,
+                currentRecipientId = recipientId,
                 currentTokenId = TestTokens.xorToken.id,
                 currentAmount = BigDecimal.ONE,
             )
@@ -1163,6 +1184,7 @@ class TransferAmountViewModelTest {
             request.matches(
                 currentRevision = 8L,
                 currentWalletId = WALLET_ID,
+                currentRecipientId = recipientId,
                 currentTokenId = TestTokens.xorToken.id,
                 currentAmount = BigDecimal.ONE,
             )
@@ -1171,6 +1193,16 @@ class TransferAmountViewModelTest {
             request.matches(
                 currentRevision = 7L,
                 currentWalletId = "another-wallet",
+                currentRecipientId = recipientId,
+                currentTokenId = TestTokens.xorToken.id,
+                currentAmount = BigDecimal.ONE,
+            )
+        )
+        assertFalse(
+            request.matches(
+                currentRevision = 7L,
+                currentWalletId = WALLET_ID,
+                currentRecipientId = "another-recipient",
                 currentTokenId = TestTokens.xorToken.id,
                 currentAmount = BigDecimal.ONE,
             )

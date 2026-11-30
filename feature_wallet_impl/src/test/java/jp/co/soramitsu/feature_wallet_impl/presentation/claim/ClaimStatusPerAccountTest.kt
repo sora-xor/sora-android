@@ -73,10 +73,8 @@ class ClaimStatusPerAccountTest {
     private val interactor = WalletInteractorImpl(
         mockk(relaxed = true),
         walletRepository,
-        mockk(relaxed = true),
         userRepository,
         credentialsRepository,
-        mockk(relaxed = true),
     )
     private val router = mockk<WalletRouter>(relaxed = true)
     private val coroutineManager = mockk<CoroutineManager>()

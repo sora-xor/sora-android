@@ -110,7 +110,6 @@ class ClaimViewModelTest {
         }
 
         override suspend fun getFeeToken(): Token = error("not used")
-        override suspend fun getContacts(query: String): List<String>? = error("not used")
     }
 
     private val walletInteractor = FakeWalletInteractor()

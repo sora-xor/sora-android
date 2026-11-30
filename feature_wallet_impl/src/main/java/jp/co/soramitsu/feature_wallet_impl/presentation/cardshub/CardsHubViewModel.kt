@@ -57,6 +57,9 @@ import jp.co.soramitsu.common_wallet.presentation.compose.states.BackupWalletSta
 import jp.co.soramitsu.common_wallet.presentation.compose.states.CardState
 import jp.co.soramitsu.common_wallet.presentation.compose.states.CardsState
 import jp.co.soramitsu.common_wallet.presentation.compose.states.FavoriteAssetsCardState
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendRecipientModel
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendRecipientNotice
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendRecipientRules
 import jp.co.soramitsu.common_wallet.presentation.compose.states.FavoritePoolsCardState
 import jp.co.soramitsu.common_wallet.presentation.compose.states.ReferralState
 import jp.co.soramitsu.common_wallet.presentation.compose.states.TitledAmountCardState
@@ -86,6 +89,7 @@ import jp.co.soramitsu.ui_core.component.toolbar.SoramitsuToolbarState
 import jp.co.soramitsu.ui_core.component.toolbar.SoramitsuToolbarType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.flow
@@ -117,8 +121,26 @@ data class NexusSendUiState(
     val result: NexusSendResult? = null,
     val errorCode: String? = null,
     val submissionNeedsCheck: Boolean = false,
-    val scannerPermissionDenied: Boolean = false,
+    /** The Send screen the home opened shows this send, with its pills; the home's own pages do not. */
+    val onSendScreen: Boolean = false,
+    /** Retry was tapped on failed checks, and the network has not answered yet. */
+    val rechecking: Boolean = false,
 )
+
+/** Whether the network of an open form can be sent on, read behind the form. */
+internal enum class NexusSendChecks { CHECKING, READY, FAILED, UNAVAILABLE }
+
+/**
+ * The form opens at once; the balance, the journal and what the network allows are read behind it.
+ * Only [NexusSendChecks.READY] lets a review be prepared, and preparing one checks all of it again.
+ */
+internal fun NexusSendUiState.checks(): NexusSendChecks = when {
+    network == null || rechecking -> NexusSendChecks.CHECKING
+    network.sendAvailable -> NexusSendChecks.READY
+    network.errorCode != null -> NexusSendChecks.FAILED
+    network.sendChecking -> NexusSendChecks.CHECKING
+    else -> NexusSendChecks.UNAVAILABLE
+}
 
 internal fun NexusSendUiState.editableDraft(): NexusSendUiState? =
     if (!visible || preparing || submitting || result != null || submissionNeedsCheck) null
@@ -231,6 +253,14 @@ class CardsHubViewModel @Inject constructor(
     /** The QR code file and message to share, as SORA2's Receive shares them. */
     val nexusShare: LiveData<Pair<Uri, String>> = _nexusShare
 
+    /** The recipient part of the Send form: its field, its suggestions, and who was chosen. */
+    val nexusRecipient = SendRecipientModel(
+        avatar = { address -> _nexusSend.value.network?.let { nexusAvatar(it.networkId, address) } },
+        onRecipient = ::applyNexusRecipient,
+    )
+    private var nexusSuggestions: Job? = null
+    private var nexusSentTo: List<String>? = null
+
     private var nexusSendOperation: Job? = null
     private var nexusSendGeneration = 0L
     private var recipientScan: NexusRecipientScan? = null
@@ -310,16 +340,7 @@ class CardsHubViewModel @Inject constructor(
                 .catch { emit(emptyList()) }
                 .collectLatest { balances ->
                     _nexusPortfolio.value = balances
-                    val boundNetwork = _nexusSend.value.network
-                    if (
-                        boundNetwork != null &&
-                        currentNexusBalance(boundNetwork)?.sendAvailable != true
-                    ) {
-                        // This also closes a Taira dialog as soon as Test
-                        // Networks is disabled. A removed or disabled row can
-                        // never remain an actionable confirmation surface.
-                        resetNexusSend()
-                    }
+                    followNexusSendChecks()
                 }
         }
         viewModelScope.launch {
@@ -414,19 +435,79 @@ class CardsHubViewModel @Inject constructor(
         }
     }
 
-    fun openNexusSend(balance: NexusPortfolioBalance) {
+    /** The form opens at once, whether or not its checks are done: nothing can be reviewed before they are. */
+    fun openNexusSend(balance: NexusPortfolioBalance, onSendScreen: Boolean = false) {
         if (_nexusSend.value.preparing || _nexusSend.value.submitting) return
         val currentBalance = currentNexusBalance(balance)
-            ?.takeIf { it.sendAvailable }
+            ?.takeIf { it.networkLive }
             ?: return
         invalidateNexusSendOperation()
-        _nexusSend.value = NexusSendUiState(visible = true, network = currentBalance)
+        _nexusSend.value = NexusSendUiState(visible = true, network = currentBalance, onSendScreen = onSendScreen)
+        nexusRecipient.start(nexusRecipientRules(currentBalance))
+        nexusSentTo = null
+        suggestNexusRecipients(currentBalance)
     }
 
+    /** Nothing is left once a transfer is on its way; a review that is still prepared is given up. */
     fun closeNexusSend() {
-        if (_nexusSend.value.preparing || _nexusSend.value.submitting) return
-        invalidateNexusSendOperation()
-        _nexusSend.value = NexusSendUiState()
+        if (_nexusSend.value.submitting) return
+        resetNexusSend()
+    }
+
+    /** The Send screen that showed this send is gone: what is on its way is followed from the home. */
+    fun leaveSendScreen() {
+        if (!_nexusSend.value.onSendScreen) return
+        if (_nexusSend.value.submitting) {
+            _nexusSend.value = _nexusSend.value.copy(onSendScreen = false)
+        } else {
+            resetNexusSend()
+        }
+    }
+
+    /** Retry on failed checks: the balance and the journal are read again behind the form. */
+    fun retryNexusSendChecks() {
+        val current = _nexusSend.value
+        if (!current.visible || current.checks() != NexusSendChecks.FAILED) return
+        _nexusSend.value = current.copy(rechecking = true)
+        nexusPortfolioRepository.refresh()
+    }
+
+    /** New rows arrived: an open form follows its own, and only its own. */
+    private fun followNexusSendChecks() {
+        val send = _nexusSend.value
+        val bound = send.network ?: return
+        val current = currentNexusBalance(bound)
+        when {
+            // This also closes a Taira dialog as soon as Test Networks is disabled. A removed
+            // row can never remain an actionable confirmation surface.
+            current == null -> resetNexusSend()
+            // Nor can one that stopped being sendable after its checks had passed.
+            bound.sendAvailable && !current.sendAvailable -> resetNexusSend()
+            else -> {
+                if (!bound.sendAvailable) _nexusSend.value = send.copy(network = current, rechecking = false)
+                suggestNexusRecipients(current)
+            }
+        }
+    }
+
+    private fun nexusRecipientRules(balance: NexusPortfolioBalance) = SendRecipientRules(
+        network = balance.networkId,
+        ownAddress = balance.address,
+        others = networkChoices(WalletNetworkAction.SEND).filter { it.network.isLive && it.id != balance.networkId }.map { it.id },
+        isAddress = nexusPresentation.recipients::isAddress,
+    )
+
+    /** The other wallets on this network and whom this one sent to; again when its history arrives. */
+    private fun suggestNexusRecipients(balance: NexusPortfolioBalance) {
+        val sentTo = balance.sentTo()
+        if (sentTo == nexusSentTo) return
+        nexusSentTo = sentTo
+        nexusSuggestions?.cancel()
+        nexusSuggestions = viewModelScope.launch {
+            val rows = nexusPresentation.recipients.suggestions(balance.networkId, balance.walletId, sentTo)
+            val bound = _nexusSend.value.network
+            if (bound?.walletId == balance.walletId && bound.networkId == balance.networkId) nexusRecipient.suggest(rows)
+        }
     }
 
     fun editNexusSend() {
@@ -439,7 +520,7 @@ class CardsHubViewModel @Inject constructor(
     fun beginNexusRecipientScan(): Boolean {
         if (recipientScan != null) return false
         val state = _nexusSend.value
-        val network = state.network?.let(::currentNexusBalance)?.takeIf { it.sendAvailable } ?: return false
+        val network = state.network?.let(::currentNexusBalance) ?: return false
         val scan = NexusRecipientScan(nexusSendGeneration, network.walletId, network.networkId, network.address)
         if (!state.acceptsScan(scan, nexusSendGeneration)) return false
         recipientScan = scan
@@ -451,15 +532,24 @@ class CardsHubViewModel @Inject constructor(
         recipientScan = null
         val current = _nexusSend.value
         if (!current.acceptsScan(scan, nexusSendGeneration) ||
-            current.network?.let(::currentNexusBalance)?.sendAvailable != true) return
+            current.network?.let(::currentNexusBalance) == null) return
         // Scanning only fills this immutable draft. Canonical network/address validation remains in prepare.
-        invalidateNexusSendOperation()
-        _nexusSend.value = current.afterRecipientScan(value, cameraPermissionDenied)
+        when {
+            value != null -> nexusRecipient.paste(value)
+            cameraPermissionDenied -> nexusRecipient.say(SendRecipientNotice.CameraUnavailable)
+        }
     }
 
+    /** The recipient the caller filled in (the Portfolio view's Move); "" clears it. */
     fun setNexusRecipient(value: String) {
+        if (!_nexusSend.value.draftIsOpen()) return
+        if (value.isBlank()) nexusRecipient.clear() else nexusRecipient.accept(value.trim())
+    }
+
+    /** Who the form's recipient part settled on, "" while that is nobody. */
+    private fun applyNexusRecipient(value: String) {
         val current = _nexusSend.value
-        if (!current.visible || current.submitting || current.result != null || current.prepared != null || current.submissionNeedsCheck) return
+        if (!current.draftIsOpen()) return
         invalidateNexusSendOperation()
         _nexusSend.value = current.copy(
             recipient = value.trim(),
@@ -472,7 +562,7 @@ class CardsHubViewModel @Inject constructor(
 
     fun setNexusAmount(value: String) {
         val current = _nexusSend.value
-        if (!current.visible || current.submitting || current.result != null || current.prepared != null || current.submissionNeedsCheck) return
+        if (!current.draftIsOpen()) return
         if (value.isEmpty() || NexusQuantityContract.isInputQuantity(value)) {
             invalidateNexusSendOperation()
             _nexusSend.value = current.copy(
@@ -492,7 +582,9 @@ class CardsHubViewModel @Inject constructor(
             current.preparing ||
             current.submitting ||
             current.submissionNeedsCheck || current.result != null ||
-            current.prepared != null
+            current.prepared != null ||
+            // Its checks are still running behind the form, or have failed: the form stays.
+            current.network?.sendAvailable == false
         ) return
         val network = current.network
             ?.let(::currentNexusBalance)
@@ -587,14 +679,14 @@ class CardsHubViewModel @Inject constructor(
 
     /**
      * Back on Send, from the system or the toolbar: the review goes back to its form, as on
-     * SORA2; the form and the outcome close Send. Nothing happens while a review is prepared or
-     * a transfer is sent.
+     * SORA2; the form (also while its review is prepared, which is given up) and the outcome
+     * close Send. Nothing happens while a transfer is sent.
      */
     fun nexusSendBack() {
         val current = _nexusSend.value
         when {
             !current.visible -> Unit
-            current.preparing || current.submitting -> Unit
+            current.submitting -> Unit
             current.step() == NexusSendStep.REVIEW -> editNexusSend()
             else -> closeNexusSend()
         }
@@ -630,7 +722,7 @@ class CardsHubViewModel @Inject constructor(
                 ),
             )
             NexusRoutes.SEND -> when (_nexusSend.value.step()) {
-                NexusSendStep.FORM -> initSmallTitle2(title = jp.co.soramitsu.common.R.string.wallet_send_xor)
+                NexusSendStep.FORM -> initSmallTitle2(title = jp.co.soramitsu.common.R.string.common_send)
                 NexusSendStep.REVIEW -> initSmallTitle2(title = jp.co.soramitsu.common.R.string.confirm_sending)
                 // The outcome is a transaction page, which has its own Close, as on SORA2.
                 NexusSendStep.OUTCOME -> initNoToolbar()
@@ -701,7 +793,7 @@ class CardsHubViewModel @Inject constructor(
             nexusPresentation.shareMessage(current.networkName, current.address)
     }
 
-    /** The avatar of an address on [network], for the review's recipient. */
+    /** The avatar of an address on [network], for Send's recipients. */
     fun nexusAvatar(network: WalletNetworkId, address: String) = nexusPresentation.avatar(network, address)
 
     /** A date in the format of the SORA2 transaction page. */
@@ -718,9 +810,6 @@ class CardsHubViewModel @Inject constructor(
         if (isCurrentSora2Wallet(walletId)) router.openQrCodeFlow()
     }
 
-    fun openSora2Send(walletId: String) {
-        if (isCurrentSora2Wallet(walletId)) assetsRouter.showContacts(SubstrateOptionsProvider.feeAssetId)
-    }
 
     /**
      * What Send or Receive can offer for the selected wallet, main network first. Only that
@@ -738,6 +827,15 @@ class CardsHubViewModel @Inject constructor(
         val sendable = nexus.filter { it.sendAvailable }.mapTo(mutableSetOf(WalletNetworkId.SORA2)) { it.networkId }
         return WalletNetworkChoices.make(action, addresses, balances, canSend = { it in sendable })
     }
+
+    /** [networkChoices] for Send, as balances and networks arrive. */
+    val sendNetworks: Flow<List<WalletNetworkChoice>> =
+        combine(_sora2Portfolio, _nexusPortfolio) { _, _ -> networkChoices(WalletNetworkAction.SEND) }
+            .distinctUntilChanged()
+
+    /** The selected wallet's row of [network], when it has one. */
+    fun nexusRow(network: WalletNetworkId): NexusPortfolioBalance? =
+        _nexusPortfolio.value.firstOrNull { it.networkId == network && isCurrentNexusBalance(it) }
 
     fun openSora2Xor(walletId: String) {
         if (isCurrentSora2Wallet(walletId)) {
@@ -781,7 +879,10 @@ class CardsHubViewModel @Inject constructor(
 
     private fun resetNexusSend() {
         invalidateNexusSendOperation()
+        nexusSuggestions?.cancel()
+        nexusSentTo = null
         _nexusSend.value = NexusSendUiState()
+        nexusRecipient.stop()
     }
 
     fun openQrScanner() {
@@ -919,11 +1020,16 @@ class CardsHubViewModel @Inject constructor(
     }
 }
 
-internal fun NexusSendUiState.afterRecipientScan(value: String?, cameraPermissionDenied: Boolean = false): NexusSendUiState {
-    if (!visible || preparing || submitting || prepared != null || result != null || submissionNeedsCheck) return this
-    return when {
-        value != null -> copy(recipient = value, scannerPermissionDenied = false, errorCode = null)
-        cameraPermissionDenied -> copy(scannerPermissionDenied = true)
-        else -> this
-    }
-}
+/** The draft can still be changed: no review, no transfer, and no outcome that must be checked first. */
+internal fun NexusSendUiState.draftIsOpen(): Boolean =
+    visible && !submitting && result == null && prepared == null && !submissionNeedsCheck
+
+/**
+ * Where the wallet has sent on this network, newest first: the receivers of its own transfers.
+ * Whoever only sent something to it is left out.
+ */
+internal fun NexusPortfolioBalance.sentTo(): List<String> =
+    (pendingTransactions.map { it.recipient } +
+        confirmedTransfers.filter { it.sender == address }.map { it.receiver })
+        .filter { it != address }
+        .distinct()

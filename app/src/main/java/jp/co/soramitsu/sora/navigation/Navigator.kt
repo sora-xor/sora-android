@@ -204,12 +204,10 @@ class Navigator :
         )
     }
 
-    override fun showContacts(tokenId: String) {
+    override fun showSend(tokenId: String, anyNetwork: Boolean) {
         navController?.navigate(
-            R.id.contactsFragment,
-            withArgs {
-                this.tokenId = tokenId
-            }
+            R.id.transferAmountFragment,
+            TransferAmountFragment.createBundle(recipientId = "", assetId = tokenId, initAmount = null, anyNetwork = anyNetwork)
         )
     }
 

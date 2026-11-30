@@ -1,9 +1,7 @@
 package jp.co.soramitsu.feature_wallet_impl.presentation.cardshub
 
-import android.graphics.drawable.Drawable
 import androidx.annotation.StringRes
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Spacer
@@ -12,9 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -25,11 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.TextFieldValue
 import java.math.BigDecimal
 import java.net.URLEncoder
 import jp.co.soramitsu.common.R
@@ -38,14 +29,13 @@ import jp.co.soramitsu.common.domain.AssetHolder
 import jp.co.soramitsu.common.domain.DEFAULT_ICON_URI
 import jp.co.soramitsu.common.domain.Token
 import jp.co.soramitsu.common.nexus.TairaTestnetContract
+import jp.co.soramitsu.common.nexus.WalletNetworkDirectory
 import jp.co.soramitsu.common.nexus.WalletNetworkId
 import jp.co.soramitsu.common.presentation.WalletTransactionStatus
 import jp.co.soramitsu.common.presentation.compose.components.WalletErrorMessage
-import jp.co.soramitsu.common.presentation.compose.neon.InputText
 import jp.co.soramitsu.common.presentation.walletTransactionDescription
 import jp.co.soramitsu.common.presentation.walletTransactionStatus
 import jp.co.soramitsu.common.util.NumbersFormatter
-import jp.co.soramitsu.common.util.testTagAsId
 import jp.co.soramitsu.common_wallet.presentation.compose.assetdetails.AssetDetailsBalanceCard
 import jp.co.soramitsu.common_wallet.presentation.compose.assetdetails.AssetDetailsBalanceNote
 import jp.co.soramitsu.common_wallet.presentation.compose.assetdetails.AssetDetailsPage
@@ -54,7 +44,12 @@ import jp.co.soramitsu.common_wallet.presentation.compose.assetdetails.AssetDeta
 import jp.co.soramitsu.common_wallet.presentation.compose.assetdetails.AssetIdCard
 import jp.co.soramitsu.common_wallet.presentation.compose.receive.ReceiveTokenByQrScreen
 import jp.co.soramitsu.common_wallet.presentation.compose.receive.ReceiveTokenByQrScreenState
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendButton
 import jp.co.soramitsu.common_wallet.presentation.compose.send.SendConfirmScreen
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendNetworks
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendRecipientActions
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendRecipientState
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendReviewNetwork
 import jp.co.soramitsu.common_wallet.presentation.compose.send.SendScreen
 import jp.co.soramitsu.common_wallet.presentation.compose.send.SendScreenNote
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txdetails.BasicTxDetailsItem
@@ -63,10 +58,7 @@ import jp.co.soramitsu.feature_blockexplorer_api.presentation.txdetails.TxDetail
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.EventUiModel
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.TransactionStatus
 import jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusPortfolioBalance
-import jp.co.soramitsu.ui_core.component.input.InputTextState
 import jp.co.soramitsu.ui_core.resources.Dimens
-import jp.co.soramitsu.ui_core.theme.borderRadius
-import jp.co.soramitsu.ui_core.theme.customColors
 import jp.co.soramitsu.ui_core.theme.customTypography
 import kotlinx.coroutines.delay
 
@@ -224,7 +216,7 @@ internal fun nexusTransferDetails(balance: NexusPortfolioBalance, key: String): 
 }
 
 /** Taira signs XOR with nine decimals; another network's own review checks its amount. */
-private fun xorInputScale(network: WalletNetworkId): Int =
+internal fun xorInputScale(network: WalletNetworkId): Int =
     if (network == WalletNetworkId.TAIRA) TairaTestnetContract.XOR_SCALE else XOR_INPUT_SCALE
 
 private const val XOR_INPUT_SCALE = 18
@@ -469,48 +461,53 @@ internal fun NexusTransferScreen(
 }
 
 /**
- * Send on a network: the SORA2 Send form (with the recipient typed or scanned, as on SORA2's
- * recipient screen), its review on the SORA2 confirmation screen, then the transfer's page.
+ * Send on a network: the SORA2 Send form with that network's XOR, its review on the SORA2 review,
+ * then the transfer's page. [networks] are the form's pills, null where its caller fixed the network.
  */
 @Composable
 internal fun NexusSendScreen(
     state: NexusSendUiState,
+    recipient: SendRecipientState,
+    recipientActions: SendRecipientActions,
     xorIcon: String?,
     xorName: String?,
     scrollState: ScrollState,
-    recipientAvatar: (String) -> Drawable?,
     dateTime: (Long) -> String,
-    onRecipient: (String) -> Unit,
     onAmount: (String) -> Unit,
-    onScan: () -> Unit,
     onReview: () -> Unit,
     onConfirm: () -> Unit,
+    onRetryChecks: () -> Unit,
     onClose: () -> Unit,
     onCopy: (String) -> Unit,
     onOpenExplorer: (String) -> Unit,
     onRecovery: () -> Unit,
+    networks: SendNetworks? = null,
+    onNetwork: (WalletNetworkId) -> Unit = {},
 ) {
     val network = state.network ?: return
     when (state.step()) {
         NexusSendStep.FORM -> NexusSendForm(
             state = state,
             network = network,
+            recipient = recipient,
+            recipientActions = recipientActions,
             xorIcon = xorIcon,
             xorName = xorName,
             scrollState = scrollState,
-            onRecipient = onRecipient,
             onAmount = onAmount,
-            onScan = onScan,
             onReview = onReview,
+            onRetryChecks = onRetryChecks,
             onRecovery = onRecovery,
+            networks = networks,
+            onNetwork = onNetwork,
         )
         NexusSendStep.REVIEW -> NexusSendReview(
             state = state,
             network = network,
+            recipient = recipient,
             xorIcon = xorIcon,
             xorName = xorName,
             scrollState = scrollState,
-            recipientAvatar = recipientAvatar,
             onConfirm = onConfirm,
             onCopy = onCopy,
         )
@@ -526,126 +523,92 @@ internal fun NexusSendScreen(
     }
 }
 
+/** What this form's button says: the checks first, then what is missing, then Review. */
+internal fun NexusSendUiState.button(): SendButton {
+    val checks = checks()
+    val aboveBalance = isAboveBalance(amount, network?.xorQuantity)
+    return SendButton.of(
+        checking = checks == NexusSendChecks.CHECKING || preparing,
+        hasRecipient = recipient.isNotBlank(),
+        hasAmount = amount.isPositiveQuantity(),
+        shortOf = XOR.takeIf { aboveBalance },
+        balanceKnown = network?.xorQuantity != null,
+        feeUnavailable = false,
+        readingFee = false,
+        ready = checks == NexusSendChecks.READY && !needsStatusCheck(),
+    )
+}
+
 @Composable
 private fun NexusSendForm(
     state: NexusSendUiState,
     network: NexusPortfolioBalance,
+    recipient: SendRecipientState,
+    recipientActions: SendRecipientActions,
     xorIcon: String?,
     xorName: String?,
     scrollState: ScrollState,
-    onRecipient: (String) -> Unit,
     onAmount: (String) -> Unit,
-    onScan: () -> Unit,
     onReview: () -> Unit,
+    onRetryChecks: () -> Unit,
     onRecovery: () -> Unit,
+    networks: SendNetworks?,
+    onNetwork: (WalletNetworkId) -> Unit,
 ) {
     val numbers = remember { NumbersFormatter() }
     val busy = state.preparing || state.submitting
+    val checks = state.checks()
     // As on SORA2, an amount above the balance is marked at once and Review stays off. The fee
     // is checked with the review, when the network quotes it.
     val aboveBalance = isAboveBalance(state.amount, network.xorQuantity)
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
-            .padding(horizontal = Dimens.x2)
-            .padding(top = Dimens.x1, bottom = Dimens.x2)
-    ) {
-        SendScreen(
-            address = state.recipient,
-            icon = null,
-            onAddressClick = {},
-            onAddressLongClick = {},
-            inputState = AssetAmountInputState(
-                token = nexusXorToken(network, xorIcon, xorName),
-                balance = network.xorQuantity?.let { numbers.nexusXor(it) } ?: stringResource(R.string.wallet_value_unknown),
-                amount = state.amount.toBigDecimalOrNull(),
-                amountFiat = "",
-                enabled = !busy,
-                error = aboveBalance,
-                errorHint = if (aboveBalance) stringResource(R.string.amount_error_no_funds) else "",
-            ),
-            onAmountChange = { onAmount(it.toNexusAmount()) },
-            onSelectToken = {},
-            onFocusChange = {},
-            onReviewClick = onReview,
-            // The fee is part of the review: the network quotes it with the exact transfer.
-            feeAmount = "",
-            feeFiat = "",
-            feeLoading = state.preparing,
-            reviewEnabled = state.recipient.isNotBlank() && state.amount.isPositiveQuantity() &&
-                !aboveBalance && !state.needsStatusCheck(),
-            shouldTransactionReminderInsufficientWarningBeShown = false,
-            recipient = {
-                NexusRecipientField(
-                    recipient = state.recipient,
-                    networkName = network.networkName,
-                    enabled = !busy,
-                    scannerDenied = state.scannerPermissionDenied,
-                    onRecipient = onRecipient,
-                    onScan = onScan,
-                )
-            },
-            tokenSelectable = false,
-            busy = state.preparing,
-            notes = {
-                state.errorCode?.let { code ->
-                    WalletErrorMessage(
-                        code = code,
-                        modifier = Modifier.padding(top = Dimens.x2, start = Dimens.x1, end = Dimens.x1),
-                        onRetry = if (!busy && !state.needsStatusCheck()) onReview else null,
-                        onRecovery = onRecovery,
-                    )
-                }
-            },
-        )
-    }
-}
-
-/** The recipient, typed or scanned, in the field of SORA2's recipient screen. */
-@Composable
-private fun NexusRecipientField(
-    recipient: String,
-    networkName: String,
-    enabled: Boolean,
-    scannerDenied: Boolean,
-    onRecipient: (String) -> Unit,
-    onScan: () -> Unit,
-) {
-    val focusManager = LocalFocusManager.current
-    var field by remember { mutableStateOf(TextFieldValue(recipient, TextRange(recipient.length))) }
-    LaunchedEffect(recipient) {
-        // A scanned address replaces what was typed; typing itself is already in the field.
-        if (recipient != field.text.trim()) field = TextFieldValue(recipient, TextRange(recipient.length))
-    }
-    InputText(
-        modifier = Modifier
-            .testTagAsId("NexusRecipientInput")
-            .background(
-                color = MaterialTheme.customColors.bgSurface,
-                shape = RoundedCornerShape(MaterialTheme.borderRadius.ml),
-            )
-            .fillMaxWidth()
-            .wrapContentHeight(),
-        maxLines = 1,
-        singleLine = true,
-        state = InputTextState(
-            value = field,
-            label = stringResource(R.string.recipient_address),
-            descriptionText = stringResource(
-                if (scannerDenied) R.string.wallet_scan_unavailable else R.string.wallet_send_network_notice,
-                networkName,
-            ),
-            trailingIcon = R.drawable.ic_scan_qr,
-            enabled = enabled,
+    SendScreen(
+        recipient = recipient,
+        recipientActions = recipientActions,
+        networks = networks,
+        onNetwork = onNetwork,
+        scrollState = scrollState,
+        inputState = AssetAmountInputState(
+            token = nexusXorToken(network, xorIcon, xorName),
+            balance = network.xorQuantity?.let { numbers.nexusXor(it) }
+                ?: stringResource(
+                    if (checks == NexusSendChecks.CHECKING) R.string.common_loading else R.string.wallet_value_unknown
+                ),
+            amount = state.amount.toBigDecimalOrNull(),
+            amountFiat = "",
+            enabled = !busy,
+            error = aboveBalance,
+            errorHint = if (aboveBalance) stringResource(R.string.amount_error_no_funds) else "",
         ),
-        onValueChange = {
-            field = it
-            onRecipient(it.text)
+        onAmountChange = { onAmount(it.toNexusAmount()) },
+        onSelectToken = {},
+        onFocusChange = {},
+        button = state.button(),
+        onReviewClick = onReview,
+        // The fee is part of the review: the network quotes it with the exact transfer.
+        feeAmount = "",
+        feeFiat = "",
+        enabled = !busy,
+        tokenSelectable = false,
+        notes = {
+            when {
+                checks == NexusSendChecks.FAILED -> WalletErrorMessage(
+                    code = network.errorCode.orEmpty(),
+                    modifier = Modifier.padding(top = Dimens.x2, start = Dimens.x1, end = Dimens.x1),
+                    onRetry = onRetryChecks,
+                    onRecovery = onRecovery,
+                )
+                checks == NexusSendChecks.UNAVAILABLE ->
+                    SendScreenNote(text = stringResource(R.string.nexus_send_not_available))
+            }
+            state.errorCode?.let { code ->
+                WalletErrorMessage(
+                    code = code,
+                    modifier = Modifier.padding(top = Dimens.x2, start = Dimens.x1, end = Dimens.x1),
+                    onRetry = if (!busy && !state.needsStatusCheck()) onReview else null,
+                    onRecovery = onRecovery,
+                )
+            }
         },
-        onAction = onScan,
-        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
     )
 }
 
@@ -653,55 +616,45 @@ private fun NexusRecipientField(
 private fun NexusSendReview(
     state: NexusSendUiState,
     network: NexusPortfolioBalance,
+    recipient: SendRecipientState,
     xorIcon: String?,
     xorName: String?,
     scrollState: ScrollState,
-    recipientAvatar: (String) -> Drawable?,
     onConfirm: () -> Unit,
     onCopy: (String) -> Unit,
 ) {
     val prepared = state.prepared ?: return
     val numbers = remember { NumbersFormatter() }
-    val avatar = remember(prepared.canonicalRecipient) { recipientAvatar(prepared.canonicalRecipient) }
+    // The picture and the name belong to the address that is sent to, never to another one.
+    val chosen = recipient.chosen?.takeIf { it.address == prepared.canonicalRecipient }
     val total = remember(prepared) {
         (prepared.canonicalAmount.toBigDecimal() + prepared.fee.toBigDecimal())
             .stripTrailingZeros().toPlainString()
     }
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
-            .padding(horizontal = Dimens.x2)
-            .padding(bottom = Dimens.x2)
-    ) {
-        SendConfirmScreen(
-            address = prepared.canonicalRecipient,
-            icon = avatar,
-            onAddressClick = { onCopy(prepared.canonicalRecipient) },
-            onAddressLongClick = {},
-            inputState = AssetAmountInputState(
-                token = nexusXorToken(network, xorIcon, xorName),
-                balance = "",
-                amount = prepared.canonicalAmount.toBigDecimal(),
-                amountFiat = "",
-                enabled = false,
-                readOnly = true,
-            ),
-            onConfirmClick = onConfirm,
-            inProgress = state.submitting,
-            feeAmount = numbers.nexusXor(prepared.fee),
-            feeFiat = "",
-            reviewEnabled = state.canConfirmSend(),
-            notes = {
-                SendScreenNote(text = networkLabel(network.networkId))
-                SendScreenNote(text = stringResource(R.string.wallet_total_xor, numbers.nexusXorNumber(total)))
-                SendScreenNote(
-                    text = stringResource(R.string.wallet_available_xor, numbers.nexusXorNumber(prepared.availableBalance))
-                )
-                SendScreenNote(text = stringResource(R.string.wallet_review_network))
-            },
-        )
-    }
+    val info = remember(network.networkId) { WalletNetworkDirectory.current.info(network.networkId) }
+    SendConfirmScreen(
+        address = prepared.canonicalRecipient,
+        name = chosen?.name,
+        icon = chosen?.avatar,
+        onAddressClick = { onCopy(prepared.canonicalRecipient) },
+        scrollState = scrollState,
+        inputState = AssetAmountInputState(
+            token = nexusXorToken(network, xorIcon, xorName),
+            balance = "",
+            amount = prepared.canonicalAmount.toBigDecimal(),
+            amountFiat = "",
+            enabled = false,
+            readOnly = true,
+        ),
+        amount = numbers.nexusXor(prepared.canonicalAmount),
+        onConfirmClick = onConfirm,
+        inProgress = state.submitting,
+        feeAmount = numbers.nexusXor(prepared.fee),
+        feeFiat = "",
+        total = numbers.nexusXor(total),
+        reviewEnabled = state.canConfirmSend(),
+        network = SendReviewNetwork(info.name, info.isTestnet),
+    )
 }
 
 /**

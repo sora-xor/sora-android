@@ -16,6 +16,7 @@ import jp.co.soramitsu.common.logger.WalletDiagnostics
 import jp.co.soramitsu.common.util.NumbersFormatter
 import jp.co.soramitsu.feature_assets_api.domain.AssetsInteractor
 import jp.co.soramitsu.feature_assets_api.presentation.AssetsRouter
+import jp.co.soramitsu.feature_assets_api.presentation.OtherNetworkSends
 import jp.co.soramitsu.feature_assets_impl.presentation.screens.send.*
 import jp.co.soramitsu.feature_wallet_api.launcher.WalletRouter
 import jp.co.soramitsu.test_data.TestAssets
@@ -39,6 +40,10 @@ class TransferPresentationFlowTest {
     private val walletRouter = mockk<WalletRouter>(relaxed = true)
     private val assetsRouter = mockk<AssetsRouter>(relaxed = true)
     private val avatar = mockk<AccountAvatarGenerator> { every { createAvatar(any(), any()) } returns mockk<PictureDrawable>() }
+    private val others = mockk<OtherNetworkSends> {
+        every { networks } returns flowOf(emptyList())
+        every { current } returns flowOf(null)
+    }
     private val store = ViewModelStore()
     @Before fun setup() {
         mockkObject(WalletDiagnostics); every { WalletDiagnostics.recordException(any()) } just Runs
@@ -51,7 +56,8 @@ class TransferPresentationFlowTest {
     }
     @After fun cleanup() { store.clear(); unmockkObject(WalletDiagnostics) }
     private fun vm(amount: String? = "1", asset: String = assets.value.first().token.id) = TransferAmountViewModel(
-        interactor, walletRouter, assetsRouter, NumbersFormatter(), clipboard, resources, avatar, "public-recipient", asset, amount
+        interactor, walletRouter, assetsRouter, NumbersFormatter(), clipboard, resources, avatar,
+        mockk(relaxed = true), mockk(), others, "public-recipient", asset, amount, false,
     ).also { store.put("vm", it) }
     @Test fun selectedDestinationRestoresSearchQuery() = runTest {
         val vm = vm(); advanceUntilIdle(); vm.onToolbarSearch("VAL"); vm.setCurDestination(SendRoutes.selectToken)
@@ -66,7 +72,7 @@ class TransferPresentationFlowTest {
     @Test fun returningToAmountEntryRestoresEditingAndClearsZero() = runTest {
         val vm = vm("0"); advanceUntilIdle(); vm.setCurDestination(SendRoutes.confirm); vm.setCurDestination(SendRoutes.start)
         assertFalse(vm.sendState.value.input!!.readOnly); assertNull(vm.sendState.value.input!!.amount)
-        assertEquals(R.string.common_enter_amount, vm.toolbarState.value!!.basic.title)
+        assertEquals(R.string.common_send, vm.toolbarState.value!!.basic.title)
     }
     @Test fun copyingRecipientProducesCopyEventOnly() = runTest {
         val vm = vm(); advanceUntilIdle(); vm.copyAddress()

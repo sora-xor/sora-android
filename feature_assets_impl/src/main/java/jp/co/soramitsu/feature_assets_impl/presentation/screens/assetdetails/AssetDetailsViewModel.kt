@@ -260,7 +260,7 @@ class AssetDetailsViewModel @AssistedInject constructor(
     }
 
     fun sendClicked() {
-        assetsRouter.showContacts(assetId)
+        assetsRouter.showSend(assetId, anyNetwork = false)
     }
 
     fun swapClicked() {

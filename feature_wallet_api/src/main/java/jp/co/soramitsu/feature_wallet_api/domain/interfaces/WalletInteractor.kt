@@ -47,6 +47,4 @@ interface WalletInteractor {
      * signed or sent.
      */
     suspend fun checkSubmittedClaim(txHash: String?): TransactionOutcome?
-
-    suspend fun getContacts(query: String): List<String>?
 }
