@@ -16,6 +16,10 @@ import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import jp.co.soramitsu.common.nexus.WalletNetworkId
 import jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusPortfolioBalance
+import kotlinx.coroutines.delay
+
+/** Torii closes a connection nobody uses for about a minute. */
+private const val NEXUS_KEEP_WARM_MILLIS = 20_000L
 
 /**
  * The XOR pages of SORA Nexus and Taira in the Wallet tab: the asset page, Receive, a transfer's
@@ -205,6 +209,13 @@ private fun NexusSendDestination(
     BackHandler(enabled = send.visible) { hub.nexusSendBack() }
     val step = send.step()
     LaunchedEffect(step) { scrollState.scrollTo(0) }
+    val drafting = send.visible && send.stage == null
+    LaunchedEffect(drafting) {
+        while (drafting) {
+            delay(NEXUS_KEEP_WARM_MILLIS)
+            hub.warmNexusSend()
+        }
+    }
     val uriHandler = LocalUriHandler.current
     NexusSendScreen(
         state = send,
@@ -219,6 +230,7 @@ private fun NexusSendDestination(
         onReview = hub::prepareNexusSend,
         onConfirm = hub::confirmNexusSend,
         onClose = hub::closeNexusSend,
+        onDetails = hub::showNexusSendDetails,
         onCopy = hub::copyNexusValue,
         onOpenExplorer = { url -> uriHandler.openUri(url) },
         // As the old Send did: Send closes first, then the wallet's options open.

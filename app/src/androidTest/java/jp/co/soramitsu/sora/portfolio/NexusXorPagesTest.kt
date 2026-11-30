@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import jp.co.soramitsu.common.R
@@ -17,7 +18,9 @@ import jp.co.soramitsu.common.presentation.compose.theme.SoraAppTheme
 import jp.co.soramitsu.common.presentation.compose.uikit.tokens.ScreenStatus
 import jp.co.soramitsu.common.util.PACKAGE_ID
 import jp.co.soramitsu.common_wallet.presentation.compose.receive.ReceiveTokenByQrScreenState
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendStatusFormat
 import jp.co.soramitsu.feature_wallet_impl.data.nexus.*
+import jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusSendStage
 import jp.co.soramitsu.feature_wallet_impl.presentation.cardshub.*
 import org.junit.*
 import org.junit.Assert.*
@@ -221,7 +224,7 @@ class NexusXorPagesTest {
             recipientAvatar = { null }, dateTime = { "date" },
             onRecipient = { events += "recipient:$it" }, onAmount = { events += "amount:$it" },
             onScan = { events += "scan" }, onReview = { events += "review" }, onConfirm = { events += "confirm" },
-            onClose = { events += "close" }, onCopy = { events += "copy:$it" }, onOpenExplorer = { events += "explorer:$it" },
+            onClose = { events += "close" }, onDetails = { events += "details" }, onCopy = { events += "copy:$it" }, onOpenExplorer = { events += "explorer:$it" },
             onRecovery = { events += "recovery" },
         )
     }
@@ -298,8 +301,72 @@ class NexusXorPagesTest {
         compose.onNodeWithText(peer).performClick()
         node(R.string.common_confirm).performScrollTo().performClick()
         compose.runOnIdle { assertEquals(listOf("copy:$peer", "confirm"), events) }
-        compose.runOnIdle { state.value = state.value.copy(submitting = true) }
+    }
+
+    private fun status(id: String) = compose.onNodeWithTag("$PACKAGE_ID:id/send.status.$id", useUnmergedTree = true)
+
+    @Test fun fromConfirmOnTheScreenIsTheTransfersStatus() {
+        val confirmed = NexusSendUiState(visible = true, network = taira(), recipient = peer, amount = "12.5",
+            prepared = prepared(), submitting = true, stage = NexusSendStage.PREPARING, confirmedAtMillis = 1_000)
+        val state = mutableStateOf(confirmed)
+        showSend(state)
+        // No form, no spinner and nothing to press until the transfer is on its way.
+        compose.onNodeWithTag(review, useUnmergedTree = true).assertDoesNotExist()
         node(R.string.common_confirm).assertDoesNotExist()
+        compose.onNodeWithText("12.5 XOR").assertExists()
+        status("close").assertDoesNotExist()
+        for ((stage, word) in listOf(
+            NexusSendStage.PREPARING to R.string.send_status_preparing,
+            NexusSendStage.SIGNING to R.string.send_status_signing,
+            NexusSendStage.SENDING to R.string.send_status_sending,
+            NexusSendStage.RECEIVED to R.string.send_status_confirming,
+        )) {
+            compose.runOnIdle { state.value = confirmed.copy(stage = stage, submitting = !stage.isHandedOver) }
+            status("word").assertTextEquals(text(word))
+            for (end in listOf("done", "details", "elapsed", "note")) status(end).assertDoesNotExist()
+        }
+        // Once it has left the phone it can be closed; it goes on without the screen.
+        status("close").performClick()
+        compose.runOnIdle {
+            assertEquals("close", events.removeAt(events.lastIndex))
+            state.value = state.value.copy(stage = NexusSendStage.CHECKING)
+        }
+        status("word").assertTextEquals(text(R.string.send_status_checking))
+        status("note").assertTextEquals(text(R.string.wallet_submission_uncertain))
+        compose.runOnIdle {
+            state.value = state.value.copy(stage = NexusSendStage.SUCCEEDED, succeededAtMillis = 2_430,
+                result = NexusSendResult("local", sentHash, "COMMITTED_PENDING_RECONCILIATION"))
+        }
+        status("word").assertTextEquals(text(R.string.common_sent))
+        status("elapsed").assertTextEquals(text(R.string.send_status_seconds,
+            SendStatusFormat.elapsed(1_000, 2_430, compose.activity.resources.configuration.locales[0])!!))
+        status("note").assertDoesNotExist()
+        status("close").assertDoesNotExist()
+        status("details").performClick()
+        status("done").performClick()
+        compose.runOnIdle { assertEquals(listOf("details", "close"), events) }
+        // Details is the transfer's own page: done, although its journal row still waits for its proofs.
+        compose.runOnIdle { state.value = state.value.copy(detailsShown = true) }
+        node(R.string.status_successful).assertExists()
+        node(R.string.wallet_transfer_complete).assertExists()
+    }
+
+    @Test fun aTransferThatDidNotGoThroughSaysWhichWayAndWhatToDo() {
+        val state = mutableStateOf(NexusSendUiState(visible = true, network = taira(), recipient = peer, amount = "12.5",
+            prepared = prepared(), stage = NexusSendStage.REJECTED, result = NexusSendResult("local", sentHash, "REJECTED")))
+        showSend(state)
+        for ((stage, shown) in listOf(
+            NexusSendStage.REJECTED to (R.string.tx_outcome_not_sent_title to R.string.wallet_submission_failed),
+            NexusSendStage.EXPIRED to (R.string.send_status_expired to R.string.wallet_submission_failed),
+            NexusSendStage.UNKNOWN to (R.string.wallet_transaction_status_unknown to R.string.wallet_submission_uncertain),
+        )) {
+            compose.runOnIdle { state.value = state.value.copy(stage = stage) }
+            status("word").assertTextEquals(text(shown.first))
+            status("note").assertTextEquals(text(shown.second))
+            status("done").assertExists()
+            status("details").assertExists()
+            status("elapsed").assertDoesNotExist()
+        }
     }
 
     @Test fun theOutcomeIsTheSora2TransactionPage() {

@@ -20,6 +20,12 @@ class WalletDisplayTest {
         assertEquals(WalletTransactionStatus.CONFIRMED, walletTransactionStatus("finalized"))
         assertEquals(WalletTransactionStatus.FAILED, walletTransactionStatus("REJECTED"))
     }
+    @Test fun `a transfer the network applied is done although its journal row still waits for its proofs`() {
+        assertEquals(WalletTransactionStatus.CONFIRMED, walletTransactionStatus("COMMITTED_PENDING_RECONCILIATION"))
+        assertEquals(jp.co.soramitsu.common.R.string.wallet_transfer_complete, walletTransactionDescription("COMMITTED_PENDING_RECONCILIATION"))
+        assertEquals(WalletTransactionStatus.CHECKING, walletTransactionStatus("COMMITTED_PENDING_RECONCILIATION", true))
+        assertEquals(WalletTransactionStatus.CHECKING, walletTransactionStatus("SIGNED"))
+    }
     @Test fun `recovery and actionable validation issues are distinguished`() {
         assertEquals(WalletIssue.RECOVERY, walletIssue("NEXUS_PENDING_RECOVERY_REQUIRED"))
         assertEquals(WalletIssue.ADDRESS, walletIssue("NEXUS_INVALID_RECIPIENT"))

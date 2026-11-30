@@ -54,12 +54,17 @@ import jp.co.soramitsu.feature_referral_api.ReferralRouter
 import jp.co.soramitsu.feature_wallet_api.launcher.WalletRouter
 import jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusPortfolioBalance
 import jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusPortfolioRepository
+import jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusPreparedSend
+import jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusSendProgress
+import jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusSendResult
+import jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusSendStage
 import jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusTransactionCoordinator
 import jp.co.soramitsu.feature_wallet_impl.domain.CardsHubInteractorImpl
 import jp.co.soramitsu.feature_wallet_impl.presentation.cardshub.CardsHubViewModel
 import jp.co.soramitsu.feature_wallet_impl.presentation.cardshub.NexusAssetPresentation
 import jp.co.soramitsu.feature_wallet_impl.presentation.cardshub.NexusRoutes
 import jp.co.soramitsu.feature_wallet_impl.presentation.cardshub.NexusSendStep
+import jp.co.soramitsu.feature_wallet_impl.presentation.cardshub.needsStatusCheck
 import jp.co.soramitsu.feature_wallet_impl.presentation.cardshub.step
 import jp.co.soramitsu.common.base.theOnlyRoute
 import jp.co.soramitsu.sora.substrate.runtime.SubstrateOptionsProvider
@@ -220,6 +225,7 @@ class CardsHubViewModelTest {
                 )
             }
         every { coroutineManager.io } returns this.coroutineContext[CoroutineDispatcher]!!
+        every { nexusTransactionCoordinator.isSending(any(), any()) } returns false
         every { assetsRouter.showAssetDetails(any()) } returns Unit
         every { assetsRouter.showContacts(any()) } returns Unit
         every { router.openQrCodeFlow() } returns Unit
@@ -687,17 +693,38 @@ class CardsHubViewModelTest {
         assertFalse(cardsHubViewModel.nexusSend.value.preparing)
         return prepared
     }
+    /** A confirmed transfer whose progress the test tells. */
+    private class Sent {
+        private val told = kotlinx.coroutines.channels.Channel<NexusSendProgress>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+        var cancelled = false
+        val flow: kotlinx.coroutines.flow.Flow<NexusSendProgress> = kotlinx.coroutines.flow.flow {
+            try {
+                for (progress in told) emit(progress)
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                cancelled = true
+                throw error
+            }
+        }
+        fun tell(stage: NexusSendStage, state: String? = null) =
+            told.trySend(NexusSendProgress(stage, state?.let { NexusSendResult("id", "hash", it) }))
+        fun over() = told.close()
+        fun fail(error: Throwable) = told.close(error)
+    }
+    private fun sends(prepared: NexusPreparedSend) = Sent().also { sent ->
+        every { nexusTransactionCoordinator.send(prepared) } returns sent.flow
+    }
     @Test fun `Nexus review confirms exactly once and keeps the final result immutable`() = runTest {
         val prepared = reviewNexusSend()
-        val result = jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusSendResult("local", "0x" + "12".repeat(32), "CONFIRMED")
-        coEvery { nexusTransactionCoordinator.submitAndTrack(prepared, any()) } returns result
+        val result = NexusSendResult("local", "0x" + "12".repeat(32), "FINALIZED")
+        every { nexusTransactionCoordinator.send(prepared) } returns
+            kotlinx.coroutines.flow.flowOf(NexusSendProgress(NexusSendStage.SUCCEEDED, result))
         cardsHubViewModel.confirmNexusSend(); advanceUntilIdle()
         assertEquals(result, cardsHubViewModel.nexusSend.value.result)
         assertFalse(cardsHubViewModel.nexusSend.value.submitting)
         cardsHubViewModel.confirmNexusSend(); cardsHubViewModel.setNexusRecipient("changed"); cardsHubViewModel.setNexusAmount("0.5"); cardsHubViewModel.editNexusSend()
         assertEquals("recipient", cardsHubViewModel.nexusSend.value.recipient)
         assertEquals("0.25", cardsHubViewModel.nexusSend.value.amount)
-        coVerify(exactly = 1) { nexusTransactionCoordinator.submitAndTrack(prepared, any()) }
+        verify(exactly = 1) { nexusTransactionCoordinator.send(prepared) }
         cardsHubViewModel.closeNexusSend(); assertFalse(cardsHubViewModel.nexusSend.value.visible)
     }
     @Test fun `editing a Nexus review discards its quote and allows fresh input`() = runTest {
@@ -707,25 +734,26 @@ class CardsHubViewModelTest {
         assertNull(cardsHubViewModel.nexusSend.value.prepared)
         cardsHubViewModel.setNexusAmount("0.5"); assertEquals("0.5", cardsHubViewModel.nexusSend.value.amount)
         cardsHubViewModel.confirmNexusSend()
-        coVerify(exactly = 0) { nexusTransactionCoordinator.submitAndTrack(any(), any()) }
+        verify(exactly = 0) { nexusTransactionCoordinator.send(any()) }
     }
     @Test fun `Nexus submission ambiguity stays locked against a second submission`() = runTest {
         val prepared = reviewNexusSend()
-        coEvery { nexusTransactionCoordinator.submitAndTrack(prepared, any()) } throws IllegalStateException("transport lost")
+        sends(prepared).fail(IllegalStateException("transport lost"))
         cardsHubViewModel.confirmNexusSend(); advanceUntilIdle()
         assertTrue(cardsHubViewModel.nexusSend.value.submissionNeedsCheck)
         assertEquals("transport lost", cardsHubViewModel.nexusSend.value.errorCode)
         assertNull(cardsHubViewModel.nexusSend.value.prepared)
         cardsHubViewModel.editNexusSend(); cardsHubViewModel.prepareNexusSend(); cardsHubViewModel.confirmNexusSend()
         coVerify(exactly = 1) { nexusTransactionCoordinator.prepare(any()) }
-        coVerify(exactly = 1) { nexusTransactionCoordinator.submitAndTrack(any(), any()) }
+        verify(exactly = 1) { nexusTransactionCoordinator.send(any()) }
     }
     @Test fun `an expired unsent quote returns to the draft for a current fresh review`() = runTest {
         val prepared = reviewNexusSend()
-        coEvery { nexusTransactionCoordinator.submitAndTrack(prepared, any()) } throws
+        sends(prepared).fail(
             jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusNotSubmittedException(
                 IllegalStateException("TAIRA_QUOTE_EXPIRED")
             )
+        )
         cardsHubViewModel.confirmNexusSend(); advanceUntilIdle()
         val draft = cardsHubViewModel.nexusSend.value
         assertEquals(NexusSendStep.FORM, draft.step())
@@ -738,7 +766,7 @@ class CardsHubViewModelTest {
         assertEquals("recipient", draft.recipient)
         assertEquals("0.25", draft.amount)
         cardsHubViewModel.confirmNexusSend()
-        coVerify(exactly = 1) { nexusTransactionCoordinator.submitAndTrack(any(), any()) }
+        verify(exactly = 1) { nexusTransactionCoordinator.send(any()) }
 
         val refreshed = nexusPortfolioFlow.value.single().copy(xorQuantity = "2")
         nexusPortfolioFlow.value = listOf(refreshed); advanceUntilIdle()
@@ -753,7 +781,7 @@ class CardsHubViewModelTest {
         cardsHubViewModel.prepareNexusSend(); cardsHubViewModel.confirmNexusSend()
         assertFalse(cardsHubViewModel.nexusSend.value.visible)
         coVerify(exactly = 2) { nexusTransactionCoordinator.prepare(any()) }
-        coVerify(exactly = 1) { nexusTransactionCoordinator.submitAndTrack(any(), any()) }
+        verify(exactly = 1) { nexusTransactionCoordinator.send(any()) }
     }
     @Test fun `a Nexus quote for another wallet or network is cleared before any submission`() = runTest {
         for ((wallet, network) in listOf(secondAccount.substrateAddress to WalletNetworkId.TAIRA, account.substrateAddress to WalletNetworkId.MINAMOTO)) {
@@ -762,30 +790,31 @@ class CardsHubViewModelTest {
             assertFalse(cardsHubViewModel.nexusSend.value.visible)
             assertNull(cardsHubViewModel.nexusSend.value.prepared)
         }
-        coVerify(exactly = 0) { nexusTransactionCoordinator.submitAndTrack(any(), any()) }
+        verify(exactly = 0) { nexusTransactionCoordinator.send(any()) }
     }
     @Test fun `Nexus confirmation cannot be closed edited or repeated while transport runs`() = runTest {
         val prepared = reviewNexusSend()
-        val completion = CompletableDeferred<jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusSendResult>()
-        coEvery { nexusTransactionCoordinator.submitAndTrack(prepared, any()) } coAnswers { completion.await() }
+        val sent = sends(prepared)
         cardsHubViewModel.confirmNexusSend(); runCurrent()
         assertTrue(cardsHubViewModel.nexusSend.value.submitting)
         cardsHubViewModel.confirmNexusSend(); cardsHubViewModel.closeNexusSend(); cardsHubViewModel.editNexusSend()
+        sent.tell(NexusSendStage.SIGNING); runCurrent()
+        cardsHubViewModel.confirmNexusSend(); cardsHubViewModel.closeNexusSend(); cardsHubViewModel.editNexusSend()
+        cardsHubViewModel.showNexusSendDetails()
         assertTrue(cardsHubViewModel.nexusSend.value.visible)
+        assertEquals(NexusSendStep.STATUS, cardsHubViewModel.nexusSend.value.step())
         assertEquals(prepared, cardsHubViewModel.nexusSend.value.prepared)
-        completion.complete(jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusSendResult("id", "hash", "PENDING")); advanceUntilIdle()
-        coVerify(exactly = 1) { nexusTransactionCoordinator.submitAndTrack(any(), any()) }
-        assertEquals("PENDING", cardsHubViewModel.nexusSend.value.result!!.state)
+        sent.tell(NexusSendStage.SENDING, "SIGNED"); advanceUntilIdle()
+        verify(exactly = 1) { nexusTransactionCoordinator.send(any()) }
+        assertEquals("SIGNED", cardsHubViewModel.nexusSend.value.result!!.state)
+        assertFalse(cardsHubViewModel.nexusSend.value.submitting)
     }
     @Test fun `a selected wallet change cancels Nexus transport display without publishing a stale result`() = runTest {
         val prepared = reviewNexusSend()
-        var cancelled = false
-        coEvery { nexusTransactionCoordinator.submitAndTrack(prepared, any()) } coAnswers {
-            try { awaitCancellation() } finally { cancelled = true }
-        }
+        val sent = sends(prepared)
         cardsHubViewModel.confirmNexusSend(); runCurrent()
         selectedAccountFlow.value = secondAccount; advanceUntilIdle()
-        assertTrue(cancelled); assertFalse(cardsHubViewModel.nexusSend.value.visible)
+        assertTrue(sent.cancelled); assertFalse(cardsHubViewModel.nexusSend.value.visible)
         assertNull(cardsHubViewModel.nexusSend.value.result)
     }
     @Test fun `history pagination only asks the repository for a current incomplete history`() = runTest {
@@ -835,9 +864,13 @@ class CardsHubViewModelTest {
         cardsHubViewModel.editNexusSend(); runCurrent()
         assertEquals(jp.co.soramitsu.common.R.string.wallet_send_xor, toolbarTitle())
         cardsHubViewModel.prepareNexusSend(); advanceUntilIdle()
-        coEvery { nexusTransactionCoordinator.submitAndTrack(prepared, any()) } returns
-            jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusSendResult("local", "ab".repeat(32), "PENDING")
-        cardsHubViewModel.confirmNexusSend(); advanceUntilIdle()
+        val sent = sends(prepared)
+        cardsHubViewModel.confirmNexusSend(); runCurrent()
+        // The status has its own close, and the page behind Details is a transaction page.
+        assertFalse(toolbarShown())
+        sent.tell(NexusSendStage.SUCCEEDED, "COMMITTED_PENDING_RECONCILIATION"); advanceUntilIdle()
+        cardsHubViewModel.showNexusSendDetails(); advanceUntilIdle()
+        assertEquals(NexusSendStep.OUTCOME, cardsHubViewModel.nexusSend.value.step())
         assertFalse(toolbarShown())
     }
 
@@ -857,56 +890,121 @@ class CardsHubViewModelTest {
 
     @Test fun `back on Send does nothing while the transfer is sent, and closes its outcome`() = runTest {
         val prepared = reviewNexusSend()
-        val completion = CompletableDeferred<jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusSendResult>()
-        coEvery { nexusTransactionCoordinator.submitAndTrack(prepared, any()) } coAnswers { completion.await() }
+        val sent = sends(prepared)
         cardsHubViewModel.setCurDestination(NexusRoutes.SEND)
         cardsHubViewModel.confirmNexusSend(); runCurrent()
         cardsHubViewModel.nexusSendBack(); cardsHubViewModel.onBackPressed()
         assertTrue(cardsHubViewModel.nexusSend.value.submitting)
         assertEquals(prepared, cardsHubViewModel.nexusSend.value.prepared)
-        completion.complete(jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusSendResult("id", "hash", "CONFIRMED")); advanceUntilIdle()
+        sent.tell(NexusSendStage.SENDING, "SIGNED"); advanceUntilIdle()
         cardsHubViewModel.nexusSendBack()
         assertFalse(cardsHubViewModel.nexusSend.value.visible)
         cardsHubViewModel.nexusSendBack()
         assertFalse(cardsHubViewModel.nexusSend.value.visible)
     }
 
-    @Test fun `a transfer Torii took shows its outcome at once, then how it ended`() = runTest {
+    @Test fun `the status is on screen with the tap, before the network is asked`() = runTest {
         val prepared = reviewNexusSend()
-        val submitted = jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusSendResult("id", "hash", "SUBMITTED")
-        val finalized = jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusSendResult("id", "hash", "FINALIZED")
-        val tracking = CompletableDeferred<jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusSendResult>()
-        coEvery { nexusTransactionCoordinator.submitAndTrack(prepared, any()) } coAnswers {
-            secondArg<(jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusSendResult) -> Unit>().invoke(submitted)
-            tracking.await()
-        }
-        cardsHubViewModel.confirmNexusSend(); runCurrent()
-        val shown = cardsHubViewModel.nexusSend.value
-        assertFalse(shown.submitting)
-        assertFalse(shown.submissionNeedsCheck)
-        assertEquals(submitted, shown.result)
-        assertEquals(NexusSendStep.OUTCOME, shown.step())
-        tracking.complete(finalized); advanceUntilIdle()
-        assertEquals(finalized, cardsHubViewModel.nexusSend.value.result)
+        sends(prepared)
         cardsHubViewModel.confirmNexusSend()
-        coVerify(exactly = 1) { nexusTransactionCoordinator.submitAndTrack(any(), any()) }
+        val shown = cardsHubViewModel.nexusSend.value
+        assertEquals(NexusSendStep.STATUS, shown.step())
+        assertEquals(NexusSendStage.PREPARING, shown.stage)
+        verify(exactly = 0) { nexusTransactionCoordinator.send(any()) }
     }
 
-    @Test fun `closing the outcome while it is followed does not reopen it`() = runTest {
+    @Test fun `the status follows the transfer to its end and then to its final row`() = runTest {
         val prepared = reviewNexusSend()
-        val tracking = CompletableDeferred<jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusSendResult>()
-        coEvery { nexusTransactionCoordinator.submitAndTrack(prepared, any()) } coAnswers {
-            secondArg<(jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusSendResult) -> Unit>()
-                .invoke(jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusSendResult("id", "hash", "SUBMITTED"))
-            tracking.await()
+        val sent = sends(prepared)
+        cardsHubViewModel.confirmNexusSend(); runCurrent()
+        for (stage in listOf(NexusSendStage.SIGNING, NexusSendStage.SENDING, NexusSendStage.RECEIVED)) {
+            sent.tell(stage); runCurrent()
+            assertEquals(stage, cardsHubViewModel.nexusSend.value.stage)
         }
+        // It never goes back.
+        sent.tell(NexusSendStage.SENDING); runCurrent()
+        assertEquals(NexusSendStage.RECEIVED, cardsHubViewModel.nexusSend.value.stage)
+        sent.tell(NexusSendStage.SUCCEEDED, "COMMITTED_PENDING_RECONCILIATION"); runCurrent()
+        val done = cardsHubViewModel.nexusSend.value
+        assertEquals(NexusSendStep.STATUS, done.step())
+        assertNotNull(done.succeededAtMillis)
+        assertFalse(done.submissionNeedsCheck)
+        sent.tell(NexusSendStage.SUCCEEDED, "FINALIZED"); sent.over(); advanceUntilIdle()
+        assertEquals("FINALIZED", cardsHubViewModel.nexusSend.value.result?.state)
+        assertEquals(done.succeededAtMillis, cardsHubViewModel.nexusSend.value.succeededAtMillis)
+        cardsHubViewModel.confirmNexusSend()
+        verify(exactly = 1) { nexusTransactionCoordinator.send(any()) }
+        cardsHubViewModel.showNexusSendDetails()
+        assertEquals(NexusSendStep.OUTCOME, cardsHubViewModel.nexusSend.value.step())
+        cardsHubViewModel.closeNexusSend()
+        assertFalse(cardsHubViewModel.nexusSend.value.visible)
+    }
+
+    @Test fun `a transfer nobody could say anything about stays locked until the network does`() = runTest {
+        val prepared = reviewNexusSend()
+        val sent = sends(prepared)
+        cardsHubViewModel.confirmNexusSend(); runCurrent()
+        sent.tell(NexusSendStage.SENDING, "SIGNED"); sent.tell(NexusSendStage.CHECKING, "UNKNOWN"); runCurrent()
+        assertFalse(cardsHubViewModel.nexusSend.value.submissionNeedsCheck)
+        assertEquals(NexusSendStep.STATUS, cardsHubViewModel.nexusSend.value.step())
+        sent.tell(NexusSendStage.UNKNOWN, "UNKNOWN"); runCurrent()
+        assertTrue(cardsHubViewModel.nexusSend.value.submissionNeedsCheck)
+        cardsHubViewModel.editNexusSend(); cardsHubViewModel.prepareNexusSend(); cardsHubViewModel.confirmNexusSend()
+        assertEquals(NexusSendStep.STATUS, cardsHubViewModel.nexusSend.value.step())
+        sent.tell(NexusSendStage.SUCCEEDED, "FINALIZED"); runCurrent()
+        assertFalse(cardsHubViewModel.nexusSend.value.submissionNeedsCheck)
+        assertEquals(NexusSendStage.SUCCEEDED, cardsHubViewModel.nexusSend.value.stage)
+        verify(exactly = 1) { nexusTransactionCoordinator.send(any()) }
+        coVerify(exactly = 1) { nexusTransactionCoordinator.prepare(any()) }
+    }
+
+    @Test fun `a balance that cannot be read closes the review but not a transfer on its way`() = runTest {
+        val prepared = reviewNexusSend()
+        val sent = sends(prepared)
+        val row = nexusPortfolioFlow.value.single()
+        cardsHubViewModel.confirmNexusSend(); runCurrent()
+        sent.tell(NexusSendStage.SENDING, "SIGNED"); runCurrent()
+        // Its journal row is written just then, and the balance is read again.
+        nexusPortfolioFlow.value = listOf(row.copy(sendAvailable = false, xorQuantity = null, errorCode = "NEXUS_HTTP_500"))
+        advanceUntilIdle()
+        assertTrue(cardsHubViewModel.nexusSend.value.visible)
+        sent.tell(NexusSendStage.SUCCEEDED, "COMMITTED_PENDING_RECONCILIATION"); advanceUntilIdle()
+        assertEquals(NexusSendStage.SUCCEEDED, cardsHubViewModel.nexusSend.value.stage)
+        // Another wallet's screen never shows it.
+        selectedAccountFlow.value = secondAccount; advanceUntilIdle()
+        assertFalse(cardsHubViewModel.nexusSend.value.visible)
+        assertTrue(sent.cancelled)
+    }
+
+    @Test fun `Send says an earlier transfer is still on its way and reviews nothing until it is known`() = runTest {
+        reviewNexusSend()
+        every { nexusTransactionCoordinator.isSending(account.substrateAddress, WalletNetworkId.TAIRA) } returns true
+        cardsHubViewModel.openNexusSend(nexusPortfolioFlow.value.single())
+        val shown = cardsHubViewModel.nexusSend.value
+        assertEquals(NexusSendStep.FORM, shown.step())
+        assertTrue(shown.needsStatusCheck())
+        every { nexusTransactionCoordinator.isSending(any(), any()) } returns false
+        cardsHubViewModel.openNexusSend(nexusPortfolioFlow.value.single())
+        assertFalse(cardsHubViewModel.nexusSend.value.needsStatusCheck())
+    }
+
+    @Test fun `opening Send opens the connections its review and its confirmation read over`() = runTest {
+        reviewNexusSend()
+        coVerify(exactly = 1) { nexusTransactionCoordinator.warm(WalletNetworkId.TAIRA) }
+    }
+
+    @Test fun `closing the status while it is followed does not reopen it`() = runTest {
+        val prepared = reviewNexusSend()
+        val sent = sends(prepared)
         cardsHubViewModel.setCurDestination(NexusRoutes.SEND)
         cardsHubViewModel.confirmNexusSend(); runCurrent()
+        sent.tell(NexusSendStage.SENDING, "SIGNED"); runCurrent()
         cardsHubViewModel.nexusSendBack()
         assertFalse(cardsHubViewModel.nexusSend.value.visible)
-        tracking.complete(jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusSendResult("id", "hash", "FINALIZED")); advanceUntilIdle()
+        sent.tell(NexusSendStage.SUCCEEDED, "FINALIZED"); advanceUntilIdle()
         assertFalse(cardsHubViewModel.nexusSend.value.visible)
         assertNull(cardsHubViewModel.nexusSend.value.result)
+        assertNull(cardsHubViewModel.nexusSend.value.stage)
     }
 
     @Test fun `the receive page is built for the selected wallet's address and shared from it`() = runTest {

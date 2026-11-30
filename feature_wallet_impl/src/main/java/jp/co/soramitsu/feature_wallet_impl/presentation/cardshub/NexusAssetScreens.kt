@@ -1,6 +1,7 @@
 package jp.co.soramitsu.feature_wallet_impl.presentation.cardshub
 
 import android.graphics.drawable.Drawable
+import android.os.SystemClock
 import androidx.annotation.StringRes
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -44,7 +45,9 @@ import jp.co.soramitsu.common.presentation.compose.components.WalletErrorMessage
 import jp.co.soramitsu.common.presentation.compose.neon.InputText
 import jp.co.soramitsu.common.presentation.walletTransactionDescription
 import jp.co.soramitsu.common.presentation.walletTransactionStatus
+import jp.co.soramitsu.common.presentation.compose.theme.neon.LocalFx
 import jp.co.soramitsu.common.util.NumbersFormatter
+import jp.co.soramitsu.common.util.ext.truncateUserAddress
 import jp.co.soramitsu.common.util.testTagAsId
 import jp.co.soramitsu.common_wallet.presentation.compose.assetdetails.AssetDetailsBalanceCard
 import jp.co.soramitsu.common_wallet.presentation.compose.assetdetails.AssetDetailsBalanceNote
@@ -57,14 +60,19 @@ import jp.co.soramitsu.common_wallet.presentation.compose.receive.ReceiveTokenBy
 import jp.co.soramitsu.common_wallet.presentation.compose.send.SendConfirmScreen
 import jp.co.soramitsu.common_wallet.presentation.compose.send.SendScreen
 import jp.co.soramitsu.common_wallet.presentation.compose.send.SendScreenNote
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendStatusModel
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendStatusScreen
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendStatusStep
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txdetails.BasicTxDetailsItem
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txdetails.BasicTxDetailsState
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txdetails.TxDetailsReferralOrTransferScreen
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.EventUiModel
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.TransactionStatus
 import jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusPortfolioBalance
+import jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusSendStage
 import jp.co.soramitsu.ui_core.component.input.InputTextState
 import jp.co.soramitsu.ui_core.resources.Dimens
+import jp.co.soramitsu.ui_core.sacred.SendSceneWarmUp
 import jp.co.soramitsu.ui_core.theme.borderRadius
 import jp.co.soramitsu.ui_core.theme.customColors
 import jp.co.soramitsu.ui_core.theme.customTypography
@@ -128,6 +136,12 @@ internal fun nexusTransactionStatus(state: String, ambiguous: Boolean = false): 
         WalletTransactionStatus.CONFIRMED -> TransactionStatus.COMMITTED
         WalletTransactionStatus.FAILED -> TransactionStatus.REJECTED
         WalletTransactionStatus.PENDING, WalletTransactionStatus.CHECKING -> TransactionStatus.PENDING
+    }
+
+/** Transfers of this wallet nobody can say anything final about yet; one the network applied is done. */
+internal val NexusPortfolioBalance.unsettledTransfers: Int
+    get() = pendingTransactions.count {
+        nexusTransactionStatus(it.state, it.submissionIsAmbiguous) != TransactionStatus.COMMITTED
     }
 
 /**
@@ -378,7 +392,7 @@ private fun ColumnScope.NexusBalanceNotes(
             textStyle = issueStyle,
         )
     }
-    if (balance.pendingTransactions.isNotEmpty()) {
+    if (balance.unsettledTransfers > 0) {
         AssetDetailsBalanceNote(text = stringResource(R.string.wallet_pending_notice))
     }
     if (balance.recoveryPendingTransactions.isNotEmpty()) {
@@ -470,7 +484,8 @@ internal fun NexusTransferScreen(
 
 /**
  * Send on a network: the SORA2 Send form (with the recipient typed or scanned, as on SORA2's
- * recipient screen), its review on the SORA2 confirmation screen, then the transfer's page.
+ * recipient screen), its review on the SORA2 confirmation screen, from Confirm on the transfer's
+ * status, and from there its page.
  */
 @Composable
 internal fun NexusSendScreen(
@@ -486,12 +501,15 @@ internal fun NexusSendScreen(
     onReview: () -> Unit,
     onConfirm: () -> Unit,
     onClose: () -> Unit,
+    onDetails: () -> Unit,
     onCopy: (String) -> Unit,
     onOpenExplorer: (String) -> Unit,
     onRecovery: () -> Unit,
 ) {
     val network = state.network ?: return
-    when (state.step()) {
+    val step = state.step()
+    if (step == NexusSendStep.REVIEW) SendSceneWarmUp(LocalFx.current.litMotion)
+    when (step) {
         NexusSendStep.FORM -> NexusSendForm(
             state = state,
             network = network,
@@ -514,6 +532,9 @@ internal fun NexusSendScreen(
             onConfirm = onConfirm,
             onCopy = onCopy,
         )
+        NexusSendStep.STATUS -> state.statusModel(network, xorIcon)?.let { model ->
+            SendStatusScreen(model = model, onDone = onClose, onDetails = onDetails, onClose = onClose)
+        }
         NexusSendStep.OUTCOME -> NexusSendOutcome(
             state = state,
             network = network,
@@ -704,6 +725,42 @@ private fun NexusSendReview(
     }
 }
 
+private fun NexusSendStage.statusStep(): SendStatusStep = when (this) {
+    NexusSendStage.PREPARING -> SendStatusStep.PREPARING
+    NexusSendStage.SIGNING -> SendStatusStep.SIGNING
+    NexusSendStage.SENDING -> SendStatusStep.SENDING
+    NexusSendStage.RECEIVED -> SendStatusStep.CONFIRMING
+    NexusSendStage.CHECKING -> SendStatusStep.CHECKING
+    NexusSendStage.UNKNOWN -> SendStatusStep.UNKNOWN
+    NexusSendStage.REJECTED -> SendStatusStep.REJECTED
+    NexusSendStage.EXPIRED -> SendStatusStep.EXPIRED
+    NexusSendStage.SUCCEEDED -> SendStatusStep.SUCCEEDED
+}
+
+/** The confirmed transfer as the status screen shows it, or null before it is confirmed. */
+@Composable
+private fun NexusSendUiState.statusModel(network: NexusPortfolioBalance, xorIcon: String?): SendStatusModel? {
+    val stage = stage ?: return null
+    val numbers = remember { NumbersFormatter() }
+    val recipient = prepared?.canonicalRecipient ?: recipient
+    return SendStatusModel(
+        amount = numbers.nexusXor(prepared?.canonicalAmount ?: amount),
+        symbol = XOR,
+        tokenId = AssetHolder.XOR_ASSET_ID,
+        tokenIcon = xorIcon,
+        recipient = recipient,
+        recipientShort = recipient.truncateUserAddress(),
+        step = stage.statusStep(),
+        message = when (stage) {
+            NexusSendStage.REJECTED, NexusSendStage.EXPIRED -> stringResource(R.string.wallet_submission_failed)
+            NexusSendStage.CHECKING, NexusSendStage.UNKNOWN -> stringResource(R.string.wallet_submission_uncertain)
+            else -> null
+        },
+        startedAtMillis = confirmedAtMillis,
+        succeededAtMillis = succeededAtMillis,
+    )
+}
+
 /**
  * What became of the transfer, on the SORA2 transaction page: its status and hash once the
  * network answered, or that the outcome is still unknown and Activity must be checked first.
@@ -719,7 +776,11 @@ private fun NexusSendOutcome(
     onOpenExplorer: (String) -> Unit,
 ) {
     val numbers = remember { NumbersFormatter() }
-    val shownAt = remember { System.currentTimeMillis() }
+    // When it was confirmed: the page can be opened long after that.
+    val shownAt = remember {
+        val since = if (state.confirmedAtMillis > 0) SystemClock.elapsedRealtime() - state.confirmedAtMillis else 0L
+        System.currentTimeMillis() - since
+    }
     val result = state.result
     val prepared = state.prepared
     val recipient = prepared?.canonicalRecipient ?: state.recipient

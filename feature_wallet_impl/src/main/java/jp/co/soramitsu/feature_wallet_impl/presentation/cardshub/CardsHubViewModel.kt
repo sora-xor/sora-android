@@ -20,6 +20,7 @@ limitations under the License.
 package jp.co.soramitsu.feature_wallet_impl.presentation.cardshub
 
 import android.net.Uri
+import android.os.SystemClock
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -72,11 +73,14 @@ import jp.co.soramitsu.feature_polkaswap_api.domain.interfaces.PoolsInteractor
 import jp.co.soramitsu.feature_polkaswap_api.launcher.PolkaswapRouter
 import jp.co.soramitsu.feature_referral_api.ReferralRouter
 import jp.co.soramitsu.feature_wallet_api.launcher.WalletRouter
+import jp.co.soramitsu.feature_wallet_impl.data.nexus.NEXUS_SEND_UNDER_WAY
 import jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusPortfolioBalance
 import jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusPortfolioRepository
 import jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusPreparedSend
+import jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusSendProgress
 import jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusSendRequest
 import jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusSendResult
+import jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusSendStage
 import jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusTransactionCoordinator
 import jp.co.soramitsu.feature_wallet_impl.domain.CardsHubInteractorImpl
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.PortfolioFormat
@@ -118,6 +122,13 @@ data class NexusSendUiState(
     val errorCode: String? = null,
     val submissionNeedsCheck: Boolean = false,
     val scannerPermissionDenied: Boolean = false,
+    /** How far the confirmed transfer has come; null before Confirm. */
+    val stage: NexusSendStage? = null,
+    /** When Confirm was tapped and when the transfer was through, by the clock of [SystemClock.elapsedRealtime]. */
+    val confirmedAtMillis: Long = 0L,
+    val succeededAtMillis: Long? = null,
+    /** The transfer's own page is open in place of its status. */
+    val detailsShown: Boolean = false,
 )
 
 internal fun NexusSendUiState.editableDraft(): NexusSendUiState? =
@@ -135,12 +146,14 @@ internal fun NexusSendUiState.needsStatusCheck(): Boolean =
     submissionNeedsCheck || errorCode?.let { walletIssue(it) == WalletIssue.RECOVERY } == true
 
 /**
- * Which step of Send is on screen: the form, its review, or what became of the transfer. An
- * earlier transfer that is still being checked keeps the form, with its notice and no Review.
+ * Which step of Send is on screen: the form, its review, the transfer's status from the moment it
+ * is confirmed, or its own page. An earlier transfer that is still being checked keeps the form,
+ * with its notice and no Review.
  */
-internal enum class NexusSendStep { FORM, REVIEW, OUTCOME }
+internal enum class NexusSendStep { FORM, REVIEW, STATUS, OUTCOME }
 
 internal fun NexusSendUiState.step(): NexusSendStep = when {
+    stage != null && !detailsShown -> NexusSendStep.STATUS
     result != null || submissionNeedsCheck -> NexusSendStep.OUTCOME
     prepared != null -> NexusSendStep.REVIEW
     else -> NexusSendStep.FORM
@@ -163,8 +176,24 @@ data class NexusReceiveUiState(
         walletId == balance.walletId && networkId == balance.networkId && address == balance.address
 }
 
+/** The bytes have left: the transfer is followed whether or not its status is on screen. */
+internal fun NexusSendUiState.isHandedOver(): Boolean = stage?.isHandedOver == true
+
+/** The status came further. [nowMillis] is the clock the status counts its time by. */
+internal fun NexusSendUiState.afterProgress(progress: NexusSendProgress, nowMillis: Long): NexusSendUiState {
+    val shown = stage
+    val next = if (shown == null || progress.stage.follows(shown)) progress.stage else shown
+    return copy(
+        stage = next,
+        submitting = !next.isHandedOver,
+        result = progress.result ?: result,
+        submissionNeedsCheck = next == NexusSendStage.UNKNOWN,
+        succeededAtMillis = succeededAtMillis ?: nowMillis.takeIf { next == NexusSendStage.SUCCEEDED },
+    )
+}
+
 internal fun NexusSendUiState.afterSubmissionFailure(error: Throwable): NexusSendUiState = copy(
-    submitting = false, prepared = null, result = null,
+    submitting = false, prepared = null, result = null, stage = null, detailsShown = false,
     errorCode = error.message ?: "NEXUS_SUBMISSION_FAILED",
     submissionNeedsCheck = error !is jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusNotSubmittedException,
 )
@@ -313,6 +342,9 @@ class CardsHubViewModel @Inject constructor(
                     val boundNetwork = _nexusSend.value.network
                     if (
                         boundNetwork != null &&
+                        // What became of a handed-over transfer stays on screen: it offers nothing
+                        // to confirm, and its balance is read again just then.
+                        !_nexusSend.value.isHandedOver() &&
                         currentNexusBalance(boundNetwork)?.sendAvailable != true
                     ) {
                         // This also closes a Taira dialog as soon as Test
@@ -420,7 +452,30 @@ class CardsHubViewModel @Inject constructor(
             ?.takeIf { it.sendAvailable }
             ?: return
         invalidateNexusSendOperation()
-        _nexusSend.value = NexusSendUiState(visible = true, network = currentBalance)
+        _nexusSend.value = NexusSendUiState(
+            visible = true,
+            network = currentBalance,
+            // A transfer that is still on its way comes first, whatever page this is opened from.
+            errorCode = NEXUS_SEND_UNDER_WAY.takeIf {
+                nexusTransactionCoordinator.isSending(currentBalance.walletId, currentBalance.networkId)
+            },
+        )
+        warmNexusSend()
+    }
+
+    /** The connections Review and Confirm read over, opened and kept open while the draft is filled in. */
+    fun warmNexusSend() {
+        val current = _nexusSend.value
+        val network = current.network?.takeIf { current.visible && current.stage == null } ?: return
+        viewModelScope.launch { runCatching { nexusTransactionCoordinator.warm(network.networkId) } }
+    }
+
+    /** The transfer's own page, from its status. */
+    fun showNexusSendDetails() {
+        val current = _nexusSend.value
+        if (current.step() == NexusSendStep.STATUS && current.isHandedOver()) {
+            _nexusSend.value = current.copy(detailsShown = true)
+        }
     }
 
     fun closeNexusSend() {
@@ -546,11 +601,16 @@ class CardsHubViewModel @Inject constructor(
         val prepared = current.prepared ?: return
         val network = current.network
             ?.let(::currentNexusBalance)
-            ?.takeIf { it.sendAvailable }
             ?: run {
                 resetNexusSend()
                 return
             }
+        if (!network.sendAvailable) {
+            // It says why, and the draft stays.
+            invalidateNexusSendOperation()
+            _nexusSend.value = current.copy(prepared = null, errorCode = "NEXUS_SEND_DISABLED")
+            return
+        }
         if (
             prepared.request.walletId != network.walletId ||
             prepared.request.networkId != network.networkId
@@ -559,25 +619,24 @@ class CardsHubViewModel @Inject constructor(
             return
         }
         val generation = beginNexusSendOperation()
-        _nexusSend.value = current.copy(network = network, submitting = true, errorCode = null)
+        // Its status is on screen with this very tap, before anything is asked of the network.
+        _nexusSend.value = current.copy(
+            network = network,
+            submitting = true,
+            errorCode = null,
+            stage = NexusSendStage.PREPARING,
+            confirmedAtMillis = SystemClock.elapsedRealtime(),
+        )
         nexusSendOperation = viewModelScope.launch {
             try {
-                val result = nexusTransactionCoordinator.submitAndTrack(prepared) { submitted ->
-                    // Torii has the transfer: its outcome is on screen from now on, and shows
-                    // how it ends below. Closing it leaves that to the recovery worker.
-                    if (nexusSendOperationIsCurrent(generation, network)) {
-                        _nexusSend.value = _nexusSend.value.copy(submitting = false, result = submitted)
-                    }
+                nexusTransactionCoordinator.send(prepared).collect { progress ->
+                    if (!nexusSendIsShown(generation, network, progress.stage)) return@collect
+                    _nexusSend.value = _nexusSend.value.afterProgress(progress, SystemClock.elapsedRealtime())
                 }
-                if (!nexusSendOperationIsCurrent(generation, network)) return@launch
-                _nexusSend.value = _nexusSend.value.copy(
-                    submitting = false,
-                    result = result,
-                )
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
-                if (!nexusSendOperationIsCurrent(generation, network)) return@launch
+                if (!nexusSendIsShown(generation, network, NexusSendStage.SENDING)) return@launch
                 _nexusSend.value = _nexusSend.value.afterSubmissionFailure(error)
             } finally {
                 if (generation == nexusSendGeneration) nexusSendOperation = null
@@ -587,8 +646,8 @@ class CardsHubViewModel @Inject constructor(
 
     /**
      * Back on Send, from the system or the toolbar: the review goes back to its form, as on
-     * SORA2; the form and the outcome close Send. Nothing happens while a review is prepared or
-     * a transfer is sent.
+     * SORA2; the form, the status and the transfer's page close Send. Nothing happens while a
+     * review is prepared, or before a confirmed transfer is on its way.
      */
     fun nexusSendBack() {
         val current = _nexusSend.value
@@ -632,8 +691,8 @@ class CardsHubViewModel @Inject constructor(
             NexusRoutes.SEND -> when (_nexusSend.value.step()) {
                 NexusSendStep.FORM -> initSmallTitle2(title = jp.co.soramitsu.common.R.string.wallet_send_xor)
                 NexusSendStep.REVIEW -> initSmallTitle2(title = jp.co.soramitsu.common.R.string.confirm_sending)
-                // The outcome is a transaction page, which has its own Close, as on SORA2.
-                NexusSendStep.OUTCOME -> initNoToolbar()
+                // Its status has its own close, and the outcome is a transaction page, as on SORA2.
+                NexusSendStep.STATUS, NexusSendStep.OUTCOME -> initNoToolbar()
             }
             else -> initNoToolbar()
         }
@@ -766,6 +825,21 @@ class CardsHubViewModel @Inject constructor(
         generation == nexusSendGeneration &&
             _nexusSend.value.visible &&
             currentNexusBalance(network)?.sendAvailable == true
+
+    /**
+     * Whether progress of the send [generation] belongs on screen. Once it is handed over it needs
+     * no network that could send again, only the wallet it was sent from.
+     */
+    private fun nexusSendIsShown(
+        generation: Long,
+        network: NexusPortfolioBalance,
+        stage: NexusSendStage,
+    ): Boolean = if (stage.isHandedOver) {
+        generation == nexusSendGeneration && _nexusSend.value.visible &&
+            network.walletId == selectedPortfolioWalletId
+    } else {
+        nexusSendOperationIsCurrent(generation, network)
+    }
 
     private fun beginNexusSendOperation(): Long {
         invalidateNexusSendOperation()
