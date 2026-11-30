@@ -103,10 +103,12 @@ class NexusPortfolioTairaVisibilityTest {
         backgroundScope.launch { repository.observeWallet("wallet", history = false).collect { emitted += it } }
         runCurrent()
         assertFalse(emitted.single().single().sendAvailable)
+        // Not a refusal: the row says that this is still being read, so Send's form can say so too.
+        assertTrue(emitted.single().single().sendChecking)
         answer.complete(features.value)
         runCurrent()
         assertEquals(2, emitted.size)
-        assertEquals(emitted[0].single().copy(sendAvailable = true), emitted[1].single())
+        assertEquals(emitted[0].single().copy(sendAvailable = true, sendChecking = false), emitted[1].single())
         coVerify(exactly = 1) { torii.getXorBalance(any(), any()) }
     }
 
@@ -121,9 +123,11 @@ class NexusPortfolioTairaVisibilityTest {
         runCurrent()
         assertEquals("1", rows.single().xorQuantity)
         assertFalse(rows.single().sendAvailable)
+        assertTrue(rows.single().sendChecking)
         answer.completeExceptionally(IllegalStateException("PI_INDEXER_NOT_READY"))
         runCurrent()
         assertTrue(rows.single().sendAvailable)
+        assertFalse(rows.single().sendChecking)
     }
 
     @Test

@@ -67,6 +67,8 @@ data class NexusPortfolioBalance(
      * arrives the row carries the history it showed before (none on a first read).
      */
     val historyLoading: Boolean = false,
+    /** Send is not offered yet only because the capability switches have not been read for this row. */
+    val sendChecking: Boolean = false,
 )
 
 data class NexusPendingTransaction(
@@ -256,7 +258,7 @@ class NexusPortfolioRepository @Inject constructor(
                 fun onlyOffered(rows: List<NexusPortfolioBalance>): List<NexusPortfolioBalance> {
                     val offered = sent.orEmpty().filter { it.sendAvailable }
                         .mapTo(HashSet()) { it.networkId to it.address }
-                    return rows.map { row -> if (row.networkId to row.address in offered) row else row.withoutSend() }
+                    return rows.map { row -> if (row.networkId to row.address in offered) row else row.untilSendIsRead() }
                 }
                 launch {
                     requests.map { it.refreshGeneration }.distinctUntilChanged().collectLatest { generation ->
@@ -287,7 +289,7 @@ class NexusPortfolioRepository @Inject constructor(
                         val decided = if (answeredFor(latest)) {
                             latest.rows.withSendAsAllowedNow()
                         } else if (sent.orEmpty().none { it.sendAvailable }) {
-                            latest.rows.map { it.withoutSend() }
+                            latest.rows.map { it.untilSendIsRead() }
                         } else {
                             onlyOffered(latest.rows.withSendAsAllowedNow())
                         }
@@ -347,8 +349,11 @@ class NexusPortfolioRepository @Inject constructor(
         }
     }
 
-    /** The row as it is shown until the capability switches have been read for it: no Send yet. */
     private fun NexusPortfolioBalance.withoutSend() = if (sendAvailable) copy(sendAvailable = false) else this
+
+    /** The row as it is shown until the capability switches have been read for it: no Send yet. */
+    private fun NexusPortfolioBalance.untilSendIsRead() =
+        if (sendAvailable) copy(sendAvailable = false, sendChecking = true) else this
 
     /**
      * A network's row as soon as its balance is read: Send is decided exactly as before, from the
