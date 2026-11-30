@@ -4,6 +4,7 @@ import android.graphics.RuntimeShader
 import android.os.Build
 import android.util.Log
 import androidx.annotation.RequiresApi
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -211,7 +212,11 @@ fun SendSceneView(
     val state = remember { SendSceneState(step, checking, SendSceneState::uptime) }
     SideEffect { state.show(step, checking) }
     LaunchedEffect(step, checking, moves) {
-        while (moves && state.isMoving) withFrameNanos(state::tick)
+        while (moves && state.isMoving) {
+            // Until it comes to an end there is no last frame: what waits for the screen to be still does not wait for it.
+            if (state.scene.step < SendScene.Step.UNKNOWN) withInfiniteAnimationFrameNanos(state::tick)
+            else withFrameNanos(state::tick)
+        }
         // One more, so that what rests is where it comes to rest.
         if (moves) withFrameNanos(state::tick)
     }
