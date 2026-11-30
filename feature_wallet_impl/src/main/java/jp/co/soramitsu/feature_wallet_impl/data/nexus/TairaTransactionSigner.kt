@@ -5,8 +5,10 @@ import jp.co.soramitsu.common.account.StoredSecretHex
 import jp.co.soramitsu.common.nexus.*
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsRepository
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserRepository
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /** Local testnet signing. Only unsigned drafts are cached; every key is derived, checked and wiped. */
 class TairaTransactionSigner(
@@ -15,44 +17,65 @@ class TairaTransactionSigner(
     private val client: TairaSigningClient = TairaSigningClient(),
     private val now: () -> Long = System::currentTimeMillis,
 ) : NexusTransactionSigner {
-    private data class Cached(val draft: TairaSigningClient.Draft, val quote: TairaSigningClient.Quote)
+    private data class Cached(val draft: TairaSigningClient.Draft, val quote: TairaSigningClient.Quote?)
     private val mutex = Mutex()
     private val drafts = linkedMapOf<NexusTransferSigningRequest, Cached>()
     private val random = SecureRandom()
 
     override fun isQualifiedFor(network: NexusNetwork): Boolean = network == NexusNetworks.taira
 
-    override suspend fun quote(request: NexusTransferSigningRequest): NexusTransferFeeQuote = mutex.withLock {
+    /** The drafts are never held while the network is asked: signing must not wait for another draft's quote. */
+    override suspend fun quote(request: NexusTransferSigningRequest): NexusTransferFeeQuote {
         requireRequest(request)
-        drafts.entries.removeAll { now() >= it.value.draft.createdAt + 80_000 }
-        val draft = drafts[request]?.draft ?: TairaSigningClient.Draft(
-            authority = request.account.address, recipient = request.recipient,
-            authorityKey = TairaTransferCodec.unhex(request.account.publicKey),
-            recipientKey = TairaTransferCodec.unhex(IrohaAddressCodec.parse(request.recipient, request.network.chainDiscriminant).publicKeyHex),
-            amount = request.amount, createdAt = now(), nonce = (random.nextInt().toLong() and 0xffffffffL).coerceAtLeast(1),
-        )
-        val derived = derive(request)
-        val quote = try {
-            client.quote(draft) { message ->
-                try { TairaTransferCodec.sign(derived.privateKeySeed, message) }
-                finally { derived.destroy() }
+        val draft = mutex.withLock {
+            drafts.entries.removeAll { now() >= it.value.draft.createdAt + 80_000 }
+            drafts[request]?.draft ?: TairaSigningClient.Draft(
+                authority = request.account.address, recipient = request.recipient,
+                authorityKey = TairaTransferCodec.unhex(request.account.publicKey),
+                recipientKey = TairaTransferCodec.unhex(IrohaAddressCodec.parse(request.recipient, request.network.chainDiscriminant).publicKeyHex),
+                amount = request.amount, createdAt = now(), nonce = (random.nextInt().toLong() and 0xffffffffL).coerceAtLeast(1),
+            ).also {
+                if (drafts.size >= 8) drafts.remove(drafts.keys.first())
+                drafts[request] = Cached(it, quote = null)
             }
-        } finally { derived.destroy() }
-        if (drafts.size >= 8 && request !in drafts) drafts.remove(drafts.keys.first())
-        drafts[request] = Cached(draft, quote)
-        quoteFor(request, quote)
+        }
+        val quote = try {
+            val derived = derive(request)
+            try {
+                client.quote(draft) { message ->
+                    try { TairaTransferCodec.sign(derived.privateKeySeed, message) }
+                    finally { derived.destroy() }
+                }
+            } finally { derived.destroy() }
+        } catch (error: Throwable) {
+            // A draft that was never quoted is not kept: the next one starts its time afresh.
+            withContext(NonCancellable) {
+                mutex.withLock { if (drafts[request]?.let { it.draft === draft && it.quote == null } == true) drafts.remove(request) }
+            }
+            throw error
+        }
+        return mutex.withLock {
+            // A draft that was signed or dropped meanwhile is never brought back: it is signed once.
+            check(drafts[request]?.draft === draft) { "TAIRA_QUOTE_MISSING" }
+            drafts[request] = Cached(draft, quote)
+            quoteFor(request, quote)
+        }
     }
 
     override suspend fun sign(request: NexusTransferSigningRequest, quote: NexusTransferFeeQuote): NexusSignedTransaction = mutex.withLock {
         requireRequest(request)
         val cached = checkNotNull(drafts.remove(request)) { "TAIRA_QUOTE_MISSING" }
+        val cachedQuote = checkNotNull(cached.quote) { "TAIRA_QUOTE_MISSING" }
         cached.draft.requireFresh(now())
-        check(quoteFor(request, cached.quote) == quote) { "TAIRA_QUOTE_CHANGED" }
+        check(quoteFor(request, cachedQuote) == quote) { "TAIRA_QUOTE_CHANGED" }
         val derived = derive(request)
         try {
-            val payload = cached.quote.payload
+            val payload = cachedQuote.payload
             val signature = TairaTransferCodec.sign(derived.privateKeySeed, TairaTransferCodec.signingMessage(payload))
-            NexusSignedTransaction(TairaTransferCodec.envelope(payload, signature, derived.publicKey), TairaTransferCodec.transactionHash(payload))
+            NexusSignedTransaction(
+                TairaTransferCodec.envelope(payload, signature, derived.publicKey), TairaTransferCodec.transactionHash(payload),
+                expiresAtMillis = cached.draft.createdAt + TairaSigningClient.TIME_TO_LIVE_MILLIS,
+            )
         } finally { derived.destroy() }
     }
 

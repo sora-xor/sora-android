@@ -111,7 +111,7 @@ internal fun NexusSendUiState.forSendScreen(): OtherNetworkSend? {
         step = when (step()) {
             NexusSendStep.FORM -> OtherNetworkSend.Step.FORM
             NexusSendStep.REVIEW -> OtherNetworkSend.Step.REVIEW
-            NexusSendStep.OUTCOME -> OtherNetworkSend.Step.RESULT
+            NexusSendStep.STATUS, NexusSendStep.OUTCOME -> OtherNetworkSend.Step.RESULT
         },
         amount = amount.toBigDecimalOrNull(),
         busy = preparing || submitting,

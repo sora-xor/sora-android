@@ -181,7 +181,7 @@ private fun NetworkAssetRow(
     icon: String?,
     onClick: () -> Unit,
 ) {
-    val pending = balance.pendingTransactions.size + balance.recoveryPendingTransactions.size
+    val pending = balance.unsettledTransfers + balance.recoveryPendingTransactions.size
     val numbers = remember { NumbersFormatter() }
     val amount = when {
         !balance.networkLive -> stringResource(R.string.network_address_ready)

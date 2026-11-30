@@ -20,6 +20,10 @@ import jp.co.soramitsu.common.nexus.WalletNetworkId
 import jp.co.soramitsu.common_wallet.presentation.compose.send.SendNetworks
 import jp.co.soramitsu.common_wallet.presentation.compose.send.SendRecipientActions
 import jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusPortfolioBalance
+import kotlinx.coroutines.delay
+
+/** Torii closes a connection nobody uses for about a minute. */
+private const val NEXUS_KEEP_WARM_MILLIS = 20_000L
 
 /**
  * The XOR pages of SORA Nexus and Taira in the Wallet tab: the asset page, Receive, a transfer's
@@ -238,6 +242,13 @@ internal fun NexusSendPage(
     val sora2 by hub.sora2Portfolio.collectAsStateWithLifecycle()
     val step = send.step()
     LaunchedEffect(step) { scrollState.scrollTo(0) }
+    val drafting = send.visible && send.stage == null
+    LaunchedEffect(drafting) {
+        while (drafting) {
+            delay(NEXUS_KEEP_WARM_MILLIS)
+            hub.warmNexusSend()
+        }
+    }
     val uriHandler = LocalUriHandler.current
     val latestScan by rememberUpdatedState(onScanRecipient)
     val latestSwitch by rememberUpdatedState(onSwitchNetwork)
@@ -271,5 +282,6 @@ internal fun NexusSendPage(
         onRecovery = onRecovery,
         networks = networks,
         onNetwork = onNetwork,
+        onDetails = hub::showNexusSendDetails,
     )
 }

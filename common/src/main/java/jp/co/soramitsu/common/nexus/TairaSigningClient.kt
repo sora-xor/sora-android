@@ -6,9 +6,6 @@ import java.security.MessageDigest
 import java.util.Base64
 import java.util.UUID
 import jp.co.soramitsu.common.network.requireStrictNexusJsonDocument
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 
 /** Torii answered with [status]. The message is the code the wallet's issue mapping reads. */
@@ -35,7 +32,7 @@ class TairaSigningClient(
                 put("authority", authority); put("creation_time_ms", createdAt)
                 putJsonObject("instructions") { put("Instructions", JsonArray(listOf(JsonPrimitive(
                     TairaTransferCodec.instructionJSON(authorityKey, recipientKey, TairaTestnetContract.XOR_ASSET_DEFINITION_ID, amount))))) }
-                put("time_to_live_ms", 100_000); put("nonce", nonce)
+                put("time_to_live_ms", TIME_TO_LIVE_MILLIS); put("nonce", nonce)
                 putJsonObject("fee_payment") { put("payer", "authority"); putJsonObject("value") { put("charge_limits", JsonArray(emptyList())); put("gas_limit", JsonNull) } }
                 put("metadata", JsonObject(emptyMap())); put("attachments", JsonNull)
             }
@@ -103,6 +100,9 @@ class TairaSigningClient(
     }
 
     companion object {
+        /** How long a signed transfer can be included, counted from its draft. */
+        const val TIME_TO_LIVE_MILLIS = 100_000L
+        private const val MAX_ERROR_BYTES = 16 * 1024
         private const val LATEST_BLOCK_PATH = "/v1/explorer/blocks?limit=1"
         private val ATTESTATION_UNAVAILABLE = setOf(409, 503)
 
@@ -148,10 +148,14 @@ class TairaSigningClient(
             check(raw.startsWith("hash:")) { "TAIRA_BLOCK_HASH_INVALID" }
             return checkNotNull(NexusTransactionHash.normalized(raw)) { "TAIRA_BLOCK_HASH_INVALID" }
         }
-        private suspend fun send(request: Request): ByteArray = withContext(Dispatchers.IO) {
+        internal suspend fun send(
+            request: Request,
+            open: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
+        ): ByteArray = abandonableRequest { opened ->
             check(request.path in setOf("/v1/fees/quote", "/v1/bridge/finality/attestation/latest", LATEST_BLOCK_PATH) || Regex("^/v1/explorer/blocks/[1-9][0-9]*$").matches(request.path))
-            val connection = URL(TairaTestnetContract.TORII_ROOT + request.path).openConnection() as HttpURLConnection
+            val connection = open(URL(TairaTestnetContract.TORII_ROOT + request.path))
             try {
+                opened(connection)
                 connection.instanceFollowRedirects = false; connection.connectTimeout = 25_000; connection.readTimeout = 25_000
                 connection.useCaches = false; connection.setRequestProperty("Accept", "application/json")
                 request.headers.forEach { (key, value) -> connection.setRequestProperty(key, value) }
@@ -160,19 +164,27 @@ class TairaSigningClient(
                     connection.setRequestProperty("Content-Type", "application/json")
                     connection.setFixedLengthStreamingMode(body.size); connection.outputStream.use { it.write(body) }
                 }
-                if (connection.responseCode != 200) throw TairaHttpStatusException(connection.responseCode)
+                if (connection.responseCode != 200) {
+                    // Read to its end, the answer leaves the connection open for the next request.
+                    runCatching { connection.errorStream?.use { drain(it) } }
+                    throw TairaHttpStatusException(connection.responseCode)
+                }
                 check(connection.contentType?.substringBefore(';')?.trim() == "application/json") { "TAIRA_CONTENT_TYPE_INVALID" }
                 check(connection.contentLengthLong <= request.maximum)
                 val output = java.io.ByteArrayOutputStream()
                 connection.inputStream.use { input ->
                     val buffer = ByteArray(8192)
                     while (true) {
-                        ensureActive(); val read = input.read(buffer); if (read < 0) break
+                        val read = input.read(buffer); if (read < 0) break
                         check(output.size() + read <= request.maximum) { "TAIRA_RESPONSE_TOO_LARGE" }; output.write(buffer, 0, read)
                     }
                 }
                 output.toByteArray()
             } finally { connection.disconnect() }
+        }
+        private fun drain(input: java.io.InputStream) {
+            val buffer = ByteArray(8192); var left = MAX_ERROR_BYTES
+            while (left > 0) { val read = input.read(buffer); if (read < 0) break; left -= read }
         }
     }
 }

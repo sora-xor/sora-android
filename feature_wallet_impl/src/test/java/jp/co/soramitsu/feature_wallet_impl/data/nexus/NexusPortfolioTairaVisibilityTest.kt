@@ -774,6 +774,26 @@ class NexusPortfolioTairaVisibilityTest {
         }
 
     @Test
+    fun `the new balance shows as soon as a transfer is journaled as applied`() = runTest {
+        fixture()
+        val journal = MutableStateFlow(listOf(pendingSend().copy(state = "SIGNED")))
+        every { dao.observePendingTransactions("wallet") } returns journal
+        coEvery { torii.committedXorTransferPage(any(), any(), any(), null) } coAnswers { awaitCancellation() }
+        var rows = emptyList<NexusPortfolioBalance>()
+        backgroundScope.launch { repository.observeCurrentWallet().collect { rows = it } }
+        runCurrent()
+        assertEquals("1", rows.single().xorQuantity)
+
+        coEvery { torii.getXorBalance(NexusNetworks.taira, taira.address) } returns
+            NexusAssetBalance(asset = TairaTestnetContract.XOR_ASSET_DEFINITION_ID, quantity = "0.5")
+        journal.value = listOf(pendingSend())
+        runCurrent()
+        // Without a pull to refresh, and without waiting for the history that will hold it.
+        assertEquals("0.5", rows.single().xorQuantity)
+        assertEquals(listOf("COMMITTED_PENDING_RECONCILIATION"), rows.single().pendingTransactions.map { it.state })
+    }
+
+    @Test
     fun `a row that turns Send off is shown at once even when a transfer left the journal`() = runTest {
         fixture()
         every { sendQualification.capabilitiesFor(any()) } returns QUALIFIED
