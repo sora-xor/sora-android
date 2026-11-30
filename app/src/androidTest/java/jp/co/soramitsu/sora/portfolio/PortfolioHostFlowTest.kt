@@ -59,9 +59,12 @@ class PortfolioHostFlowTest {
             wallets.associate { wallet -> wallet.id to WalletNetworkId.entries.associateWith { "${wallet.id}-${it.wireId}" } }, "$")
         val ids = PortfolioCalculator.scopeWalletIds(snapshot, scope)
         val groups = PortfolioCalculator.groups(snapshot, ids, PortfolioLens.TOKENS)
+        val fan = PortfolioCalculator.fan(groups)
+        val networkFan = PortfolioCalculator.fan(PortfolioCalculator.groups(snapshot, ids, PortfolioLens.NETWORKS))
         return PortfolioModel(snapshot, false, now, scope, ids,
             PortfolioCalculator.scopeTotals(snapshot, ids), PortfolioCalculator.worstFreshness(snapshot, ids, now), groups,
-            PortfolioCalculator.fan(groups), groups.mapIndexed { index, group -> group.key to index }.toMap(),
+            fan, PortfolioRings.of(groups, fan, networkFan), networkFan,
+            PortfolioSlots.assign(null, networkFan.mapNotNull { it.key }, PortfolioSlots.seed(PortfolioLens.NETWORKS)), groups.mapIndexed { index, group -> group.key to index }.toMap(),
             mapOf("main" to 0, "savings" to 1), PortfolioCalculator.walletSummaries(snapshot, now),
             PortfolioCalculator.scopeTotals(snapshot, wallets.map { it.id }), PortfolioCalculator.worstFreshness(snapshot, wallets.map { it.id }, now),
             null, if (expanded) groups.map { it.key }.toSet() else emptySet(), false)

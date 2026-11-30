@@ -29,6 +29,7 @@ import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioGroup
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioHolding
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioLens
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioReadiness
+import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioRings
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioScope
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioSlots
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioSnapshot
@@ -74,6 +75,12 @@ data class PortfolioModel(
     /** One group per token held in scope, largest counted value first. */
     val groups: List<PortfolioGroup>,
     val fan: List<FanSlice>,
+    /** The fan laid out by network: what the hero draws. */
+    val rings: PortfolioRings,
+    /** The networks' shares of the counted value, largest first. */
+    val networkFan: List<FanSlice>,
+    /** Slot per network: its shade on the inner ring. */
+    val networkSlots: Map<String, Int>,
     /** Slot per token for the active scope. */
     val slots: Map<String, Int>,
     /** Slot per wallet id: a wallet's colour everywhere. */
@@ -81,7 +88,7 @@ data class PortfolioModel(
     val wallets: List<WalletSummary>,
     val allTotals: PortfolioTotals,
     val allFreshness: WalletFreshness?,
-    /** The token picked on the ring or its legend, if any. */
+    /** The token (or Other) or the network picked on the rings or in their legend, if any. */
     val highlighted: String?,
     /** The list's rows opened to their holdings. */
     val expanded: Set<String>,
@@ -338,6 +345,16 @@ class PortfolioViewModel @Inject constructor(
         val slots = PortfolioSlots.assign(maps[key], ranked, PortfolioSlots.seed(PortfolioLens.TOKENS)).also {
             if (ranked.isNotEmpty() && it != maps[key]) updates[key] = it
         }
+        val fan = PortfolioCalculator.fan(groups)
+
+        val networkKey = PortfolioSlots.mapKey(scope, snapshot.selectedWallet?.id, PortfolioLens.NETWORKS)
+        val networkFan = PortfolioCalculator.fan(PortfolioCalculator.groups(snapshot, walletIds, PortfolioLens.NETWORKS))
+        val networkRanking = networkFan.mapNotNull { it.key }
+        val networkSlots = PortfolioSlots
+            .assign(maps[networkKey], networkRanking, PortfolioSlots.seed(PortfolioLens.NETWORKS))
+            .also { if (networkRanking.isNotEmpty() && it != maps[networkKey]) updates[networkKey] = it }
+        val rings = PortfolioRings.of(groups, fan, networkFan)
+
         val model = PortfolioModel(
             snapshot = snapshot,
             sample = sample,
@@ -347,13 +364,18 @@ class PortfolioViewModel @Inject constructor(
             totals = PortfolioCalculator.scopeTotals(snapshot, walletIds),
             freshness = PortfolioCalculator.worstFreshness(snapshot, walletIds, now),
             groups = groups,
-            fan = PortfolioCalculator.fan(groups),
+            fan = fan,
+            rings = rings,
+            networkFan = networkFan,
+            networkSlots = networkSlots,
             slots = slots,
             walletSlots = walletSlots,
             wallets = PortfolioCalculator.walletSummaries(snapshot, now),
             allTotals = PortfolioCalculator.scopeTotals(snapshot, allIds),
             allFreshness = PortfolioCalculator.worstFreshness(snapshot, allIds, now),
-            highlighted = request.highlight?.takeIf { key -> groups.any { it.key == key } },
+            highlighted = request.highlight?.takeIf { key ->
+                fan.any { (it.key ?: OTHER_KEY) == key } || rings.isNetwork(key)
+            },
             expanded = request.expanded,
             swapDisclaimerPending = disclaimer,
         )
@@ -430,16 +452,18 @@ class PortfolioViewModel @Inject constructor(
         }
     }
 
-    /** The first tap picks a token on the ring; a second tap opens its "Where it lives". */
+    /**
+     * The first tap picks a token, Other or a network on the rings or in their legend; a second one opens a token's
+     * "Where it lives" and lets go of anything else.
+     */
     fun onLegendTap(key: String) {
-        when {
-            key == OTHER_KEY -> highlight.value = null
-            highlight.value == key -> {
-                highlight.value = null
-                _effects.trySend(PortfolioEffect.OpenWhereItLives(key))
-            }
-            else -> highlight.value = key
+        if (highlight.value != key) {
+            highlight.value = key
+            return
         }
+        highlight.value = null
+        val isToken = key != OTHER_KEY && WalletNetworkId.entries.none { it.wireId == key }
+        if (isToken) _effects.trySend(PortfolioEffect.OpenWhereItLives(key))
     }
 
     fun toggleRow(key: String) {

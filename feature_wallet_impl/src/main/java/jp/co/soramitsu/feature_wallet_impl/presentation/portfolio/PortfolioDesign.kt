@@ -108,26 +108,30 @@ import jp.co.soramitsu.ui_core.lit.litPlate
 import jp.co.soramitsu.ui_core.lit.litWell
 import jp.co.soramitsu.ui_core.theme.customTypography
 
-/** Colours of the portfolio surfaces that the theme's tokens do not define (portfolio-view SPEC §3.1). */
+/** Colours of the portfolio surfaces that the theme's tokens do not define. */
 internal object PortfolioPalette {
     /**
-     * Chart slots, red to ink: told apart by lightness, so they hold for colour-blind eyes; colour follows the
-     * entity. By night the ink is ivory and the reds are lifted off the charcoal.
+     * The dyes of the outer ring's shell. Any two are told apart by colour-blind eyes as well (checked pair by pair: 10
+     * or more apart under protanopia and deuteranopia, 19 or more without). Colour follows the entity. By night the
+     * same five, stepped for the dark shell.
      */
     private val daySlots = listOf(
         Color(0xFFDA2530),
-        Color(0xFF3A3836),
-        Color(0xFF8D8780),
-        Color(0xFF86131B),
-        Color(0xFFB9B2A6),
+        Color(0xFF109A90),
+        Color(0xFFDF9A14),
+        Color(0xFF2C52B4),
+        Color(0xFFA070D4),
     )
     private val nightSlots = listOf(
-        Color(0xFFE2452C),
-        Color(0xFFF8F4EE),
-        Color(0xFF8D8780),
-        Color(0xFFA8382C),
-        Color(0xFF8C857A),
+        Color(0xFFDB3A42),
+        Color(0xFF12958A),
+        Color(0xFFC48511),
+        Color(0xFF3F63CC),
+        Color(0xFFA876DC),
     )
+
+    /** The inner ring's shades: shell in its own colours, grey-blue and bronze, so no network passes for a token. */
+    private val networks = listOf(Color(0xFF6C8B9B), Color(0xFFC08A4E), Color(0xFF7F8A63))
 
     fun slots(dark: Boolean): List<Color> = if (dark) nightSlots else daySlots
 
@@ -135,22 +139,19 @@ internal object PortfolioPalette {
 
     fun slot(index: Int?, dark: Boolean): Color = index?.let { slots(dark).getOrNull(it) } ?: other(dark)
 
-    /** SORA's red (the logo and the XOR icon) and the shading of the hero's planet. */
-    val soraRed = Color(0xFFE3232C)
-    val soraLight = Color(0xFFF2403F)
-    val soraDeep = Color(0xFF9E1620)
-    val soraEdge = Color(0xFF5E0A10)
-    val soraGlow = Color(0xFFF2403F)
-    val rimNight = Color(0xFF8AF3FF)
+    fun network(index: Int?, dark: Boolean): Color = index?.let { networks.getOrNull(it) } ?: other(dark)
 
-    val nightTop = Color(0xFF08070F)
-    val nightBottom = Color(0xFF1A0A14)
-    val dawnTop = Color(0x4DFFFFFF)
-    val dawnBottom = Color(0x1AFFFFFF)
-    val dawnInk = Color(0xFF232220)
-    val hazeViolet = Color(0xFF6C3BFF)
-    val hazeCyan = Color(0xFF22D3EE)
-    val starlight = Color(0xFFFFE9E4)
+    /** The part of a holding that cannot move, in the bar that shows it (under a pattern, never by colour alone). */
+    fun locked(dark: Boolean): Color = if (dark) Color(0xFFA8382C) else Color(0xFF86131B)
+
+    /** SORA's red: the logo's disc, and what it throws under itself. */
+    val soraRed = Color(0xFFE3232C)
+    val soraShade = Color(0xFF6E1A16)
+
+    /** The white shell of the discs, by day and by night, and the shadow they throw. */
+    val shellDay = Color(0xFFF3F1EE)
+    val shellNight = Color(0xFF343438)
+    val shellShade = Color(0xFF3A2F2B)
 }
 
 internal val isDarkTheme: Boolean

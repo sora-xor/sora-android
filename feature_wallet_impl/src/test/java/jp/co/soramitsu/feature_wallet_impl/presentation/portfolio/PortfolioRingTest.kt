@@ -1,92 +1,145 @@
 package jp.co.soramitsu.feature_wallet_impl.presentation.portfolio
 
 import androidx.compose.ui.geometry.Offset
-import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.FanSlice
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
+import jp.co.soramitsu.common.nexus.WalletNetworkId
+import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioRings
+import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.RingStretch
+import jp.co.soramitsu.ui_core.lit.PearlChartGeometry
+import jp.co.soramitsu.ui_core.lit.PearlChartRenderer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The hero's ring is the chart: every ray's stretch of band leads back to its own slice. */
+/** The hero's rings are the chart: every stretch of a ring leads back to its own piece. */
 class PortfolioRingTest {
 
-    private val fan = listOf(FanSlice("first", 40.0, 40), FanSlice("second", 60.0, 60))
-    private val center = Offset(540f, 456f)
-    private val radius = 384f
-    private val band = 39f
-    private val slop = 36f
-    private val planet = 138f
+    private val sora2 = WalletNetworkId.SORA2
+    private val nexus = WalletNetworkId.MINAMOTO
 
-    private fun pose(x: Float = 0f, y: Float = 0f) = RingPose.at(center, radius, x, y)
+    /** SORA2 40 + 35, SORA Nexus 22 + 3: the first token is on both. */
+    private val rings = PortfolioRings.lay(
+        listOf(
+            RingStretch(sora2, listOf("first" to 40.0, "second" to 35.0)),
+            RingStretch(nexus, listOf("first" to 22.0, "third" to 3.0)),
+        ),
+    )
+    private val rest = Offset(540f, 498f)
+    private val unit = 3f
+    private val tilts = listOf(0f to 0f, 1f to -1f, -0.6f to 0.8f)
 
-    private fun tap(pose: RingPose, p: Offset, fan: List<FanSlice> = this.fan) =
-        ringSliceAt(fan, pose, p, band, slop, planet)?.key
+    private fun pose(x: Float = 0f, y: Float = 0f) = RingPose.at(rest, x, y, unit)
+
+    private fun tap(pose: RingPose, p: Offset, rings: PortfolioRings = this.rings) = ringPieceAt(rings, pose, p)?.key
 
     @Test
-    fun `every ray maps to its slice at rest and tilted, unless the planet hides it`() {
-        listOf(0f to 0f, 1f to -1f, -0.6f to 0.8f).forEach { (x, y) ->
+    fun `the rings take taps exactly where their pieces lie, at rest and tilted`() {
+        tilts.forEach { (x, y) ->
             val pose = pose(x, y)
-            for (ray in 0 until SkyGeometry.RAYS) {
-                val deg = ringStart(fan) + (ray + 0.5f) * SkyGeometry.DEG_PER_RAY
-                val p = pose.point(deg)
-                val hidden = sin(deg * PI / 180) < 0 && (p - center).getDistance() < planet
-                val expected = if (hidden) null else if (ray < 40) "first" else "second"
-                assertEquals("ray $ray at ($x, $y)", expected, tap(pose, p))
+            for (percent in 0 until 100) {
+                val turn = (percent + 0.5) / 100
+                val token = if (percent < 40) "first" else if (percent < 75) "second" else if (percent < 97) "first" else "third"
+                val network = if (percent < 75) sora2.wireId else nexus.wireId
+                assertEquals("$percent at ($x, $y)", token, tap(pose, pose.point(turn, ChartRing.GROUPS)))
+                assertEquals("$percent at ($x, $y)", network, tap(pose, pose.point(turn, ChartRing.NETWORKS)))
             }
         }
     }
 
     @Test
-    fun `the largest slice is centred behind the planet and the slices close the ring`() {
-        val arcs = ringArcs(fan)
-        assertEquals(270f, arcs[1].start + arcs[1].sweep / 2f, 1e-3f)
-        assertEquals(arcs[0].start + arcs[0].sweep, arcs[1].start, 1e-4f)
-        assertEquals(360f, arcs.sumOf { it.sweep.toDouble() }.toFloat(), 1e-3f)
+    fun `the mark and the sky round the rings take no taps`() {
+        val pose = pose(0.5f, -0.3f)
+        val edge = PearlChartGeometry.GROUP_MIDDLE + PearlChartGeometry.GROUP_HALF + SkyGeometry.TAP_SLOP
+        assertNull(tap(pose, pose.center))
+        assertNull(tap(pose, pose.point(0.1, ChartRing.NETWORKS, PearlChartGeometry.COLLAR_RADIUS - 1)))
+        assertNull(tap(pose, pose.point(0.3, ChartRing.GROUPS, edge + 1)))
+        assertNotNull(tap(pose, pose.point(0.3, ChartRing.GROUPS, edge - 1)))
+        assertNull(tap(pose, pose.point(0.3, ChartRing.GROUPS), PortfolioRings.EMPTY))
+        assertNull(tap(pose, pose.point(0.3, ChartRing.NETWORKS), PortfolioRings.EMPTY))
     }
 
     @Test
-    fun `a small slice comes round to the front instead of hiding behind the planet`() {
-        val lopsided = listOf(FanSlice("main", 94.0, 94), FanSlice("small", 6.0, 6))
-        listOf(0f to 1f, 0f to -1f, 1f to 0f).forEach { (x, y) ->
+    fun `every point from the collar to the outer ring belongs to one of the rings`() {
+        val pose = pose()
+        var radius = PearlChartGeometry.COLLAR_RADIUS + 0.5f
+        while (radius < PearlChartGeometry.GROUP_DISC) {
+            assertNotNull("$radius", tap(pose, pose.point(0.2, ChartRing.NETWORKS, radius)))
+            radius += 0.5f
+        }
+    }
+
+    @Test
+    fun `a point put on a ring at a turn is found there, whatever the lean`() {
+        tilts.forEach { (x, y) ->
             val pose = pose(x, y)
-            assertEquals("small", tap(pose, pose.point(90f), lopsided))
-            for (ray in 94 until SkyGeometry.RAYS) {
-                val p = pose.point(ringStart(lopsided) + (ray + 0.5f) * SkyGeometry.DEG_PER_RAY)
-                assertEquals("ray $ray at ($x, $y)", "small", tap(pose, p, lopsided))
+            ChartRing.entries.forEach { ring ->
+                var turn = 0.02
+                while (turn < 1) {
+                    val place = pose.place(pose.point(turn, ring), SkyGeometry.TAP_SLOP)
+                    assertEquals(ring, place?.first)
+                    assertEquals(turn, place?.second ?: -1.0, 1e-4)
+                    turn += 0.07
+                }
             }
         }
     }
 
     @Test
-    fun `the plane round-trips through the screen`() {
-        val pose = pose(0.4f, -0.3f)
-        listOf(0f, 37f, 90f, 181f, 270f, 333f).forEach { deg ->
-            val q = pose.toPlane(pose.point(deg))
-            val t = deg * PI.toFloat() / 180f
-            assertEquals(radius * cos(t), q.x, 1e-2f)
-            assertEquals(radius * sin(t), q.y, 1e-2f)
+    fun `the lower a disc lies the further the lean carries it, and the mark moves with the whole stack`() {
+        assertEquals(rest, pose().center)
+        val leaning = pose(1f, -1f)
+        val shift = leaning.center - rest
+        assertEquals(SkyGeometry.STACK * unit, kotlin.math.abs(shift.x), 1e-3f)
+        assertEquals(leaning.center, leaning.disc(0))
+        (1 until PearlChartGeometry.DISCS).forEach { index ->
+            assertTrue(leaning.disc(index).x < leaning.disc(index - 1).x)
+            assertTrue(leaning.disc(index).y > leaning.disc(index - 1).y)
         }
     }
 
     @Test
-    fun `the planet, the sky round the ring and its hidden back take no taps`() {
-        val pose = pose()
-        assertNull(tap(pose, center))
-        assertNull(tap(pose, pose.point(0f, radius * 1.5f)))
-        assertNull(tap(pose, pose.point(0f, radius * 0.6f)))
-        assertNull(tap(pose, pose.point(270f)))
-        assertNull(tap(pose, pose.point(90f), emptyList()))
+    fun `coins lie on the pieces that have room for them`() {
+        assertEquals(listOf(true, true, true, false), rings.groups.map(::hasRoomForCoin))
     }
 
     @Test
-    fun `the thin front of the band stays tappable over the planet and a little beyond`() {
-        val pose = pose()
-        val front = pose.point(90f)
-        assertTrue((front - center).getDistance() < planet)
-        assertEquals("first", tap(pose, front))
-        assertEquals("first", tap(pose, front + Offset(0f, slop * 0.8f)))
+    fun `a network wears its name in full, its last word, or nothing`() {
+        // Six dp a letter: SORA2 needs 30, SORA Nexus 60, Nexus 30.
+        val width = { text: String -> text.length * 6f }
+        fun piece(of: Double, network: WalletNetworkId) = PortfolioRings.lay(
+            listOf(
+                RingStretch(network, listOf("a" to of)),
+                RingStretch(if (network == sora2) nexus else sora2, listOf("a" to 1.0 - of)),
+            ),
+        ).networks.first()
+        assertEquals("SORA Nexus", fittingName("SORA Nexus", piece(0.9, nexus), width))
+        assertEquals("Nexus", fittingName("SORA Nexus", piece(0.2, nexus), width))
+        assertEquals("SORA2", fittingName("SORA2", piece(0.2, sora2), width))
+        assertNull(fittingName("SORA Nexus", piece(0.05, nexus), width))
+    }
+
+    @Test
+    fun `the chart draws every piece the rings can hold`() {
+        assertEquals(PortfolioRings.GROUP_LIMIT, PearlChartRenderer.GROUP_LIMIT)
+        assertEquals(PortfolioRings.NETWORK_LIMIT, PearlChartRenderer.NETWORK_LIMIT)
+    }
+
+    @Test
+    fun `the two rings and the mark never overlap`() = with(PearlChartGeometry) {
+        val edges = listOf(
+            MARK_RADIUS, COLLAR_RADIUS, NETWORK_MIDDLE - NETWORK_HALF, NETWORK_MIDDLE + NETWORK_HALF, NETWORK_DISC,
+            GROUP_MIDDLE - GROUP_HALF, GROUP_MIDDLE + GROUP_HALF, GROUP_DISC, BASE_RADIUS, OUTER_DISC, OUTERMOST_DISC,
+        )
+        assertEquals(edges.sorted().distinct(), edges)
+    }
+
+    @Test
+    fun `the discs come out from under the mark, the outermost first, and all lie at the end`() = with(PearlChartGeometry) {
+        (0 until DISCS).forEach { index ->
+            assertEquals(0f, spread(index, 0f), 1e-4f)
+            assertEquals(1f, spread(index, 1f), 1e-4f)
+        }
+        assertTrue(spread(DISCS - 1, 0.2f) > spread(0, 0.2f))
     }
 }

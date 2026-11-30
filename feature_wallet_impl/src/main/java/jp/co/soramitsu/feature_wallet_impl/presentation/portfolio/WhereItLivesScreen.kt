@@ -676,7 +676,7 @@ private fun Breakdown(holding: PortfolioHolding, format: PortfolioFormat, color:
     val locked = holding.locked
     val transferable = holding.transferable
     val stripe = Color.White.copy(alpha = if (n.isDark) 0.55f else 0.8f)
-    val lockedColor = PortfolioPalette.slots(n.isDark)[3]
+    val lockedColor = PortfolioPalette.locked(n.isDark)
     val exclusion = PortfolioCalculator.exclusion(holding)
     Column(
         Modifier
