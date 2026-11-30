@@ -20,144 +20,289 @@ limitations under the License.
 package jp.co.soramitsu.common_wallet.presentation.compose.send
 
 import android.graphics.drawable.Drawable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.material.Divider
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.domain.AssetAmountInputState
-import jp.co.soramitsu.common.presentation.compose.components.AssetAmountInput
+import jp.co.soramitsu.common.presentation.compose.AccountIcon
+import jp.co.soramitsu.common.presentation.compose.TokenBadge
+import jp.co.soramitsu.common.presentation.compose.components.DetailsItem
+import jp.co.soramitsu.common.presentation.compose.components.DetailsItemNetworkFee
 import jp.co.soramitsu.common.presentation.compose.components.previewAssetAmountInputState
-import jp.co.soramitsu.common.presentation.compose.previewDrawable
-import jp.co.soramitsu.common.util.testTagAsId
 import jp.co.soramitsu.common.presentation.compose.neon.FilledButton
+import jp.co.soramitsu.common.presentation.compose.neon.OpaqueContentCard as ContentCard
 import jp.co.soramitsu.common.presentation.compose.neon.safemode.LocalSelectedAccountReadOnly
 import jp.co.soramitsu.common.presentation.compose.neon.safemode.rememberWalletReadOnly
+import jp.co.soramitsu.common.presentation.compose.previewDrawable
+import jp.co.soramitsu.common.presentation.compose.theme.neon.LocalFx
+import jp.co.soramitsu.common.presentation.compose.theme.neon.neon
+import jp.co.soramitsu.common.util.testTagAsId
 import jp.co.soramitsu.ui_core.component.button.LoaderWrapper
 import jp.co.soramitsu.ui_core.component.button.properties.Order
 import jp.co.soramitsu.ui_core.component.button.properties.Size
-import jp.co.soramitsu.common.presentation.compose.neon.OpaqueContentCard as ContentCard
+import jp.co.soramitsu.ui_core.lit.Lit
 import jp.co.soramitsu.ui_core.resources.Dimens
 import jp.co.soramitsu.ui_core.theme.customColors
 import jp.co.soramitsu.ui_core.theme.customTypography
 
+/** The network row of a review: shown when the wallet has more than one, or it is not the main one. */
+data class SendReviewNetwork(val name: String, val testnet: Boolean)
+
 /**
- * The review of a transfer before it is sent: recipient, amount, network fee and Confirm. SORA2
- * tokens and the XOR of the other networks are reviewed on this one screen. The parameters after
- * [reviewEnabled] default to the SORA2 review.
+ * The review of a transfer before it is sent: what goes to whom, as a picture, then the network,
+ * its fee and the total. SORA2 tokens and the XOR of the other networks are reviewed on this one
+ * screen, and its button sends exactly what stands above it.
  *
- * @param notes more lines under the network fee, in the Send form's note style
- * ([SendScreenNote]).
+ * @param amount the exact amount with its symbol; nothing is rounded.
+ * @param total null when the fee is paid in another token than the amount.
+ * @param inputState the amount as the form has it: its fiat, and why it cannot be sent now.
  */
 @Composable
 fun SendConfirmScreen(
     address: String,
     icon: Drawable?,
     onAddressClick: () -> Unit,
-    onAddressLongClick: () -> Unit,
     inputState: AssetAmountInputState?,
+    amount: String,
     onConfirmClick: () -> Unit,
     inProgress: Boolean,
     feeAmount: String,
     feeFiat: String,
+    total: String?,
     reviewEnabled: Boolean,
+    modifier: Modifier = Modifier,
+    scrollState: ScrollState = rememberScrollState(),
+    name: String? = null,
+    network: SendReviewNetwork? = null,
     notes: @Composable ColumnScope.() -> Unit = {},
 ) {
-    SendScreenAddress(
-        address = address,
-        startIcon = icon,
-        endIcon = R.drawable.ic_copy_24,
-        onAddressClick = onAddressClick,
-        onAddressLongClick = onAddressLongClick
-    )
-    Divider(thickness = Dimens.x2, color = Color.Transparent)
-    ContentCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .wrapContentHeight(),
-    ) {
+    Column(modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .wrapContentHeight()
-                .padding(Dimens.x1),
+                .weight(1f)
+                .verticalScroll(scrollState)
+                .padding(horizontal = Dimens.x2)
+                .padding(bottom = Dimens.x2),
         ) {
-            Text(
-                modifier = Modifier
-                    .wrapContentHeight()
-                    .fillMaxWidth()
-                    .padding(top = Dimens.x2, start = Dimens.x2, end = Dimens.x2),
-                text = stringResource(id = R.string.asset_to_send).uppercase(),
-                style = MaterialTheme.customTypography.headline4,
-                color = MaterialTheme.customColors.fgSecondary,
-            )
-            AssetAmountInput(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .wrapContentHeight(),
-                state = inputState,
-                onAmountChange = {},
-                onSelectToken = {},
-                onFocusChange = {},
+            ContentCard(
+                modifier = Modifier.fillMaxWidth(),
+                innerPadding = PaddingValues(horizontal = Dimens.x2, vertical = Dimens.x3),
+            ) {
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    inputState?.token?.let { token ->
+                        TokenBadge(assetId = token.id, symbol = token.symbol, uri = token.iconFile, size = 56.dp)
+                    }
+                    Text(
+                        text = amount,
+                        modifier = Modifier.padding(top = Dimens.x1).testTagAsId("SendReviewAmount"),
+                        style = MaterialTheme.customTypography.displayL,
+                        color = MaterialTheme.customColors.fgPrimary,
+                        textAlign = TextAlign.Center,
+                    )
+                    if (!inputState?.amountFiat.isNullOrBlank()) {
+                        Text(
+                            text = inputState.amountFiat,
+                            style = MaterialTheme.customTypography.textSBold,
+                            color = MaterialTheme.customColors.fgSecondary,
+                        )
+                    }
+                    LineOfLight(Modifier.padding(vertical = Dimens.x1))
+                    AccountIcon(drawable = icon, size = 48.dp)
+                    if (!name.isNullOrBlank()) {
+                        Text(
+                            text = name,
+                            modifier = Modifier.padding(top = Dimens.x1),
+                            style = MaterialTheme.customTypography.textMBold,
+                            color = MaterialTheme.customColors.fgPrimary,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                    Text(
+                        text = addressInGroups(
+                            address,
+                            SpanStyle(color = MaterialTheme.neon.redText, fontWeight = FontWeight.Bold),
+                        ),
+                        modifier = Modifier
+                            .testTagAsId("SendReviewAddress")
+                            .clip(RoundedCornerShape(Lit.ControlRadius))
+                            .clickable(role = Role.Button, onClick = onAddressClick)
+                            .heightIn(min = 48.dp)
+                            .padding(Dimens.x1)
+                            .semantics { contentDescription = address },
+                        style = MaterialTheme.customTypography.textS.copy(
+                            fontFamily = FontFamily.Monospace,
+                            lineHeight = MaterialTheme.customTypography.textM.lineHeight,
+                        ),
+                        color = MaterialTheme.customColors.fgPrimary,
+                        textAlign = TextAlign.Center,
+                    )
+                    if (inputState?.error == true && inputState.errorHint.isNotBlank()) {
+                        Text(
+                            text = inputState.errorHint,
+                            style = MaterialTheme.customTypography.textXSBold,
+                            color = MaterialTheme.customColors.statusError,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            }
+            Column(Modifier.fillMaxWidth().padding(top = Dimens.x2, start = Dimens.x1, end = Dimens.x1)) {
+                if (network != null) {
+                    DetailsItem(
+                        modifier = Modifier.heightIn(min = 40.dp),
+                        text = stringResource(R.string.portfolio_network),
+                        value1 = if (network.testnet) {
+                            "${network.name} · ${stringResource(R.string.network_tag_testnet)}"
+                        } else {
+                            network.name
+                        },
+                    )
+                }
+                DetailsItemNetworkFee(fee = feeAmount, feeFiat = feeFiat)
+                if (total != null) {
+                    DetailsItem(
+                        modifier = Modifier.heightIn(min = 40.dp),
+                        text = stringResource(R.string.send_total),
+                        value1 = total,
+                        value1Bold = true,
+                    )
+                }
+            }
+            Column(modifier = Modifier.fillMaxWidth(), content = notes)
+        }
+        LoaderWrapper(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Dimens.x2)
+                .padding(top = Dimens.x1, bottom = Dimens.x2),
+            loading = inProgress,
+            loaderSize = Size.Large,
+        ) { buttonModifier, _ ->
+            FilledButton(
+                modifier = buttonModifier.testTagAsId("ConfirmButton"),
+                enabled = reviewEnabled && !inProgress &&
+                    !rememberWalletReadOnly() && !LocalSelectedAccountReadOnly.current,
+                text = stringResource(R.string.send_amount, amount),
+                size = Size.Large,
+                order = Order.PRIMARY,
+                maxLines = 2,
+                onClick = onConfirmClick,
             )
         }
     }
-    Divider(thickness = Dimens.x2, color = Color.Transparent)
-    SendScreenNetworkFee(
-        amount = feeAmount,
-        fiat = feeFiat,
-        loading = false,
-    )
-    Column(modifier = Modifier.fillMaxWidth(), content = notes)
-    Divider(thickness = Dimens.x2, color = Color.Transparent)
-    LoaderWrapper(
-        modifier = Modifier.fillMaxWidth(),
-        loading = inProgress,
-        loaderSize = Size.Large,
-    ) { modifier, elevation ->
-        FilledButton(
-            modifier = modifier
-                .testTagAsId("ConfirmButton"),
-            enabled = reviewEnabled && !inProgress &&
-                !rememberWalletReadOnly() && !LocalSelectedAccountReadOnly.current,
-            text = stringResource(id = R.string.common_confirm),
-            size = Size.Large,
-            order = Order.PRIMARY,
-            onClick = onConfirmClick,
-        )
+}
+
+/**
+ * An address in groups of four, its ends in red ink: the parts worth comparing. The end is the
+ * last group, with the one before it when the last is only a rest.
+ */
+internal fun addressInGroups(address: String, ends: SpanStyle): AnnotatedString = buildAnnotatedString {
+    val groups = address.chunked(ADDRESS_GROUP)
+    val end = if (groups.isNotEmpty() && groups.last().length < ADDRESS_GROUP) groups.lastIndex - 1 else groups.lastIndex
+    groups.forEachIndexed { index, group ->
+        if (index == 0 || index >= end) withStyle(ends) { append(group) } else append(group)
+        if (index < groups.lastIndex) append(' ')
     }
 }
+
+private const val ADDRESS_GROUP = 4
+
+/** A short line from the amount to its recipient, with light running down it. */
+@Composable
+private fun LineOfLight(modifier: Modifier = Modifier) {
+    val line = MaterialTheme.neon.hairline
+    val light = MaterialTheme.neon.redText
+    val phase = if (LocalFx.current.loops && !LocalFx.current.reduceMotion) {
+        rememberInfiniteTransition(label = "lineOfLight").animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(LIGHT_MILLIS, easing = LinearEasing), RepeatMode.Restart),
+            label = "lineOfLightPhase",
+        )
+    } else {
+        null
+    }
+    Canvas(modifier.width(3.dp).height(36.dp)) {
+        val x = size.width / 2
+        drawLine(line, Offset(x, 0f), Offset(x, size.height), strokeWidth = size.width, cap = StrokeCap.Round)
+        // Read while drawing: the light moves without laying anything out again.
+        val at = phase?.value
+        val brush = if (at == null) {
+            Brush.verticalGradient(listOf(light.copy(alpha = 0f), light))
+        } else {
+            val reach = size.height * LIGHT_REACH
+            val head = -reach + (size.height + 2 * reach) * at
+            Brush.verticalGradient(
+                0f to Color.Transparent, 0.5f to light, 1f to Color.Transparent,
+                startY = head - reach, endY = head + reach,
+            )
+        }
+        drawLine(brush, Offset(x, 0f), Offset(x, size.height), strokeWidth = size.width, cap = StrokeCap.Round)
+    }
+}
+
+private const val LIGHT_MILLIS = 1_600
+private const val LIGHT_REACH = 0.45f
 
 @Preview(showBackground = true)
 @Composable
 private fun PreviewSendConfirmScreen() {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .wrapContentHeight()
-            .padding(12.dp)
-    ) {
-        SendConfirmScreen(
-            address = "cnVkoowiejfskdfljk",
-            icon = previewDrawable,
-            onAddressClick = {},
-            onAddressLongClick = {},
-            onConfirmClick = {},
-            inputState = previewAssetAmountInputState,
-            inProgress = false,
-            feeAmount = "0.007 XOR",
-            feeFiat = "~$0.2",
-            reviewEnabled = false,
-        )
-    }
+    SendConfirmScreen(
+        address = "cnVkoGs3rEMqLqY27c2nfVXJRGdzNJk2ns78DcqtppaSRe8qm",
+        icon = previewDrawable,
+        onAddressClick = {},
+        onConfirmClick = {},
+        inputState = previewAssetAmountInputState,
+        amount = "2 XOR",
+        inProgress = false,
+        feeAmount = "0.007 XOR",
+        feeFiat = "~$0.2",
+        total = "2.007 XOR",
+        reviewEnabled = false,
+        network = SendReviewNetwork("Taira", testnet = true),
+    )
 }
