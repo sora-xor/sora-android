@@ -319,7 +319,7 @@ class IrohaConnectViewModel @Inject constructor(
             }
         }
 
-        override fun onBinaryMessage(bytes: ByteArray) {
+        override fun onBinaryMessage(bytes: ByteArray): Job =
             viewModelScope.launch {
                 protocolMutex.withLock {
                     try {
@@ -330,12 +330,12 @@ class IrohaConnectViewModel @Inject constructor(
                     } catch (_: Exception) {
                         dispose(sendClose = false)
                         fail(resourceManager.getString(jp.co.soramitsu.common.R.string.wallet_connect_invalid_message))
-                    } finally {
-                        bytes.fill(0)
                     }
                 }
+            }.also { job ->
+                // Also clear frames cancelled before the coroutine starts or while it waits for the mutex.
+                job.invokeOnCompletion { bytes.fill(0) }
             }
-        }
 
         override fun onClosed(reason: String) {
             viewModelScope.launch {

@@ -1,6 +1,8 @@
 package jp.co.soramitsu.feature_wallet_impl.domain.portfolio
 
 import java.math.BigDecimal
+import java.util.Collections
+import java.util.EnumSet
 import jp.co.soramitsu.common.domain.AssetHolder
 import jp.co.soramitsu.common.nexus.WalletNetworkId
 
@@ -66,7 +68,13 @@ data class PortfolioGroup(
     val testnetOnly: Boolean,
     val walletIds: List<String>,
     val networks: List<WalletNetworkId>,
-)
+    /** First visible mainnet token in source order, or the first testnet token for a testnet-only group. */
+    private val locationToken: PortfolioToken? = null,
+) {
+    fun tokenLocations(): TokenLocations? = locationToken?.let {
+        TokenLocations(it, holdings, if (testnetOnly) BigDecimal.ZERO else amount, countedFiat, share, networks)
+    }
+}
 
 /** A share of the 100-ray allocation fan. [key] is null for Other. */
 data class FanSlice(
@@ -97,6 +105,8 @@ data class TokenLocations(
 /** Pure portfolio arithmetic. Nothing here reads storage, keys or the network. */
 object PortfolioCalculator {
 
+    private val singleNetworks = WalletNetworkId.entries.map { listOf(it) }
+
     /** Why [holding] is not counted, or null when it is. */
     fun exclusion(holding: PortfolioHolding): Exclusion? = when {
         holding.network.isTestnet -> Exclusion.TESTNET
@@ -106,7 +116,8 @@ object PortfolioCalculator {
     }
 
     /** Amount × the asset's own price, for a counted holding only. A group never lends a price. */
-    fun countedFiat(holding: PortfolioHolding): Double? = countedFiat(holding, holding.total)
+    fun countedFiat(holding: PortfolioHolding): Double? =
+        if (exclusion(holding) == null) holding.fiatContribution else null
 
     /**
      * [amount] of a counted holding's token × its own price: the value a row prices for exactly the amount it shows
@@ -121,8 +132,11 @@ object PortfolioCalculator {
     /** Fiat change over 24 h of a counted holding, from its token's own price change. */
     fun countedChange(holding: PortfolioHolding): Double? {
         val fiat = countedFiat(holding) ?: return null
-        val change = holding.token.change24h ?: return null
-        if (1 + change <= 0.0) return null
+        return countedChange(fiat, holding.token.change24h)
+    }
+
+    private fun countedChange(fiat: Double, change: Double?): Double? {
+        if (change == null || 1 + change <= 0.0) return null
         return fiat - fiat / (1 + change)
     }
 
@@ -142,8 +156,9 @@ object PortfolioCalculator {
                 Exclusion.TESTNET -> testnet++
                 null -> {
                     priced++
-                    fiat += countedFiat(holding) ?: 0.0
-                    countedChange(holding)?.let {
+                    val value = holding.fiatContribution
+                    fiat += value
+                    countedChange(value, holding.token.change24h)?.let {
                         change += it
                         changeKnown = true
                     }
@@ -155,7 +170,7 @@ object PortfolioCalculator {
 
     /** One wallet's totals; a wallet that could not be read yet is named, so it never reads as zero. */
     fun walletTotals(snapshot: PortfolioSnapshot, walletId: String): PortfolioTotals =
-        totals(snapshot.holdings.filter { it.walletId == walletId })
+        totals(snapshot.holdingsForWallet(walletId))
             .copy(unread = if (snapshot.sync[walletId]?.unread == true) 1 else 0)
 
     /** All wallets total = Σ each wallet's own total; the exclusions are summed too. */
@@ -185,74 +200,196 @@ object PortfolioCalculator {
         walletIds: List<String>,
         lens: PortfolioLens,
     ): List<PortfolioGroup> {
-        val visible = visibleHoldings(snapshot, walletIds)
-        val total = visible.sumOf { countedFiat(it) ?: 0.0 }
-        val walletOrder = walletIds.withIndex().associate { it.value to it.index }
-        val grouped: List<Pair<String, List<PortfolioHolding>>> = when (lens) {
-            PortfolioLens.TOKENS -> visible.groupBy { it.token.id }.toList()
-            PortfolioLens.NETWORKS -> visible.groupBy { it.network.wireId }.toList()
-            PortfolioLens.WALLETS -> walletIds.distinct().map { id ->
-                id to visible.filter { it.walletId == id }
-            }
+        if (walletIds.isEmpty()) return emptyList()
+        val walletOrder = GroupWalletOrder(walletIds)
+        val grouped = linkedMapOf<String, MutableList<PortfolioHolding>>()
+        // Even an empty wallet has a row in the wallets lens.
+        if (lens == PortfolioLens.WALLETS) {
+            for (id in walletIds) grouped.getOrPut(id) { ArrayList() }
         }
-        return grouped.map { (key, holdings) ->
-            val counted = holdings.sumOf { countedFiat(it) ?: 0.0 }
-            val mainnet = holdings.filterNot { it.network.isTestnet }
-            val testnetOnly = holdings.isNotEmpty() && mainnet.isEmpty()
-            PortfolioGroup(
-                key = key,
-                lens = lens,
-                holdings = sortHoldings(holdings),
-                countedFiat = counted,
-                share = if (total > 0.0) counted / total else 0.0,
-                amount = if (lens == PortfolioLens.TOKENS) {
-                    (if (testnetOnly) holdings else mainnet).fold(BigDecimal.ZERO) { acc, h -> acc + h.total }
-                } else {
-                    BigDecimal.ZERO
-                },
-                testnetOnly = testnetOnly,
-                walletIds = holdings.map { it.walletId }.distinct().sortedBy { walletOrder[it] ?: Int.MAX_VALUE },
-                networks = PORTFOLIO_NETWORKS.filter { network -> holdings.any { it.network == network } },
-            )
-        }.sortedWith(
+        var total = 0.0
+        forEachVisibleHolding(snapshot, walletIds, walletOrder) { holding ->
+            // Sum in source order, including when the groups interleave.
+            total += holding.fiatContribution
+            val key = when (lens) {
+                PortfolioLens.TOKENS -> holding.token.id
+                PortfolioLens.NETWORKS -> holding.network.wireId
+                PortfolioLens.WALLETS -> holding.walletId
+            }
+            grouped.getOrPut(key) { ArrayList() }.add(holding)
+        }
+        val result = grouped.mapTo(ArrayList(grouped.size)) { (key, holdings) ->
+            makeGroup(key, lens, holdings, total, walletOrder)
+        }
+        result.sortWith(
             compareByDescending<PortfolioGroup> { it.countedFiat }
                 .thenBy { it.testnetOnly }
-                .thenBy { if (lens == PortfolioLens.WALLETS) walletOrder[it.key] ?: Int.MAX_VALUE else 0 }
+                .thenBy { if (lens == PortfolioLens.WALLETS) walletOrder.ranks.getValue(it.key) else 0 }
                 // Without prices: the app's own order of the known tokens (XOR first), then by name.
                 .thenBy { group -> AssetHolder.position(group.holdings.firstOrNull()?.token?.id.orEmpty()) }
                 .thenBy { group -> group.holdings.firstOrNull()?.token?.symbol ?: group.key }
                 .thenBy { it.key }
         )
+        return result
     }
 
+    private inline fun forEachVisibleHolding(
+        snapshot: PortfolioSnapshot,
+        walletIds: List<String>,
+        order: GroupWalletOrder,
+        action: (PortfolioHolding) -> Unit,
+    ) {
+        val partition = walletIds.singleOrNull()?.let(snapshot::indexedHoldingsForWallet)
+        if (partition == null) {
+            for (holding in snapshot.holdings) {
+                if (holding.hidden || holding.walletId !in order.ranks) continue
+                action(holding)
+            }
+        } else {
+            for (holding in partition) {
+                if (!holding.hidden) action(holding)
+            }
+        }
+    }
+
+    private fun makeGroup(
+        key: String,
+        lens: PortfolioLens,
+        holdings: MutableList<PortfolioHolding>,
+        scopeFiat: Double,
+        walletOrder: GroupWalletOrder,
+    ): PortfolioGroup {
+        val firstMainnet = holdings.firstOrNull { !it.network.isTestnet }
+        val testnetOnly = holdings.isNotEmpty() && firstMainnet == null
+        val token = if (lens == PortfolioLens.TOKENS) (firstMainnet ?: holdings.first()).token else null
+        val networks = EnumSet.noneOf(WalletNetworkId::class.java)
+        var counted = 0.0
+        var amount = BigDecimal.ZERO
+        for (holding in holdings) {
+            counted += holding.fiatContribution
+            if (token != null && (testnetOnly || !holding.network.isTestnet)) amount += holding.total
+            walletOrder.include(holding.walletId)
+            networks.add(holding.network)
+        }
+        // These rows belong to this group. Sort after reading metadata and sums in source order.
+        holdings.sortWith(holdingOrder)
+        return PortfolioGroup(
+            key = key,
+            lens = lens,
+            locationToken = token,
+            holdings = holdings,
+            countedFiat = counted,
+            share = if (scopeFiat > 0.0) counted / scopeFiat else 0.0,
+            amount = amount,
+            testnetOnly = testnetOnly,
+            walletIds = walletOrder.takeMembers(),
+            networks = when (networks.size) {
+                0 -> emptyList()
+                1 -> singleNetworks[holdings.first().network.ordinal]
+                PORTFOLIO_NETWORKS.size -> PORTFOLIO_NETWORKS
+                else -> PORTFOLIO_NETWORKS.filter { it in networks }
+            },
+        )
+    }
+
+    /** Scratch space for one grouping call. Only the distinct ranks touched by a group are sorted and reset. */
+    private class GroupWalletOrder(private val ids: List<String>) {
+        val ranks = HashMap<String, Int>().apply {
+            ids.forEachIndexed { rank, id -> put(id, rank) }
+        }
+        private val seen = BooleanArray(ids.size)
+        private val members = IntArray(ids.size)
+        private var size = 0
+        private var fullRoster: List<String>? = null
+        private var singleWallets: Array<List<String>?>? = null
+
+        fun include(id: String) {
+            val rank = ranks.getValue(id)
+            if (!seen[rank]) {
+                seen[rank] = true
+                members[size++] = rank
+            }
+        }
+
+        fun takeMembers(): List<String> {
+            if (size == 0) return emptyList()
+            if (size == ids.size) {
+                seen.fill(false)
+                size = 0
+                return fullRoster ?: Collections.unmodifiableList(ids.toList()).also { fullRoster = it }
+            }
+            if (size == 1) {
+                val rank = members[0]
+                seen[rank] = false
+                size = 0
+                val singles = singleWallets ?: arrayOfNulls<List<String>>(ids.size).also { singleWallets = it }
+                return singles[rank] ?: listOf(ids[rank]).also { singles[rank] = it }
+            }
+            members.sort(0, size)
+            val result = List(size) { index ->
+                val rank = members[index]
+                seen[rank] = false
+                ids[rank]
+            }
+            size = 0
+            return result
+        }
+    }
+
+    internal val holdingOrder = Comparator<PortfolioHolding> { a, b -> b.fiatContribution.compareTo(a.fiatContribution) }
+        .thenBy { it.network.isTestnet }
+        .thenByDescending { it.total }
+        .thenBy { PORTFOLIO_NETWORKS.indexOf(it.network) }
+        .thenBy { it.walletId }
+
     /** Largest counted value first; then mainnet before testnet; then the larger amount. */
-    fun sortHoldings(holdings: List<PortfolioHolding>): List<PortfolioHolding> = holdings.sortedWith(
-        compareByDescending<PortfolioHolding> { countedFiat(it) ?: 0.0 }
-            .thenBy { it.network.isTestnet }
-            .thenByDescending { it.total }
-            .thenBy { PORTFOLIO_NETWORKS.indexOf(it.network) }
-            .thenBy { it.walletId }
-    )
+    fun sortHoldings(holdings: List<PortfolioHolding>): List<PortfolioHolding> = holdings.sortedWith(holdingOrder)
 
     /**
      * The fan: at most [maxSlots] groups plus Other, largest first, one ray per percent of the
      * counted value with largest-remainder rounding so the rays always add up to 100.
      */
     fun fan(groups: List<PortfolioGroup>, maxSlots: Int = PortfolioSlots.SLOT_COUNT): List<FanSlice> {
-        val counted = groups.filter { it.countedFiat > 0.0 }.sortedByDescending { it.countedFiat }
-        if (counted.isEmpty()) return emptyList()
-        val top = counted.take(maxSlots)
-        val other = counted.drop(maxSlots).sumOf { it.countedFiat }
-        val slices = top.map { FanSlice(it.key, it.countedFiat, 0) } +
-            if (other > 0.0) listOf(FanSlice(null, other, 0)) else emptyList()
-        val rays = FanAllocation.largestRemainder(slices.map { it.countedFiat }, FanAllocation.RAYS)
-        return slices.mapIndexed { index, slice -> slice.copy(rays = rays[index]) }
+        val ranked = rankedForFan(groups)
+        val top = ArrayList<PortfolioGroup>(maxSlots.coerceIn(0, groups.size))
+        var other = 0.0
+        for (group in ranked) {
+            val value = group.countedFiat
+            if (!(value > 0.0)) continue
+            if (top.size < maxSlots) top.add(group) else other += value
+        }
+        if (top.isEmpty() && other == 0.0) return emptyList()
+        require(maxSlots >= 0)
+        val weights = top.mapTo(ArrayList<Double>(top.size + 1)) { it.countedFiat }
+        if (other > 0.0) {
+            val largest = top.firstOrNull()?.countedFiat ?: ranked.first { it.countedFiat > 0.0 }.countedFiat
+            if (other == Double.POSITIVE_INFINITY && largest.isFinite()) {
+                // The tail can overflow before Hamilton rounding sees it. Scale all shares in the same units.
+                for (i in weights.indices) weights[i] = weights[i] / largest
+                weights.add(ranked.asSequence().filter { it.countedFiat > 0.0 }.drop(top.size).sumOf { it.countedFiat / largest })
+            } else weights.add(other)
+        }
+        val rays = FanAllocation.largestRemainder(weights)
+        return List(rays.size) { i ->
+            if (i < top.size) FanSlice(top[i].key, top[i].countedFiat, rays[i]) else FanSlice(null, other, rays[i])
+        }
+    }
+
+    private fun rankedForFan(groups: List<PortfolioGroup>): List<PortfolioGroup> {
+        var previous = Double.POSITIVE_INFINITY
+        for (group in groups) {
+            val value = group.countedFiat
+            if (!(value > 0.0)) continue
+            if (value > previous) return groups.filter { it.countedFiat > 0.0 }.sortedByDescending { it.countedFiat }
+            previous = value
+        }
+        return groups
     }
 
     /** Each wallet's own total and freshness, in account order. */
     fun walletSummaries(snapshot: PortfolioSnapshot, nowMillis: Long): List<WalletSummary> =
         snapshot.wallets.map { wallet ->
-            val holdings = snapshot.holdings.filter { it.walletId == wallet.id }
+            val holdings = snapshot.holdingsForWallet(wallet.id)
             WalletSummary(
                 wallet = wallet,
                 totals = walletTotals(snapshot, wallet.id),
@@ -262,6 +399,25 @@ object PortfolioCalculator {
                 },
             )
         }
+
+    /** The chart needs only its five largest wallets. Ties follow the roster's last index for each id. */
+    fun walletSlotRanking(wallets: List<WalletSummary>): List<String> {
+        val order = compareByDescending<WalletSummary> { it.totals.fiat }
+            .thenBy { it.networks.isNotEmpty() && it.networks.all { network -> network.isTestnet } }
+        val top = ArrayList<WalletSummary>(PortfolioSlots.SLOT_COUNT)
+        val seen = HashSet<String>()
+        for (wallet in wallets.asReversed()) {
+            if (!seen.add(wallet.wallet.id)) continue
+            val pos = top.indexOfFirst { order.compare(wallet, it) <= 0 }
+            if (pos >= 0) {
+                if (top.size == PortfolioSlots.SLOT_COUNT) top.removeAt(top.lastIndex)
+                top.add(pos, wallet)
+            } else if (top.size < PortfolioSlots.SLOT_COUNT) {
+                top.add(wallet)
+            }
+        }
+        return top.map { it.wallet.id }
+    }
 
     /**
      * The scope's freshness is its worst wallet's: offline, partial, reading, saved, then live.
@@ -275,6 +431,11 @@ object PortfolioCalculator {
         val states = walletIds.distinct().map {
             PortfolioFreshness.of(snapshot.sync[it], snapshot.connected, nowMillis, snapshot.nodeUp)
         }
+        return worstFreshness(states)
+    }
+
+    internal fun worstFreshness(states: List<WalletFreshness>): WalletFreshness? {
+        if (states.size <= 1) return states.firstOrNull()
         val worst = states.maxWithOrNull(
             compareBy<WalletFreshness> { it.kind.severity }
                 .thenByDescending { it.updatedAtMillis ?: Long.MIN_VALUE }
@@ -291,8 +452,8 @@ object PortfolioCalculator {
         val visible = visibleHoldings(snapshot, walletIds)
         val holdings = visible.filter { it.token.id == tokenId }
         if (holdings.isEmpty()) return null
-        val total = visible.sumOf { countedFiat(it) ?: 0.0 }
-        val counted = holdings.sumOf { countedFiat(it) ?: 0.0 }
+        val total = visible.sumOf { it.fiatContribution }
+        val counted = holdings.sumOf { it.fiatContribution }
         val token = holdings.firstOrNull { !it.network.isTestnet }?.token ?: holdings.first().token
         return TokenLocations(
             token = token,

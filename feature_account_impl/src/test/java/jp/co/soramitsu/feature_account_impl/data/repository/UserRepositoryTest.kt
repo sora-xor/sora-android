@@ -32,6 +32,7 @@ import io.mockk.mockkStatic
 import io.mockk.unmockkObject
 import io.mockk.slot
 import java.security.MessageDigest
+import java.util.UUID
 import jp.co.soramitsu.androidfoundation.coroutine.CoroutineManager
 import jp.co.soramitsu.androidfoundation.testing.MainCoroutineRule
 import jp.co.soramitsu.common.R
@@ -42,6 +43,7 @@ import jp.co.soramitsu.common.domain.CardHubType
 import jp.co.soramitsu.common.resourses.Language
 import jp.co.soramitsu.common.resourses.LanguagesHolder
 import jp.co.soramitsu.core_db.AppDatabase
+import jp.co.soramitsu.core_db.WalletDeletionIntegrity
 import jp.co.soramitsu.core_db.dao.AccountDao
 import jp.co.soramitsu.core_db.dao.CardsHubDao
 import jp.co.soramitsu.core_db.dao.GlobalCardsHubDao
@@ -49,6 +51,9 @@ import jp.co.soramitsu.core_db.dao.NodeDao
 import jp.co.soramitsu.core_db.dao.ReferralsDao
 import jp.co.soramitsu.core_db.dao.WalletIdentityDao
 import jp.co.soramitsu.core_db.model.SoraAccountLocal
+import jp.co.soramitsu.core_db.model.WalletDeletionContract
+import jp.co.soramitsu.core_db.model.WalletDeletionOperationLocal
+import jp.co.soramitsu.core_db.model.WalletDeletionTargetLocal
 import jp.co.soramitsu.core_db.model.WalletIdentityLocal
 import jp.co.soramitsu.feature_account_impl.domain.keys.FakeStoredKeyCrypto
 import jp.co.soramitsu.feature_account_impl.domain.keys.realSr25519Keypair
@@ -66,6 +71,7 @@ import jp.co.soramitsu.feature_account_api.domain.interfaces.StoredCredential
 import jp.co.soramitsu.feature_account_api.domain.model.RetainedWallet
 import jp.co.soramitsu.feature_account_api.domain.model.UnavailableWalletReason
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserDatasource
+import jp.co.soramitsu.feature_account_api.domain.interfaces.WalletRemovalListener
 import jp.co.soramitsu.feature_account_api.domain.model.OnboardingState
 import jp.co.soramitsu.feature_account_api.domain.model.WalletDeletionPreview
 import jp.co.soramitsu.feature_account_api.domain.model.WalletDeletionScope
@@ -76,6 +82,7 @@ import jp.co.soramitsu.xcrypto.seed.MnemonicCreator
 import jp.co.soramitsu.xsubstrate.encrypt.keypair.substrate.Sr25519Keypair
 import jp.co.soramitsu.xsubstrate.encrypt.seed.substrate.SubstrateSeedFactory
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
@@ -145,6 +152,7 @@ class UserRepositoryTest {
     lateinit var userRepositorySr25519Crypto: UserRepositorySr25519Crypto
 
     private lateinit var userRepository: UserRepositoryImpl
+    private var removalListeners = emptySet<WalletRemovalListener>()
 
     private val soraAccount = SoraAccount("a", "n")
 
@@ -234,6 +242,7 @@ class UserRepositoryTest {
             runtimeManager,
             userRepositorySr25519Crypto,
             phoneScreenLock,
+            { removalListeners },
         )
     }
 
@@ -1836,6 +1845,75 @@ class UserRepositoryTest {
         assertEquals(null, userRepository.walletDeletionFailureCode())
         userRepository.resumePendingWalletDeletion()
         coVerify(exactly = 0) { walletIdentityDao.upsertWallet(any()) }
+    }
+
+    @Test fun `deletion recovery notifies with all survivors before clearing the journal and replays after interruption`() = runTest {
+        verifyRemovalNotification(setOf("selected", "other"))
+    }
+
+    @Test fun `forgetting all wallets notifies with an empty roster`() = runTest {
+        verifyRemovalNotification(emptySet())
+    }
+
+    private suspend fun verifyRemovalNotification(survivors: Set<String>) {
+        val targets = setOf("forgotten")
+        val forgetAll = survivors.isEmpty()
+        val selectedAfter = survivors.firstOrNull().orEmpty()
+        val removed = targets.single()
+        val operation = WalletDeletionOperationLocal(
+            operationId = UUID.randomUUID().toString(),
+            activeSlot = WalletDeletionContract.ACTIVE_SLOT,
+            formatVersion = WalletDeletionContract.FORMAT_VERSION,
+            scope = if (forgetAll) WalletDeletionContract.SCOPE_ALL else WalletDeletionContract.SCOPE_SINGLE,
+            phase = WalletDeletionContract.PHASE_PREFERENCES_COMMITTED,
+            expectedWalletCount = targets.size + survivors.size,
+            targetCount = targets.size,
+            selectedBefore = removed,
+            selectedAfter = selectedAfter,
+            beforeSnapshotHash = "a".repeat(64),
+            afterSnapshotHash = "b".repeat(64),
+            beforePreferencesHash = "c".repeat(64),
+            afterPreferencesHash = "d".repeat(64),
+            requestDigest = "",
+            removeLegacyUnsuffixed = forgetAll,
+            requestedAt = 1L,
+            updatedAt = 2L,
+            failureCode = null,
+        )
+        var active: WalletDeletionOperationLocal? = operation.copy(
+            requestDigest = WalletDeletionIntegrity.requestDigest(operation, targets)
+        )
+        coEvery { walletIdentityDao.getActiveDeletionOperation() } answers { active }
+        coEvery { walletIdentityDao.getDeletionTargets(operation.operationId) } returns
+            listOf(WalletDeletionTargetLocal(operation.operationId, removed))
+        coEvery { accountDao.getAccounts() } returns survivors.map { SoraAccountLocal(it, it) }
+        var preferenceCommits = 0
+        val notifications = mutableListOf<Set<String>>()
+        coEvery {
+            credentialsDatasource.commitWalletDeletionPreferences(
+                targets, selectedAfter, forgetAll, forgetAll, operation.beforePreferencesHash, operation.afterPreferencesHash,
+            )
+        } answers {
+            preferenceCommits++
+            assertEquals(preferenceCommits, notifications.size)
+        }
+        removalListeners = setOf(WalletRemovalListener { remaining ->
+            assertEquals(notifications.size, preferenceCommits)
+            notifications += remaining
+        })
+        coEvery { walletIdentityDao.deleteDeletionOperation(operation.operationId) } answers {
+            assertEquals(survivors, notifications.last())
+            if (!forgetAll && notifications.size == 1) throw CancellationException("interrupted before journal removal")
+            active = null
+            1
+        }
+        if (!forgetAll) {
+            assertTrue(runCatching { userRepository.resumePendingWalletDeletion() }.exceptionOrNull() is CancellationException)
+            assertEquals(listOf(survivors), notifications)
+        }
+        userRepository.resumePendingWalletDeletion()
+        assertEquals(if (forgetAll) listOf(survivors) else listOf(survivors, survivors), notifications)
+        assertEquals(null, active)
     }
 
     private fun retainedFifteenWordKeyPair(): Sr25519Keypair {

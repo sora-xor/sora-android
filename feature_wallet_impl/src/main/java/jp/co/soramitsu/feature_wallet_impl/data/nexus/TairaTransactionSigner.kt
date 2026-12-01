@@ -48,12 +48,13 @@ class TairaTransactionSigner(
         val cached = checkNotNull(drafts.remove(request)) { "TAIRA_QUOTE_MISSING" }
         cached.draft.requireFresh(now())
         check(quoteFor(request, cached.quote) == quote) { "TAIRA_QUOTE_CHANGED" }
+        val payload = cached.quote.payload
+        val message = TairaTransferCodec.signingMessage(payload)
         val derived = derive(request)
-        try {
-            val payload = cached.quote.payload
-            val signature = TairaTransferCodec.sign(derived.privateKeySeed, TairaTransferCodec.signingMessage(payload))
-            NexusSignedTransaction(TairaTransferCodec.envelope(payload, signature, derived.publicKey), TairaTransferCodec.transactionHash(payload))
+        val signature = try {
+            TairaTransferCodec.sign(derived.privateKeySeed, message)
         } finally { derived.destroy() }
+        NexusSignedTransaction(TairaTransferCodec.envelope(payload, signature, derived.publicKey), TairaTransferCodec.transactionHash(payload))
     }
 
     private fun quoteFor(request: NexusTransferSigningRequest, quote: TairaSigningClient.Quote) = NexusTransferFeeQuote(

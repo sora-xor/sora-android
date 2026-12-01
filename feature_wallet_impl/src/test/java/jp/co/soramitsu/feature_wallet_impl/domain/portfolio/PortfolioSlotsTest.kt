@@ -54,6 +54,17 @@ class PortfolioSlotsTest {
     }
 
     @Test
+    fun `ranking stops at five distinct keys and retains stored assignments before filling gaps`() {
+        val prefix = listOf("A", "A", "B", "C", "B", "D", "E")
+        val ranked = object : AbstractList<String>() {
+            override val size = 100
+            override fun get(index: Int) = prefix[index] // Reading beyond the fifth distinct key fails.
+        }
+        val slots = PortfolioSlots.assign(mapOf("D" to 0, "B" to 1, "C" to 1), ranked, emptyMap())
+        assertEquals(listOf("B" to 1, "D" to 0, "A" to 2, "C" to 3, "E" to 4), slots.toList())
+    }
+
+    @Test
     fun `one map per scope and lens`() {
         assertEquals("all|tokens", PortfolioSlots.mapKey(PortfolioScope.ALL, "w", PortfolioLens.TOKENS))
         assertEquals("wallet:w|networks", PortfolioSlots.mapKey(PortfolioScope.SELECTED, "w", PortfolioLens.NETWORKS))

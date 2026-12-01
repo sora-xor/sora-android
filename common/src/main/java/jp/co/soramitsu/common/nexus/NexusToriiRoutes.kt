@@ -10,7 +10,6 @@ object NexusToriiRoutes {
     const val JSON_RESPONSE_MEDIA_TYPE = "application/json"
     const val HEALTH_RESPONSE_MEDIA_TYPE = "text/plain"
     const val NORITO_TRANSACTION_REQUEST_MEDIA_TYPE = "application/x-norito"
-    private val PAGE_CURSOR = Regex("^[A-Za-z0-9_-]{1,4096}$")
 
     fun health(network: NexusNetwork): String = "${base(network)}/health"
 
@@ -185,7 +184,7 @@ object NexusToriiRoutes {
     }
 
     fun canonicalAccount(network: NexusNetwork, accountId: String): String =
-        IrohaAddressCodec.parse(accountId, network.chainDiscriminant).address
+        IrohaAddressCodec.requireCanonicalAddress(accountId, network.chainDiscriminant)
 
     /** Only canonical Taira responses may use the public lane-zero provenance contract. */
     fun isPublicTairaRoute(url: String): Boolean {
@@ -217,8 +216,13 @@ object NexusToriiRoutes {
         }
     }
 
+    internal fun isValidCursor(value: String): Boolean =
+        value.length in 1..4096 && value.all {
+            it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '_' || it == '-'
+        }
+
     private fun canonicalCursor(value: String): String = value.also {
-        require(PAGE_CURSOR.matches(it)) { "NEXUS_INVALID_CURSOR" }
+        require(isValidCursor(it)) { "NEXUS_INVALID_CURSOR" }
     }
 
     private fun canonicalAssetSelector(value: String): String {

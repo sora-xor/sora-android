@@ -77,8 +77,10 @@ internal fun PortfolioHomeHost(
     // classic home. All wallets first asks which wallet, then the same question for that wallet.
     val latestModel by rememberUpdatedState(model)
     var networkPick by remember(sora2Portfolio?.address) { mutableStateOf<WalletNetworkAction?>(null) }
-    val openNetwork: (WalletNetworkAction, WalletNetworkChoice) -> Unit = remember(portfolio, hub, navController) {
-        { action, choice ->
+    val homeWalletId = sora2Portfolio?.address
+    val openNetwork: (WalletNetworkAction, WalletNetworkChoice) -> Unit = remember(portfolio, hub, navController, homeWalletId) {
+        open@{ action, choice ->
+            if (portfolio.busy.value || homeWalletId == null || !hub.isCurrentSora2Wallet(homeWalletId)) return@open
             if (choice.id == WalletNetworkId.SORA2) {
                 portfolio.openSora2Action(if (action == WalletNetworkAction.SEND) WalletAction.SEND else WalletAction.RECEIVE)
             } else {
@@ -108,8 +110,19 @@ internal fun PortfolioHomeHost(
             }
         }
     }
-    val startNetworkAction: (WalletNetworkAction) -> Boolean = remember(chooseNetwork) {
-        { action -> latestModel?.scope != PortfolioScope.ALL && chooseNetwork(action) }
+    val startNetworkAction: (WalletNetworkAction) -> Unit = remember(portfolio, hub, chooseNetwork, homeWalletId) {
+        start@{ action ->
+            val current = latestModel ?: return@start
+            val latest = portfolio.model.value ?: return@start
+            if (portfolio.busy.value || current.scope != latest.scope) return@start
+            if (current.scope == PortfolioScope.SELECTED) {
+                val walletId = current.selectedWallet?.id ?: return@start
+                if (current.snapshot.saved || walletId != latest.selectedWallet?.id) return@start
+                if (walletId != homeWalletId || !hub.isCurrentSora2Wallet(walletId)) return@start
+                if (chooseNetwork(action)) return@start
+            }
+            if (action == WalletNetworkAction.SEND) portfolio.onQuickSend() else portfolio.onQuickReceive()
+        }
     }
     PortfolioEffects(portfolio, hub, navController, sora2Portfolio?.address, chooseNetwork)
     if (inFront) {
@@ -245,12 +258,16 @@ private fun PortfolioEffects(
                         // A wallet with no other network has nothing to wait for.
                         val networks = portfolio.model.value?.snapshot?.addresses
                             ?.get(effect.walletId).orEmpty().keys - WalletNetworkId.SORA2
-                        withTimeoutOrNull(NEXUS_SEND_WAIT_MS) {
-                            hub.nexusPortfolio.first { rows ->
-                                rows.filter { it.walletId == effect.walletId }.map { it.networkId }.containsAll(networks)
-                            }
-                            // The choices are this composition's, so it must have seen the wallet.
-                            snapshotFlow { latestWalletId }.first { it == effect.walletId }
+                        val ready = withTimeoutOrNull(NEXUS_SEND_WAIT_MS) {
+                            combine(hub.nexusPortfolio, snapshotFlow { latestWalletId }) { rows, walletId ->
+                                walletId == effect.walletId && networks.all { network ->
+                                    rows.any { it.walletId == walletId && it.networkId == network }
+                                }
+                            }.first { it }
+                        }
+                        if (ready != true || portfolio.busy.value || !hub.isCurrentSora2Wallet(effect.walletId)) {
+                            Toast.makeText(context, R.string.balance_unavailable, Toast.LENGTH_SHORT).show()
+                            return@collect
                         }
                         val action = if (effect.action == WalletAction.SEND) WalletNetworkAction.SEND else WalletNetworkAction.RECEIVE
                         if (!latestChooseNetwork(action)) portfolio.openSora2Action(effect.action)
@@ -325,20 +342,15 @@ private class HomeActions(
     private val portfolio: PortfolioViewModel,
     private val hub: CardsHubViewModel,
     private val navController: NavHostController,
-    /** True when the network choice took the action; false leaves it to the dashboard. */
-    private val startNetworkAction: (WalletNetworkAction) -> Boolean,
+    private val startNetworkAction: (WalletNetworkAction) -> Unit,
 ) : PortfolioHomeActions {
     override fun onScopeChip() = portfolio.openSheet(PortfolioSheet.Wallets)
     override fun onScan() = hub.openQrScanner()
     override fun onFreshness() = portfolio.openSheet(PortfolioSheet.Sync)
     override fun onCaption() = portfolio.openSheet(PortfolioSheet.HowWeCount)
     override fun onLegend(key: String) = portfolio.onLegendTap(key)
-    override fun onSend() {
-        if (!startNetworkAction(WalletNetworkAction.SEND)) portfolio.onQuickSend()
-    }
-    override fun onReceive() {
-        if (!startNetworkAction(WalletNetworkAction.RECEIVE)) portfolio.onQuickReceive()
-    }
+    override fun onSend() = startNetworkAction(WalletNetworkAction.SEND)
+    override fun onReceive() = startNetworkAction(WalletNetworkAction.RECEIVE)
     override fun onMove() = portfolio.onQuickMove()
     override fun onSwap() = portfolio.onQuickSwap()
     override fun onToggleRow(key: String) = portfolio.toggleRow(key)

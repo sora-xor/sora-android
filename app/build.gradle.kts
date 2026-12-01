@@ -56,6 +56,7 @@ val appVersionCode = explicitVersionCode ?: appVersionCodeBase
 android {
     namespace = "jp.co.soramitsu.sora"
     compileSdk = 37
+    ndkVersion = libs.versions.ndk.get()
 
     defaultConfig {
         applicationId = "jp.co.soramitsu.sora"
@@ -149,7 +150,12 @@ android {
                 "META-INF/AL2.0",
                 "META-INF/LGPL2.1",
                 "META-INF/INDEX.LIST",
-                "META-INF/io.netty.versions.properties"
+                "META-INF/io.netty.versions.properties",
+                // LZ4 and Byte Buddy bundle desktop binaries as Java resources.
+                "net/jpountz/util/darwin/*/liblz4-java.dylib",
+                "net/jpountz/util/windows/*/liblz4-java.dll",
+                "win32-x86/attach_hotspot_windows.dll",
+                "win32-x86-64/attach_hotspot_windows.dll",
             )
         }
     }

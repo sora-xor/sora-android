@@ -26,6 +26,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -56,8 +57,8 @@ class NexusPortfolioTairaVisibilityTest {
         coEvery { featureManager.getState() } answers { features.value }
         coEvery { dao.getMigrationJournal(any()) } returns null
         coEvery { dao.getWallet("wallet") } returns WalletIdentityLocal("wallet", "Wallet", "MNEMONIC", "VERIFIED", 1)
-        every { dao.observeEnabledNetworkAccounts() } returns flowOf(accounts)
-        every { dao.observePendingTransactions("wallet") } returns flowOf(emptyList())
+        every { dao.observeEnabledNetworkAccounts("wallet") } returns flowOf(accounts)
+        every { dao.observePortfolioPendingTransactions("wallet") } returns flowOf(emptyList())
         coEvery { torii.getXorBalance(NexusNetworks.taira, taira.address) } returns
             NexusAssetBalance(asset = TairaTestnetContract.XOR_ASSET_DEFINITION_ID, quantity = "1")
         coEvery { torii.committedXorTransferPage(any(), any(), any(), any()) } returns
@@ -152,7 +153,7 @@ class NexusPortfolioTairaVisibilityTest {
         val answer = CompletableDeferred<ProductionFeatureState>()
         coEvery { featureManager.getState() } coAnswers { answer.await() }
         val journal = MutableStateFlow(emptyList<jp.co.soramitsu.core_db.model.PendingNetworkTransactionLocal>())
-        every { dao.observePendingTransactions("wallet") } returns journal
+        every { dao.observePortfolioPendingTransactions("wallet") } returns journal
         val emitted = mutableListOf<List<NexusPortfolioBalance>>()
         backgroundScope.launch { repository.observeWallet("wallet", history = false).collect { emitted += it } }
         runCurrent()
@@ -304,7 +305,7 @@ class NexusPortfolioTairaVisibilityTest {
         fixture()
         every { sendQualification.capabilitiesFor(any()) } returns QUALIFIED
         val journal = MutableStateFlow(emptyList<jp.co.soramitsu.core_db.model.PendingNetworkTransactionLocal>())
-        every { dao.observePendingTransactions("wallet") } returns journal
+        every { dao.observePortfolioPendingTransactions("wallet") } returns journal
         val answer = CompletableDeferred<ProductionFeatureState>()
         coEvery { featureManager.getState() } coAnswers { answer.await() }
         // Reading the capability set as it is now can be held, as on a busy phone.
@@ -340,7 +341,7 @@ class NexusPortfolioTairaVisibilityTest {
         fixture()
         every { sendQualification.capabilitiesFor(any()) } returns QUALIFIED
         val journal = MutableStateFlow(emptyList<jp.co.soramitsu.core_db.model.PendingNetworkTransactionLocal>())
-        every { dao.observePendingTransactions("wallet") } returns journal
+        every { dao.observePortfolioPendingTransactions("wallet") } returns journal
         // The capability request answers at once; the balance read is held, so the rows come after it.
         var balanceGate = CompletableDeferred<Unit>()
         coEvery { torii.getXorBalance(NexusNetworks.taira, taira.address) } coAnswers {
@@ -558,7 +559,7 @@ class NexusPortfolioTairaVisibilityTest {
     fun `identity change discards cached pages and balance`() = runTest {
         fixture()
         val accounts = MutableStateFlow(listOf(taira))
-        every { dao.observeEnabledNetworkAccounts() } returns accounts
+        every { dao.observeEnabledNetworkAccounts("wallet") } returns accounts
         val changed = taira.copy(publicKey = "02".repeat(32),
             address = IrohaAddressCodec.encode(ByteArray(32) { 2 }, NexusNetworks.taira.chainDiscriminant))
         val old = NexusTransferHistoryItem("a".repeat(64), 1, "1", taira.address, taira.address)
@@ -611,7 +612,7 @@ class NexusPortfolioTairaVisibilityTest {
         fixture()
         every { sendQualification.capabilitiesFor(any()) } returns QUALIFIED
         val journal = MutableStateFlow(emptyList<jp.co.soramitsu.core_db.model.PendingNetworkTransactionLocal>())
-        every { dao.observePendingTransactions("wallet") } returns journal
+        every { dao.observePortfolioPendingTransactions("wallet") } returns journal
         // The history never answers: every row below is one shown before it.
         coEvery { torii.committedXorTransferPage(any(), any(), any(), any()) } coAnswers { awaitCancellation() }
         var rows = emptyList<NexusPortfolioBalance>()
@@ -694,6 +695,75 @@ class NexusPortfolioTairaVisibilityTest {
     }
 
     @Test
+    fun `paging another wallet leaves pending reads alone and balance-only observers ignore all paging`() = runTest {
+        fixture()
+        val release = CompletableDeferred<Unit>()
+        coEvery { torii.getXorBalance(any(), any()) } coAnswers {
+            release.await()
+            NexusAssetBalance(asset = TairaTestnetContract.XOR_ASSET_DEFINITION_ID, quantity = "1")
+        }
+        val item = NexusTransferHistoryItem("ab".repeat(32), 1L, "1", taira.address, taira.address)
+        coEvery { torii.committedXorTransferPage(any(), any(), any(), null) } returns
+            NexusTransferHistorySlice(listOf(item), "page2")
+        val history = mutableListOf<List<NexusPortfolioBalance>>()
+        val balances = mutableListOf<List<NexusPortfolioBalance>>()
+        backgroundScope.launch { repository.observeWallet("wallet").collect { history += it } }
+        backgroundScope.launch { repository.observeWallet("wallet", history = false).collect { balances += it } }
+        runCurrent()
+        repository.loadMoreHistory("another-wallet", WalletNetworkId.TAIRA)
+        runCurrent()
+        coVerify(exactly = 2) { torii.getXorBalance(any(), any()) }
+
+        release.complete(Unit)
+        runCurrent()
+        val balanceEmissions = balances.size
+        assertTrue(balanceEmissions > 0)
+        assertEquals(listOf(item), history.last().single().confirmedTransfers)
+        repository.loadMoreHistory("wallet", WalletNetworkId.TAIRA)
+        runCurrent()
+        coVerify(exactly = 1) { torii.committedXorTransferPage(any(), any(), any(), "page2") }
+        assertEquals(balanceEmissions, balances.size)
+        repository.refresh()
+        runCurrent()
+        coVerify(exactly = 4) { torii.getXorBalance(any(), any()) }
+        coVerify(exactly = 2) { torii.committedXorTransferPage(any(), any(), any(), null) }
+    }
+
+    @Test
+    fun `equal Room results keep an in-flight balance read and a withdrawn route clears the row`() = runTest {
+        fixture()
+        val routes = MutableSharedFlow<List<NetworkAccountLocal>>(replay = 1)
+        val journal = MutableSharedFlow<List<jp.co.soramitsu.core_db.model.PendingNetworkTransactionLocal>>(replay = 1)
+        routes.emit(listOf(taira))
+        journal.emit(emptyList())
+        every { dao.observeEnabledNetworkAccounts("wallet") } returns routes
+        every { dao.observePortfolioPendingTransactions("wallet") } returns journal
+        val release = CompletableDeferred<Unit>()
+        coEvery { torii.getXorBalance(any(), any()) } coAnswers {
+            release.await()
+            NexusAssetBalance(asset = TairaTestnetContract.XOR_ASSET_DEFINITION_ID, quantity = "7")
+        }
+        val shown = mutableListOf<List<NexusPortfolioBalance>>()
+        backgroundScope.launch { repository.observeWallet("wallet", history = false).collect { shown += it } }
+        runCurrent()
+        routes.emit(listOf(taira.copy()))
+        runCurrent()
+        journal.emit(emptyList())
+        runCurrent()
+        coVerify(exactly = 1) { torii.getXorBalance(any(), any()) }
+        release.complete(Unit)
+        runCurrent()
+        assertEquals("7", shown.last().single().xorQuantity)
+        routes.emit(emptyList())
+        runCurrent()
+        assertTrue(shown.last().isEmpty())
+        routes.emit(listOf(taira))
+        runCurrent()
+        assertEquals("7", shown.last().single().xorQuantity)
+        coVerify(exactly = 2) { torii.getXorBalance(any(), any()) }
+    }
+
+    @Test
     fun `a wallet read without history shows its balance and Send and never asks for history`() = runTest {
         fixture()
         every { sendQualification.capabilitiesFor(any()) } returns QUALIFIED
@@ -746,7 +816,7 @@ class NexusPortfolioTairaVisibilityTest {
             fixture()
             val send = pendingSend()
             val journal = MutableStateFlow(listOf(send))
-            every { dao.observePendingTransactions("wallet") } returns journal
+            every { dao.observePortfolioPendingTransactions("wallet") } returns journal
             val confirmed = NexusTransferHistoryItem(checkNotNull(send.transactionHash), 2, "1", taira.address, send.recipient)
             val second = CompletableDeferred<NexusTransferHistorySlice>()
             var calls = 0
@@ -770,11 +840,83 @@ class NexusPortfolioTairaVisibilityTest {
         }
 
     @Test
+    fun `reordered pending sends show immediately and an equal-size replacement waits for history`() = runTest {
+        fixture()
+        val (a, b, c, d) = pendingBatch(4)
+        val journal = MutableStateFlow(listOf(a, b))
+        every { dao.observePortfolioPendingTransactions("wallet") } returns journal
+        val history = CompletableDeferred<NexusTransferHistorySlice>()
+        coEvery { torii.committedXorTransferPage(any(), any(), any(), null) } coAnswers { history.await() }
+        var rows = emptyList<NexusPortfolioBalance>()
+        backgroundScope.launch { repository.observeCurrentWallet().collect { rows = it } }
+        runCurrent()
+        fun ids() = rows.single().pendingTransactions.map { it.localId }
+        assertEquals(listOf(a.localId, b.localId), ids())
+
+        journal.value = listOf(b, c, a)
+        runCurrent()
+        assertEquals(listOf(b.localId, c.localId, a.localId), ids())
+        assertTrue(rows.single().historyLoading)
+
+        journal.value = listOf(b, d, a)
+        runCurrent()
+        assertEquals(listOf(b.localId, c.localId, a.localId), ids())
+        history.complete(NexusTransferHistorySlice(emptyList(), null))
+        runCurrent()
+        assertEquals(listOf(b.localId, d.localId, a.localId), ids())
+        assertFalse(rows.single().historyLoading)
+    }
+
+    @Test
+    fun `pending transfers for other asset definitions keep their own ordered recovery list`() = runTest {
+        fixture()
+        val otherAsset = TairaTestnetContract.XOR_ASSET_DEFINITION_ID.dropLast(1) + "x"
+        val rows = pendingBatch(4).mapIndexed { index, send ->
+            if (index % 2 == 0) send.copy(assetId = otherAsset) else send
+        }
+        every { dao.observePortfolioPendingTransactions("wallet") } returns flowOf(rows)
+        var shown = emptyList<NexusPortfolioBalance>()
+        backgroundScope.launch { repository.observeWallet("wallet", history = false).collect { shown = it } }
+        runCurrent()
+        assertEquals(listOf(rows[1].localId, rows[3].localId), shown.single().pendingTransactions.map { it.localId })
+        assertEquals(listOf(rows[0].localId, rows[2].localId), shown.single().recoveryPendingTransactions.map { it.localId })
+    }
+
+    @Test
+    fun `the 501st pending row blocks Send until a complete journal fits again`() = runTest {
+        fixture()
+        every { sendQualification.capabilitiesFor(any()) } returns QUALIFIED
+        val limit = WalletIdentityDao.MAX_PORTFOLIO_PENDING_TRANSACTIONS
+        val overLimit = pendingBatch(limit + 1)
+        val batch = overLimit.take(limit)
+        val journal = MutableStateFlow(batch)
+        every { dao.observePortfolioPendingTransactions("wallet") } returns journal
+        var rows = emptyList<NexusPortfolioBalance>()
+        backgroundScope.launch { repository.observeWallet("wallet", history = false).collect { rows = it } }
+        runCurrent()
+        assertTrue(rows.single().sendAvailable)
+        assertEquals(limit, rows.single().pendingTransactions.size)
+
+        journal.value = overLimit
+        runCurrent()
+        assertEquals("1", rows.single().xorQuantity)
+        assertEquals("NEXUS_PENDING_RECOVERY_REQUIRED", rows.single().errorCode)
+        assertTrue(rows.single().pendingTransactions.isEmpty())
+        assertTrue(rows.single().recoveryPendingTransactions.isEmpty())
+        assertFalse(rows.single().sendAvailable)
+
+        journal.value = batch
+        runCurrent()
+        assertTrue(rows.single().sendAvailable)
+        assertEquals(batch.map { it.localId }, rows.single().pendingTransactions.map { it.localId })
+    }
+
+    @Test
     fun `a row that turns Send off is shown at once even when a transfer left the journal`() = runTest {
         fixture()
         every { sendQualification.capabilitiesFor(any()) } returns QUALIFIED
         val journal = MutableStateFlow(listOf(pendingSend()))
-        every { dao.observePendingTransactions("wallet") } returns journal
+        every { dao.observePortfolioPendingTransactions("wallet") } returns journal
         val second = CompletableDeferred<NexusTransferHistorySlice>()
         var calls = 0
         coEvery { torii.committedXorTransferPage(any(), any(), any(), null) } coAnswers {
@@ -856,6 +998,12 @@ class NexusPortfolioTairaVisibilityTest {
         return NetworkAccountLocal("wallet", id.wireId, "01".repeat(32),
             IrohaAddressCodec.encode(ByteArray(32) { 1 }, network.chainDiscriminant),
             network.derivationPath, 1, true)
+    }
+
+    private fun pendingBatch(size: Int) = pendingSend().let { send ->
+        List(size) { index ->
+            send.copy(localId = "${send.localId}-$index", transactionHash = (index + 1).toString(16).padStart(64, '0'))
+        }
     }
 
     /** A committed Taira send waiting for its history proof, as the journal stores it. */

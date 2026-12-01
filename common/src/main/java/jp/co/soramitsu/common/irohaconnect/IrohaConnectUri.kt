@@ -58,6 +58,8 @@ class IrohaConnectUriException(
 ) : IllegalArgumentException(message, cause)
 
 object IrohaConnectUri {
+    // The nine v1 fields fit comfortably even when each ASCII byte is percent-escaped.
+    private const val MAX_LINK_CHARACTERS = 8_192
     private val schemes = setOf("iroha", "irohaconnect")
     private val fields = setOf(
         "sid",
@@ -70,11 +72,11 @@ object IrohaConnectUri {
         "token",
         "relay",
     )
-    private val tokenPattern = Regex("^[A-Za-z0-9_-]{43}$")
     private const val TAIRA_NETWORK_ID =
         "hash:82531CE8EAE8BFF6BEECA4698BFD13A3BC8BEC5F0EE0D23D428C97FC17AB0F3B#3E94"
 
     fun parse(value: String): IrohaConnectLaunch {
+        if (value.length > MAX_LINK_CHARACTERS) fail(IrohaConnectUriError.INVALID_URI, "IrohaConnect link is too long")
         val raw = value.trim()
         if (raw.isEmpty()) fail(IrohaConnectUriError.EMPTY, "IrohaConnect link is empty")
         if (raw != value) {
@@ -106,7 +108,7 @@ object IrohaConnectUri {
         parameters.keys.firstOrNull { it !in fields }?.let {
             fail(IrohaConnectUriError.UNSUPPORTED_PARAMETER, "Unsupported IrohaConnect parameter: $it")
         }
-        fields.filterNot(parameters::containsKey).firstOrNull()?.let {
+        fields.firstOrNull { it !in parameters }?.let {
             fail(IrohaConnectUriError.MISSING_PARAMETER, "IrohaConnect link is missing $it")
         }
         val sidText = required(parameters, "sid")
@@ -127,12 +129,9 @@ object IrohaConnectUri {
         }
         val token = required(parameters, "token")
         val relayToken = required(parameters, "relay")
-        if (!tokenPattern.matches(token) || !tokenPattern.matches(relayToken)) {
-            fail(IrohaConnectUriError.INVALID_TOKEN, "IrohaConnect tokens must be canonical 32-byte base64url")
-        }
         try {
-            IrohaConnectEncoding.base64UrlDecode(token, 32)
-            IrohaConnectEncoding.base64UrlDecode(relayToken, 32)
+            IrohaConnectEncoding.requireCanonicalBase64Url(token, 32)
+            IrohaConnectEncoding.requireCanonicalBase64Url(relayToken, 32)
         } catch (error: Exception) {
             throw IrohaConnectUriException(
                 IrohaConnectUriError.INVALID_TOKEN,

@@ -284,6 +284,22 @@ class PortfolioInteractionCoverageTest {
         compose.onNodeWithText(PortfolioFormat.NO_VALUE).assertDoesNotExist()
     }
 
+    @Test fun expandedRowsShowTheCurrentWalletNameAfterARosterUpdate() {
+        val wallets = List(16) { PortfolioWallet("wallet-$it", "Wallet $it", selected = it == 0) }
+        val holdings = wallets.map { source.copy(walletId = it.id, address = it.id) }
+        val current = mutableStateOf(model(holdings = holdings, wallets = wallets))
+        val format = PortfolioFormat(NumbersFormatter(), "$")
+        show { Column(Modifier.verticalScroll(rememberScrollState())) { PortfolioList(current.value, format, actions) } }
+        val last = wallets.last()
+        compose.onNodeWithText(last.name).assertExists()
+        compose.runOnIdle {
+            current.value = model(holdings = holdings, wallets = wallets.dropLast(1) + last.copy(name = "Renamed wallet"))
+        }
+        compose.onNodeWithText(last.name).assertDoesNotExist()
+        compose.onNodeWithText("Renamed wallet").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf("token:${xor.id}@${holdings.last().key}"), actions.events) }
+    }
+
     @Test fun walletsSheetPreservesSelectionAndProvidesRefreshAndManageActions() {
         sheet(model(scope = PortfolioScope.SELECTED), PortfolioSheet.Wallets)
         node(R.string.portfolio_all_wallets).performClick()
@@ -341,6 +357,29 @@ class PortfolioInteractionCoverageTest {
             assertEquals("savings", actions.move?.second)
             assertEquals(precise, actions.move?.third)
         }
+    }
+
+    @Test fun removedMoveDestinationRequiresChoosingACurrentWallet() {
+        val current = mutableStateOf(model(holdings = listOf(source)))
+        show { PortfolioSheetHost(current.value, PortfolioSheet.Move(source.key), PortfolioFormat(NumbersFormatter(), "$"), false, actions) }
+        node(R.string.common_enter_amount).performScrollTo().assertIsEnabled()
+        compose.runOnIdle {
+            val wallets = listOf(PortfolioWallet("main", "Main wallet", true), PortfolioWallet("travel", "Travel wallet", false))
+            current.value = model(holdings = listOf(source), wallets = wallets)
+        }
+        node(R.string.common_enter_amount).performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Travel wallet").performScrollTo().performClick()
+        click(R.string.common_enter_amount)
+        compose.runOnIdle { assertEquals("travel", actions.move?.second) }
+    }
+
+    @Test fun hidingTheOpenSwapHoldingRemovesItFromTheSheet() {
+        val current = mutableStateOf(model(holdings = listOf(source)))
+        show { PortfolioSheetHost(current.value, PortfolioSheet.Swap(source.key), PortfolioFormat(NumbersFormatter(), "$"), false, actions) }
+        node(R.string.portfolio_open_polkaswap).assertExists()
+        compose.runOnIdle { current.value = model(holdings = listOf(source.copy(hidden = true))) }
+        node(R.string.portfolio_open_polkaswap).assertDoesNotExist()
+        node(R.string.portfolio_nothing_to_swap).assertExists()
     }
 
     @Test fun busyMoveCannotBeReviewedTwice() {

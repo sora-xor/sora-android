@@ -27,6 +27,8 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import dagger.multibindings.Multibinds
+import javax.inject.Provider
 import javax.inject.Singleton
 import jp.co.soramitsu.androidfoundation.coroutine.CoroutineManager
 import jp.co.soramitsu.common.data.EncryptedPreferences
@@ -37,6 +39,7 @@ import jp.co.soramitsu.feature_account_api.domain.PhoneScreenLock
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsDatasource
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserDatasource
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserRepository
+import jp.co.soramitsu.feature_account_api.domain.interfaces.WalletRemovalListener
 import jp.co.soramitsu.feature_account_impl.data.repository.UserRepositoryImpl
 import jp.co.soramitsu.feature_account_impl.data.repository.UserRepositorySr25519Crypto
 import jp.co.soramitsu.feature_account_impl.data.repository.datasource.PrefsUserDatasource
@@ -58,6 +61,7 @@ class AccountFeatureModule {
         sora2AddressCodec: Sora2AddressCodec,
         userRepositorySr25519Crypto: UserRepositorySr25519Crypto,
         phoneScreenLock: PhoneScreenLock,
+        removalListeners: Provider<Set<@JvmSuppressWildcards WalletRemovalListener>>,
     ): UserRepository =
         UserRepositoryImpl(
             ud,
@@ -68,6 +72,7 @@ class AccountFeatureModule {
             sora2AddressCodec,
             userRepositorySr25519Crypto,
             phoneScreenLock,
+            removalListeners,
         )
 
     /**
@@ -99,4 +104,11 @@ class AccountFeatureModule {
         ep: EncryptedPreferences
     ): UserDatasource =
         PrefsUserDatasource(sp, ep)
+}
+
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class WalletRemovalModule {
+    @Multibinds
+    abstract fun removalListeners(): Set<WalletRemovalListener>
 }

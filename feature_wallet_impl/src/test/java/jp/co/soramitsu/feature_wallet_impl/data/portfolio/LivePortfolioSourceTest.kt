@@ -10,6 +10,7 @@ import io.mockk.slot
 import io.mockk.verify
 import java.math.BigDecimal
 import java.math.BigInteger
+import java.io.IOException
 import jp.co.soramitsu.common.account.SoraAccount
 import jp.co.soramitsu.common.domain.Asset
 import jp.co.soramitsu.common.domain.AssetBalance
@@ -29,21 +30,26 @@ import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioSnapshot
 import jp.co.soramitsu.sora.substrate.substrate.ConnectionManager
 import jp.co.soramitsu.test_data.TestTokens
 import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -100,12 +106,26 @@ class LivePortfolioSourceTest {
         coEvery { store.load() } returns null
     }
 
+    private fun trackRosterGenerations() {
+        var ids = emptySet<String>()
+        var generation = 0L
+        coEvery { store.retain(any()) } answers {
+            val next = firstArg<Set<String>>()
+            if (ids != next) generation++
+            ids = next
+            generation
+        }
+    }
+
     private val source by lazy {
         setUp()
         newSource()
     }
 
-    private fun newSource() = LivePortfolioSource(userRepository, assetsRepository, nexus, connection, store)
+    private val preferences = mockk<PortfolioPreferences>(relaxed = true)
+    private val cache = PortfolioAccountCache(store, preferences)
+    private val rosters = PortfolioAccountRosters(userRepository, cache)
+    private fun newSource() = LivePortfolioSource(userRepository, assetsRepository, nexus, connection, store, rosters)
         .also {
             it.clock = { now }
             it.workContext = EmptyCoroutineContext
@@ -165,7 +185,7 @@ class LivePortfolioSourceTest {
         token = SavedToken(
             id = "0x0200000000000000000000000000000000000000000000000000000000000000",
             symbol = "XOR", name = "XOR", iconUri = "file:///saved-xor", precision = 18,
-            price = 0.5, change = 0.1,
+            price = 0.5, change24h = 0.1,
         ),
         total = "70",
         transferable = "60",
@@ -314,9 +334,162 @@ class LivePortfolioSourceTest {
     }
 
     @Test
+    fun `saving a snapshot preserves decimal scale and order for interleaved network rows`() {
+        selectedInMemory("cnMain")
+        every { store.loadNow() } returns savedPicture
+        val snapshot = newSource().savedPicture()!!.snapshot
+        val token = snapshot.holdings.first()
+        val network = snapshot.holdings.last()
+        val rows = listOf(
+            network.copy(total = BigDecimal("3.00")),
+            token.copy(total = BigDecimal("2.0"), transferable = BigDecimal("2.00"), hidden = true),
+            network.copy(address = "second", total = BigDecimal("4.0")),
+            token.copy(total = BigDecimal("5.000"), transferable = BigDecimal("5.000")),
+            token.copy(walletId = "removed"),
+        )
+        val saved = snapshot.copy(holdings = rows).toSavedPortfolio()
+        assertEquals(listOf("cnMain", "cnSavings"), saved.wallets.keys.toList())
+        val wallet = saved.wallets.getValue("cnMain")
+        assertEquals(listOf("2.0", "5.000"), wallet.sora2.map { it.total })
+        assertEquals(listOf("2.00", "5.000"), wallet.sora2.map { it.transferable })
+        assertEquals(listOf(true, false), wallet.sora2.map { it.hidden })
+        assertEquals(listOf("cnMain-taira" to "3.00", "second" to "4.0"), wallet.networks.map { it.address to it.quantity })
+        assertFalse(saved.wallets.getValue("cnSavings").read)
+    }
+
+    @Test
+    fun `compact saved amounts round trip token and network dust with its original scale`() {
+        selectedInMemory("cnMain")
+        every { store.loadNow() } returns savedPicture
+        val snapshot = newSource().savedPicture()!!.snapshot
+        val total = BigDecimal("1.00E-18")
+        val available = BigDecimal("9.0E-19")
+        val rows = snapshot.holdings.map { holding ->
+            holding.copy(total = total, transferable = if (holding.network == WalletNetworkId.SORA2) available else total)
+        }
+        val saved = snapshot.copy(holdings = rows).toSavedPortfolio()
+        val wallet = saved.wallets.getValue("cnMain")
+        assertEquals("1.00E-18", wallet.sora2.single().total)
+        assertEquals("9.0E-19", wallet.sora2.single().transferable)
+        assertEquals("1.00E-18", wallet.networks.single().quantity)
+        every { store.loadNow() } returns saved
+        assertEquals(rows, newSource().savedPicture()!!.snapshot.holdings)
+
+        val coarse = BigDecimal("1.2E+3")
+        val token = rows.first { it.network == WalletNetworkId.SORA2 }.copy(total = coarse, transferable = coarse)
+        val coarseSaved = snapshot.copy(holdings = listOf(token)).toSavedPortfolio()
+        assertEquals("1.2E+3", coarseSaved.wallets.getValue("cnMain").sora2.single().total)
+        every { store.loadNow() } returns coarseSaved
+        assertEquals(coarse, newSource().savedPicture()!!.snapshot.holdings.single().total)
+    }
+
+    @Test
+    fun `restore keeps first valid position and last valid amount including a clearing zero`() {
+        selectedInMemory("cnMain")
+        fun row(id: String, total: String, transferable: String = total, hidden: Boolean = false) =
+            savedXor.copy(token = savedXor.token.copy(id = id), total = total, transferable = transferable, hidden = hidden)
+        val rows = listOf(
+            row("b", "invalid"), row("a", "1"), row("c", "2"), row("b", "9"),
+            row("d", "6"), row("a", "2.0", "2.000", true), row("a", "invalid"),
+            row("b", "3.001", "invalid"), row("c", "0"), row("d", "-1"), row("e", "4", "-2"),
+        )
+        every { store.loadNow() } returns SavedPortfolio(wallets = mapOf("cnMain" to SavedWallet(sora2 = rows)))
+        val holdings = newSource().savedPicture()!!.snapshot.holdings
+        assertEquals(listOf("a", "b", "e"), holdings.map { it.token.id })
+        assertEquals(listOf("2.0", "3.001", "4"), holdings.map { it.total.toPlainString() })
+        assertEquals(listOf("2.000", "3.001", "0"), holdings.map { it.transferable.toPlainString() })
+        assertTrue(holdings.first().hidden)
+    }
+
+    @Test
+    fun `saved decimal amounts preserve the standard parser's value and scale`() {
+        selectedInMemory("cnMain")
+        val amounts = listOf(
+            "999999999999999999", "9999999999999999999", "99999999999999999.9",
+            "0.000000000000000001", "1.00", "000002.000", "1.", ".1", "1E+2",
+            "+3.00", "١٢.٣", "1e-30", "0", "-1", ".", "", "1.2.3", "3e",
+        )
+        val rows = amounts.mapIndexed { i, amount ->
+            savedXor.copy(token = savedXor.token.copy(id = i.toString()), total = amount, transferable = amount)
+        }
+        every { store.loadNow() } returns SavedPortfolio(wallets = mapOf("cnMain" to SavedWallet(sora2 = rows)))
+        val holdings = newSource().savedPicture()!!.snapshot.holdings
+        val expected = amounts.mapNotNull { it.toBigDecimalOrNull() }.filter { it.signum() > 0 }
+        assertEquals(expected, holdings.map { it.total })
+        assertEquals(expected, holdings.map { it.transferable })
+    }
+
+    @Test
+    fun `wallets share identical token metadata and keep differing metadata for the same asset`() {
+        selectedInMemory("cnMain")
+        val other = savedXor.token.copy(name = "旧価格", precision = 6, price = 9.0)
+        fun wallet(token: SavedToken) = SavedWallet(sora2 = listOf(savedXor.copy(token = token)))
+        every { store.loadNow() } returns SavedPortfolio(wallets = mapOf(
+            "cnMain" to wallet(savedXor.token),
+            "cnSavings" to wallet(savedXor.token.copy()),
+            "cnThird" to wallet(other),
+        ))
+        val snapshot = newSource().savedPicture()!!.snapshot
+        val holdings = snapshot.holdings
+        assertSame(savedXor.token, holdings[0].token)
+        assertSame(holdings[0].token, holdings[1].token)
+        assertEquals(other.name, holdings[2].token.name)
+        assertEquals(other.precision, holdings[2].token.precision)
+        assertEquals(other.price, holdings[2].token.price)
+        val saved = snapshot.toSavedPortfolio()
+        assertSame(savedXor.token, saved.xor)
+        assertSame(holdings[0].token, saved.wallets.getValue("cnMain").sora2.single().token)
+        assertSame(holdings[1].token, saved.wallets.getValue("cnSavings").sora2.single().token)
+        assertSame(other, saved.wallets.getValue("cnThird").sora2.single().token)
+    }
+
+    @Test
+    fun `a selection change while reading drops the old first frame`() {
+        selectedInMemory("cnMain")
+        every { userRepository.curSoraAccountIfLoaded() } returnsMany listOf(main, savings)
+        every { store.loadNow() } returns savedPicture
+        val source = newSource()
+        assertNull(source.savedPicture())
+        assertEquals("cnSavings", source.savedPicture()!!.snapshot.selectedWallet?.id)
+    }
+
+    @Test
+    fun `deleting another wallet while reading drops the pre-deletion picture`() {
+        selectedInMemory("cnMain")
+        every { store.loadNow() } answers {
+            runBlocking { cache.walletsRemoved(setOf("cnMain")) }
+            savedPicture
+        }
+        val source = newSource()
+        assertNull(source.savedPicture())
+        every { store.loadNow() } returns savedPicture.copy(wallets = savedPicture.wallets - "cnSavings")
+        assertEquals(listOf("cnMain"), source.savedPicture()!!.snapshot.wallets.map { it.id })
+    }
+
+    @Test
+    fun `an account deletion during background restore retries with the pruned snapshot`() = runTest {
+        nothingAnswers()
+        trackRosterGenerations()
+        val pruned = SavedPortfolio(wallets = mapOf(
+            "cnMain" to SavedWallet(sora2 = listOf(savedXor.copy(total = "4", transferable = "4"))),
+        ))
+        var loads = 0
+        coEvery { store.load() } coAnswers {
+            if (++loads == 1) {
+                accounts.value = listOf(main)
+                cache.walletsRemoved(setOf("cnMain"))
+                savedPicture
+            } else pruned
+        }
+        val snapshot = newSource().observe().first { it.wallets.map { w -> w.id } == listOf("cnMain") }
+        assertEquals(BigDecimal("4"), snapshot.holding("cnMain", WalletNetworkId.SORA2, savedXor.token.id)?.total)
+        assertEquals(2, loads)
+    }
+
+    @Test
     fun `old prices in the saved picture carry their time and no 24 hour change`() {
         selectedInMemory("cnMain")
-        val change = savedXor.copy(token = savedXor.token.copy(change = 0.05))
+        val change = savedXor.copy(token = savedXor.token.copy(change24h = 0.05))
         val wallet = savedPicture.wallets.getValue("cnMain").copy(sora2 = listOf(change))
         val withWallet = savedPicture.copy(wallets = savedPicture.wallets + ("cnMain" to wallet))
         fun changeOf(picture: SavedPortfolio): Double? {
@@ -382,7 +555,7 @@ class LivePortfolioSourceTest {
     fun `the price time is saved with the picture and comes back with it`() = runTest {
         setUp()
         val saved = slot<SavedPortfolio>()
-        coEvery { store.save(capture(saved)) } just Runs
+        coEvery { store.save(capture(saved), any()) } just Runs
         pricesReadAt.value = 77L
         val source = newSource()
         val collecting = launch { source.observe().collect { } }
@@ -459,6 +632,29 @@ class LivePortfolioSourceTest {
     }
 
     @Test
+    fun `a failed network read cannot borrow another observers balance for a different address`() = runTest {
+        setUp()
+        val network = WalletNetworkId.TAIRA
+        val missing = nexusRow("cnMain", network, null).copy(address = "different-taira")
+        val funded = nexusRow("cnMain", network, "5")
+        every { nexus.observeWallet("cnMain", history = false) } returnsMany listOf(
+            MutableStateFlow(listOf(missing)), MutableStateFlow(listOf(funded)),
+        )
+        val source = newSource()
+        val snapshots = mutableListOf<PortfolioSnapshot>()
+        val observing = launch { source.observe().collect { snapshots += it } }
+        runCurrent()
+        // The second collector updates the shared saved balance while the first still has a failed read.
+        val confirmed = source.observe().first { it.holding("cnMain", network, xorToken.id)?.sendAvailable == true }
+        assertEquals(funded.address, confirmed.holding("cnMain", network, xorToken.id)?.address)
+        runCurrent()
+        val changed = snapshots.filter { it.addresses["cnMain"]?.get(network) == missing.address }
+        assertTrue(changed.isNotEmpty())
+        assertTrue(changed.all { it.holdings.none { h -> h.walletId == "cnMain" && h.network == network } })
+        observing.cancel()
+    }
+
+    @Test
     fun `a network failure after a successful zero never resurrects saved funds`() = runTest {
         setUp()
         coEvery { store.load() } returns SavedPortfolio(
@@ -491,7 +687,7 @@ class LivePortfolioSourceTest {
         assertFalse(empty.sync.getValue("cnMain").unread)
         assertTrue(empty.sync.getValue("cnMain").live)
         advanceTimeBy(LivePortfolioSource.SAVE_DELAY_MS + 1)
-        coVerify { store.save(match { it.wallets["cnMain"]?.sora2?.isEmpty() == true }) }
+        coVerify { store.save(match { it.wallets["cnMain"]?.sora2?.isEmpty() == true }, any()) }
         job.cancel()
         runCurrent()
         seen.clear()
@@ -549,7 +745,7 @@ class LivePortfolioSourceTest {
     fun `the picture is saved once it settles, only for the wallets this app has`() = runTest {
         setUp()
         val saved = slot<SavedPortfolio>()
-        coEvery { store.save(capture(saved)) } just Runs
+        coEvery { store.save(capture(saved), any()) } just Runs
         coEvery { store.load() } returns SavedPortfolio(wallets = mapOf("cnGone" to SavedWallet(readAtMillis = 1L, sora2 = listOf(savedXor))))
         val source = newSource()
         val job = launch { source.observe().collect {} }
@@ -571,7 +767,51 @@ class LivePortfolioSourceTest {
         val job = launch { newSource().observe().collect {} }
         advanceTimeBy(LivePortfolioSource.SAVE_DELAY_MS + 1)
         runCurrent()
-        coVerify { store.clear() }
+        coVerify { store.retain(emptySet()) }
+        coVerify { preferences.retainWallets(emptySet(), any()) }
+        job.cancel()
+    }
+
+    @Test
+    fun `leaving the dashboard during either roster edit still finishes chart cleanup`() = runTest {
+        setUp()
+        for (pauseInReads in listOf(true, false)) {
+            val release = CompletableDeferred<Unit>()
+            var started = false
+            var finished = false
+            coEvery { store.retain(any()) } coAnswers {
+                started = true
+                if (pauseInReads) release.await()
+                1L
+            }
+            coEvery { preferences.retainWallets(any(), any()) } coAnswers {
+                if (!pauseInReads) release.await()
+                finished = true
+            }
+            val reader = launch { rosters.observe().collect {} }
+            runCurrent()
+            assertTrue(started)
+            reader.cancel()
+            runCurrent()
+            release.complete(Unit)
+            reader.join()
+            assertTrue(finished)
+        }
+    }
+
+    @Test
+    fun `background cleanup retries temporary storage failures while the dashboard is closed`() = runTest {
+        setUp()
+        var attempts = 0
+        coEvery { preferences.retainWallets(any(), any()) } coAnswers {
+            if (++attempts == 1) throw IOException("temporary write failure")
+        }
+        val job = launch { newSource().pruneRemovedWallets() }
+        runCurrent()
+        assertEquals(1, attempts)
+        advanceTimeBy(PortfolioFreshness.REFRESH_INTERVAL_MS)
+        runCurrent()
+        assertEquals(2, attempts)
         job.cancel()
     }
 
@@ -586,6 +826,123 @@ class LivePortfolioSourceTest {
         coVerify { store.retain(setOf("cnMain", "cnSavings")) }
         coVerify { store.retain(setOf("cnMain")) }
         job.cancel()
+    }
+
+    @Test
+    fun `live and background observers share one roster through removal and reimport`() = runTest {
+        for (backgroundFirst in listOf(false, true)) {
+            setUp()
+            var activeRoomReaders = 0
+            var highestRoomReaders = 0
+            var generation = 0L
+            every { userRepository.flowSoraAccountsList() } returns flow {
+                activeRoomReaders++
+                highestRoomReaders = maxOf(highestRoomReaders, activeRoomReaders)
+                try { accounts.collect { emit(it) } } finally { activeRoomReaders-- }
+            }
+            coEvery { store.retain(any()) } answers { ++generation }
+            val writes = mutableListOf<Pair<Long, SavedPortfolio>>()
+            coEvery { store.save(any(), any()) } answers { writes += secondArg<Long>() to firstArg<SavedPortfolio>() }
+            val source = newSource()
+            val first = launch {
+                if (backgroundFirst) source.pruneRemovedWallets() else source.observe().collect {}
+            }
+            runCurrent()
+            val second = launch {
+                if (backgroundFirst) source.observe().collect {} else source.pruneRemovedWallets()
+            }
+            runCurrent()
+            accounts.value = listOf(main)
+            runCurrent()
+            accounts.value = listOf(main, savings.copy(accountName = "Reimported"))
+            runCurrent()
+            advanceTimeBy(LivePortfolioSource.SAVE_DELAY_MS + 1)
+            runCurrent()
+            assertEquals(3L, generation)
+            coVerify { preferences.retainWallets(setOf("cnMain"), 2L) }
+            coVerify { preferences.retainWallets(setOf("cnMain", "cnSavings"), 3L) }
+            assertEquals(1, writes.size)
+            assertEquals(generation, writes.single().first)
+            assertEquals("Reimported", writes.single().second.wallets.getValue("cnSavings").name)
+            assertEquals(1, highestRoomReaders)
+
+            first.cancel()
+            runCurrent()
+            assertEquals(1, activeRoomReaders)
+            second.cancel()
+            runCurrent()
+            assertEquals(0, activeRoomReaders)
+            accounts.value = listOf(main, savings)
+        }
+    }
+
+    @Test
+    fun `reimport discards saved fallback balances and a read started before removal`() = runTest {
+        setUp()
+        trackRosterGenerations()
+        tokens.value = listOf(xorToken)
+        savingsAssets.value = emptyList()
+        val nexusRows = MutableSharedFlow<List<NexusPortfolioBalance>>()
+        every { nexus.observeWallet("cnSavings", history = false) } returns nexusRows
+        val balances = newSource()
+        val snapshots = mutableListOf<PortfolioSnapshot>()
+        val shown = launch { balances.observe().collect { snapshots += it } }
+        runCurrent()
+        nexusRows.emit(listOf(nexusRow("cnSavings", WalletNetworkId.TAIRA, "8")))
+        coEvery { assetsRepository.getXORBalance("cnSavings", any()) } returns xorBalance("17")
+        coEvery { assetsRepository.getXORBalance("cnMain", any()) } returns xorBalance("10")
+        balances.refresh(listOf("cnMain", "cnSavings"))
+        runCurrent()
+        assertEquals(0, snapshots.last().holding("cnSavings", WalletNetworkId.SORA2, xorToken.id)!!.total.compareTo(BigDecimal("17")))
+        assertTrue(snapshots.last().holdings.any { it.walletId == "cnSavings" && it.network == WalletNetworkId.TAIRA })
+        val kept = balances.lastReads.value.getValue("cnMain")
+
+        val pending = CompletableDeferred<XorAssetBalance>()
+        coEvery { assetsRepository.getXORBalance("cnSavings", any()) } coAnswers { pending.await() }
+        val refresh = launch { balances.refresh(listOf("cnSavings")) }
+        runCurrent()
+        shown.cancel()
+        runCurrent()
+        accounts.value = listOf(main)
+        runCurrent()
+        assertFalse("cnSavings" in balances.lastReads.value)
+        accounts.value = listOf(main, savings)
+        runCurrent()
+        pending.complete(xorBalance("99"))
+        refresh.join()
+        assertEquals(mapOf("cnMain" to kept), balances.lastReads.value)
+
+        val reopened = launch { balances.observe().collect { snapshots += it } }
+        advanceTimeBy(LivePortfolioSource.SAVE_DELAY_MS + 1)
+        runCurrent()
+        val picture = snapshots.last()
+        assertTrue(picture.sync.getValue("cnSavings").unread)
+        assertTrue(picture.holdings.none { it.walletId == "cnSavings" })
+        coVerify { store.save(match { it.wallets["cnSavings"]?.let { wallet -> !wallet.read && wallet.sora2.isEmpty() && wallet.networks.isEmpty() } == true }, 3L) }
+        reopened.cancel()
+    }
+
+    @Test
+    fun `deleting and reimporting between subscriptions preserves only continuous accounts`() = runTest {
+        setUp()
+        trackRosterGenerations()
+        tokens.value = listOf(xorToken)
+        coEvery { assetsRepository.getXORBalance(any(), any()) } returns xorBalance("31")
+        val balances = newSource()
+        balances.refresh(listOf("cnMain", "cnSavings"))
+        val initial = balances.observe().first { it.holding("cnSavings", WalletNetworkId.SORA2, xorToken.id) != null }
+        assertTrue(initial.holdings.any { it.walletId == "cnSavings" })
+        val kept = balances.lastReads.value.getValue("cnMain")
+        // The account deletion journal runs while nobody is collecting the Room roster.
+        accounts.value = listOf(main)
+        cache.walletsRemoved(setOf("cnMain"))
+        savingsAssets.value = emptyList()
+        accounts.value = listOf(main, savings)
+        runCurrent()
+        val reopened = balances.observe().first { it.accountGeneration == 3L }
+        assertTrue(reopened.holdings.none { it.walletId == "cnSavings" })
+        assertTrue(reopened.sync.getValue("cnSavings").unread)
+        assertEquals(mapOf("cnMain" to kept), balances.lastReads.value)
     }
 
     @Test
@@ -619,6 +976,169 @@ class LivePortfolioSourceTest {
         coVerify(exactly = 0) { assetsRepository.updateWhitelistBalances(any()) }
         coVerify(exactly = 0) { assetsRepository.getAssetsWhitelist(any()) }
         verify { nexus.refresh() }
+    }
+
+    @Test
+    fun `one refresh loads one ordered catalog and bounds the number of active wallets`() = runTest {
+        setUp()
+        accounts.value = List(24) { SoraAccount("wallet-$it", "Wallet $it") }
+        val ids = accounts.value.map { it.substrateAddress }
+        val catalog = listOf(daiToken, xorToken, rareToken, valToken)
+        tokens.value = emptyList()
+        coEvery { assetsRepository.tokensList() } returns catalog
+        val release = CompletableDeferred<Unit>()
+        val started = mutableListOf<String>()
+        coEvery { assetsRepository.getXORBalance(any(), any()) } coAnswers {
+            started += firstArg<String>()
+            release.await()
+            xorBalance("1")
+        }
+        val ordered = listOf(daiToken.id, rareToken.id, valToken.id)
+        coEvery { assetsRepository.fetchBalance(any(), ordered) } returns List(ordered.size) { BigInteger.ZERO }
+        val balances = newSource()
+        val refresh = launch { balances.refresh(ids + ids + "unknown") }
+        runCurrent()
+        assertEquals(LivePortfolioSource.MAX_PARALLEL_READS, started.size)
+        release.complete(Unit)
+        refresh.join()
+        assertEquals(ids.sorted(), started.sorted())
+        verify(exactly = 1) { assetsRepository.subscribeTokensList() }
+        coVerify(exactly = 1) { assetsRepository.tokensList() }
+        coVerify(exactly = ids.size) { assetsRepository.fetchBalance(any(), ordered) }
+        assertEquals(ids.toSet(), balances.lastReads.value.keys)
+
+        tokens.value = listOf(xorToken.copy(precision = 6))
+        balances.refresh(ids.take(1))
+        verify(exactly = 2) { assetsRepository.subscribeTokensList() }
+        coVerify(exactly = 1) { assetsRepository.tokensList() }
+        coVerify(exactly = 1) { assetsRepository.getXORBalance(ids.first(), 6) }
+        coVerify(exactly = ids.size) { assetsRepository.fetchBalance(any(), any()) }
+    }
+
+    @Test
+    fun `cancelling a refresh releases its slots to another refresh and drops queued work`() = runTest {
+        setUp()
+        val limit = LivePortfolioSource.MAX_PARALLEL_READS
+        accounts.value = List(limit + 2) { SoraAccount("wallet-$it", "Wallet $it") }
+        val ids = accounts.value.map { it.substrateAddress }
+        val first = ids.dropLast(1)
+        tokens.value = listOf(xorToken)
+        val started = mutableListOf<String>()
+        coEvery { assetsRepository.getXORBalance(any(), any()) } coAnswers {
+            val id = firstArg<String>()
+            started += id
+            if (id in first) awaitCancellation()
+            xorBalance("1")
+        }
+        val balances = newSource()
+        val cancelled = launch { balances.refresh(first) }
+        runCurrent()
+        val survivor = launch { balances.refresh(listOf(ids.last())) }
+        runCurrent()
+        assertEquals(first.take(limit).toSet(), started.toSet())
+        cancelled.cancelAndJoin()
+        survivor.join()
+        assertEquals(first.take(limit).toSet() + ids.last(), started.toSet())
+        assertEquals(mapOf(ids.last() to now), balances.lastReads.value)
+    }
+
+    @Test
+    fun `a cancelled catalog read propagates cancellation to the refresh caller`() = runTest {
+        setUp()
+        every { assetsRepository.subscribeTokensList() } returns flow {
+            throw CancellationException("catalog subscription cancelled")
+        }
+        val balances = newSource()
+        val error = runCatching { balances.refresh(listOf("cnMain", "cnSavings")) }.exceptionOrNull()
+        assertTrue(error is CancellationException)
+        assertTrue(balances.lastReads.value.isEmpty())
+        coVerify(exactly = 0) { assetsRepository.getXORBalance(any(), any()) }
+    }
+
+    @Test
+    fun `the next wallet retries an unsuccessful catalog load`() = runTest {
+        setUp()
+        var loads = 0
+        every { assetsRepository.subscribeTokensList() } returns flow {
+            if (++loads == 1) throw IOException("catalog unavailable")
+            emit(listOf(xorToken))
+        }
+        coEvery { assetsRepository.getXORBalance(any(), any()) } returns xorBalance("1")
+        val balances = newSource()
+        balances.refresh(listOf("cnMain", "cnSavings"))
+        assertEquals(2, loads)
+        coVerify(exactly = 1) { assetsRepository.getXORBalance(any(), any()) }
+        assertEquals(setOf("cnMain", "cnSavings"), balances.lastReads.value.keys)
+    }
+
+    @Test
+    fun `queued wallets can load the catalog after the first load times out`() = runTest {
+        setUp()
+        accounts.value = List(LivePortfolioSource.MAX_PARALLEL_READS + 1) { SoraAccount("wallet-$it", "Wallet $it") }
+        val ids = accounts.value.map { it.substrateAddress }
+        var loads = 0
+        every { assetsRepository.subscribeTokensList() } returns flow {
+            if (++loads == 1) awaitCancellation()
+            emit(listOf(xorToken))
+        }
+        coEvery { assetsRepository.getXORBalance(any(), any()) } returns xorBalance("1")
+        val balances = newSource()
+        val refresh = launch { balances.refresh(ids) }
+        runCurrent()
+        assertEquals(1, loads)
+        advanceTimeBy(LivePortfolioSource.READ_TIMEOUT_MS + 1)
+        refresh.join()
+        assertEquals(2, loads)
+        assertEquals(ids.toSet(), balances.lastReads.value.keys)
+        coVerify(exactly = 1) { assetsRepository.getXORBalance(ids.last(), any()) }
+    }
+
+    @Test
+    fun `an address removed and reimported during catalog load sends no stale balance requests`() = runTest {
+        setUp()
+        trackRosterGenerations()
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        every { assetsRepository.subscribeTokensList() } returns flow {
+            started.complete(Unit)
+            release.await()
+            emit(listOf(xorToken, daiToken))
+        }
+        coEvery { assetsRepository.fetchBalance(any(), any()) } returns listOf(BigInteger.ONE)
+        coEvery { assetsRepository.getXORBalance(any(), any()) } returns xorBalance("1")
+        val balances = newSource()
+        val refresh = launch { balances.refresh(listOf("cnSavings")) }
+        started.await()
+        accounts.value = listOf(main)
+        runCurrent()
+        accounts.value = listOf(main, savings)
+        runCurrent()
+        release.complete(Unit)
+        refresh.join()
+        coVerify(exactly = 0) { assetsRepository.getXORBalance(any(), any()) }
+        coVerify(exactly = 0) { assetsRepository.fetchBalance(any(), any()) }
+        assertFalse("cnSavings" in balances.lastReads.value)
+
+        balances.refresh(listOf("cnSavings"))
+        coVerify(exactly = 1) { assetsRepository.getXORBalance("cnSavings", any()) }
+        coVerify(exactly = 1) { assetsRepository.fetchBalance("cnSavings", listOf(daiToken.id)) }
+        assertEquals(now, balances.lastReads.value["cnSavings"])
+    }
+
+    @Test
+    fun `sparse balance replies retain the last positive amount for each repeated token id`() = runTest {
+        setUp()
+        val raw = BigInteger("90071992547409931234567890123456789")
+        tokens.value = listOf(xorToken, valToken, rareToken, valToken, valToken)
+        coEvery { assetsRepository.getXORBalance(any(), any()) } returns xorBalance("0")
+        coEvery {
+            assetsRepository.fetchBalance("cnSavings", listOf(valToken.id, rareToken.id, valToken.id, valToken.id))
+        } returns listOf(BigInteger.ONE, BigInteger.valueOf(-1), raw, BigInteger.ZERO)
+        val balances = newSource()
+        balances.refresh(listOf("cnSavings"))
+        val snapshot = balances.observe().first { it.sync["cnSavings"]?.refreshedAtMillis == now }
+        assertEquals(BigDecimal(raw, valToken.precision), snapshot.holding("cnSavings", WalletNetworkId.SORA2, valToken.id)!!.total)
+        assertNull(snapshot.holding("cnSavings", WalletNetworkId.SORA2, rareToken.id))
     }
 
     @Test

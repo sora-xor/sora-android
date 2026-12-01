@@ -52,8 +52,10 @@ class PortfolioHostFlowTest {
             source.copy(token = valToken, total = BigDecimal("4")),
             source.copy(token = unpriced), source.copy(token = valToken.copy(id = "hidden", symbol = "HIDDEN"), hidden = true)),
         expanded: Boolean = true,
+        selectedId: String = "main",
     ): PortfolioModel {
-        val wallets = listOf(PortfolioWallet("main", "Main wallet", true), PortfolioWallet("savings", "Savings wallet", false))
+        val wallets = listOf(PortfolioWallet("main", "Main wallet", selectedId == "main"),
+            PortfolioWallet("savings", "Savings wallet", selectedId == "savings"))
         val snapshot = PortfolioSnapshot(wallets, holdings,
             wallets.associate { it.id to WalletSync(now, live = it.selected) }, true,
             wallets.associate { wallet -> wallet.id to WalletNetworkId.entries.associateWith { "${wallet.id}-${it.wireId}" } }, "$")
@@ -92,6 +94,7 @@ class PortfolioHostFlowTest {
         every { nexusPortfolio } returns balances
         every { sora2Portfolio } returns sora
         every { nexusSend } returns send
+        every { isCurrentSora2Wallet(any()) } answers { firstArg<String>() == sora.value?.address }
         every { networkChoices(any()) } answers { choices }
         every { isCurrentNexusBalance(any()) } answers {
             val row = firstArg<NexusPortfolioBalance>()
@@ -188,7 +191,7 @@ class PortfolioHostFlowTest {
                 onCollapseClick = {}, loading = false),
         )
         show(cards = CardsState("main", curAccount = "main", cards = cards))
-        compose.onNodeWithText("2 XOR - 5 VAL").performScrollTo().performClick()
+        compose.onNodeWithText("2\u00A0XOR - 5\u00A0VAL").performScrollTo().performClick()
         click(R.string.referral_start_inviting); click(R.string.backup_now); click(R.string.edit_view)
         compose.runOnIdle {
             verify(exactly = 1) { hub.onPoolClick("xor" to "val"); hub.onStartReferral(); hub.onBackupBannerClick(); hub.onEditViewClick() }
@@ -201,6 +204,30 @@ class PortfolioHostFlowTest {
     @Test fun noNetworkChoicesUsesDashboardReceive() {
         show(); click(R.string.common_receive)
         compose.runOnIdle { verify(exactly = 1) { portfolio.onQuickReceive() } }
+    }
+    @Test fun selectedQuickActionsWaitForTheDisplayedWalletBeforeUsingTheSora2Fallback() {
+        sora.value = Sora2PortfolioBalance("savings", "0")
+        show()
+        click(R.string.common_send)
+        click(R.string.common_receive)
+        compose.runOnIdle {
+            verify(exactly = 0) { hub.networkChoices(any()) }
+            verify(exactly = 0) { portfolio.onQuickSend(); portfolio.onQuickReceive() }
+            sora.value = Sora2PortfolioBalance("main", "20")
+        }
+        click(R.string.common_send)
+        click(R.string.common_receive)
+        compose.runOnIdle { verify(exactly = 1) { portfolio.onQuickSend(); portfolio.onQuickReceive() } }
+    }
+    @Test fun selectedQuickActionsCannotOpenWhileAnotherWalletIsBeingSelected() {
+        busy.value = true
+        show()
+        click(R.string.common_send)
+        click(R.string.common_receive)
+        compose.runOnIdle {
+            verify(exactly = 0) { hub.networkChoices(any()) }
+            verify(exactly = 0) { portfolio.onQuickSend(); portfolio.onQuickReceive() }
+        }
     }
     @Test fun singleNexusSendUsesMatchingCurrentBalance() {
         choose(WalletNetworkId.MINAMOTO); show(); click(R.string.common_send)
@@ -301,6 +328,38 @@ class PortfolioHostFlowTest {
             balances.value = everyNetworkRow()
         }
         compose.onNodeWithTag("NetworkChoiceminamoto").assertExists()
+        // The choice can still be visible for a frame after the active account changes.
+        every { hub.isCurrentSora2Wallet("main") } returns false
+        compose.onNodeWithTag("NetworkChoicesora2").performClick()
+        compose.runOnIdle { verify(exactly = 0) { portfolio.openSora2Action(any()) } }
+    }
+    @Test fun aTimedOutWalletChoiceCannotOpenSendForAnotherAccount() {
+        choose(WalletNetworkId.SORA2)
+        sora.value = Sora2PortfolioBalance("savings", "0")
+        balances.value = emptyList()
+        show()
+        emit(PortfolioEffect.ContinueAction(WalletAction.SEND, "main"))
+        // The next event is handled once the pending wallet choice has finished.
+        emit(PortfolioEffect.OpenWhereItLives(xor.id))
+        compose.mainClock.advanceTimeBy(16_000L)
+        val back = compose.activity.getString(R.string.common_back)
+        compose.waitUntil(timeoutMillis = 35_000L) {
+            compose.onAllNodesWithContentDescription(back).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.runOnIdle {
+            verify(exactly = 0) { portfolio.openSora2Action(any()) }
+            verify(exactly = 0) { hub.networkChoices(any()) }
+        }
+    }
+    @Test fun aWalletThatChangedBeforeNetworkChoiceCannotOpenReceive() {
+        choose(WalletNetworkId.SORA2)
+        balances.value = everyNetworkRow()
+        every { hub.isCurrentSora2Wallet("main") } returns false
+        show()
+        emit(PortfolioEffect.ContinueAction(WalletAction.RECEIVE, "main"))
+        emit(PortfolioEffect.OpenWhereItLives(xor.id))
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.common_back)).assertExists()
+        compose.runOnIdle { verify(exactly = 0) { portfolio.openSora2Action(any()) } }
     }
     @Test fun aNetworkPageEffectOpensItOnceTheHomeShowsThatWallet() {
         balances.value = emptyList(); show()
@@ -394,6 +453,7 @@ class PortfolioHostFlowTest {
         choose(WalletNetworkId.SORA2, WalletNetworkId.MINAMOTO); show(); click(R.string.common_send)
         compose.runOnIdle {
             sora.value = Sora2PortfolioBalance("savings", "0")
+            current.value = model(scope = PortfolioScope.SELECTED, selectedId = "savings")
             balances.value = listOf(balance("savings", address = "savings-minamoto"))
             choices = WalletNetworkChoices.make(WalletNetworkAction.SEND,
                 mapOf(WalletNetworkId.SORA2 to "savings-sora2", WalletNetworkId.MINAMOTO to "savings-minamoto"),

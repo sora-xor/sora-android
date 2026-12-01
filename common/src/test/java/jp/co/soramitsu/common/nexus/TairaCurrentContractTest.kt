@@ -59,16 +59,22 @@ class TairaCurrentContractTest {
             put("account_id", owner); put("counterparty_account_id", peer); put("direction", "incoming")
             put("amount", "1.000000001"); put("tx_hash", hash); put("block_height", 1); put("timestamp_ms", 2)
         }
-        fun page(item: JsonObject) = buildJsonObject {
-            putJsonObject("body") { put("items", JsonArray(listOf(item))); put("next_cursor", JsonNull) }
+        fun page(vararg items: JsonObject) = buildJsonObject {
+            putJsonObject("body") { put("items", JsonArray(items.toList())); put("next_cursor", JsonNull) }
         }
         val parsed = NexusAccountHistoryParser.page(page(row), NexusNetworks.taira, owner, TairaTestnetContract.XOR_ASSET_DEFINITION_ID, 100, hash).items.single()
         assertEquals(peer, parsed.sender); assertEquals(owner, parsed.receiver); assertEquals("1.000000001", parsed.amount)
-        listOf("account_id" to JsonPrimitive(peer), "result_ok" to JsonPrimitive(false),
+        val second = row + ("id" to JsonPrimitive("movement-2"))
+        val outgoing = JsonObject(second + mapOf("amount" to JsonPrimitive("100.010000000"), "direction" to JsonPrimitive("outgoing")))
+        val outgoingItem = NexusAccountHistoryParser.page(page(row, outgoing), NexusNetworks.taira, owner,
+            TairaTestnetContract.XOR_ASSET_DEFINITION_ID, 100, hash).items.last()
+        assertEquals(owner, outgoingItem.sender); assertEquals(peer, outgoingItem.receiver); assertEquals("100.01", outgoingItem.amount)
+        listOf("account_id" to JsonPrimitive(peer), "account_id" to JsonPrimitive("invalid"), "result_ok" to JsonPrimitive(false),
             "asset_definition_id" to JsonPrimitive("another"), "tx_hash" to JsonPrimitive("cd".repeat(32)),
-            "amount" to JsonPrimitive("0.0000000001")).forEach { (key, value) ->
+            "counterparty_account_id" to JsonPrimitive("invalid"), "amount" to JsonPrimitive("0.000"),
+            "amount" to JsonPrimitive("1.0000000000"), "amount" to JsonPrimitive("0.0000000001")).forEach { (key, value) ->
             assertThrows(Exception::class.java) {
-                NexusAccountHistoryParser.page(page(JsonObject(row + (key to value))), NexusNetworks.taira, owner,
+                NexusAccountHistoryParser.page(page(row, JsonObject(second + (key to value))), NexusNetworks.taira, owner,
                     TairaTestnetContract.XOR_ASSET_DEFINITION_ID, 100, hash)
             }
         }

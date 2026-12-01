@@ -56,6 +56,7 @@ import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsDatasour
 import jp.co.soramitsu.feature_account_api.domain.interfaces.StoredCredential
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserDatasource
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserRepository
+import jp.co.soramitsu.feature_account_api.domain.interfaces.WalletRemovalListener
 import jp.co.soramitsu.feature_account_api.domain.model.OnboardingState
 import jp.co.soramitsu.feature_account_api.domain.model.RetainedWallet
 import jp.co.soramitsu.feature_account_api.domain.model.UnavailableWalletOptions
@@ -77,6 +78,7 @@ import jp.co.soramitsu.xsubstrate.encrypt.SignWrapper
 import jp.co.soramitsu.xsubstrate.encrypt.keypair.substrate.Sr25519Keypair
 import jp.co.soramitsu.xsubstrate.encrypt.keypair.substrate.SubstrateKeypairFactory
 import javax.inject.Inject
+import javax.inject.Provider
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -132,6 +134,7 @@ class UserRepositoryImpl(
     private val sora2AddressCodec: Sora2AddressCodec,
     private val userRepositorySr25519Crypto: UserRepositorySr25519Crypto,
     private val phoneScreenLock: PhoneScreenLock,
+    private val removalListeners: Provider<Set<@JvmSuppressWildcards WalletRemovalListener>> = Provider { emptySet() },
 ) : UserRepository {
 
     private companion object {
@@ -1410,6 +1413,12 @@ class UserRepositoryImpl(
         operation: WalletDeletionOperationLocal,
         targets: Set<String>,
     ) {
+        // Invalidate cached writers before the final preference edit and selection publication.
+        val listeners = removalListeners.get()
+        if (listeners.isNotEmpty()) {
+            val remainingIds = walletAccounts().mapTo(mutableSetOf(), SoraAccountLocal::substrateAddress)
+            for (listener in listeners) listener.walletsRemoved(remainingIds)
+        }
         // Reapplying the atomic edit makes a crash after DataStore publication but before the
         // Room phase update or journal deletion deterministic and idempotent.
         commitDeletionPreferences(

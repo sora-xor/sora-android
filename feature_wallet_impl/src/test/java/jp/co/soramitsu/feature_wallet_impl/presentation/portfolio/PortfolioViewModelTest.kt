@@ -21,8 +21,10 @@ import jp.co.soramitsu.feature_wallet_impl.data.portfolio.LivePortfolioSource
 import jp.co.soramitsu.feature_wallet_impl.data.portfolio.PinnedTilt
 import jp.co.soramitsu.feature_wallet_impl.data.portfolio.PortfolioDebugHooks
 import jp.co.soramitsu.feature_wallet_impl.data.portfolio.PortfolioPreferences
+import jp.co.soramitsu.feature_wallet_impl.data.portfolio.PortfolioSlotState
 import jp.co.soramitsu.feature_wallet_impl.data.portfolio.PortfolioSource
 import jp.co.soramitsu.feature_wallet_impl.data.portfolio.SavedPicture
+import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioCalculator
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioFixtures
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioFreshness
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioFixtures.MAIN
@@ -30,6 +32,7 @@ import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioFixtures.SA
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioFixtures.holding
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioFixtures.xor
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioHolding
+import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioLens
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.WalletSync
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioScope
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioSlots
@@ -53,6 +56,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -73,7 +77,7 @@ class PortfolioViewModelTest {
     }
     private val preferences = mockk<PortfolioPreferences>(relaxed = true) {
         coEvery { scope() } returns null
-        coEvery { slotMaps() } returns emptyMap()
+        every { observeSlots() } returns flowOf(PortfolioSlotState(emptyMap(), 1L))
     }
 
     private val mainXor = holding(MAIN, xor, "100", transferable = "90")
@@ -108,16 +112,19 @@ class PortfolioViewModelTest {
         PortfolioFixtures.snapshot(
             listOf(mainXor, savingsXor, mainMinamoto),
             wallets = listOf(MAIN, SAVINGS),
-        ),
+        ).copy(accountGeneration = 1L),
     )
 
-    private fun TestScope.viewModel(source: PortfolioSource): PortfolioViewModel {
+    private fun TestScope.viewModel(
+        source: PortfolioSource,
+        live: LivePortfolioSource = mockk(relaxed = true),
+    ): PortfolioViewModel {
         val hooks = object : PortfolioDebugHooks {
             override val sampleSource: StateFlow<PortfolioSource?> = MutableStateFlow(source)
             override val pinnedTilt: StateFlow<PinnedTilt?> = MutableStateFlow(null)
         }
         val vm = PortfolioViewModel(
-            liveSource = mockk(relaxed = true),
+            liveSource = live,
             preferences = preferences,
             debugHooks = Optional.of(hooks),
             walletRouter = walletRouter,
@@ -237,6 +244,54 @@ class PortfolioViewModelTest {
     }
 
     @Test
+    fun `a destination outside the roster cannot start a move even with a remembered address`() = runTest {
+        val fake = source()
+        fake.snapshots.update { it.copy(addresses = it.addresses + ("former-wallet" to mapOf(WalletNetworkId.SORA2 to "old-address"))) }
+        val vm = viewModel(fake)
+        vm.reviewMove(savingsXor.key, "former-wallet", null)
+        advanceUntilIdle()
+        assertTrue(fake.selected.isEmpty())
+        verify(exactly = 0) { walletRouter.showValTransferAmount(any(), any(), any()) }
+    }
+
+    @Test
+    fun `a destination address changed during wallet selection needs a fresh review`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val fake = source().apply { selectionGate = gate }
+        val vm = viewModel(fake)
+        vm.reviewMove(savingsXor.key, MAIN, BigDecimal.TEN)
+        runCurrent()
+        assertEquals(listOf(SAVINGS), fake.selected)
+        fake.snapshots.update { it.copy(addresses = it.addresses + (MAIN to mapOf(WalletNetworkId.SORA2 to "updated-address"))) }
+        gate.complete(Unit)
+        advanceUntilIdle()
+        verify(exactly = 0) { walletRouter.showValTransferAmount(any(), any(), any()) }
+
+        vm.reviewMove(savingsXor.key, MAIN, BigDecimal.TEN)
+        advanceUntilIdle()
+        verify(exactly = 1) { walletRouter.showValTransferAmount("updated-address", savingsXor.token.id, "10") }
+    }
+
+    @Test
+    fun `a wallet switch rechecks the transferable amount before a move or swap handoff`() = runTest {
+        for (move in listOf(true, false)) {
+            val gate = CompletableDeferred<Unit>()
+            val fake = source().apply { selectionGate = gate }
+            val vm = viewModel(fake)
+            if (move) vm.reviewMove(savingsXor.key, MAIN, savingsXor.transferable)
+            else vm.openSwap(savingsXor.key, PortfolioSlots.VAL_ID)
+            runCurrent()
+            assertEquals(listOf(SAVINGS), fake.selected)
+            val available = if (move) BigDecimal("39.999999999999999999") else BigDecimal.ZERO
+            fake.snapshots.update { it.copy(holdings = listOf(mainXor, savingsXor.copy(transferable = available))) }
+            gate.complete(Unit)
+            advanceUntilIdle()
+        }
+        verify(exactly = 0) { walletRouter.showValTransferAmount(any(), any(), any()) }
+        verify(exactly = 0) { polkaswapRouter.showSwap(any(), any()) }
+    }
+
+    @Test
     fun `blank move amount defers entry to the send screen`() = runTest {
         val vm = viewModel(source())
         vm.reviewMove(mainXor.key, destinationWalletId = SAVINGS, amount = null)
@@ -279,6 +334,7 @@ class PortfolioViewModelTest {
         advanceUntilIdle()
         assertEquals(listOf(PortfolioEffect.Message(R.string.portfolio_sample_handoff_off)), effects)
         assertTrue(fake.selected.isEmpty())
+        coVerify(exactly = 0) { preferences.updateSlots(any(), any()) }
         verify(exactly = 0) { walletRouter.showValTransferAmount(any(), any(), any()) }
     }
 
@@ -298,12 +354,124 @@ class PortfolioViewModelTest {
         advanceUntilIdle()
         assertEquals(PortfolioScope.SELECTED, vm.model.value?.scope)
         assertEquals(SAVINGS, vm.model.value?.selectedWallet?.id)
+        val selected = requireNotNull(vm.model.value)
+        assertEquals(selected.wallets.single { it.wallet.id == SAVINGS }.totals, selected.totals)
+        assertEquals(PortfolioCalculator.scopeTotals(selected.snapshot, listOf(MAIN, SAVINGS)), selected.allTotals)
         assertNull(vm.sheet.value)
         coVerify { preferences.setScope(PortfolioScope.SELECTED) }
         vm.selectAllWallets()
         advanceUntilIdle()
         assertEquals(PortfolioScope.ALL, vm.model.value?.scope)
+        assertEquals(selected.allTotals, vm.model.value?.totals)
         coVerify { preferences.setScope(PortfolioScope.ALL) }
+    }
+
+    @Test fun `presentation changes reuse the valuation and never resubmit pending colours`() = runTest {
+        val colours = MutableStateFlow(PortfolioSlotState(emptyMap(), 1L))
+        val disclaimer = MutableStateFlow(false)
+        every { preferences.observeSlots() } returns colours
+        every { swapInteractor.getPolkaswapDisclaimerVisibility() } returns disclaimer
+        var writes = 0
+        coEvery { preferences.updateSlots(any(), any()) } coAnswers { writes++ }
+        val fake = source()
+        val vm = viewModel(fake)
+        val first = vm.model.value!!
+        assertEquals(1, writes)
+
+        vm.onLegendTap(xor.id)
+        runCurrent()
+        vm.toggleRow(xor.id)
+        runCurrent()
+        disclaimer.value = true
+        runCurrent()
+        val picked = vm.model.value!!
+        assertSame(first.groups, picked.groups)
+        assertSame(first.wallets, picked.wallets)
+        assertSame(first.fan, picked.fan)
+        assertEquals(xor.id, picked.highlighted)
+        assertEquals(setOf(xor.id), picked.expanded)
+        assertTrue(picked.swapDisclaimerPending)
+        assertEquals(1, writes)
+
+        colours.value = PortfolioSlotState(mapOf("all|tokens" to mapOf(xor.id to 3)), 1L)
+        runCurrent()
+        assertSame(first.groups, vm.model.value!!.groups)
+        assertEquals(3, vm.model.value!!.slots[xor.id])
+        fake.snapshots.value = fake.snapshots.value.copy(holdings = emptyList())
+        runCurrent()
+        assertNull(vm.model.value!!.highlighted)
+        assertTrue(vm.model.value!!.groups.isEmpty())
+        assertTrue(vm.model.value!!.empty)
+    }
+
+    @Test fun `a temporary colour storage failure retries without another gesture or balance update`() = runTest {
+        var writes = 0
+        coEvery { preferences.updateSlots(any(), any()) } coAnswers {
+            if (++writes == 1) throw java.io.IOException("temporary storage failure")
+        }
+        val vm = viewModel(source())
+        assertEquals(2, writes)
+        assertTrue(vm.model.value!!.groups.isNotEmpty())
+        vm.toggleRow(xor.id)
+        advanceUntilIdle()
+        assertEquals(2, writes)
+    }
+
+    @Test fun `aging a snapshot updates wallet and price freshness while retaining its exact totals`() = runTest {
+        val fake = source()
+        val time = System.currentTimeMillis()
+        fake.snapshots.value = fake.snapshots.value.copy(
+            sync = mapOf(MAIN to WalletSync(time, live = true), SAVINGS to WalletSync(time)),
+            pricesReadAtMillis = time,
+        )
+        val vm = viewModel(fake)
+        val first = vm.model.value!!
+        for (model in listOf(first, first.atTime(time - PortfolioFreshness.CLOCK_SKEW_MS - 1))) {
+            val late = time + PortfolioFreshness.PRICES_OLD_AFTER_MS + 1
+            val aged = model.atTime(late)
+            assertSame(first.groups, aged.groups)
+            assertSame(first.totals, aged.totals)
+            assertSame(first.wallets.first().totals, aged.wallets.first().totals)
+            assertEquals(PortfolioCalculator.walletSummaries(first.snapshot, late), aged.wallets)
+            assertEquals(PortfolioCalculator.worstFreshness(first.snapshot, first.walletIds, late), aged.freshness)
+            assertEquals(time, aged.pricesAsOf)
+            val recent = aged.atTime(time)
+            assertEquals(PortfolioCalculator.walletSummaries(first.snapshot, time), recent.wallets)
+            assertNull(recent.pricesAsOf)
+        }
+        vm.selectWallet(MAIN)
+        runCurrent()
+        val selected = vm.model.value!!.atTime(time + PortfolioFreshness.LIVE_WINDOW_MS + 1)
+        assertEquals(PortfolioCalculator.worstFreshness(first.snapshot, listOf(MAIN), selected.nowMillis), selected.freshness)
+        assertEquals(PortfolioCalculator.worstFreshness(first.snapshot, first.walletIds, selected.nowMillis), selected.allFreshness)
+    }
+
+    @Test fun `switching sources waits for the first live snapshot before enabling handoffs`() = runTest {
+        val sample = source(sample = true)
+        val sourceSwitch = MutableStateFlow<PortfolioSource?>(sample)
+        val gate = CompletableDeferred<PortfolioSnapshot>()
+        val live = mockk<LivePortfolioSource>(relaxed = true) {
+            every { observe() } returns flow { emit(gate.await()) }
+        }
+        val hooks = object : PortfolioDebugHooks {
+            override val sampleSource: StateFlow<PortfolioSource?> = sourceSwitch
+            override val pinnedTilt: StateFlow<PinnedTilt?> = MutableStateFlow(null)
+        }
+        val vm = PortfolioViewModel(live, preferences, Optional.of(hooks), walletRouter, assetsRouter, polkaswapRouter, mainRouter, swapInteractor)
+        backgroundScope.launch { vm.model.collect {} }
+        runCurrent()
+        assertTrue(vm.model.value!!.sample)
+        sourceSwitch.value = null
+        runCurrent()
+        assertNull(vm.model.value)
+        vm.send(mainMinamoto.key)
+        runCurrent()
+        coVerify(exactly = 0) { live.select(any()) }
+        coVerify(exactly = 0) { preferences.updateSlots(any(), any()) }
+        gate.complete(sample.snapshots.value.copy(holdings = emptyList()))
+        runCurrent()
+        assertFalse(vm.model.value!!.sample)
+        assertTrue(vm.model.value!!.groups.isEmpty())
     }
 
     @Test fun `the first legend tap picks a token, a second one opens where it lives`() = runTest {
@@ -437,10 +605,10 @@ class PortfolioViewModelTest {
     @Test fun `the stored chart colours are never overwritten while they load`() = runTest {
         val gate = CompletableDeferred<Unit>()
         val stored = mapOf("all|tokens" to mapOf(xor.id to 3))
-        coEvery { preferences.slotMaps() } coAnswers { gate.await(); stored }
+        every { preferences.observeSlots() } returns flow { gate.await(); emit(PortfolioSlotState(stored, 1L)) }
         val vm = viewModel(source())
         assertTrue(vm.model.value != null)
-        coVerify(exactly = 0) { preferences.setSlotMaps(any()) }
+        coVerify(exactly = 0) { preferences.updateSlots(any(), any()) }
         gate.complete(Unit)
         advanceUntilIdle()
         assertEquals(3, vm.model.value?.slots?.get(xor.id))
@@ -448,10 +616,38 @@ class PortfolioViewModelTest {
 
     @Test fun `the first picture never waits for the stored chart colours`() = runTest {
         val gate = CompletableDeferred<Unit>()
-        coEvery { preferences.slotMaps() } coAnswers { gate.await(); emptyMap() }
+        every { preferences.observeSlots() } returns flow { gate.await(); emit(PortfolioSlotState(emptyMap(), 1L)) }
         val vm = viewModel(source())
         assertTrue(vm.model.value != null)
         gate.complete(Unit)
+    }
+
+    @Test fun `an absent token scope writes a partial palette but can reproduce the complete v1 seed`() = runTest {
+        val seed = PortfolioSlots.seed(PortfolioLens.TOKENS)
+        val source = source()
+        val rows = seed.keys.mapIndexed { i, id -> holding(MAIN, PortfolioFixtures.token(id, "T$i", 1.0), (i + 1).toString()) }
+        source.snapshots.value = source.snapshots.value.copy(holdings = rows)
+        val vm = viewModel(source)
+        assertEquals(seed, vm.model.value!!.slots)
+        coVerify(exactly = 0) { preferences.updateSlots(any(), match { "all|tokens" in it }) }
+
+        source.snapshots.value = source.snapshots.value.copy(holdings = rows.take(1))
+        runCurrent()
+        coVerify { preferences.updateSlots(any(), match { it["all|tokens"] == mapOf(rows.first().token.id to 0) }) }
+    }
+
+    @Test fun `only matching live account and colour generations may save the chart`() = runTest {
+        val source = source()
+        val snap = source.snapshots.value
+        source.snapshots.value = snap.copy(accountGeneration = null, saved = true)
+        val vm = viewModel(source)
+        assertTrue(vm.model.value!!.snapshot.saved)
+        source.snapshots.value = snap.copy(accountGeneration = 2L)
+        runCurrent()
+        coVerify(exactly = 0) { preferences.updateSlots(any(), any()) }
+        source.snapshots.value = snap
+        runCurrent()
+        coVerify { preferences.updateSlots(PortfolioSlotState(emptyMap(), 1L), any()) }
     }
 
     @Test fun `the stored scope is read before the first picture, so it never flashes All wallets`() = runTest {
@@ -462,6 +658,96 @@ class PortfolioViewModelTest {
         gate.complete(Unit)
         advanceUntilIdle()
         assertEquals(PortfolioScope.SELECTED, vm.model.value?.scope)
+    }
+
+    @Test fun `a delayed startup scope cannot reopen other wallets after an explicit selection`() = runTest {
+        val loaded = CompletableDeferred<Unit>()
+        val fake = source()
+        val live = mockk<LivePortfolioSource>(relaxed = true) {
+            every { savedPicture() } returns SavedPicture(fake.snapshots.value.copy(saved = true), PortfolioScope.ALL)
+            every { observe() } returns fake.snapshots
+            every { isSample } returns false
+        }
+        coEvery { preferences.scope() } coAnswers { loaded.await(); PortfolioScope.ALL }
+        val vm = PortfolioViewModel(
+            live, preferences, Optional.empty(), walletRouter, assetsRouter, polkaswapRouter, mainRouter, swapInteractor,
+        )
+        backgroundScope.launch { vm.model.collect {} }
+        runCurrent()
+        vm.selectWallet(MAIN)
+        runCurrent()
+        assertEquals(PortfolioScope.SELECTED, vm.model.value?.scope)
+        loaded.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(MAIN), vm.model.value?.walletIds)
+        coVerify(exactly = 1) { preferences.setScope(PortfolioScope.SELECTED) }
+        coVerify(exactly = 1) { live.rememberScope(PortfolioScope.SELECTED) }
+        coVerify(exactly = 0) { live.rememberScope(PortfolioScope.ALL) }
+    }
+
+    @Test fun `scope writes finish in order and a repeated choice repairs both stores`() = runTest {
+        val live = mockk<LivePortfolioSource>(relaxed = true)
+        val release = CompletableDeferred<Unit>()
+        val mirrors = mutableListOf<PortfolioScope?>()
+        var cached: PortfolioScope? = null
+        var stored: PortfolioScope? = null
+        coEvery { preferences.setScope(any()) } answers { stored = firstArg() }
+        var skipSelectedOnce = true
+        coEvery { live.rememberScope(any()) } coAnswers {
+            val scope = firstArg<PortfolioScope?>()
+            if (scope == PortfolioScope.ALL) release.await()
+            mirrors += scope
+            if (scope == PortfolioScope.SELECTED && skipSelectedOnce) skipSelectedOnce = false else cached = scope
+        }
+        val vm = viewModel(source(), live)
+        vm.selectAllWallets()
+        runCurrent()
+        vm.selectWallet(MAIN)
+        runCurrent()
+        assertEquals(PortfolioScope.SELECTED, vm.model.value?.scope)
+        release.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(PortfolioScope.SELECTED, mirrors.last())
+        assertEquals(PortfolioScope.ALL, cached)
+        stored = PortfolioScope.ALL // Another dashboard has persisted a choice.
+        vm.selectWallet(MAIN)
+        advanceUntilIdle()
+        assertEquals(PortfolioScope.SELECTED, stored)
+        assertEquals(PortfolioScope.SELECTED, cached)
+        coVerify(exactly = 2) { preferences.setScope(PortfolioScope.SELECTED) }
+        coVerify(exactly = 2) { live.rememberScope(PortfolioScope.SELECTED) }
+    }
+
+    @Test fun `opening all wallets during an account switch keeps the newer scope choice`() = runTest {
+        val release = CompletableDeferred<Unit>()
+        val fake = source().apply { selectionGate = release }
+        val vm = viewModel(fake)
+        vm.selectWallet(SAVINGS)
+        runCurrent()
+        assertTrue(vm.busy.value)
+        vm.selectAllWallets()
+        release.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf(SAVINGS), fake.selected)
+        assertEquals(SAVINGS, vm.model.value?.selectedWallet?.id)
+        assertEquals(PortfolioScope.ALL, vm.model.value?.scope)
+        coVerify(exactly = 0) { preferences.setScope(PortfolioScope.SELECTED) }
+    }
+
+    @Test fun `a repeated wallet pick during its switch keeps the original selection`() = runTest {
+        val release = CompletableDeferred<Unit>()
+        val fake = source().apply { selectionGate = release }
+        val vm = viewModel(fake)
+        vm.selectWallet(SAVINGS)
+        runCurrent()
+        vm.selectWallet(SAVINGS)
+        runCurrent()
+        release.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf(SAVINGS), fake.selected)
+        assertEquals(PortfolioScope.SELECTED, vm.model.value?.scope)
+        assertEquals(SAVINGS, vm.model.value?.selectedWallet?.id)
+        coVerify(exactly = 1) { preferences.setScope(PortfolioScope.SELECTED) }
     }
 
     @Test fun `a wallet that was read and holds nothing is empty, an unread one is not`() = runTest {
@@ -600,6 +886,64 @@ class PortfolioViewModelTest {
         verify(exactly = 0) { assetsRouter.showContacts(any()) }
     }
 
+    @Test fun `send requires a holding that is still present visible and sendable after the switch`() = runTest {
+        for (updated in listOf(savingsXor.copy(sendAvailable = false), savingsXor.copy(hidden = true), null)) {
+            val gate = CompletableDeferred<Unit>()
+            val fake = source().apply { selectionGate = gate }
+            val vm = viewModel(fake)
+            vm.send(savingsXor.key)
+            runCurrent()
+            assertEquals(listOf(SAVINGS), fake.selected)
+            fake.snapshots.update { it.copy(holdings = listOfNotNull(mainXor, updated)) }
+            gate.complete(Unit)
+            advanceUntilIdle()
+        }
+        verify(exactly = 0) { assetsRouter.showContacts(any()) }
+    }
+
+    @Test fun `nexus send and details require a fresh tap when the source address changes`() = runTest {
+        val original = holding(SAVINGS, xor, "7", network = WalletNetworkId.TAIRA)
+        val updated = original.copy(address = "updated-taira")
+        for (send in listOf(true, false)) {
+            val gate = CompletableDeferred<Unit>()
+            val fake = source().apply {
+                selectionGate = gate
+                snapshots.update { it.copy(holdings = listOf(original)) }
+            }
+            val vm = viewModel(fake)
+            val effects = effectsOf(vm)
+            val open = if (send) vm::send else vm::openAssetDetails
+            open(original.key)
+            runCurrent()
+            assertEquals(listOf(SAVINGS), fake.selected)
+            fake.snapshots.update { it.copy(holdings = listOf(updated)) }
+            gate.complete(Unit)
+            advanceUntilIdle()
+            assertTrue(effects.isEmpty())
+
+            open(updated.key)
+            advanceUntilIdle()
+            val expected = if (send) PortfolioEffect.OpenNexusSend(SAVINGS, updated.network, updated.address, null, null)
+                else PortfolioEffect.OpenNexusPage(SAVINGS, updated.network, updated.address)
+            assertEquals(listOf(expected), effects)
+        }
+    }
+
+    @Test fun `hidden holdings and sample detail links cannot start a wallet switch`() = runTest {
+        val hidden = savingsXor.copy(hidden = true)
+        val fake = source().apply { snapshots.update { it.copy(holdings = listOf(hidden)) } }
+        val vm = viewModel(fake)
+        vm.send(hidden.key)
+        vm.openAssetDetails(hidden.key)
+        val sample = source(sample = true)
+        viewModel(sample).openAssetDetails(savingsXor.key)
+        advanceUntilIdle()
+        assertTrue(fake.selected.isEmpty())
+        assertTrue(sample.selected.isEmpty())
+        verify(exactly = 0) { assetsRouter.showContacts(any()) }
+        verify(exactly = 0) { assetsRouter.showAssetDetails(any()) }
+    }
+
     @Test fun `a holding's full page is SORA2's asset page or that network's XOR page`() = runTest {
         val fake = source()
         val vm = viewModel(fake)
@@ -627,6 +971,37 @@ class PortfolioViewModelTest {
         assertEquals(listOf(SAVINGS), fake.selected)
         assertNull(vm.sheet.value)
         verify { walletRouter.openQrCodeFlow() }
+    }
+
+    @Test fun `a cached selected wallet cannot confirm a receive handoff`() = runTest {
+        val fake = source().apply { publishSelection = false }
+        val vm = viewModel(fake)
+        vm.receiveOnSora2(SAVINGS)
+        runCurrent()
+        val saved = fake.snapshots.value.let { picture ->
+            picture.copy(saved = true, wallets = picture.wallets.map { it.copy(selected = it.id == SAVINGS) })
+        }
+        fake.snapshots.value = saved
+        runCurrent()
+        verify(exactly = 0) { walletRouter.openQrCodeFlow() }
+        assertTrue(vm.busy.value)
+        fake.snapshots.value = saved.copy(saved = false)
+        runCurrent()
+        verify(exactly = 1) { walletRouter.openQrCodeFlow() }
+        assertFalse(vm.busy.value)
+    }
+
+    @Test fun `a removed wallet cannot be selected from an old picker row`() = runTest {
+        val fake = source()
+        val vm = viewModel(fake)
+        val effects = effectsOf(vm)
+        vm.onQuickSend()
+        fake.snapshots.update { it.copy(wallets = it.wallets.filter { wallet -> wallet.id != SAVINGS }) }
+        runCurrent()
+        vm.onPickWallet(WalletAction.SEND, SAVINGS)
+        advanceUntilIdle()
+        assertTrue(fake.selected.isEmpty())
+        assertTrue(effects.isEmpty())
     }
 
     @Test fun `failed wallet switch reports failure and never navigates`() = runTest {
@@ -659,8 +1034,12 @@ class PortfolioViewModelTest {
         vm.receiveOnSora2(SAVINGS)
         runCurrent()
         vm.selectWallet(SAVINGS)
+        vm.send(mainXor.key)
+        vm.openAssetDetails(mainXor.key)
         runCurrent()
         assertEquals(listOf(SAVINGS), fake.selected)
+        verify(exactly = 0) { assetsRouter.showContacts(any()) }
+        verify(exactly = 0) { assetsRouter.showAssetDetails(any()) }
         gate.complete(Unit)
         advanceUntilIdle()
         assertFalse(vm.busy.value)

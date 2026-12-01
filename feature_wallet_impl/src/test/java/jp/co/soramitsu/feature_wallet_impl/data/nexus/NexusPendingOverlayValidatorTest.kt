@@ -8,6 +8,7 @@ import jp.co.soramitsu.core_db.dao.WalletIdentityDao
 import jp.co.soramitsu.core_db.model.NetworkAccountLocal
 import jp.co.soramitsu.core_db.model.PendingNetworkTransactionLocal
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -120,6 +121,29 @@ class NexusPendingOverlayValidatorTest {
         assertEquals(true, normalAccess.allowsQualifiedReads)
         assertEquals(true, normalAccess.projectsPending)
         assertEquals(true, normalAccess.allowsSends)
+    }
+
+    @Test
+    fun `a batch shares equal recipient strings while validating every transfer and chain`() {
+        val first = pending()
+        val second = first.copy(localId = "second", recipient = String(first.recipient.toCharArray()))
+        val other = first.copy(localId = "third", recipient = IrohaAddressCodec.encode(ByteArray(32) { 9 }, network.chainDiscriminant))
+        fun project(rows: List<PendingNetworkTransactionLocal>, discriminant: Int = network.chainDiscriminant) =
+            NexusPendingOverlayValidator.projectForPortfolio(rows, first.walletId, first.networkId, network.chainId, discriminant)
+
+        val rows = (project(listOf(first, other, second)) as NexusPendingOverlayValidator.Projection.Valid).transactions
+        assertEquals(listOf(first.recipient, other.recipient, second.recipient), rows.map { it.recipient })
+        assertSame(rows.first().recipient, rows.last().recipient)
+        for (invalid in listOf(
+            second.copy(amount = "0.00"),
+            second.copy(walletId = "elsewhere"),
+            second.copy(state = "UNKNOWN", submissionIsAmbiguous = false),
+            second.copy(recipient = second.recipient + "1"),
+            second.copy(recipient = "a".repeat(IrohaAddressCodec.MAX_ADDRESS_CHARACTERS + 1)),
+        )) {
+            assertEquals(NexusPendingOverlayValidator.Projection.RecoveryRequired, project(listOf(first, invalid)))
+        }
+        assertEquals(NexusPendingOverlayValidator.Projection.RecoveryRequired, project(listOf(first, second), NexusNetworks.taira.chainDiscriminant))
     }
 
     @Test

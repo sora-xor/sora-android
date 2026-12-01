@@ -113,6 +113,7 @@ import jp.co.soramitsu.common.util.testTagAsId
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.FreshnessKind
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioGroup
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioHolding
+import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioWallet
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioReadiness
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioScope
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.Readiness
@@ -1115,6 +1116,7 @@ private fun TokenRow(model: PortfolioModel, group: PortfolioGroup, format: Portf
                     HoldingRow(
                         model = model,
                         holding = holding,
+                        wallet = model.snapshot.walletForRow(holding.walletId, group.holdings.size),
                         format = format,
                         onClick = { actions.onOpenToken(holding.token.id, holding.key) },
                     )
@@ -1140,13 +1142,13 @@ private fun HoldingsWell(content: @Composable () -> Unit) {
 internal fun HoldingRow(
     model: PortfolioModel,
     holding: PortfolioHolding,
+    wallet: PortfolioWallet?,
     format: PortfolioFormat,
     onClick: () -> Unit,
 ) {
     val n = MaterialTheme.neon
-    val wallet = model.wallet(holding.walletId)
     val readiness = PortfolioReadiness.readiness(holding)
-    val numbers = format.rowNumbers(listOf(holding), holding.total, holding.token.symbol)
+    val numbers = format.rowNumbers(holding)
     Row(
         modifier = Modifier
             .fillMaxWidth()

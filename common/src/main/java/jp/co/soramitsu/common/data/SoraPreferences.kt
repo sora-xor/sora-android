@@ -34,6 +34,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import androidx.datastore.preferences.preferencesDataStoreFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
@@ -73,6 +74,20 @@ class SoraPreferences(
         dataStore.edit {
             it[stringPreferencesKey(field)] = value
         }
+    }
+
+    /** Read and replace one string in a single DataStore transaction. Null deletes the key. */
+    suspend fun updateString(field: String, transform: (String?) -> String?) {
+        val key = stringPreferencesKey(field)
+        dataStore.edit { values ->
+            val value = transform(values[key])
+            if (value == null) values.remove(key) else values[key] = value
+        }
+    }
+
+    fun getStringFlow(field: String): Flow<String> {
+        val key = stringPreferencesKey(field)
+        return dataStore.data.map { it[key].orEmpty() }.distinctUntilChanged()
     }
 
     /**
@@ -418,12 +433,21 @@ class SoraPreferences(
         clearAll: Boolean,
         expectedBeforeHash: String,
         expectedAfterHash: String,
+        removedWalletIds: Set<String> = emptySet(),
     ) {
         check(
             WalletPreferenceIntegrity.isSha256(expectedBeforeHash) &&
                 WalletPreferenceIntegrity.isSha256(expectedAfterHash)
         ) { "WALLET_DELETION_PREFERENCE_HASH_INVALID" }
         dataStore.edit { preferences ->
+            // Apply on journal replay as well. A dashboard can have written colours between phases.
+            val chart = stringPreferencesKey(PortfolioChartStorage.KEY)
+            if (clearAll) {
+                preferences.remove(chart)
+            } else if (removedWalletIds.isNotEmpty() && chart in preferences) {
+                val retained = PortfolioChartStorage.retain(preferences[chart]) { it !in removedWalletIds }
+                if (retained == null) preferences.remove(chart) else preferences[chart] = retained
+            }
             val beforeHash = preferences.walletState().hash()
             if (beforeHash != expectedAfterHash) {
                 check(beforeHash == expectedBeforeHash) {

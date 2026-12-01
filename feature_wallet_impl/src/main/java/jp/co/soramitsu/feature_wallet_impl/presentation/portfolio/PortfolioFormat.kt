@@ -74,6 +74,16 @@ internal class PortfolioFormat(
         }
     }
 
+    fun rowNumbers(holding: PortfolioHolding): RowNumbers {
+        val value = holding.fiatContribution
+        val detail = when {
+            value > 0.0 -> fiat(value)
+            holding.network.isTestnet || holding.token.price == null -> null
+            else -> fiat(0.0)
+        }
+        return RowNumbers(amount(holding.total, holding.token.symbol), detail)
+    }
+
     /** "+$148.2" / "-$12": the sign is always shown. */
     fun signedFiat(value: Double): String = (if (value < 0) "-" else "+") + fiat(abs(value))
 

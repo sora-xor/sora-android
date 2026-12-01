@@ -13,7 +13,7 @@ kotlin {
 android {
     namespace = "jp.co.soramitsu.xcrypto"
     compileSdk = 37
-    ndkVersion = "28.0.12674087"
+    ndkVersion = libs.versions.ndk.get()
 
     defaultConfig {
         minSdk = 26

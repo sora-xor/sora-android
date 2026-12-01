@@ -137,10 +137,11 @@ class NexusTransactionCoordinator @Inject constructor(
         val quote = signer.quote(signingRequest)
         validateQuote(signingRequest, quote)
         validateQuoteExpiry(network, quote)
-        val fee = canonicalPositiveFee(quote.fee)
+        val fee = canonicalNonNegativeQuantity(quote.fee)
         requireNetworkXorQuantity(network, fee)
         requireNetworkXorQuantity(network, balance.quantity)
-        check(canonicalNonNegativeQuantity(balance.quantity).toBigDecimalExact() >=
+        val availableBalance = canonicalNonNegativeQuantity(balance.quantity)
+        check(availableBalance.toBigDecimalExact() >=
             canonicalAmount.toBigDecimalExact() + fee.toBigDecimalExact()) {
             "NEXUS_INSUFFICIENT_XOR"
         }
@@ -150,7 +151,7 @@ class NexusTransactionCoordinator @Inject constructor(
             canonicalAmount = canonicalAmount,
             assetDefinitionId = xorDefinition.id,
             fee = fee,
-            availableBalance = canonicalNonNegativeQuantity(balance.quantity),
+            availableBalance = availableBalance,
             quoteIdentity = quote.quoteIdentity,
             signingRequest = signingRequest,
             quote = quote,
@@ -214,7 +215,7 @@ class NexusTransactionCoordinator @Inject constructor(
         val freshQuote = signer.quote(prepared.signingRequest)
         validateQuote(prepared.signingRequest, freshQuote)
         validateQuoteExpiry(network, freshQuote)
-        val freshFee = canonicalPositiveFee(freshQuote.fee)
+        val freshFee = canonicalNonNegativeQuantity(freshQuote.fee)
         check(
             freshQuote.quoteIdentity == prepared.quoteIdentity &&
                 freshFee == prepared.fee &&
@@ -253,7 +254,7 @@ class NexusTransactionCoordinator @Inject constructor(
             val finalQuote = signer.quote(prepared.signingRequest)
             validateQuote(prepared.signingRequest, finalQuote)
             validateQuoteExpiry(network, finalQuote)
-            val finalFee = canonicalPositiveFee(finalQuote.fee)
+            val finalFee = canonicalNonNegativeQuantity(finalQuote.fee)
             check(
                 finalQuote.quoteIdentity == freshQuote.quoteIdentity &&
                     finalFee == freshFee &&
@@ -528,7 +529,7 @@ class NexusTransactionCoordinator @Inject constructor(
             "NEXUS_QUOTE_ASSET_MISMATCH"
         }
         check(quote.amount == request.amount) { "NEXUS_QUOTE_AMOUNT_MISMATCH" }
-        canonicalPositiveFee(quote.fee).also {
+        canonicalNonNegativeQuantity(quote.fee).also {
             requireNetworkXorQuantity(request.network, it)
         }
         check(quote.quoteIdentity.isNotBlank()) { "NEXUS_QUOTE_IDENTITY_MISSING" }
@@ -562,7 +563,7 @@ class NexusTransactionCoordinator @Inject constructor(
         }
         validateQuote(prepared.signingRequest, prepared.quote)
         check(
-            canonicalPositiveFee(prepared.quote.fee) == prepared.fee &&
+            canonicalNonNegativeQuantity(prepared.quote.fee) == prepared.fee &&
                 prepared.quote.quoteIdentity == prepared.quoteIdentity
         ) { "NEXUS_PREPARED_QUOTE_MISMATCH" }
     }
@@ -660,24 +661,12 @@ class NexusTransactionCoordinator @Inject constructor(
 
     private fun canonicalPositiveQuantity(value: String): String {
         val canonical = canonicalNonNegativeQuantity(value)
-        check(canonical.toBigDecimalExact().signum() > 0) { "NEXUS_AMOUNT_NOT_POSITIVE" }
+        check(canonical != "0") { "NEXUS_AMOUNT_NOT_POSITIVE" }
         return canonical
     }
 
-    private fun canonicalPositiveFee(value: String): String {
-        val canonical = canonicalNonNegativeQuantity(value)
-        check(canonical.toBigDecimalExact().signum() >= 0) { "NEXUS_FEE_NEGATIVE" }
-        return canonical
-    }
-
-    private fun canonicalNonNegativeQuantity(value: String): String {
-        check(NexusQuantityContract.isWireQuantity(value)) {
-            "NEXUS_INVALID_QUANTITY"
-        }
-        val decimal = value.toBigDecimalExact()
-        check(decimal.signum() >= 0) { "NEXUS_INVALID_QUANTITY" }
-        return decimal.stripTrailingZeros().toPlainString()
-    }
+    private fun canonicalNonNegativeQuantity(value: String): String =
+        checkNotNull(NexusQuantityContract.canonicalWireQuantityOrNull(value)) { "NEXUS_INVALID_QUANTITY" }
 
     private fun requireNetworkXorQuantity(
         network: jp.co.soramitsu.common.nexus.NexusNetwork,

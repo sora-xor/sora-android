@@ -1,7 +1,10 @@
 package jp.co.soramitsu.feature_wallet_impl.data.portfolio
 
+import java.io.IOException
 import java.math.BigDecimal
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
+import javax.inject.Singleton
 import kotlin.coroutines.CoroutineContext
 import jp.co.soramitsu.common.account.SoraAccount
 import jp.co.soramitsu.common.domain.Asset
@@ -25,7 +28,9 @@ import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioWallet
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.WalletSync
 import jp.co.soramitsu.sora.substrate.substrate.ConnectionManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -36,27 +41,124 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.produceIn
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.scan
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** What the first frame shows: the last saved picture, and the person's scope. */
 data class SavedPicture(val snapshot: PortfolioSnapshot, val scope: PortfolioScope?)
+
+/** Canonical exponents preserve negative scales and omit zero padding for dust in this private cache. */
+private fun BigDecimal.savedAmountText(): String {
+    val scale = scale()
+    // BigDecimal uses scientific notation below adjusted exponent -6. Keep ordinary balances
+    // on the plain writer so formatting a fresh snapshot doesn't also cache strings on them.
+    return if (scale < 0 || (scale >= 7 && scale - precision() >= 6)) toString() else toPlainString()
+}
+
+/** Project only the current roster, preserving the order of each wallet's rows within each network list. */
+internal fun PortfolioSnapshot.toSavedPortfolio(): SavedPortfolio {
+    val savedWallets = wallets.associateBy(PortfolioWallet::id) { wallet ->
+        val walletSync = sync[wallet.id]
+        val rows = holdingsForWallet(wallet.id)
+        val sora2 = ArrayList<SavedBalance>(rows.size)
+        val networks = mutableListOf<SavedNetworkBalance>()
+        for (holding in rows) {
+            val total = holding.total.savedAmountText()
+            if (holding.network == WalletNetworkId.SORA2) {
+                // BigDecimal equality includes scale, so 2.0 and 2.00 keep different text.
+                val transferable = if (holding.transferable == holding.total) total else holding.transferable.savedAmountText()
+                sora2.add(SavedBalance(holding.token, total, transferable, holding.hidden))
+            } else {
+                networks.add(SavedNetworkBalance(holding.network.wireId, holding.address, total))
+            }
+        }
+        SavedWallet(
+            name = wallet.name, read = walletSync?.unread != true, readAtMillis = walletSync?.refreshedAtMillis,
+            sora2 = sora2, networks = networks,
+        )
+    }
+    return SavedPortfolio(
+        fiatSymbol = fiatSymbol,
+        xor = holdings.firstOrNull { it.token.id == AssetHolder.XOR_ASSET_ID }?.token,
+        wallets = savedWallets,
+        pricesReadAtMillis = pricesReadAtMillis,
+    )
+}
+
+/** Every dashboard and background prune observes the same ordered account-list changes. */
+@Singleton
+class PortfolioAccountRosters @Inject constructor(
+    private val users: UserRepository,
+    private val cache: PortfolioAccountCache,
+) {
+    data class Roster(
+        val accounts: List<SoraAccount>,
+        val generation: Long,
+        val walletEpochs: Map<String, Long>,
+        internal val deletionRevision: Long,
+    )
+
+    internal val deletionRevision: Long get() = cache.deletions.value
+    internal fun isCurrent(roster: Roster) = roster.deletionRevision == deletionRevision
+    internal fun isCurrentWallet(id: String, epoch: Long) = cache.isCurrentWallet(id, epoch)
+
+    private val current = MutableStateFlow<Roster?>(null)
+    private val reader = Mutex()
+
+    // One active subscriber reads Room and prunes the store. If it leaves, the next subscriber
+    // takes over. When all subscribers leave, both the Room collection and replay stop.
+    fun observe(): Flow<Roster> = channelFlow {
+        val subscription = launch(start = CoroutineStart.UNDISPATCHED) {
+            current.filterNotNull().collect { if (isCurrent(it)) send(it) }
+        }
+        try {
+            reader.withLock {
+                try {
+                    cache.deletions.collectLatest { revision ->
+                        current.value = null
+                        users.flowSoraAccountsList().distinctUntilChanged().collect { accounts ->
+                            val ids = accounts.mapTo(HashSet()) { it.substrateAddress }
+                            // Complete both local edits if the last collector stops during a roster change.
+                            withContext(NonCancellable) {
+                                cache.observeRoster(ids, revision) { generation, epochs ->
+                                    current.value = Roster(accounts, generation, epochs, revision)
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    current.value = null
+                }
+            }
+        } finally {
+            subscription.cancel()
+        }
+    }
+}
 
 /**
  * Every wallet's real holdings.
@@ -79,6 +181,7 @@ class LivePortfolioSource @Inject constructor(
     private val nexusPortfolioRepository: NexusPortfolioRepository,
     private val connectionManager: ConnectionManager,
     private val readStore: PortfolioReadStore,
+    private val rosters: PortfolioAccountRosters,
 ) : PortfolioSource {
 
     internal var clock: () -> Long = System::currentTimeMillis
@@ -129,6 +232,10 @@ class LivePortfolioSource @Inject constructor(
     private val failedReads = MutableStateFlow<Set<String>>(emptySet())
     private val lastReadsState = MutableStateFlow<Map<String, Long>>(emptyMap())
     private val readPermits = Semaphore(MAX_PARALLEL_READS)
+    private val cacheLock = Any()
+    private val restoreLock = Mutex()
+    private var generation = Long.MIN_VALUE
+    private var walletEpochs = emptyMap<String, Long>()
     private var lastSelectedId: String? = null
     private var savedFiatSymbol: String? = null
     private var savedXor: PortfolioToken? = null
@@ -140,46 +247,64 @@ class LivePortfolioSource @Inject constructor(
 
     override val lastReads: StateFlow<Map<String, Long>> = lastReadsState.asStateFlow()
 
-    override fun observe(): Flow<PortfolioSnapshot> = flow {
-        restoreSavedReads()
-        emitAll(liveSnapshots())
-    }.transformLatest { snapshot ->
-        emit(snapshot)
-        // Quietly, once the picture has settled for a moment.
-        delay(SAVE_DELAY_MS)
-        saveReads(snapshot)
-    }.flowOn(workContext)
+    /** Apply the same account lifetimes to every per-wallet fallback, including reads still in flight. */
+    private fun retainRoster(roster: PortfolioAccountRosters.Roster): Boolean = synchronized(cacheLock) {
+        if (roster.generation < generation || !rosters.isCurrent(roster)) return@synchronized false
+        if (roster.walletEpochs !== walletEpochs) {
+            fun retained(id: String) = walletEpochs[id]?.let { it == roster.walletEpochs[id] } == true
+            reads.value = reads.value.filterKeys(::retained)
+            savedNetworks.value = savedNetworks.value.filterKeys(::retained)
+            rememberedRows.value = rememberedRows.value.filterKeys(::retained)
+            failedReads.value = failedReads.value.filterTo(mutableSetOf(), ::retained)
+            lastReadsState.value = lastReadsState.value.filterKeys(::retained)
+            lastSelectedId = lastSelectedId?.takeIf(::retained)
+            walletEpochs = roster.walletEpochs
+        }
+        generation = roster.generation
+        true
+    }
 
-    private fun liveSnapshots(): Flow<PortfolioSnapshot> =
-        userRepository.flowSoraAccountsList()
-            .distinctUntilChanged()
-            .flatMapLatest { accounts ->
-                val ids = accounts.map { it.substrateAddress }.toSet()
-                rememberedRows.update { rows -> rows.filterKeys { it in ids } }
-                if (accounts.isEmpty()) {
-                    flowOf(PortfolioSnapshot.EMPTY)
-                } else {
-                    combine(
-                        combine(accounts.map(::observeWallet)) { it.toList() },
-                        combine(selectedWalletId(), reads, ::Pair),
-                        combine(savedNetworks, failedReads, ::Pair),
-                        observeTokens(),
-                        observeNode(),
-                    ) { raws, (selectedId, freshReads), (saved, failed), tokens, node ->
-                        build(accounts, selectedId, raws, freshReads, saved, failed, tokens, node)
-                    }
+    private inline fun ifCurrentWallet(id: String, epoch: Long, update: () -> Unit) {
+        synchronized(cacheLock) { if (walletEpochs[id] == epoch && rosters.isCurrentWallet(id, epoch)) update() }
+    }
+
+    override fun observe(): Flow<PortfolioSnapshot> = rosters.observe()
+        .flatMapLatest { roster ->
+            if (!retainRoster(roster)) return@flatMapLatest emptyFlow()
+            restoreSavedReads(roster)
+            val (accounts, generation, epochs) = roster
+            val snapshots = if (accounts.isEmpty()) {
+                flowOf(PortfolioSnapshot.EMPTY)
+            } else {
+                combine(
+                    combine(accounts.map { observeWallet(it, epochs.getValue(it.substrateAddress)) }) { it.toList() },
+                    combine(selectedWalletId(generation), reads, ::Pair),
+                    combine(savedNetworks, failedReads, ::Pair),
+                    observeTokens(),
+                    observeNode(),
+                ) { raws, (selectedId, freshReads), (saved, failed), tokens, node ->
+                    build(accounts, selectedId, raws, freshReads, saved, failed, tokens, node, generation)
                 }
             }
+            snapshots.transformLatest { snapshot ->
+                if (!rosters.isCurrent(roster)) return@transformLatest
+                emit(snapshot)
+                if (snapshot.wallets.isNotEmpty()) {
+                    delay(SAVE_DELAY_MS)
+                    saveReads(snapshot, generation)
+                }
+            }
+        }.flowOn(workContext)
 
     /**
      * Each wallet is observed by its own address, whichever is selected: a switch restarts no read,
      * and every wallet keeps its numbers and its networks' addresses through it.
      */
-    private fun selectedWalletId(): Flow<String> =
+    private fun selectedWalletId(generation: Long): Flow<String> =
         userRepository.flowCurSoraAccount()
             .map { it.substrateAddress }
             .distinctUntilChanged()
-            .onEach(::onSelectionChanged)
+            .onEach { onSelectionChanged(it, generation) }
 
     /**
      * The picture as it was last saved, for the very first frame: read from disk right now, so it
@@ -190,19 +315,27 @@ class LivePortfolioSource @Inject constructor(
      * the wallets it shows (Forget all, then a new wallet), they must not flash on the new home.
      */
     fun savedPicture(): SavedPicture? {
+        val revision = rosters.deletionRevision
         val selectedId = userRepository.curSoraAccountIfLoaded()?.substrateAddress ?: return null
         val saved = readStore.loadNow() ?: return null
         if (selectedId !in saved.wallets) return null
-        val xorToken = saved.xor?.toToken() ?: FALLBACK_XOR
-        val oldPrices = PortfolioFreshness.pricesAreOld(saved.pricesReadAtMillis, clock())
-        return SavedPicture(
+        val currentPrices = !PortfolioFreshness.pricesAreOld(saved.pricesReadAtMillis, clock())
+        val tokenOf = saved.tokenDecoder(currentPrices)
+        val xorToken = saved.xor?.let(tokenOf) ?: FALLBACK_XOR
+        val picture = SavedPicture(
             snapshot = PortfolioSnapshot(
                 wallets = saved.wallets.map { (id, wallet) ->
                     PortfolioWallet(id, wallet.name, id == selectedId)
                 },
-                holdings = saved.wallets.flatMap { (id, wallet) ->
-                    sora2Holdings(id, false, null, wallet.toRead(), priced = { it.withChangeIf(!oldPrices) }) +
-                        nexusHoldings(id, null, wallet.networks, xorToken.withChangeIf(!oldPrices))
+                holdings = buildList {
+                    for ((id, wallet) in saved.wallets) {
+                        val balances = wallet.decodeBalances { row, total, transferable ->
+                            if (total.signum() <= 0) null
+                            else sora2Holding(id, tokenOf(row.token), total, transferable, row.hidden)
+                        }
+                        balances.values.filterNotNullTo(this)
+                        addNexusHoldings(id, null, wallet.networks, xorToken)
+                    }
                 },
                 sync = saved.wallets.mapValues { (_, wallet) ->
                     WalletSync(wallet.readAtMillis, unread = !wallet.read)
@@ -217,6 +350,9 @@ class LivePortfolioSource @Inject constructor(
             ),
             scope = PortfolioScope.fromKey(saved.scope),
         )
+        return picture.takeIf {
+            userRepository.curSoraAccountIfLoaded()?.substrateAddress == selectedId && rosters.deletionRevision == revision
+        }
     }
 
     /** Stores the person's scope with the saved picture, so the first frame has the right one. */
@@ -226,76 +362,87 @@ class LivePortfolioSource @Inject constructor(
      * The saved reads come first and stay until something newer replaces them. A read taken since
      * this source started is never replaced by what was saved before it.
      */
-    private suspend fun restoreSavedReads() {
-        if (restored) return
-        restored = true
+    private suspend fun restoreSavedReads(roster: PortfolioAccountRosters.Roster) = restoreLock.withLock {
+        if (restored) return@withLock
         val saved = try {
             readStore.load()
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
             null
-        } ?: return
-        savedFiatSymbol = saved.fiatSymbol
-        savedXor = saved.xor?.toToken()
-        savedPricesReadAt = saved.pricesReadAtMillis
-        reads.update { current ->
-            saved.wallets.filterValues { it.read }.mapValues { (_, wallet) -> wallet.toRead() } + current
         }
-        savedNetworks.value = saved.wallets.filterValues { it.read }.mapValues { it.value.networks }
+        synchronized(cacheLock) {
+            if (generation != roster.generation || !rosters.isCurrent(roster)) return@withLock
+            if (saved != null) {
+                val tokenOf = saved.tokenDecoder(currentPrices = true)
+                savedFiatSymbol = saved.fiatSymbol
+                savedXor = saved.xor?.let(tokenOf)
+                savedPricesReadAt = saved.pricesReadAtMillis
+                val known = saved.wallets.filter { (id, wallet) -> wallet.read && id in walletEpochs }
+                reads.value = known.mapValues { (_, wallet) ->
+                    val balances = wallet.decodeBalances { row, total, transferable ->
+                        ReadBalance(tokenOf(row.token), total, transferable, row.hidden)
+                    }
+                    WalletRead(wallet.readAtMillis, balances)
+                } + reads.value
+                savedNetworks.value = known.mapValues { it.value.networks } + savedNetworks.value
+            }
+            restored = true
+        }
     }
 
-    private fun SavedToken.toToken() = PortfolioToken(id, symbol, name, iconUri, precision, price, change)
-
-    private fun PortfolioToken.toSaved() = SavedToken(id, symbol, name, iconUri, precision, price, change24h)
+    private fun SavedPortfolio.tokenDecoder(currentPrices: Boolean): (SavedToken) -> PortfolioToken {
+        fun decode(token: SavedToken) = token.withChangeIf(currentPrices)
+        if (wallets.size < 2) return ::decode
+        // Legacy wallets may have different metadata for the same id. Share only exact matches.
+        val tokens = HashMap<String, Pair<SavedToken, PortfolioToken>>()
+        return { token ->
+            val cached = tokens[token.id]
+            if (cached != null && cached.first == token) cached.second
+            else decode(token).also { tokens[token.id] = token to it }
+        }
+    }
 
     /** An old price says nothing about the last 24 hours. */
-    private fun PortfolioToken.withChangeIf(current: Boolean) = if (current) this else copy(change24h = null)
+    private fun PortfolioToken.withChangeIf(current: Boolean) = if (current || change24h == null) this else copy(change24h = null)
 
-    private fun SavedWallet.toRead() = WalletRead(
-        atMillis = readAtMillis,
-        balances = sora2.mapNotNull { saved ->
-            val total = saved.total.toBigDecimalOrNull() ?: return@mapNotNull null
-            val transferable = saved.transferable.toBigDecimalOrNull() ?: total
-            saved.token.id to ReadBalance(saved.token.toToken(), total, transferable, saved.hidden)
-        }.toMap(),
-    )
+    /** Any 18 decimal digits fit in a signed long. Keep the original scale, including trailing zeros. */
+    private fun String.savedDecimal(): BigDecimal? {
+        if (length > 19) return toBigDecimalOrNull()
+        var unscaled = 0L
+        var digits = 0
+        var point = -1
+        for (index in indices) {
+            val char = this[index]
+            if (char == '.' && point < 0) {
+                point = index
+                continue
+            }
+            val digit = char - '0'
+            if (digit !in 0..9 || digits == 18) return toBigDecimalOrNull()
+            unscaled = 10L * unscaled + digit
+            digits++
+        }
+        if (digits == 0) return null
+        val scale = if (point < 0) 0 else length - point - 1
+        return BigDecimal.valueOf(unscaled, scale)
+    }
 
-    private suspend fun saveReads(snapshot: PortfolioSnapshot) {
-        if (snapshot.wallets.isEmpty()) {
-            readStore.clear()
-            return
+    private inline fun <T> SavedWallet.decodeBalances(
+        transform: (SavedBalance, BigDecimal, BigDecimal) -> T,
+    ): Map<String, T> = buildMap(sora2.size) {
+        // Keep the first valid position and the last valid value, including a zero that clears it.
+        for (row in sora2) {
+            val total = row.total.savedDecimal() ?: continue
+            val transferable = if (row.transferable == row.total) total else row.transferable.savedDecimal() ?: total
+            put(row.token.id, transform(row, total, transferable))
         }
-        // Only the wallets this app still has: a removed wallet's balances go with it.
-        val wallets = snapshot.wallets.associate { wallet ->
-            val sync = snapshot.sync[wallet.id]
-            val holdings = snapshot.holdings.filter { it.walletId == wallet.id }
-            wallet.id to SavedWallet(
-                name = wallet.name,
-                read = sync?.unread != true,
-                readAtMillis = sync?.refreshedAtMillis,
-                sora2 = holdings.filter { it.network == WalletNetworkId.SORA2 }.map { holding ->
-                    SavedBalance(
-                        token = holding.token.toSaved(),
-                        total = holding.total.toPlainString(),
-                        transferable = holding.transferable.toPlainString(),
-                        hidden = holding.hidden,
-                    )
-                },
-                networks = holdings.filter { it.network != WalletNetworkId.SORA2 }.map { holding ->
-                    SavedNetworkBalance(holding.network.wireId, holding.address, holding.total.toPlainString())
-                },
-            )
-        }
+    }
+
+    private suspend fun saveReads(snapshot: PortfolioSnapshot, generation: Long) {
+        val saved = snapshot.toSavedPortfolio()
         try {
-            readStore.save(
-                SavedPortfolio(
-                    fiatSymbol = snapshot.fiatSymbol,
-                    xor = snapshot.holdings.firstOrNull { it.token.id == AssetHolder.XOR_ASSET_ID }?.token?.toSaved(),
-                    wallets = wallets,
-                    pricesReadAtMillis = snapshot.pricesReadAtMillis,
-                )
-            )
+            readStore.save(saved, generation)
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -308,15 +455,16 @@ class LivePortfolioSource @Inject constructor(
      * so the switch time becomes its last sync. The newly selected wallet keeps its last read until
      * its rows hold something.
      */
-    private fun onSelectionChanged(selectedId: String) {
+    private fun onSelectionChanged(selectedId: String, observedGeneration: Long) = synchronized(cacheLock) {
+        if (generation != observedGeneration || selectedId !in walletEpochs) return@synchronized
         val previous = lastSelectedId
         lastSelectedId = selectedId
-        if (previous == null || previous == selectedId) return
+        if (previous == null || previous == selectedId) return@synchronized
         val now = clock()
         reads.update { current -> current + (previous to WalletRead(now, null)) }
     }
 
-    private fun observeWallet(account: SoraAccount): Flow<WalletRaw> {
+    private fun observeWallet(account: SoraAccount, epoch: Long): Flow<WalletRaw> {
         val id = account.substrateAddress
         // Every whitelisted row, whatever its visibility: all the wallet holds. A row flow can wait
         // for the app's remote configuration, so it never holds the first picture back.
@@ -329,7 +477,9 @@ class LivePortfolioSource @Inject constructor(
             }
             .onEach {
                 lastRows = it
-                if (it.confirmed && !it.remembered) rememberedRows.update { rows -> rows + (id to it) }
+                if (it.confirmed && !it.remembered) {
+                    ifCurrentWallet(id, epoch) { rememberedRows.value = rememberedRows.value + (id to it) }
+                }
             }
             .catch { error ->
                 if (error is CancellationException) throw error
@@ -339,7 +489,7 @@ class LivePortfolioSource @Inject constructor(
         // Balances only: the Portfolio view shows no history, so it never asks Torii for one.
         val nexus: Flow<List<NexusPortfolioBalance>?> =
             nexusPortfolioRepository.observeWallet(id, history = false)
-                .onEach { rememberNetworks(id, it) }
+                .onEach { rows -> ifCurrentWallet(id, epoch) { rememberNetworks(id, rows) } }
                 .map<List<NexusPortfolioBalance>, List<NexusPortfolioBalance>?> { it }
                 .onStart { emit(null) }
                 .catch { error ->
@@ -357,7 +507,7 @@ class LivePortfolioSource @Inject constructor(
                 if (!row.networkLive) return@mapNotNull null
                 val quantity = row.xorQuantity?.toBigDecimalOrNull()?.takeIf { it.signum() >= 0 }
                 if (quantity != null) {
-                    SavedNetworkBalance(row.networkId.wireId, row.address, quantity.toPlainString())
+                    SavedNetworkBalance(row.networkId.wireId, row.address, quantity.savedAmountText())
                 } else {
                     previous[row.networkId.wireId]?.takeIf { it.address == row.address }
                 }
@@ -418,6 +568,7 @@ class LivePortfolioSource @Inject constructor(
         failed: Set<String>,
         pricedTokens: PricedTokens,
         node: NodeState,
+        generation: Long,
     ): PortfolioSnapshot {
         val tokens = pricedTokens.tokens
         val currentPrices = !PortfolioFreshness.pricesAreOld(pricedTokens.readAtMillis, clock())
@@ -442,13 +593,12 @@ class LivePortfolioSource @Inject constructor(
             val id = raw.account.substrateAddress
             val read = freshReads[id]
             val rows = raw.rows.assets
-            val sora2 = sora2Holdings(id, id == selectedId, rows, read, priced, raw.rows.confirmed)
-            val nexus = nexusHoldings(id, raw.nexus, saved[id].orEmpty(), xorToken)
-            holdings += sora2
-            holdings += nexus
+            val start = holdings.size
+            holdings += sora2Holdings(id, id == selectedId, rows, read, priced, raw.rows.confirmed)
+            holdings.addNexusHoldings(id, raw.nexus, saved[id].orEmpty(), xorToken)
             val sora2Known = read != null || raw.rows.confirmed
             val unread = !sora2Known ||
-                (sora2.isEmpty() && nexus.isEmpty() && raw.nexus == null && id !in saved)
+                (holdings.size == start && raw.nexus == null && id !in saved)
             val unreachable = buildSet {
                 if (raw.rows.failed || (!sora2Known && id in failed)) add(WalletNetworkId.SORA2)
                 raw.nexus.orEmpty().filter { it.networkLive && it.xorQuantity == null }.forEach { add(it.networkId) }
@@ -473,6 +623,7 @@ class LivePortfolioSource @Inject constructor(
             fiatSymbol = tokenFiatSymbol ?: savedFiatSymbol ?: OptionsProvider.fiatSymbol,
             pricesReadAtMillis = pricedTokens.readAtMillis ?: savedPricesReadAt,
             nodeUp = node.up,
+            accountGeneration = generation,
         )
     }
 
@@ -498,31 +649,29 @@ class LivePortfolioSource @Inject constructor(
         }
         if (useRead) {
             val rowById = rows.orEmpty().associateBy { it.token.id }
-            return checkNotNull(balances).values.filter { it.total.signum() > 0 }.map { balance ->
+            return checkNotNull(balances).values.mapNotNull { balance ->
+                if (balance.total.signum() <= 0) return@mapNotNull null
                 val hidden = rowById[balance.token.id]?.let(::hiddenByUser) ?: balance.hidden
-                PortfolioHolding(
-                    walletId = id,
-                    network = WalletNetworkId.SORA2,
-                    token = priced(balance.token),
-                    total = balance.total,
-                    transferable = balance.transferable.min(balance.total).max(BigDecimal.ZERO),
-                    hidden = hidden,
-                    address = id,
-                )
+                sora2Holding(id, priced(balance.token), balance.total, balance.transferable, hidden)
             }
         }
-        return rows.orEmpty().filter { it.balance.total.signum() > 0 }.map { asset ->
-            PortfolioHolding(
-                walletId = id,
-                network = WalletNetworkId.SORA2,
-                token = priced(portfolioToken(asset.token)),
-                total = asset.balance.total,
-                transferable = asset.balance.transferable.min(asset.balance.total).max(BigDecimal.ZERO),
-                hidden = hiddenByUser(asset),
-                address = id,
-            )
+        return rows.orEmpty().mapNotNull { asset ->
+            if (asset.balance.total.signum() <= 0) return@mapNotNull null
+            sora2Holding(id, priced(portfolioToken(asset.token)), asset.balance.total, asset.balance.transferable, hiddenByUser(asset))
         }
     }
+
+    private fun sora2Holding(
+        id: String, token: PortfolioToken, total: BigDecimal, transferable: BigDecimal, hidden: Boolean,
+    ) = PortfolioHolding(
+        walletId = id,
+        network = WalletNetworkId.SORA2,
+        token = token,
+        total = total,
+        transferable = transferable.min(total).max(BigDecimal.ZERO),
+        hidden = hidden,
+        address = id,
+    )
 
     /**
      * The known tokens start visible, so one turned off is the user's choice. Any other whitelisted
@@ -537,18 +686,17 @@ class LivePortfolioSource @Inject constructor(
      * balance stays, without Send (the network has not confirmed anything yet). A network that
      * answered and no longer lists the wallet (Taira turned off) shows nothing.
      */
-    private fun nexusHoldings(
+    private fun MutableList<PortfolioHolding>.addNexusHoldings(
         id: String,
         rows: List<NexusPortfolioBalance>?,
         saved: List<SavedNetworkBalance>,
         xorToken: PortfolioToken,
-    ): List<PortfolioHolding> {
-        val answered = rows.orEmpty().associateBy { it.networkId }
-        val live = rows.orEmpty().mapNotNull { balance ->
-            val quantity = balance.xorQuantity?.toBigDecimalOrNull()
-            if (!balance.networkLive || quantity == null || quantity.signum() <= 0) {
-                null
-            } else {
+    ) {
+        for (balance in rows.orEmpty()) {
+            if (!balance.networkLive) continue
+            val quantity = balance.xorQuantity?.toBigDecimalOrNull() ?: continue
+            if (quantity.signum() <= 0) continue
+            add(
                 PortfolioHolding(
                     walletId = id,
                     network = balance.networkId,
@@ -558,17 +706,20 @@ class LivePortfolioSource @Inject constructor(
                     hidden = false,
                     address = balance.address,
                     sendAvailable = balance.sendAvailable,
-                )
-            }
+                ),
+            )
         }
-        val remembered = saved.mapNotNull { entry ->
-            val network = WalletNetworkId.fromWireId(entry.network) ?: return@mapNotNull null
-            val answer = answered[network]
-            val waiting = rows == null || (answer != null && answer.networkLive && answer.xorQuantity == null)
-            val quantity = entry.quantity.toBigDecimalOrNull()
-            if (!waiting || quantity == null || quantity.signum() <= 0) {
-                null
-            } else {
+        if (saved.isEmpty()) return
+        val answered = rows?.associateBy { it.networkId }
+        for (entry in saved) {
+            val network = WalletNetworkId.fromWireId(entry.network) ?: continue
+            if (answered != null) {
+                val answer = answered[network] ?: continue
+                if (!answer.networkLive || answer.xorQuantity != null || answer.address != entry.address) continue
+            }
+            val quantity = entry.quantity.toBigDecimalOrNull() ?: continue
+            if (quantity.signum() <= 0) continue
+            add(
                 PortfolioHolding(
                     walletId = id,
                     network = network,
@@ -578,23 +729,39 @@ class LivePortfolioSource @Inject constructor(
                     hidden = false,
                     address = entry.address,
                     sendAvailable = false,
-                )
-            }
+                ),
+            )
         }
-        return live + remembered
     }
 
     /**
-     * Reads every wallet at once, each on its own: a slow wallet or node never holds back the
-     * others, and each answer shows as soon as it arrives.
+     * Reads up to [MAX_PARALLEL_READS] wallets concurrently and publishes each result as it arrives.
+     * The first successful catalog load supplies token IDs and precisions for this refresh.
      */
     override suspend fun refresh(walletIds: Collection<String>) {
         // Nexus balances are re-read for every observer; the repository keeps its own safety checks.
         nexusPortfolioRepository.refresh()
         withContext(workContext) {
-            walletIds.distinct().map { id ->
-                async { readPermits.withPermit { readWallet(id) } }
-            }.awaitAll()
+            // A manual read can outlive the screen that started it. Keep observing account removals
+            // until the last reply, even when there is no other portfolio collector.
+            val changes = rosters.observe().onEach { retainRoster(it) }.conflate().produceIn(this)
+            try {
+                val roster = changes.receive()
+                val requested = walletIds.distinct()
+                val tokens = RefreshTokens(assetsRepository)
+                val next = AtomicInteger()
+                List(minOf(MAX_PARALLEL_READS, requested.size)) {
+                    async {
+                        while (true) {
+                            val id = requested.getOrNull(next.getAndIncrement()) ?: break
+                            val epoch = roster.walletEpochs[id] ?: continue
+                            readPermits.withPermit { readWallet(id, epoch, tokens) }
+                        }
+                    }
+                }.awaitAll()
+            } finally {
+                changes.cancel()
+            }
         }
     }
 
@@ -603,41 +770,65 @@ class LivePortfolioSource @Inject constructor(
      * within [READ_TIMEOUT_MS] (no node, a stalled socket) counts as failed: the wallet keeps its
      * last values and shows their age.
      */
-    private suspend fun readWallet(id: String) {
+    private suspend fun readWallet(id: String, epoch: Long, tokens: RefreshTokens) {
+        if (!rosters.isCurrentWallet(id, epoch)) return
         val read = try {
-            withTimeoutOrNull(READ_TIMEOUT_MS) { readBalances(id) }
+            withTimeoutOrNull(READ_TIMEOUT_MS) {
+                val catalog = tokens.get()
+                // Loading the whitelist can suspend across a deletion and reimport of this address.
+                if (rosters.isCurrentWallet(id, epoch)) readBalances(id, catalog) else null
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
             null
         }
         val now = clock()
-        if (read != null) {
-            reads.update { it + (id to WalletRead(now, read)) }
-            failedReads.update { it - id }
-        } else {
-            failedReads.update { it + id }
+        ifCurrentWallet(id, epoch) {
+            if (read != null) {
+                reads.value = reads.value + (id to WalletRead(now, read))
+                failedReads.value = failedReads.value - id
+            } else {
+                failedReads.value = failedReads.value + id
+            }
+            lastReadsState.value = lastReadsState.value + (id to now)
         }
-        lastReadsState.update { it + (id to now) }
     }
 
-    private suspend fun readBalances(id: String): Map<String, ReadBalance> = coroutineScope {
-        // The app's token list as stored; only a first launch has to wait for it to be fetched.
-        val tokens = assetsRepository.subscribeTokensList().first().ifEmpty { assetsRepository.tokensList() }
-        val others = tokens.filter { it.id != AssetHolder.XOR_ASSET_ID }
-        val xor = tokens.firstOrNull { it.id == AssetHolder.XOR_ASSET_ID }
+    private data class BalanceCatalog(val xor: PortfolioToken, val others: List<Token>, val ids: List<String>)
+
+    /** One successful whitelist read per refresh. A failed or cancelled load leaves the next wallet free to retry. */
+    private class RefreshTokens(private val assets: AssetsRepository) {
+        private val mutex = Mutex()
+        private var catalog: BalanceCatalog? = null
+
+        suspend fun get(): BalanceCatalog = mutex.withLock {
+            catalog ?: run {
+                val tokens = assets.subscribeTokensList().first().ifEmpty { assets.tokensList() }
+                val others = tokens.filter { it.id != AssetHolder.XOR_ASSET_ID }
+                val xor = tokens.firstOrNull { it.id == AssetHolder.XOR_ASSET_ID }?.let(::portfolioToken) ?: FALLBACK_XOR
+                BalanceCatalog(xor, others, others.map { it.id }).also { catalog = it }
+            }
+        }
+    }
+
+    private suspend fun readBalances(id: String, catalog: BalanceCatalog): Map<String, ReadBalance> = coroutineScope {
         // XOR and the other tokens are separate reads: both are asked for at once.
-        val xorRead = async { assetsRepository.getXORBalance(id, xor?.precision ?: OptionsProvider.defaultScale) }
-        val raw = if (others.isEmpty()) emptyList() else assetsRepository.fetchBalance(id, others.map { it.id })
-        check(raw.size == others.size) { "PORTFOLIO_BALANCE_READ_MISMATCH" }
-        val balances = others.zip(raw).mapNotNull { (token, value) ->
-            val amount = mapBalance(value, token.precision)
-            if (amount.signum() > 0) token.id to ReadBalance(portfolioToken(token), amount, amount) else null
-        }.toMap(linkedMapOf())
+        val xorRead = async { assetsRepository.getXORBalance(id, catalog.xor.precision) }
+        val raw = if (catalog.ids.isEmpty()) emptyList() else assetsRepository.fetchBalance(id, catalog.ids)
+        check(raw.size == catalog.others.size) { "PORTFOLIO_BALANCE_READ_MISMATCH" }
+        val balances = linkedMapOf<String, ReadBalance>()
+        raw.forEachIndexed { index, value ->
+            if (value.signum() > 0) {
+                val token = catalog.others[index]
+                val amount = mapBalance(value, token.precision)
+                balances[token.id] = ReadBalance(portfolioToken(token), amount, amount)
+            }
+        }
         val balance = xorRead.await()
         if (balance.totalBalance.signum() > 0) {
             balances[AssetHolder.XOR_ASSET_ID] = ReadBalance(
-                xor?.let(::portfolioToken) ?: FALLBACK_XOR,
+                catalog.xor,
                 balance.totalBalance,
                 balance.transferable,
             )
@@ -650,9 +841,11 @@ class LivePortfolioSource @Inject constructor(
      * list for as long as the caller lives, whether or not the view is on screen.
      */
     suspend fun pruneRemovedWallets() {
-        userRepository.flowSoraAccountsList().collect { accounts ->
-            readStore.retain(accounts.mapTo(HashSet()) { it.substrateAddress })
-        }
+        rosters.observe().onEach { retainRoster(it) }.retryWhen { error, _ ->
+            if (error !is IOException) return@retryWhen false
+            delay(PortfolioFreshness.REFRESH_INTERVAL_MS)
+            true
+        }.collect {}
     }
 
     override suspend fun select(walletId: String) {

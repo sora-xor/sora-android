@@ -1,5 +1,6 @@
 [versions]
 agp = "9.2.1"
+ndk = "28.0.12674087"
 kotlin = "2.4.21"
 ksp = "2.3.11"
 appcompat = "1.7.1"

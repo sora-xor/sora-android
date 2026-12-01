@@ -1,6 +1,5 @@
 package jp.co.soramitsu.common.nexus
 
-import java.math.BigDecimal
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -31,8 +30,9 @@ internal object NexusHistoryCursorCollector {
         var cursor: String? = null
         while (true) {
             val page = fetch(cursor)
-            check(page.sourceItemIds.none(ids::contains)) { "NEXUS_HISTORY_DUPLICATE_ITEM" }
-            ids += page.sourceItemIds
+            for (id in page.sourceItemIds) {
+                check(ids.add(id)) { "NEXUS_HISTORY_DUPLICATE_ITEM" }
+            }
             items += page.items
             cursor = page.nextCursor
             if (cursor == null) return items
@@ -61,35 +61,44 @@ internal object NexusAccountHistoryParser {
         if (source.size > maximum) invalid()
         val nextCursor = cursor(body["next_cursor"])
         val ids = mutableSetOf<String>()
+        val maximumScale = if (network.id == WalletNetworkId.TAIRA) {
+            TairaTestnetContract.XOR_SCALE
+        } else {
+            NexusQuantityContract.MAX_SCALE
+        }
+        var validatedOwner: String? = null
         val items = source.map { raw ->
             val row = raw as? JsonObject ?: invalid()
             fun text(key: String) = (row[key] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: invalid()
             fun positive(key: String) = (row[key] as? JsonPrimitive)?.takeIf { !it.isString }
                 ?.longOrNull?.takeIf { it > 0 } ?: invalid()
             val id = text("id")
-            if (id.isBlank() || id.length > 2048 || !ids.add(id)) invalid()
+            if (id.length > 2048 || id.isBlank() || !ids.add(id)) invalid()
             if (text("source") != "transaction" || text("type") != "TRANSFER" ||
                 text("status") != "SUCCESS" ||
                 (row["result_ok"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull != true ||
                 text("asset_definition_id") != assetDefinitionId) invalid()
-            val owner = IrohaAddressCodec.parse(text("account_id"), network.chainDiscriminant).address
-            if (owner != account) invalid()
+            val owner = text("account_id")
+            if (owner != validatedOwner) {
+                if (IrohaAddressCodec.requireCanonicalAddress(owner, network.chainDiscriminant) != account) invalid()
+                validatedOwner = account
+            }
             val hash = text("tx_hash")
             if (NexusTransactionHash.normalized(hash) != hash || (expectedHash != null && expectedHash != hash)) invalid()
-            val amount = text("amount")
-            if (!NexusQuantityContract.isWireQuantity(amount) || BigDecimal(amount).signum() <= 0 ||
-                (network.id == WalletNetworkId.TAIRA && !NexusQuantityContract.isTairaXorQuantity(amount))) invalid()
+            val amount = NexusQuantityContract.canonicalWireQuantityOrNull(text("amount"), maximumScale) ?: invalid()
+            if (amount == "0") invalid()
             val blockHeight = positive("block_height")
             if (expectedBlockHeight != null && blockHeight != expectedBlockHeight) invalid()
             val direction = text("direction")
             val counterparty = if (direction == "self") account else
-                IrohaAddressCodec.parse(text("counterparty_account_id"), network.chainDiscriminant).address
-            val (sender, receiver) = when (direction) {
-                "incoming" -> counterparty to account
-                "outgoing", "self" -> account to counterparty
+                IrohaAddressCodec.requireCanonicalAddress(text("counterparty_account_id"), network.chainDiscriminant)
+            val incoming = when (direction) {
+                "incoming" -> true
+                "outgoing", "self" -> false
                 else -> invalid()
             }
-            NexusTransferHistoryItem(hash, positive("timestamp_ms"), BigDecimal(amount).stripTrailingZeros().toPlainString(), sender, receiver)
+            NexusTransferHistoryItem(hash, positive("timestamp_ms"), amount,
+                if (incoming) counterparty else account, if (incoming) account else counterparty)
         }
         return NexusTransferHistorySlice(items, nextCursor, ids)
     }
@@ -97,7 +106,7 @@ internal object NexusAccountHistoryParser {
     fun cursor(raw: JsonElement?): String? = when (raw) {
         kotlinx.serialization.json.JsonNull -> null
         is JsonPrimitive -> raw.takeIf { it.isString }?.content
-            ?.takeIf { it.length in 1..4096 && it.matches(Regex("^[A-Za-z0-9_-]+$")) } ?: invalid()
+            ?.takeIf(NexusToriiRoutes::isValidCursor) ?: invalid()
         else -> invalid()
     }
 

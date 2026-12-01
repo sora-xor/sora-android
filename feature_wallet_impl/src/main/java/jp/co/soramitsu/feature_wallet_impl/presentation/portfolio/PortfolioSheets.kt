@@ -28,6 +28,7 @@ import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -55,6 +56,7 @@ import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.FreshnessKind
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.MoveBlock
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioCalculator
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioHolding
+import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioHoldingPicker
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioLens
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioReadiness
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioScope
@@ -333,14 +335,16 @@ private fun HoldingChooser(model: PortfolioModel, candidates: List<PortfolioHold
 @Composable
 private fun MoveSheet(model: PortfolioModel, holdingKey: String?, format: PortfolioFormat, busy: Boolean, actions: PortfolioSheetActions) {
     val n = MaterialTheme.neon
-    val holding = holdingKey?.let(model::holding)
-    val candidates = PortfolioCalculator.sortHoldings(PortfolioCalculator.visibleHoldings(model.snapshot, model.walletIds))
-        .filter { PortfolioReadiness.moveBlock(model.snapshot, it) == null }
+    val holding = remember(model.snapshot, model.walletIds, holdingKey) {
+        holdingKey?.let(model::holding)?.takeIf { !it.hidden && it.walletId in model.walletIds }
+    }
+    val picker = remember(model.snapshot, model.walletIds) { PortfolioHoldingPicker.move(model.snapshot, model.walletIds) }
     PortfolioSheetScaffold(
         if (holding != null) stringResource(R.string.portfolio_move_token, holding.token.symbol) else stringResource(R.string.portfolio_move),
         actions::onDismiss,
     ) {
         if (holding == null) {
+            val candidates = remember(picker) { picker.ranked() }
             if (candidates.isEmpty()) {
                 val single = model.snapshot.wallets.size < 2
                 Text(
@@ -356,9 +360,10 @@ private fun MoveSheet(model: PortfolioModel, holdingKey: String?, format: Portfo
             return@PortfolioSheetScaffold
         }
         val block = PortfolioReadiness.moveBlock(model.snapshot, holding)
-        val targets = PortfolioReadiness.moveTargets(model.snapshot, holding)
-        var destination by rememberSaveable(holding.key) { mutableStateOf(targets.firstOrNull()?.id) }
-        var amountText by rememberSaveable(holding.key) { mutableStateOf("") }
+        val targets = remember(model.snapshot, holding.walletId, holding.network) { PortfolioReadiness.moveTargets(model.snapshot, holding) }
+        val canChoose = remember(picker) { picker.hasMultiple() }
+        var destination by rememberSaveable(holdingKey) { mutableStateOf(targets.firstOrNull()?.id) }
+        var amountText by rememberSaveable(holdingKey) { mutableStateOf("") }
         val amount = amountText.replace(',', '.').toBigDecimalOrNull()
         // Blank means enter the amount in Send; nonempty input must be a positive balance.
         val amountError = when {
@@ -375,7 +380,7 @@ private fun MoveSheet(model: PortfolioModel, holdingKey: String?, format: Portfo
             model,
             holding,
             stringResource(R.string.portfolio_transferable_amount, format.amount(holding.transferable, symbol)),
-            onClick = if (candidates.size > 1) ({ actions.onShowSheet(PortfolioSheet.Move(null)) }) else null,
+            onClick = if (canChoose) ({ actions.onShowSheet(PortfolioSheet.Move(null)) }) else null,
         )
         if (block != null) {
             val reason = when (block) {
@@ -421,7 +426,7 @@ private fun MoveSheet(model: PortfolioModel, holdingKey: String?, format: Portfo
             modifier = Modifier.fillMaxWidth(),
             size = ButtonSize.Large,
             variant = NeonVariant.Primary,
-            enabled = !busy && destination != null && amountError == null,
+            enabled = !busy && targets.any { it.id == destination } && amountError == null,
             loading = busy,
             text = if (wallet != null && !wallet.selected) {
                 val label = if (amountText.isEmpty()) R.string.portfolio_continue_wallet else R.string.portfolio_switch_and_review
@@ -511,11 +516,13 @@ private val TARGET_SYMBOLS = mapOf(
 @Composable
 private fun SwapSheet(model: PortfolioModel, holdingKey: String?, format: PortfolioFormat, busy: Boolean, actions: PortfolioSheetActions) {
     val n = MaterialTheme.neon
-    val holding = holdingKey?.let(model::holding)
-    val candidates = PortfolioCalculator.sortHoldings(PortfolioCalculator.visibleHoldings(model.snapshot, model.walletIds))
-        .filter { PortfolioReadiness.swapBlock(it) == null }
+    val holding = remember(model.snapshot, model.walletIds, holdingKey) {
+        holdingKey?.let(model::holding)?.takeIf { !it.hidden && it.walletId in model.walletIds }
+    }
+    val picker = remember(model.snapshot, model.walletIds) { PortfolioHoldingPicker.swap(model.snapshot, model.walletIds) }
     PortfolioSheetScaffold(stringResource(R.string.portfolio_swap_on_polkaswap), actions::onDismiss) {
         if (holding == null) {
+            val candidates = remember(picker) { picker.ranked() }
             if (candidates.isEmpty()) {
                 Text(stringResource(R.string.portfolio_nothing_to_swap), style = MaterialTheme.customTypography.paragraphM, color = n.textSecondary)
                 model.selectedWallet?.let { wallet ->
@@ -542,7 +549,8 @@ private fun SwapSheet(model: PortfolioModel, holdingKey: String?, format: Portfo
             return@PortfolioSheetScaffold
         }
         val targets = PortfolioReadiness.swapTargets(holding.token.id)
-        var target by rememberSaveable(holding.key) { mutableStateOf(targets.first()) }
+        val canChoose = remember(picker) { picker.hasMultiple() }
+        var target by rememberSaveable(holdingKey) { mutableStateOf(targets.first()) }
         val wallet = model.wallet(holding.walletId)
         SwitchNote(model, holding.walletId)
         Overline(stringResource(R.string.portfolio_you_pay))
@@ -550,7 +558,7 @@ private fun SwapSheet(model: PortfolioModel, holdingKey: String?, format: Portfo
             model,
             holding,
             stringResource(R.string.portfolio_transferable_amount, format.amount(holding.transferable, holding.token.symbol)),
-            onClick = if (candidates.size > 1) ({ actions.onShowSheet(PortfolioSheet.Swap(null)) }) else null,
+            onClick = if (canChoose) ({ actions.onShowSheet(PortfolioSheet.Swap(null)) }) else null,
         )
         Overline(stringResource(R.string.portfolio_you_get))
         Row(

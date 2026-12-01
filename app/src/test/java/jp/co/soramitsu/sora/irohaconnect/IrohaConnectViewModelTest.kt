@@ -396,6 +396,17 @@ class IrohaConnectViewModelTest {
         assertEquals(IrohaConnectUiPhase.CONNECTING, vm.state.value.phase)
         coVerify(exactly = 0) { credentials.retrieveMnemonic(any()) }; assertFalse(relays.last().closed)
     }
+    @Test fun `delivery after viewmodel cancellation clears its owned bytes`() = runBlocking {
+        start()
+        val listener = listeners.single()
+        withContext(main) { store.clear() }
+        val frame = byteArrayOf(1, 2, 3)
+        val delivery = listener.onBinaryMessage(frame)
+        delivery.join()
+        assertTrue(delivery.isCancelled)
+        assertArrayEquals(ByteArray(3), frame)
+    }
+
     @Test fun `late ciphertext from a previous relay is zeroed without affecting replacement`() = runBlocking {
         start(); val old = listeners.single()
         withContext(main) { vm.start(uri) }

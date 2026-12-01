@@ -36,37 +36,20 @@ private const val DECIMAL_PATTERN_BASE = "###,###."
 private const val DEFAULT_PRECISION = 2
 
 val GROUPING_SEPARATOR: Char
-    get() {
-        return if (Locale.getDefault().toString() == "ar") {
-            ','
-        } else {
-            nbspace
-        }
-    }
+    get() = groupingSeparator(Locale.getDefault())
+
+private val arabicLocale = Locale.forLanguageTag("ar")
+
+private fun groupingSeparator(locale: Locale) = if (locale == arabicLocale) ',' else nbspace
 
 const val DECIMAL_SEPARATOR = '.'
 
-private val precisionsMap: Map<Int, BigDecimal> = mapOf(
-    0 to BigDecimal(1),
-    1 to BigDecimal(0.1),
-    2 to BigDecimal(0.01),
-    3 to BigDecimal(0.001),
-    4 to BigDecimal(0.0001),
-    5 to BigDecimal(0.00001),
-    6 to BigDecimal(0.000001),
-    7 to BigDecimal(0.0000001),
-    8 to BigDecimal(0.00000001),
-    9 to BigDecimal(0.000000001),
-    10 to BigDecimal(0.000000001),
-    11 to BigDecimal(0.0000000001),
-    12 to BigDecimal(0.00000000001),
-    13 to BigDecimal(0.000000000001),
-    14 to BigDecimal(0.0000000000001),
-    15 to BigDecimal(0.00000000000001),
-    16 to BigDecimal(0.000000000000001),
-    17 to BigDecimal(0.0000000000000001),
-    18 to BigDecimal(0.00000000000000001),
-)
+// DecimalFormat is mutable. Each thread lazily fills only the wallet precisions it uses.
+private class DecimalFormats(val locale: Locale) {
+    val byPrecision = arrayOfNulls<DecimalFormat>(OptionsProvider.defaultScale + 1)
+}
+
+private val decimalFormats = ThreadLocal<DecimalFormats>()
 
 class NumbersFormatter {
     fun format(num: BigDecimal, code: String): String {
@@ -100,7 +83,7 @@ class NumbersFormatter {
         } else {
             precision
         }
-        return decimalFormatterFor(patternWith(newPrecision)).format(num)
+        return decimalFormatterFor(newPrecision).format(num)
     }
 
     fun formatBigDecimal(
@@ -108,37 +91,30 @@ class NumbersFormatter {
         precision: Int = DEFAULT_PRECISION,
         checkFraction: Boolean = true
     ): String {
-        val newPrecision = if (checkFraction) {
-            var nubs = num.abs()
-            if (nubs > BigDecimal.ZERO && nubs < precisionsMap[precision.coerceAtMost(18)]) {
-                var p = 1
-                val scale = nubs.scale()
-                while (p < scale) {
-                    nubs = nubs.movePointRight(1)
-                    if (nubs > BigDecimal.ONE) {
-                        break
-                    }
-                    p++
-                }
-                p.coerceAtLeast(precision)
-            } else precision
+        require(precision >= 0)
+        val newPrecision = if (checkFraction && num.scale() > precision && num.signum() != 0) {
+            // For a nonzero decimal the first significant place after the point is scale - digits + 1.
+            maxOf(precision, num.scale() - num.precision() + 1)
         } else precision
-        return decimalFormatterFor(patternWith(newPrecision)).format(num)
+        return decimalFormatterFor(newPrecision).format(num)
     }
 
-    private fun decimalFormatterFor(pattern: String): DecimalFormat {
-        val symbols = DecimalFormatSymbols(Locale.getDefault())
+    private fun decimalFormatterFor(precision: Int): DecimalFormat {
+        val locale = Locale.getDefault()
+        val formats = decimalFormats.get()?.takeIf { it.locale == locale }
+            ?: DecimalFormats(locale).also { decimalFormats.set(it) }
+        formats.byPrecision.getOrNull(precision)?.let { return it }
+        require(precision >= 0)
+        val symbols = DecimalFormatSymbols(locale).apply {
+            groupingSeparator = groupingSeparator(locale)
+            decimalSeparator = DECIMAL_SEPARATOR
+        }
+        // A trailing point in the original zero-precision pattern is visible on some runtimes.
+        val pattern = if (precision == 0) DECIMAL_PATTERN_BASE else "${DECIMAL_PATTERN_BASE}#"
         return DecimalFormat(pattern, symbols).apply {
-            val symbols = decimalFormatSymbols
-            symbols.groupingSeparator = GROUPING_SEPARATOR
-            symbols.decimalSeparator = DECIMAL_SEPARATOR
-
-            decimalFormatSymbols = symbols
-
+            maximumFractionDigits = precision
             roundingMode = RoundingMode.FLOOR
-            decimalFormatSymbols = decimalFormatSymbols
+            if (precision < formats.byPrecision.size) formats.byPrecision[precision] = this
         }
     }
-
-    private fun patternWith(precision: Int) = "$DECIMAL_PATTERN_BASE${"#".repeat(precision)}"
 }

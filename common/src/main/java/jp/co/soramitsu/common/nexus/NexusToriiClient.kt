@@ -53,15 +53,39 @@ internal data class TairaAccountAssetPage(
     @SerialName("next_cursor") val nextCursor: String?,
 )
 
+/** Owns page snapshots in arrival order. Compare complete pages only when an item repeats. */
+private class DistinctPageItems<T>(
+    private val repeatedPageError: String,
+    private val duplicateItemError: String,
+) {
+    private val seen = HashSet<T>()
+    private val pages = ArrayList<List<T>>()
+
+    fun addSnapshot(items: List<T>) {
+        if (items.isEmpty()) return
+        for ((index, item) in items.withIndex()) {
+            if (!seen.add(item)) {
+                // Discard the prefix tentatively inserted from this rejected page.
+                for (prior in 0 until index) seen.remove(items[prior])
+                check(items !in pages) { repeatedPageError }
+                error(duplicateItemError)
+            }
+        }
+        pages.add(items)
+    }
+
+    fun copyItems(): List<T> = ArrayList<T>(seen.size).also { result ->
+        for (page in pages) result.addAll(page)
+    }
+}
+
 /** Exact-count validation for the canonical account-assets query. */
 internal class NexusExactAssetPageProof(
     private val pageSize: Int,
     private val maxPages: Int,
     private val maxItems: Int,
 ) {
-    private val storage = mutableListOf<NexusAssetBalance>()
-    private val seenItems = mutableSetOf<NexusAssetBalance>()
-    private val pageFingerprints = mutableSetOf<String>()
+    private val accepted = DistinctPageItems<NexusAssetBalance>("NEXUS_ASSET_REPEATED_PAGE", "NEXUS_ASSET_DUPLICATE_ITEM")
     private var expectedTotal: Long? = null
     private var pagesAccepted = 0
 
@@ -69,7 +93,7 @@ internal class NexusExactAssetPageProof(
         private set
 
     val items: List<NexusAssetBalance>
-        get() = storage.toList()
+        get() = accepted.copyItems()
 
     init {
         require(pageSize > 0)
@@ -91,18 +115,8 @@ internal class NexusExactAssetPageProof(
         expectedTotal = page.total
         pagesAccepted += 1
 
-        val fingerprint = page.items.joinToString(":") { it.hashCode().toString() }
-        if (page.items.isNotEmpty()) {
-            check(pageFingerprints.add(fingerprint)) {
-                "NEXUS_ASSET_REPEATED_PAGE"
-            }
-        }
-        page.items.forEach { item ->
-            check(seenItems.add(item)) { "NEXUS_ASSET_DUPLICATE_ITEM" }
-        }
-        storage += page.items
-        check(storage.size <= maxItems) { "NEXUS_RESULT_LIMIT_EXCEEDED" }
-
+        // The exact total and remaining count above bound the accumulated item count.
+        accepted.addSnapshot(page.items.toList())
         nextOffset += page.items.size.toLong()
         check(page.hasMore == (nextOffset < page.total)) {
             "NEXUS_ASSET_PAGE_TERMINATION_INVALID"
@@ -145,33 +159,54 @@ object NexusAssetDefinitionIdentity {
 
     private const val BASE58 =
         "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
-    private val base58Values = BASE58.withIndex().associate {
-        it.value to it.index
+    private val base58Values = IntArray(128) { -1 }.apply {
+        BASE58.forEachIndexed { digit, character -> this[character.code] = digit }
     }
+    private const val LIMB_BITS = 56
+    private const val LIMB_MASK = (1L shl LIMB_BITS) - 1
 
     /**
      * Validates the canonical wire shape before the reviewed native SDK performs the required
      * BLAKE3 checksum parse for quote construction and signing.
      */
-    fun hasCanonicalWireShape(value: String): Boolean {
-        if (value.length != 28 || value != value.trim()) return false
-        var decoded = BigInteger.ZERO
-        value.forEach { character ->
-            val digit = base58Values[character] ?: return false
-            decoded = decoded.multiply(BigInteger.valueOf(58))
-                .add(BigInteger.valueOf(digit.toLong()))
-        }
-        val payload = decoded.toByteArray().let { bytes ->
-            if (bytes.size == 22 && bytes.first() == 0.toByte()) {
-                bytes.copyOfRange(1, bytes.size)
-            } else {
-                bytes
+    fun hasCanonicalWireShape(value: String): Boolean = decodeBase58(value) { _, middle, _ ->
+        val version = (middle ushr 48).toInt()
+        val variant = (middle ushr 32).toInt()
+        (version and 0xf0) == 0x40 && (variant and 0xc0) == 0x80
+    }
+
+    /** Writes the tagged payload including its checksum. The signing codec verifies the checksum and UUID. */
+    internal fun decodeTaggedPayload(value: String, output: ByteArray): Boolean {
+        require(output.size == 21)
+        return decodeBase58(value) { high, middle, low ->
+            for (index in 0 until 7) {
+                val shift = 8 * (6 - index)
+                output[index] = (high ushr shift).toByte()
+                output[7 + index] = (middle ushr shift).toByte()
+                output[14 + index] = (low ushr shift).toByte()
             }
+            true
         }
-        return payload.size == 21 &&
-            payload[0] == 1.toByte() &&
-            (payload[7].toInt() and 0xf0) == 0x40 &&
-            (payload[9].toInt() and 0xc0) == 0x80
+    }
+
+    private inline fun decodeBase58(value: String, accept: (Long, Long, Long) -> Boolean): Boolean {
+        if (value.length != 28) return false
+        // 58^28 < 2^168. Three 7-byte limbs hold every input, and each multiply
+        // plus carry is smaller than 58 * 2^56, which fits in a signed Long.
+        var low = 0L
+        var middle = 0L
+        var high = 0L
+        for (character in value) {
+            if (character.code >= base58Values.size) return false
+            val digit = base58Values[character.code]
+            if (digit < 0) return false
+            val lowProduct = low * 58 + digit
+            val middleProduct = middle * 58 + (lowProduct ushr LIMB_BITS)
+            high = high * 58 + (middleProduct ushr LIMB_BITS)
+            low = lowProduct and LIMB_MASK
+            middle = middleProduct and LIMB_MASK
+        }
+        return high ushr 48 == 1L && accept(high, middle, low)
     }
 
     fun isQualifiedXorDefinition(
@@ -290,8 +325,10 @@ internal class NexusAccountTransactionProof(
 ) {
     private val account = NexusToriiRoutes.canonicalAccount(network, accountId)
     private val expectedHash = canonicalHash(transactionHash)
-    private val seenHashes = mutableSetOf<String>()
-    private val pageFingerprints = mutableSetOf<String>()
+    private val accepted = DistinctPageItems<String>(
+        "NEXUS_TRANSACTION_HISTORY_REPEATED_PAGE",
+        "NEXUS_TRANSACTION_HISTORY_DUPLICATE_HASH",
+    )
     private var expectedTotal: Long? = null
     private var pagesAccepted = 0
     private var matchedExpectedHash = false
@@ -321,16 +358,7 @@ internal class NexusAccountTransactionProof(
         pagesAccepted += 1
 
         val normalizedItems = page.items.map { canonicalHash(it.entrypointHash) }
-        if (normalizedItems.isNotEmpty()) {
-            check(pageFingerprints.add(normalizedItems.joinToString(":"))) {
-                "NEXUS_TRANSACTION_HISTORY_REPEATED_PAGE"
-            }
-        }
-        normalizedItems.forEach { normalized ->
-            check(seenHashes.add(normalized)) {
-                "NEXUS_TRANSACTION_HISTORY_DUPLICATE_HASH"
-            }
-        }
+        accepted.addSnapshot(normalizedItems)
 
         val matchIndex = normalizedItems.indexOf(expectedHash)
         if (matchIndex >= 0) {
@@ -1287,7 +1315,7 @@ class NexusToriiClient internal constructor(
                     "NEXUS_ASSET_PAGE_INVALID"
                 }
                 cursor = current.nextCursor?.also {
-                    check(it.length in 1..4096 && it.matches(Regex("^[A-Za-z0-9_-]+$")) && cursors.add(it)) {
+                    check(NexusToriiRoutes.isValidCursor(it) && cursors.add(it)) {
                         "NEXUS_ASSET_REPEATED_PAGE"
                     }
                 }

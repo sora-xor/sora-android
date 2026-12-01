@@ -61,4 +61,12 @@ class FiatTest {
         val f = formatFiatChange(0.0000999999, nf)
         assertEquals("0$nbspace%", f)
     }
+
+    @Test
+    fun `currency symbols are literal prefixes in both fiat amount paths`() {
+        val token = AssetHolder.emptyToken.copy(fiatSymbol = "%")
+        assertEquals("%12.34", formatFiatAmount(12.345, "%", nf))
+        assertEquals("%12.34", token.printFiat("12.34"))
+        assertEquals(null, token.printFiat(null))
+    }
 }

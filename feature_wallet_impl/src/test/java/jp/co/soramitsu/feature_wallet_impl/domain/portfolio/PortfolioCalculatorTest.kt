@@ -19,10 +19,31 @@ import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioFixtures.xs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PortfolioCalculatorTest {
+
+    @Test
+    fun `holding lookup preserves exact first matches before and after wallet grouping`() {
+        val first = holding("w|sora2", xor.copy(id = "x"), "1", network = WalletNetworkId.TAIRA)
+        val collision = holding("w", xor.copy(id = "taira|x"), "2")
+        assertEquals(first.key, collision.key)
+        val main = holding(MAIN, xor, "3", hidden = true)
+        val rows = listOf(first, main, collision, main.copy(hidden = false), holding("", xor.copy(id = ""), "4"),
+            holding("財布", xor.copy(id = "🪙|ä"), "5"))
+        val keys = rows.map { it.key } + listOf("", MAIN, "||", "|sora2", "w|SORA2|taira|x", main.key + " ", "x" + main.key)
+        val forward = snapshot(rows)
+        for (snapshot in listOf(forward, forward.copy(holdings = rows.reversed()))) {
+            repeat(2) { pass ->
+                if (pass == 1) snapshot.holdingsForWallet(MAIN)
+                for (key in keys) {
+                    assertSame(key, snapshot.holdings.firstOrNull { it.key == key }, snapshot.holding(key))
+                }
+            }
+        }
+    }
 
     private val mixed = listOf(
         holding(MAIN, xor, "1000"),
@@ -32,6 +53,85 @@ class PortfolioCalculatorTest {
         holding(MAIN, xor, "500", network = WalletNetworkId.TAIRA),
         holding(MAIN, xor, "250", network = WalletNetworkId.MINAMOTO),
     )
+    @Test
+    fun `token detail reuses group rows and preserves source metadata and mainnet amounts`() {
+        val snapshot = snapshot(listOf(
+            holding(MAIN, xor.copy(symbol = "hidden"), "1000", hidden = true),
+            holding(MAIN, xor.copy(symbol = "testnet"), "100", network = WalletNetworkId.TAIRA),
+            holding(MAIN, xor, "1"),
+            holding(SAVINGS, xor.copy(symbol = "largest", price = 8.0), "30"),
+            holding(MAIN, dai, "17.00", network = WalletNetworkId.TAIRA),
+        ))
+        val ids = listOf(MAIN, SAVINGS)
+        for (group in PortfolioCalculator.groups(snapshot, ids, PortfolioLens.TOKENS)) {
+            val locations = group.tokenLocations()!!
+            assertEquals(PortfolioCalculator.tokenLocations(snapshot, ids, group.key), locations)
+            assertSame(group.holdings, locations.holdings)
+            assertSame(group.networks, locations.networks)
+            if (group.testnetOnly) assertEquals(BigDecimal.ZERO, locations.countedAmount)
+        }
+    }
+
+    @Test
+    fun `single wallet groups agree before and after indexing interleaved rows`() {
+        val snapshot = snapshot(listOf(
+            holding(SAVINGS, xor, "300"),
+            holding(MAIN, xor, "1.00", network = WalletNetworkId.TAIRA),
+            holding(MAIN, dai, "5", hidden = true),
+            holding(SAVINGS, dai, "7"),
+            holding(MAIN, xor, "2.001"),
+        ))
+        for (wallet in listOf(MAIN, SAVINGS, TRADING, "absent")) {
+            val ids = listOf(wallet)
+            val cold = snapshot.copy()
+            val expected = PortfolioLens.entries.map { PortfolioCalculator.groups(cold, ids, it) }
+            PortfolioCalculator.walletSummaries(cold, 0L)
+            assertEquals(expected, PortfolioLens.entries.map { PortfolioCalculator.groups(cold, ids, it) })
+        }
+    }
+
+    @Test
+    fun `bulk row labels use the first matching wallet in the current snapshot`() {
+        val wallets = (0 until 24).map { PortfolioWallet("wallet-$it", "Wallet $it", it == 0) }
+        val first = wallets[3]
+        val duplicate = first.copy(name = "Duplicate")
+        val initial = snapshot(emptyList()).copy(wallets = wallets + duplicate)
+        for (rowCount in listOf(2, 24, 25, 80)) {
+            for (wallet in wallets) assertSame(wallet, initial.walletForRow(wallet.id, rowCount))
+            assertNull(initial.walletForRow("absent", rowCount))
+        }
+        val updated = initial.copy(wallets = initial.wallets - first - wallets[1])
+        assertSame(duplicate, updated.walletForRow(first.id, 80))
+        assertNull(updated.walletForRow(wallets[1].id, 80))
+    }
+
+    @Test
+    fun `complete group memberships retain roster order independently of the caller`() {
+        val ids = mutableListOf(SAVINGS, MAIN)
+        val rows = listOf(xor, dai).flatMap { token -> listOf(holding(MAIN, token, "2"), holding(SAVINGS, token, "4")) }
+        val groups = PortfolioCalculator.groups(snapshot(rows), ids, PortfolioLens.TOKENS)
+        ids.clear()
+        for (group in groups) {
+            assertEquals(listOf(SAVINGS, MAIN), group.walletIds)
+            assertEquals(listOf(WalletNetworkId.SORA2), group.networks)
+        }
+        assertSame(groups.first().walletIds, groups.last().walletIds)
+        assertSame(groups.first().networks, groups.last().networks)
+    }
+
+    @Test
+    fun `five wallet colours match full group ordering including ties and empty wallets`() {
+        val ids = listOf("test", "duplicate", "hidden", "empty", "funded", "zero", "duplicate", "tail")
+        val snap = snapshot(listOf(
+            holding("test", xor, "10", network = WalletNetworkId.TAIRA),
+            holding("hidden", xor, "10", hidden = true),
+            holding("funded", xor, "100"),
+            holding("zero", kxor, "20"),
+        ), wallets = ids)
+        val top = PortfolioCalculator.groups(snap, ids, PortfolioLens.WALLETS).map { it.key }.take(5)
+        assertEquals(top, PortfolioCalculator.walletSlotRanking(PortfolioCalculator.walletSummaries(snap, 0)))
+    }
+
     @Test
     fun `prices are old only after ten minutes without a new one`() {
         val now = 1_000_000_000L
@@ -74,6 +174,53 @@ class PortfolioCalculatorTest {
     }
 
     @Test
+    fun `a copied holding uses its new amount price and eligibility everywhere`() {
+        val original = holding(MAIN, xor.copy(price = 2.0), "10")
+        val repriced = original.copy(token = original.token.copy(price = 3.0))
+        val higher = original.copy(total = BigDecimal("20.000000000000000001"))
+        val hidden = higher.copy(hidden = true)
+        val testnet = higher.copy(network = WalletNetworkId.TAIRA)
+        val unpriced = higher.copy(token = higher.token.copy(price = null))
+        val rows = listOf(original, testnet, unpriced, hidden, repriced, higher)
+        val group = PortfolioCalculator.groups(snapshot(rows), listOf(MAIN), PortfolioLens.TOKENS).single()
+
+        assertEquals(listOf(higher, repriced, original, unpriced, testnet), group.holdings)
+        assertEquals(BigDecimal("60.000000000000000002"), group.amount)
+        assertEquals(90.0, group.countedFiat, 0.0)
+        assertEquals(90.0, PortfolioCalculator.totals(rows).fiat, 0.0)
+        for (excluded in listOf(testnet, unpriced, hidden)) assertNull(PortfolioCalculator.countedFiat(excluded))
+    }
+
+    @Test
+    fun `shares accumulate interleaved holdings in source order before sorting`() {
+        val a = xor.copy(price = 1.0)
+        val b = dai.copy(price = 1.0)
+        val rows = listOf(holding(MAIN, a, "1"), holding(MAIN, b, "10000000000000000"), holding(SAVINGS, a, "1"))
+        val groups = PortfolioCalculator.groups(snapshot(rows), listOf(MAIN, SAVINGS), PortfolioLens.TOKENS)
+
+        // Each one rounds away beside 1e16. Summing the two A rows first would change the denominator.
+        assertEquals(1.0, groups.first().share, 0.0)
+        assertEquals(2.0 / 1e16, groups.last().share, 0.0)
+    }
+
+    @Test
+    fun `each token lists its own wallets once in last occurrence roster order`() {
+        val ids = (0..99).map { "wallet-$it" } + "wallet-2"
+        val rows = listOf(
+            holding("wallet-2", xor, "3"),
+            holding("wallet-99", dai, "4"),
+            holding("wallet-99", xor, "1"),
+            holding("wallet-2", xor, "1", network = WalletNetworkId.TAIRA),
+            holding("wallet-1", dai, "1"),
+        )
+        val groups = PortfolioCalculator.groups(snapshot(rows, wallets = ids), ids, PortfolioLens.TOKENS)
+            .associate { it.key to it.walletIds }
+
+        assertEquals(listOf("wallet-99", "wallet-2"), groups[xor.id])
+        assertEquals(listOf("wallet-1", "wallet-99"), groups[dai.id])
+    }
+
+    @Test
     fun `24 h change comes from each counted token's own price change`() {
         val totals = PortfolioCalculator.totals(listOf(holding(MAIN, xor, "1000"), holding(MAIN, eth, "1"), holding(MAIN, pswap, "100")))
         val xorChange = 4.0 - 4.0 / 1.05
@@ -104,6 +251,28 @@ class PortfolioCalculatorTest {
         assertEquals(1, all.hidden)
         assertEquals(1, all.unpriced)
         assertEquals(2000.0, PortfolioCalculator.scopeTotals(snap, listOf(MAIN)).fiat, 1e-9)
+    }
+
+    @Test
+    fun `wallet summaries visit the full holdings list once per snapshot`() {
+        val rows = listOf(holding(MAIN, eth, "1"), holding(SAVINGS, dai, "7"), holding(MAIN, xor, "250"))
+        var visits = 0
+        val countedRows = object : AbstractList<PortfolioHolding>() {
+            override val size get() = rows.size
+            override fun get(index: Int): PortfolioHolding {
+                visits++
+                return rows[index]
+            }
+        }
+        val snap = snapshot(countedRows)
+        val summaries = PortfolioCalculator.walletSummaries(snap, 1_000L)
+        assertEquals(listOf(2001.0, 7.0, 0.0), summaries.map { it.totals.fiat })
+        assertEquals(2001.0, PortfolioCalculator.walletTotals(snap, MAIN).fiat, 0.0)
+        assertEquals(rows.size, visits)
+
+        val next = snap.copy(holdings = listOf(holding(MAIN, dai, "2")))
+        assertEquals(2.0, PortfolioCalculator.walletTotals(next, MAIN).fiat, 0.0)
+        assertEquals(PortfolioTotals.ZERO, PortfolioCalculator.walletTotals(next, SAVINGS))
     }
 
     @Test
@@ -202,6 +371,26 @@ class PortfolioCalculatorTest {
         // Other folds everything after the top five: 50 + 40.
         assertEquals(90.0, fan.last().countedFiat, 1e-9)
         assertTrue(PortfolioCalculator.fan(PortfolioCalculator.groups(snapshot(emptyList()), listOf(MAIN), PortfolioLens.TOKENS)).isEmpty())
+    }
+
+    @Test
+    fun `Other gets its share even when its positive finite groups overflow a Double sum`() {
+        val group = PortfolioCalculator.groups(snapshot(listOf(holding(MAIN, xor, "1"))), listOf(MAIN), PortfolioLens.TOKENS).single()
+        val groups = List(8) { group.copy(key = it.toString(), countedFiat = Double.MAX_VALUE) }
+        val fan = PortfolioCalculator.fan(groups)
+        assertEquals(listOf(13, 13, 12, 12, 12, 38), fan.map { it.rays })
+        assertEquals(listOf(100), PortfolioCalculator.fan(groups, maxSlots = 0).map { it.rays })
+    }
+
+    @Test
+    fun `fan preserves tie order for unsorted input and keeps positive slices with zero rays`() {
+        val group = PortfolioCalculator.groups(snapshot(listOf(holding(MAIN, xor, "1"))), listOf(MAIN), PortfolioLens.TOKENS).single()
+        val groups = listOf(0.01, Double.NaN, 99.0, 99.0, -1.0).mapIndexed { i, value ->
+            group.copy(key = i.toString(), countedFiat = value)
+        }
+        val fan = PortfolioCalculator.fan(groups)
+        assertEquals(listOf("2", "3", "0"), fan.map { it.key })
+        assertEquals(listOf(50, 50, 0), fan.map { it.rays })
     }
 
     @Test

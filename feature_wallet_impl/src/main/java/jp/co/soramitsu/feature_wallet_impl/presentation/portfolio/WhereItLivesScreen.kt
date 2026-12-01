@@ -86,6 +86,7 @@ import jp.co.soramitsu.common.presentation.compose.theme.tokens.NeonType
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.MoveBlock
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioCalculator
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioHolding
+import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioWallet
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioReadiness
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioScope
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.Readiness
@@ -150,11 +151,10 @@ internal fun WhereItLivesScreen(
     holdingKey: String? = null,
 ) {
     val n = MaterialTheme.neon
-    val locations = remember(model, tokenId) {
-        PortfolioCalculator.tokenLocations(model.snapshot, model.walletIds, tokenId)
-    }
+    val group = model.groups.firstOrNull { it.key == tokenId }
+    val locations = remember(group) { group?.tokenLocations() }
     Box(Modifier.fillMaxSize()) {
-        if (locations == null) {
+        if (locations == null || group == null) {
             Text(
                 stringResource(R.string.portfolio_token_gone),
                 style = MaterialTheme.customTypography.paragraphM,
@@ -167,7 +167,7 @@ internal fun WhereItLivesScreen(
             return@Box
         }
         var selectedKey by rememberSaveable(tokenId, holdingKey) { mutableStateOf(holdingKey) }
-        val selected = locations.holdings.firstOrNull { it.key == selectedKey }
+        val selected = selectedKey?.let { key -> locations.holdings.firstOrNull { it.matchesKey(key) } }
             ?: locations.holdings.first()
         val tokenColor = tokenColor(model, tokenId, isDarkTheme)
         Column(
@@ -186,7 +186,7 @@ internal fun WhereItLivesScreen(
                     selectedKey = locations.holdings.firstOrNull { it.network == network }?.key
                 },
             )
-            TokenHeader(model, locations, format)
+            TokenHeader(model, locations, format, group.amount)
             Spacer(Modifier.height(22.dp))
             Column(Modifier.padding(horizontal = 16.dp)) {
                 Text(
@@ -208,7 +208,8 @@ internal fun WhereItLivesScreen(
                     HoldingItem(
                         model = model,
                         holding = holding,
-                        selected = holding.key == selected.key,
+                        rowCount = locations.holdings.size,
+                        selected = holding.walletId == selected.walletId && holding.network == selected.network,
                         format = format,
                         color = tokenColor,
                         actions = actions,
@@ -281,14 +282,16 @@ private fun Orbit(
     val dark = n.isDark
     // One satellite per network, in the wallet's order of networks.
     val networks = locations.networks
-    val amounts = networks.associateWith { network ->
-        locations.holdings
-            .filter { it.network == network }
-            .fold(BigDecimal.ZERO) { acc, h -> acc + h.total }
+    val (amounts, swapReady) = remember(locations) {
+        val totals = mutableMapOf<WalletNetworkId, BigDecimal>()
+        val ready = mutableSetOf<WalletNetworkId>()
+        for (holding in locations.holdings) {
+            val network = holding.network
+            totals[network] = (totals[network] ?: BigDecimal.ZERO) + holding.total
+            if (network !in ready && PortfolioReadiness.readiness(holding) == Readiness.READY) ready.add(network)
+        }
+        totals to ready
     }
-    val swapReady = locations.holdings
-        .filter { PortfolioReadiness.readiness(it) == Readiness.READY }
-        .mapTo(HashSet()) { it.network }
     val angles = SATELLITE_ANGLES[networks.size.coerceIn(1, 3)].orEmpty()
     val routeColor = MaterialTheme.neon.redText
     val lineColor = n.textPrimary.copy(alpha = if (dark) 0.22f else 0.18f)
@@ -552,11 +555,10 @@ internal fun PolkaswapDisc(size: Dp, modifier: Modifier = Modifier) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TokenHeader(model: PortfolioModel, locations: TokenLocations, format: PortfolioFormat) {
+private fun TokenHeader(model: PortfolioModel, locations: TokenLocations, format: PortfolioFormat, amount: BigDecimal) {
     val n = MaterialTheme.neon
     val token = locations.token
-    val testnetOnly = locations.holdings.all { it.network.isTestnet }
-    val amount = if (testnetOnly) locations.holdings.fold(BigDecimal.ZERO) { acc, h -> acc + h.total } else locations.countedAmount
+    val testnetOnly = locations.networks.all { it.isTestnet }
     Column(Modifier.padding(horizontal = 16.dp)) {
         Row(verticalAlignment = Alignment.Bottom) {
             Text(token.symbol, style = MaterialTheme.customTypography.displayM, color = n.textPrimary)
@@ -621,6 +623,7 @@ private fun TokenHeader(model: PortfolioModel, locations: TokenLocations, format
 private fun HoldingItem(
     model: PortfolioModel,
     holding: PortfolioHolding,
+    rowCount: Int,
     selected: Boolean,
     format: PortfolioFormat,
     color: Color,
@@ -629,6 +632,7 @@ private fun HoldingItem(
 ) {
     val n = MaterialTheme.neon
     val edge = n.polkaswapBrand
+    val wallet = model.snapshot.walletForRow(holding.walletId, rowCount)
     Column(
         Modifier
             .animateContentSize()
@@ -645,7 +649,7 @@ private fun HoldingItem(
             }
     ) {
         Box(Modifier.semantics { this.selected = selected }) {
-            HoldingRow(model, holding, format, onClick = onSelect)
+            HoldingRow(model, holding, wallet, format, onClick = onSelect)
         }
         if (selected) {
             Column(
@@ -653,9 +657,9 @@ private fun HoldingItem(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Breakdown(holding, format, color)
-                RouteCard(model, holding)
+                RouteCard(wallet, holding)
                 HoldingActions(model, holding, actions)
-                model.wallet(holding.walletId)?.takeUnless { it.selected }?.let { wallet ->
+                if (wallet != null && !wallet.selected) {
                     Text(
                         stringResource(R.string.portfolio_switch_note, wallet.name),
                         style = MaterialTheme.customTypography.textS,
@@ -746,11 +750,10 @@ private fun BreakdownRow(label: String, value: String, bold: Boolean = false, ke
 
 /** What stands between this holding and a swap. Never invents a route. */
 @Composable
-private fun RouteCard(model: PortfolioModel, holding: PortfolioHolding) {
+private fun RouteCard(wallet: PortfolioWallet?, holding: PortfolioHolding) {
     val n = MaterialTheme.neon
     val readiness = PortfolioReadiness.readiness(holding)
     val ready = readiness == Readiness.READY
-    val wallet = model.wallet(holding.walletId)
     Column(
         Modifier
             .fillMaxWidth()

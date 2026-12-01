@@ -69,6 +69,19 @@ class PortfolioFormatTest {
     }
 
     @Test
+    fun `individual and grouped holding rows agree on eligibility and rounded value`() {
+        for (price in listOf(null, 0.0, 0.000001, 2.0)) {
+            val token = PortfolioFixtures.token(AssetHolder.XOR_ASSET_ID, "XOR", price)
+            for (network in WalletNetworkId.entries) {
+                for (hidden in listOf(false, true)) {
+                    val row = PortfolioFixtures.holding(MAIN, token, "0.123", network = network).copy(hidden = hidden)
+                    assertEquals(format.rowNumbers(listOf(row), row.total, token.symbol), format.rowNumbers(row))
+                }
+            }
+        }
+    }
+
+    @Test
     fun `without a price the amount is the row's number, with nothing under it`() {
         val xor = PortfolioFixtures.token(AssetHolder.XOR_ASSET_ID, "XOR", null)
         val held = PortfolioFixtures.holding(MAIN, xor, "25000")

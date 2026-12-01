@@ -1,10 +1,9 @@
 package jp.co.soramitsu.common.nexus
 
-import java.io.ByteArrayOutputStream
-import java.math.BigInteger
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Base64
+import jp.co.soramitsu.common.util.Crc64Xz
 import kotlinx.serialization.json.JsonPrimitive
 import org.bouncycastle.crypto.digests.Blake2bDigest
 import org.bouncycastle.crypto.digests.Blake3Digest
@@ -14,6 +13,16 @@ import org.bouncycastle.crypto.signers.Ed25519Signer
 
 /** Narrow fixed-V1 Norito writer; parity with upstream nexus_connect_transfer_v1 is tested. */
 object TairaTransferCodec {
+    private val transferSchema = "a4174c78d6341f8f98fc2adae8ed67b9".hexToByteArray()
+    private val instructionSchema = "862a7d77075d4d23ff6c1261db027811".hexToByteArray()
+    private val transferName = "iroha.transfer".toByteArray()
+    private val frameMagic = "NRT0".toByteArray()
+    private val absent = byteArrayOf(0)
+    private val present = byteArrayOf(1)
+    private val empty = byteArrayOf()
+    // Private wire fragment for the immutable network asset. fields() copies it into each result.
+    private val xorAsset by lazy { encodeAsset(TairaTestnetContract.XOR_ASSET_DEFINITION_ID) }
+
     data class FeeLimit(val kind: Int, val assetDefinition: String, val maximum: String)
 
     fun payload(network: ByteArray, authorityKey: ByteArray, recipientKey: ByteArray,
@@ -23,25 +32,35 @@ object TairaTransferCodec {
         require(network.size == 32 && network.last().toInt() and 1 == 1)
         require(creationTimeMs > 0 && ttlMs in 1..100_000 && creationTimeMs <= Long.MAX_VALUE - ttlMs)
         require(nonce == null || nonce in 1..0xffffffffL)
+        require(fees.size <= 2) // Only the two distinct, sorted fee kinds below are representable.
         val instruction = instructionBody(authorityKey, recipientKey, assetDefinition, amount)
-        val executable = u32(0) + field(u64(1) + field(instruction))
+        val executable = fields(fields(instruction, prefix = u64(1)), prefix = u32(0))
         val limits = fees.mapIndexed { index, fee ->
             require(fee.kind in 0..1 && (index == 0 || fees[index - 1].kind < fee.kind))
-            field(field(u32(fee.kind)) + field(asset(fee.assetDefinition)) + field(quantity(fee.maximum, true)))
-        }.fold(byteArrayOf()) { acc, bytes -> acc + bytes }
-        val feePayment = u32(0) + field(field(u64(fees.size.toLong()) + limits) + field(byteArrayOf(0)))
-        var meta = u64(metadata.size.toLong())
-        metadata.toSortedMap().forEach { (name, value) ->
-            require(name.isNotEmpty() && name.length <= 255 && name.all { it.code in 33..126 && it !in "#$@" })
-            meta += field(field(field(name.toByteArray())) + field(field(field(JsonPrimitive(value).toString().toByteArray()))))
+            fields(u32(fee.kind), asset(fee.assetDefinition), quantity(fee.maximum, true))
         }
-        return field(u32(0) + field(network)) + field(account(authorityKey)) + field(u64(creationTimeMs)) + field(executable) +
-            field(byteArrayOf(1) + field(u64(ttlMs))) + field(nonce?.let { byteArrayOf(1) + field(u32(it.toInt())) } ?: byteArrayOf(0)) +
-            field(feePayment) + field(meta) + field(byteArrayOf(0))
+        val charges = fields(*limits.toTypedArray(), prefix = u64(fees.size.toLong()))
+        val feePayment = fields(fields(charges, absent), prefix = u32(0))
+
+        val entries = metadata.toSortedMap().map { (name, value) ->
+            require(name.isNotEmpty() && name.length <= 255 && name.all { it.code in 33..126 && it !in "#$@" })
+            val json = JsonPrimitive(value).toString().toByteArray()
+            fields(fields(name.toByteArray()), fields(fields(json)))
+        }
+        return fields(
+            fields(network, prefix = u32(0)), account(authorityKey), u64(creationTimeMs), executable,
+            fields(u64(ttlMs), prefix = present), nonce?.let { fields(u32(it.toInt()), prefix = present) } ?: absent,
+            feePayment, fields(*entries.toTypedArray(), prefix = u64(metadata.size.toLong())), absent,
+        )
     }
 
     fun signingMessage(payload: ByteArray): ByteArray = hash(payload)
-    fun transactionHash(payload: ByteArray): String = hex(hash(u32(0) + field(payload)))
+    fun transactionHash(payload: ByteArray): String {
+        // The transaction variant is four zero bytes, followed by the length-prefixed payload.
+        val header = ByteArray(4 + lengthWidth(payload.size))
+        writeLength(header, 4, payload.size)
+        return hex(hash(payload, header))
+    }
 
     fun sign(seed: ByteArray, message: ByteArray): ByteArray {
         require(seed.size == 32)
@@ -59,74 +78,110 @@ object TairaTransferCodec {
 
     fun envelope(payload: ByteArray, signature: ByteArray, publicKey: ByteArray): ByteArray {
         require(payload.isNotEmpty() && verify(publicKey, signingMessage(payload), signature)) { "TAIRA_SIGNATURE_INVALID" }
-        return byteArrayOf(1) + field(field(u64(signature.size.toLong()) + byteFields(signature))) + field(payload) + field(byteArrayOf(0))
+        return fields(fields(u64(signature.size.toLong()) + byteFields(signature)), payload, absent, prefix = present)
     }
 
     fun instructionJSON(authorityKey: ByteArray, recipientKey: ByteArray, assetDefinition: String, amount: String): String =
-        Base64.getEncoder().encodeToString(frame(instructionBody(authorityKey, recipientKey, assetDefinition, amount),
-            unhex("862a7d77075d4d23ff6c1261db027811")))
+        Base64.getEncoder().encodeToString(frame(instructionBody(authorityKey, recipientKey, assetDefinition, amount), instructionSchema))
 
     fun canonicalQuantity(raw: String, allowZero: Boolean = false): String {
-        require(raw.length <= 164 && Regex("^(0|[1-9][0-9]*)(\\.[0-9]{1,9})?$").matches(raw)) { "TAIRA_QUANTITY_INVALID" }
-        val canonical = raw.toBigDecimal().stripTrailingZeros().toPlainString()
+        require(raw.length <= 164) { "TAIRA_QUANTITY_INVALID" }
+        val canonical = requireNotNull(NexusQuantityContract.canonicalWireQuantityOrNull(raw, TairaTestnetContract.XOR_SCALE)) {
+            "TAIRA_QUANTITY_INVALID"
+        }
         require(allowZero || canonical != "0") { "TAIRA_QUANTITY_NOT_POSITIVE" }
         return canonical
     }
 
     fun unhex(value: String): ByteArray {
-        require(value.length % 2 == 0 && value.all { it in "0123456789abcdefABCDEF" })
-        return value.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        require(value.length % 2 == 0 && value.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' })
+        return value.hexToByteArray()
     }
-    fun hex(value: ByteArray): String = value.joinToString("") { "%02x".format(it.toInt() and 255) }
+
+    fun hex(value: ByteArray): String = value.toHexString()
 
     private fun instructionBody(authority: ByteArray, recipient: ByteArray, definition: String, amount: String): ByteArray {
-        val source = field(account(authority)) + field(asset(definition)) + field(u32(0))
-        val transfer = field(source) + field(quantity(amount, false)) + field(account(recipient))
-        val framed = frame(u32(2) + field(transfer), unhex("a4174c78d6341f8f98fc2adae8ed67b9"))
-        return field(field("iroha.transfer".toByteArray())) + field(u64(framed.size.toLong()) + framed)
+        val source = fields(account(authority), asset(definition), u32(0))
+        val transfer = fields(source, quantity(amount, false), account(recipient))
+        val framed = frame(fields(transfer, prefix = u32(2)), transferSchema)
+        return fields(fields(transferName), u64(framed.size.toLong()) + framed)
     }
+
     private fun account(key: ByteArray): ByteArray {
         require(key.size == 32 && key.any { it != 0.toByte() })
-        return u32(0) + field(u64(33) + byteFields(byteArrayOf(0) + key))
+        return fields(u64(33) + byteFields(absent + key), prefix = u32(0))
     }
-    private fun asset(literal: String): ByteArray {
-        require(literal.length in 27..29)
-        val alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
-        var value = BigInteger.ZERO
-        literal.forEach { c -> val digit = alphabet.indexOf(c); require(digit >= 0); value = value * BigInteger.valueOf(58) + BigInteger.valueOf(digit.toLong()) }
-        val payload = value.toByteArray().let { if (it.size == 22 && it[0] == 0.toByte()) it.drop(1).toByteArray() else it }
-        require(payload.size == 21 && payload[0] == 1.toByte())
+
+    private fun asset(literal: String): ByteArray =
+        if (literal == TairaTestnetContract.XOR_ASSET_DEFINITION_ID) xorAsset else encodeAsset(literal)
+
+    private fun encodeAsset(literal: String): ByteArray {
+        val payload = ByteArray(21)
+        require(NexusAssetDefinitionIdentity.decodeTaggedPayload(literal, payload))
         val digest = ByteArray(32)
         Blake3Digest().run { update(payload, 0, 17); doFinal(digest, 0) }
-        require(payload.copyOfRange(17, 21).contentEquals(digest.copyOf(4))) { "TAIRA_ASSET_CHECKSUM_INVALID" }
-        val uuid = payload.copyOfRange(1, 17)
-        require((uuid[6].toInt() and 0xf0) == 0x40 && (uuid[8].toInt() and 0xc0) == 0x80)
-        return byteFields(uuid)
+        require((0 until 4).all { payload[17 + it] == digest[it] }) { "TAIRA_ASSET_CHECKSUM_INVALID" }
+        require((payload[7].toInt() and 0xf0) == 0x40 && (payload[9].toInt() and 0xc0) == 0x80)
+        return byteFields(payload.copyOfRange(1, 17))
     }
+
     private fun quantity(raw: String, allowZero: Boolean): ByteArray {
         val value = canonicalQuantity(raw, allowZero).toBigDecimal()
-        val scale = value.scale().coerceAtLeast(0)
-        val magnitude = value.setScale(scale).unscaledValue().toByteArray().reversedArray()
+        val magnitude = value.unscaledValue().toByteArray()
         require(magnitude.size <= 64)
-        return field(u32(magnitude.size) + magnitude) + field(u32(scale))
+        magnitude.reverse()
+        return fields(u32(magnitude.size) + magnitude, u32(value.scale()))
     }
-    private fun hash(bytes: ByteArray): ByteArray = ByteArray(32).also { out ->
-        Blake2bDigest(256).run { update(bytes, 0, bytes.size); doFinal(out, 0) }
+
+    private fun hash(bytes: ByteArray, prefix: ByteArray = empty): ByteArray = ByteArray(32).also { out ->
+        Blake2bDigest(256).run {
+            update(prefix, 0, prefix.size)
+            update(bytes, 0, bytes.size)
+            doFinal(out, 0)
+        }
         out[31] = (out[31].toInt() or 1).toByte()
     }
-    private fun byteFields(bytes: ByteArray): ByteArray = bytes.flatMap { listOf(1.toByte(), it) }.toByteArray()
-    private fun field(bytes: ByteArray): ByteArray {
-        val out = ByteArrayOutputStream(); var length = bytes.size
-        while (length >= 128) { out.write((length and 127) or 128); length = length ushr 7 }
-        out.write(length); out.write(bytes); return out.toByteArray()
+
+    private fun byteFields(bytes: ByteArray): ByteArray = ByteArray(2 * bytes.size).also { out ->
+        for (index in bytes.indices) {
+            out[2 * index] = 1
+            out[2 * index + 1] = bytes[index]
+        }
     }
-    private fun u32(value: Int): ByteArray = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(value).array()
-    private fun u64(value: Long): ByteArray = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(value).array()
-    private fun frame(body: ByteArray, schema: ByteArray): ByteArray = "NRT0".toByteArray() + byteArrayOf(0, 0) + schema +
-        byteArrayOf(0) + u64(body.size.toLong()) + u64(crc64(body)) + byteArrayOf(2) + body
-    private fun crc64(bytes: ByteArray): Long {
-        var crc = -1L
-        bytes.forEach { b -> crc = crc xor (b.toLong() and 255); repeat(8) { crc = if (crc and 1L == 1L) (crc ushr 1) xor 0xc96c5795d7870f42uL.toLong() else crc ushr 1 } }
-        return crc.inv()
+
+    private fun lengthWidth(length: Int): Int = maxOf(1, (Int.SIZE_BITS - length.countLeadingZeroBits() + 6) / 7)
+
+    private fun writeLength(output: ByteArray, start: Int, length: Int): Int {
+        var offset = start
+        var remaining = length
+        while (remaining >= 128) {
+            output[offset++] = (remaining or 0x80).toByte()
+            remaining = remaining ushr 7
+        }
+        output[offset] = remaining.toByte()
+        return offset + 1
     }
+
+    /** Raw prefix followed by one unsigned length and byte sequence per field. */
+    private fun fields(vararg values: ByteArray, prefix: ByteArray = empty): ByteArray {
+        var size = prefix.size.toLong()
+        for (value in values) size += lengthWidth(value.size).toLong() + value.size
+        require(size <= Int.MAX_VALUE)
+        val output = prefix.copyOf(size.toInt())
+        var offset = prefix.size
+        for (value in values) {
+            offset = writeLength(output, offset, value.size)
+            value.copyInto(output, offset)
+            offset += value.size
+        }
+        return output
+    }
+
+    private fun u32(value: Int) = ByteArray(4) { (value ushr (8 * it)).toByte() }
+    private fun u64(value: Long) = ByteArray(8) { (value ushr (8 * it)).toByte() }
+
+    private fun frame(body: ByteArray, schema: ByteArray): ByteArray =
+        ByteBuffer.allocate(Math.addExact(40, body.size)).order(ByteOrder.LITTLE_ENDIAN)
+            .put(frameMagic).putShort(0).put(schema).put(0)
+            .putLong(body.size.toLong()).putLong(Crc64Xz.checksum(body)).put(2).put(body).array()
 }

@@ -58,6 +58,32 @@ class SoraPreferencesRemoveAllTest {
     }
 
     @Test
+    fun `a single deletion and its journal replay remove wallet addresses from the chart atomically`() = runBlocking {
+        val prefs = preferences()
+        val removed = "cnRemoved"
+        val kept = "cnKept"
+        prefs.storeKeySet(removed, "removed")
+        prefs.putString(WalletPreferenceKeys.CURRENT_ACCOUNT_ADDRESS, removed)
+        val old = mapOf(
+            "all|tokens" to PortfolioChartStorage.tokenSeed,
+            "all|wallets" to mapOf(removed to 1, kept to 2),
+            "wallet:$removed|tokens" to mapOf("xor" to 3),
+            "wallet:$kept|tokens" to mapOf("xor" to 4),
+        )
+        val strings = WalletPreferenceKeys.scopedStringKeys(removed).toSet()
+        val flags = WalletPreferenceKeys.scopedBooleanKeys(removed).toSet()
+        val hashes = prefs.previewWalletDeletion(strings, flags, kept, false)
+        repeat(2) {
+            prefs.putString(PortfolioChartStorage.KEY, PortfolioChartStorage.encode(old))
+            prefs.commitWalletDeletion(strings, flags, kept, false, hashes.before, hashes.after, setOf(removed))
+            val current = PortfolioChartStorage.decode(prefs.getString(PortfolioChartStorage.KEY))
+            assertEquals(mapOf("all|wallets" to mapOf(kept to 2), "wallet:$kept|tokens" to mapOf("xor" to 4)), current)
+        }
+        prefs.removeAll(kept)
+        assertEquals("", prefs.getString(PortfolioChartStorage.KEY))
+    }
+
+    @Test
     fun `key sets that stay after Remove all accounts are marked and keep every byte`() = runBlocking {
         val prefs = preferences()
         prefs.storeKeySet("cnAccount", "account")

@@ -1,6 +1,5 @@
 package jp.co.soramitsu.feature_wallet_impl.data.nexus
 
-import java.math.BigDecimal
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -18,6 +17,7 @@ import jp.co.soramitsu.common.nexus.NexusToriiReadClient
 import jp.co.soramitsu.common.nexus.NexusTransferHistoryItem
 import jp.co.soramitsu.common.nexus.WalletNetworkId
 import jp.co.soramitsu.core_db.AppDatabase
+import jp.co.soramitsu.core_db.dao.WalletIdentityDao
 import jp.co.soramitsu.core_db.model.NetworkAccountLocal
 import jp.co.soramitsu.core_db.model.WalletMigrationIds
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserRepository
@@ -105,9 +105,9 @@ class NexusPortfolioRepository @Inject constructor(
     fun loadMoreHistory(walletId: String, networkId: WalletNetworkId) {
         if (networkId !in NexusNetworks.liveIds) return
         requests.update { request ->
-            val key = walletId to networkId
-            request.copy(historyPageCounts = request.historyPageCounts +
-                (key to Math.addExact(request.historyPageCounts[key] ?: 1, 1)))
+            val walletPages = request.historyPageCounts[walletId].orEmpty()
+            val pages = walletPages + (networkId to Math.addExact(walletPages[networkId] ?: 1, 1))
+            request.copy(historyPageCounts = request.historyPageCounts + (walletId to pages))
         }
     }
 
@@ -155,7 +155,7 @@ class NexusPortfolioRepository @Inject constructor(
         // the map on invalidation also isolates a cancelled request that finishes late.
         var readScope: PortfolioInputs? = null
         var readCache = ConcurrentHashMap<NetworkAccountLocal, CachedRead>()
-        var pageCountBaseline = emptyMap<Pair<String, WalletNetworkId>, Int>()
+        var pageCountBaseline = emptyMap<WalletNetworkId, Int>()
         // The rows this subscription published last (as read, before Send is decided). Only their
         // history is ever reused, and only for the same wallet, network, address and asset. Rows
         // that were read but never published (their inputs changed first) are not the baseline.
@@ -166,18 +166,22 @@ class NexusPortfolioRepository @Inject constructor(
         val inputsStamp = AtomicLong()
         // Null marks new inputs: the rows read from the inputs before are still on screen, and
         // are no longer the ones to act on.
+        val walletRequests = requests.map { request ->
+            val pages = if (history) request.historyPageCounts[walletId].orEmpty() else emptyMap()
+            request.refreshGeneration to pages
+        }.distinctUntilChanged()
         val rows: Flow<RowsRead?> =
             combine(
-                database.walletIdentityDao().observeEnabledNetworkAccounts(),
+                database.walletIdentityDao().observeEnabledNetworkAccounts(walletId).distinctUntilChanged(),
                 featureManager.observeState(),
-                database.walletIdentityDao().observePendingTransactions(walletId),
-                requests,
-            ) { accounts, featureState, pending, request ->
+                database.walletIdentityDao().observePortfolioPendingTransactions(walletId).distinctUntilChanged(),
+                walletRequests,
+            ) { accounts, featureState, pending, (generation, pages) ->
                 val pendingRecoveryRequired =
                     NexusPendingJournalPresentationContract.requiresRecovery(
                         transactions = pending,
                         networkAccounts = accounts,
-                        maximumTransactions = MAX_PENDING_TRANSACTIONS,
+                        maximumTransactions = WalletIdentityDao.MAX_PORTFOLIO_PENDING_TRANSACTIONS,
                     )
                 inputsStamp.incrementAndGet() to PortfolioInputs(
                     accounts = accounts.filter {
@@ -190,8 +194,8 @@ class NexusPortfolioRepository @Inject constructor(
                     pending = if (pendingRecoveryRequired) emptyList() else pending,
                     pendingRecoveryRequired = pendingRecoveryRequired,
                     featureState = featureState,
-                    historyPageCounts = request.historyPageCounts,
-                    refreshGeneration = request.refreshGeneration,
+                    historyPageCounts = pages,
+                    refreshGeneration = generation,
                 )
             }.transformLatest<Pair<Long, PortfolioInputs>, RowsRead?> { (stamp, inputs) ->
                 emit(null)
@@ -360,7 +364,7 @@ class NexusPortfolioRepository @Inject constructor(
         account: NetworkAccountLocal,
         inputs: PortfolioInputs,
         cache: ConcurrentHashMap<NetworkAccountLocal, CachedRead>,
-        baseline: Map<Pair<String, WalletNetworkId>, Int>,
+        baseline: Map<WalletNetworkId, Int>,
         shown: List<NexusPortfolioBalance>,
         history: Boolean,
     ): AccountRead {
@@ -431,23 +435,21 @@ class NexusPortfolioRepository @Inject constructor(
         return try {
             val balance = cache[account]?.balance
                 ?: torii.getXorBalance(network, account.address)
-            val canonicalBalance = canonicalNonNegativeQuantity(
-                balance.quantity
-            )
+            val canonicalBalance = checkNotNull(NexusQuantityContract.canonicalWireQuantityOrNull(balance.quantity)) {
+                "NEXUS_INVALID_QUANTITY"
+            }
             val canonicalAssetDefinitionId =
                 balance.assetId ?: balance.asset
-            val boundPending = pending.filter {
-                it.assetDefinitionId == canonicalAssetDefinitionId
-            }
-            val recoveryPending = pending.filterNot {
-                it.assetDefinitionId == canonicalAssetDefinitionId
+            val (boundPending, recoveryPending) = if (pending.all { it.assetDefinitionId == canonicalAssetDefinitionId }) {
+                pending to emptyList()
+            } else {
+                pending.partition { it.assetDefinitionId == canonicalAssetDefinitionId }
             }
             val cached = cache[account] ?: CachedRead(balance)
             currentCoroutineContext().ensureActive()
             cache[account] = cached
-            val key = walletId to id
             val requestedPages = if (history) {
-                1 + (inputs.historyPageCounts[key] ?: 1) - (baseline[key] ?: 1)
+                1 + ((inputs.historyPageCounts[id] ?: 1) - (baseline[id] ?: 1))
             } else {
                 0
             }
@@ -505,9 +507,7 @@ class NexusPortfolioRepository @Inject constructor(
                 // rows are shown at once.
                 resolvedPending = !pendingRecoveryRequired && shownRow != null &&
                     (sendAvailable || !shownRow.sendAvailable) &&
-                    shownRow.pendingTransactions.any { before ->
-                        boundPending.none { it.localId == before.localId }
-                    },
+                    hasRemovedPendingTransaction(shownRow.pendingTransactions, boundPending),
             )
         } catch (error: CancellationException) {
             throw error
@@ -616,7 +616,7 @@ class NexusPortfolioRepository @Inject constructor(
         val pending: List<jp.co.soramitsu.core_db.model.PendingNetworkTransactionLocal>,
         val pendingRecoveryRequired: Boolean,
         val featureState: jp.co.soramitsu.feature_blockexplorer_api.data.ProductionFeatureState,
-        val historyPageCounts: Map<Pair<String, WalletNetworkId>, Int>,
+        val historyPageCounts: Map<WalletNetworkId, Int>,
         val refreshGeneration: Long,
     )
 
@@ -625,7 +625,7 @@ class NexusPortfolioRepository @Inject constructor(
 
     private data class PortfolioRequest(
         val refreshGeneration: Long = 0,
-        val historyPageCounts: Map<Pair<String, WalletNetworkId>, Int> = emptyMap(),
+        val historyPageCounts: Map<String, Map<WalletNetworkId, Int>> = emptyMap(),
     )
 
     private data class CachedRead(
@@ -644,21 +644,29 @@ class NexusPortfolioRepository @Inject constructor(
         val hasMore: Boolean = false,
     )
 
-    private fun canonicalNonNegativeQuantity(value: String): String {
-        check(NexusQuantityContract.isWireQuantity(value)) {
-            "NEXUS_INVALID_QUANTITY"
+    private fun hasRemovedPendingTransaction(
+        previous: List<NexusPendingTransaction>,
+        current: List<NexusPendingTransaction>,
+    ): Boolean {
+        if (previous.isEmpty()) return false
+        // New transfers usually preserve the relative order of the ones already on screen.
+        var matched = 0
+        for (transaction in current) {
+            if (transaction.localId == previous[matched].localId) {
+                matched++
+                if (matched == previous.size) return false
+            }
         }
-        val decimal = runCatching { BigDecimal(value) }
-            .getOrElse { throw IllegalArgumentException("NEXUS_INVALID_QUANTITY") }
-        check(decimal.signum() >= 0) { "NEXUS_INVALID_QUANTITY" }
-        return decimal.stripTrailingZeros().toPlainString()
+        if (matched == 0) return true
+        // Equal timestamps can reorder surviving IDs. Check membership for the remaining suffix.
+        val ids = current.mapTo(HashSet(current.size)) { it.localId }
+        return (matched until previous.size).any { previous[it].localId !in ids }
     }
 
     private fun Throwable.diagnosticCode(fallback: String): String =
         (this as? NexusToriiException)?.safeCode ?: fallback
 
     private companion object {
-        const val MAX_PENDING_TRANSACTIONS = 500
         /** Taira history requests one page of Recent activity may take; matches iOS. */
         const val MAX_HISTORY_REQUESTS_PER_PAGE = 12
         val PUBLIC_KEY = Regex("^[0-9a-fA-F]{64}$")
