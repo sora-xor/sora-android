@@ -97,6 +97,38 @@ class TransferDestinationFlowTest {
         show(SendRoutes.confirm); confirm().performClick()
         compose.runOnIdle { verify(exactly = 1) { vm.onConfirmClick() }; verify(exactly = 0) { vm.onReviewClick() } }
     }
+    @Test fun sora2ConfirmShowsProcessingThenOffersTheCompletedReceiptActions() {
+        val processing = SendStatusModel(
+            amount = "1.25 XOR", symbol = "XOR", tokenId = "xor", tokenIcon = null,
+            recipient = address, recipientShort = address, step = SendStatusStep.PROCESSING,
+            startedAtMillis = 1_000L,
+        )
+        every { vm.onConfirmClick() } answers {
+            state.value = state.value.copy(status = processing)
+        }
+        fun status(id: String) = compose.onNodeWithTag("$PACKAGE_ID:id/send.status.$id", useUnmergedTree = true)
+
+        show()
+        button(R.string.review).performClick()
+        confirm().performClick()
+        confirm().assertDoesNotExist()
+        status("word").assertTextEquals(compose.activity.getString(R.string.send_status_sending))
+        status("close").assertDoesNotExist()
+        status("done").assertDoesNotExist()
+        status("details").assertDoesNotExist()
+
+        compose.runOnIdle {
+            state.value = state.value.copy(status = processing.copy(step = SendStatusStep.SUCCEEDED, succeededAtMillis = 2_000L))
+        }
+        status("word").assertTextEquals(compose.activity.getString(R.string.common_sent))
+        status("details").performClick()
+        status("done").performClick()
+        compose.runOnIdle {
+            verify(exactly = 1) { vm.onConfirmClick() }
+            verify(exactly = 1) { vm.openSendStatusDetails() }
+            verify(exactly = 1) { vm.closeSendStatus() }
+        }
+    }
     @Test fun amountEntryPreservesExactDecimal() {
         show(); compose.onNode(hasSetTextAction()).performTextReplacement("0.00000001")
         compose.runOnIdle { verify(exactly = 1) { vm.amountChanged(match { it.compareTo(BigDecimal("0.00000001")) == 0 }) } }
