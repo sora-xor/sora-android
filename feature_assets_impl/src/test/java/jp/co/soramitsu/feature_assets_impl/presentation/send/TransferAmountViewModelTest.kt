@@ -45,6 +45,7 @@ import jp.co.soramitsu.common.domain.TransactionNodeRefusal
 import jp.co.soramitsu.common.domain.TransactionOutcome
 import jp.co.soramitsu.common.network.BoundedHttpTextException
 import jp.co.soramitsu.common.presentation.transaction.TransactionResultBadge
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendStatusStep
 import jp.co.soramitsu.common.util.NumbersFormatter
 import jp.co.soramitsu.feature_assets_api.domain.AssetsInteractor
 import jp.co.soramitsu.feature_assets_api.domain.QrCodeInteractor
@@ -68,6 +69,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -439,9 +441,14 @@ class TransferAmountViewModelTest {
             assetsInteractor.observeTransfer(any(), any(), any(), any(), WALLET_ID, any())
         }
         assertTrue(transferAmountViewModel.sendState.value.inProgress)
+        assertEquals(SendStatusStep.PROCESSING, transferAmountViewModel.sendState.value.status?.step)
+        transferAmountViewModel.closeSendStatus()
+        verify(exactly = 0) { assetsRouter.popBackStackFragment() }
         result.complete(TransactionOutcome.Confirmed("transaction-hash", "0xblock"))
         advanceUntilIdle()
         assertFalse(transferAmountViewModel.sendState.value.inProgress)
+        assertEquals(SendStatusStep.SUCCEEDED, transferAmountViewModel.sendState.value.status?.step)
+        transferAmountViewModel.openSendStatusDetails()
         verify(exactly = 1) { assetsRouter.showTxResult("transaction-hash", TransactionScreen.SEND) }
     }
 
@@ -505,18 +512,22 @@ class TransferAmountViewModelTest {
     }
 
     @Test
-    fun `a confirmed transfer says confirmed and opens its transaction page`() = runTest {
+    fun `a confirmed transfer shows its receipt until Details or Done is pressed`() = runTest {
         readyToConfirm()
         transferAnswers(false) { TransactionOutcome.Confirmed(txHash, "0xblock") }
 
         transferAmountViewModel.onConfirmClick()
         advanceUntilIdle()
 
-        assertEquals(
-            TransactionResultBadge.CONFIRMED,
-            transferAmountViewModel.transactionSuccessEvent.value,
-        )
+        val status = checkNotNull(transferAmountViewModel.sendState.value.status)
+        assertEquals(SendStatusStep.SUCCEEDED, status.step)
+        assertEquals(recipientId, status.recipient)
+        assertNotNull(status.succeededAtMillis)
+        verify(exactly = 0) { assetsRouter.showTxResult(any(), any()) }
+        transferAmountViewModel.openSendStatusDetails()
         verify { assetsRouter.showTxResult(txHash, TransactionScreen.SEND) }
+        transferAmountViewModel.closeSendStatus()
+        verify(exactly = 1) { assetsRouter.popBackStackFragment() }
         assertFalse(transferAmountViewModel.sendState.value.inProgress)
     }
 
@@ -533,6 +544,7 @@ class TransferAmountViewModelTest {
                 TransactionResultBadge.SUBMITTED,
                 transferAmountViewModel.transactionSuccessEvent.value,
             )
+            assertEquals(SendStatusStep.UNKNOWN, transferAmountViewModel.sendState.value.status?.step)
             verify { assetsRouter.showTxResult(txHash, TransactionScreen.SEND) }
             assertNull(transferAmountViewModel.alertDialogLiveData.value)
         }
@@ -658,6 +670,7 @@ class TransferAmountViewModelTest {
             assertEquals(2, sentWithFee.size)
             assertEquals(0, sentWithFee[0].compareTo(networkFee))
             assertEquals(0, sentWithFee[1].compareTo(newFee))
+            transferAmountViewModel.openSendStatusDetails()
             verify { assetsRouter.showTxResult(txHash, TransactionScreen.SEND) }
         }
 
@@ -741,6 +754,7 @@ class TransferAmountViewModelTest {
         advanceUntilIdle()
 
         assertFalse(transferAmountViewModel.sendState.value.inProgress)
+        transferAmountViewModel.openSendStatusDetails()
         verify(exactly = 1) { assetsRouter.showTxResult(txHash, TransactionScreen.SEND) }
         assertEquals(1, started)
     }
@@ -771,6 +785,7 @@ class TransferAmountViewModelTest {
         advanceUntilIdle()
 
         assertEquals(2, attempts)
+        transferAmountViewModel.openSendStatusDetails()
         verify(exactly = 1) { assetsRouter.showTxResult(txHash, TransactionScreen.SEND) }
     }
 
@@ -878,7 +893,7 @@ class TransferAmountViewModelTest {
     // --- the result arrives while the screen is not in front -------------------------------
 
     @Test
-    fun `a result that arrives in the background opens its page on return and not before`() =
+    fun `a confirmed receipt stays available on return and opens details only on request`() =
         runTest {
             readyToConfirm()
             transferAnswers(false) {
@@ -894,13 +909,10 @@ class TransferAmountViewModelTest {
             // activity stopped that navigation is dropped, and with the PIN lock on top it
             // removes the PIN lock.
             verify(exactly = 0) { assetsRouter.showTxResult(any(), any()) }
-            // The toast is delivered by the screen when it is shown again.
-            assertEquals(
-                TransactionResultBadge.CONFIRMED,
-                transferAmountViewModel.transactionSuccessEvent.value,
-            )
-
+            assertEquals(SendStatusStep.SUCCEEDED, transferAmountViewModel.sendState.value.status?.step)
             transferAmountViewModel.onScreenResumed()
+            verify(exactly = 0) { assetsRouter.showTxResult(any(), any()) }
+            transferAmountViewModel.openSendStatusDetails()
 
             verify(exactly = 1) { assetsRouter.showTxResult(txHash, TransactionScreen.SEND) }
 
@@ -1000,6 +1012,7 @@ class TransferAmountViewModelTest {
         )
         verify(exactly = 0) { assetsRouter.showTxResult(any(), any()) }
         // Nothing was sent, so Confirm is available again.
+        assertNull(transferAmountViewModel.sendState.value.status)
         assertTrue(transferAmountViewModel.sendState.value.reviewEnabled)
     }
 

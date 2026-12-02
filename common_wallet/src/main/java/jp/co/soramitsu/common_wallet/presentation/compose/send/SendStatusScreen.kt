@@ -99,6 +99,9 @@ enum class SendStatusStep(@StringRes val word: Int) {
     PREPARING(R.string.send_status_preparing),
     SIGNING(R.string.send_status_signing),
 
+    /** SORA2 reports the outcome in one operation, without an intermediate broadcast acknowledgement. */
+    PROCESSING(R.string.send_status_sending),
+
     /** The bytes are on their way. From here on the screen may be closed. */
     SENDING(R.string.send_status_sending),
 
@@ -127,7 +130,7 @@ enum class SendStatusStep(@StringRes val word: Int) {
         get() = when (this) {
             PREPARING, SIGNING -> SendScene.Step.SIGNING
             // Being checked on is not further along: the scene slows its bead where it is.
-            SENDING, CHECKING -> SendScene.Step.SENDING
+            PROCESSING, SENDING, CHECKING -> SendScene.Step.SENDING
             CONFIRMING -> SendScene.Step.RECEIVED
             UNKNOWN -> SendScene.Step.UNKNOWN
             REJECTED, EXPIRED -> SendScene.Step.FAILED

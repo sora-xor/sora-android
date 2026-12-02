@@ -57,6 +57,7 @@ import jp.co.soramitsu.common.util.ext.runDelayed
 import jp.co.soramitsu.common_wallet.presentation.compose.send.SendConfirmScreen
 import jp.co.soramitsu.common_wallet.presentation.compose.send.SendNetworks
 import jp.co.soramitsu.common_wallet.presentation.compose.send.SendRecipientActions
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendStatusScreen
 import jp.co.soramitsu.common_wallet.presentation.compose.send.SendScreen
 import jp.co.soramitsu.feature_assets_api.presentation.OtherNetworkSends
 import jp.co.soramitsu.feature_assets_api.presentation.QrScanPurpose
@@ -141,6 +142,15 @@ class TransferAmountFragment : SoraBaseFragment<TransferAmountViewModel>() {
         }
         composable(SendRoutes.confirm) {
             val state = viewModel.sendState.collectAsStateWithLifecycle().value
+            state.status?.let { status ->
+                SendStatusScreen(
+                    model = status,
+                    onDone = viewModel::closeSendStatus,
+                    onDetails = viewModel::openSendStatusDetails,
+                    onClose = viewModel::closeSendStatus,
+                )
+                return@composable
+            }
             val recipient = viewModel.recipient.collectAsStateWithLifecycle().value.chosen
             val network = viewModel.reviewNetwork.collectAsStateWithLifecycle().value
             SendConfirmScreen(

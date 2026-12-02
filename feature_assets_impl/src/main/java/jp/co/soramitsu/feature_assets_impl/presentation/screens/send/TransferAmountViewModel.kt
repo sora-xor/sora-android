@@ -56,8 +56,11 @@ import jp.co.soramitsu.common.presentation.transaction.TransactionResultBadge
 import jp.co.soramitsu.common.presentation.transaction.badge
 import jp.co.soramitsu.common.presentation.viewmodel.BaseViewModel
 import jp.co.soramitsu.common.util.NumbersFormatter
+import jp.co.soramitsu.common.util.ext.truncateUserAddress
 import jp.co.soramitsu.common.util.QrException
 import jp.co.soramitsu.common.view.ViewHelper
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendStatusModel
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendStatusStep
 import jp.co.soramitsu.common_wallet.presentation.compose.send.SendNetworkRules
 import jp.co.soramitsu.common_wallet.presentation.compose.send.SendNetworks
 import jp.co.soramitsu.common_wallet.presentation.compose.send.SendRecipientActions
@@ -138,7 +141,7 @@ class TransferAmountViewModel @AssistedInject constructor(
 
     private val _transactionSuccessEvent = SingleLiveEvent<TransactionResultBadge>()
 
-    /** Confirmed or submitted (still waiting); never raised for a transfer that failed. */
+    /** A pending transfer opens its tracked transaction page with a submission receipt. */
     val transactionSuccessEvent: LiveData<TransactionResultBadge> = _transactionSuccessEvent
 
     // A repeated amount must still emit so it can refresh or retry its fee quote.
@@ -169,8 +172,8 @@ class TransferAmountViewModel @AssistedInject constructor(
 
     /**
      * The transfer of this screen that reached the network. From then on this screen sends
-     * nothing more: it is replaced by the transaction's page as soon as it is in front, and
-     * until then Confirm stays off. A second tap would otherwise sign a second transfer, and
+     * nothing more. Its receipt offers Details and a pending transfer opens its tracked page.
+     * Confirm stays off throughout. A second tap would otherwise sign a second transfer, and
      * the duplicate question only covers a transfer that is still waiting.
      */
     private var sentTxHash: String? = null
@@ -232,6 +235,10 @@ class TransferAmountViewModel @AssistedInject constructor(
                 .collectLatest { account ->
                     if (currentWalletId != account.substrateAddress) {
                         currentWalletId = account.substrateAddress
+                        if (_sendState.value.status != null) {
+                            _sendState.value = _sendState.value.copy(status = null)
+                            updateToolbar()
+                        }
                         invalidateFeeReview()
                     }
                     recipientModel.update(recipientRules())
@@ -483,11 +490,16 @@ class TransferAmountViewModel @AssistedInject constructor(
     }
 
     override fun onBackPressed() {
-        if (otherSendInFront()) otherNetworks.back() else super.onBackPressed()
+        when {
+            _sendState.value.status != null -> closeSendStatus()
+            otherSendInFront() -> otherNetworks.back()
+            else -> super.onBackPressed()
+        }
     }
 
     override fun onNavIcon() {
-        if (otherSendInFront()) otherNetworks.back() else super.onNavIcon()
+        if (_sendState.value.status != null) closeSendStatus()
+        else if (otherSendInFront()) otherNetworks.back() else super.onNavIcon()
     }
 
     private fun otherSendInFront() =
@@ -580,7 +592,7 @@ class TransferAmountViewModel @AssistedInject constructor(
         val step = otherSend?.step.takeIf { otherSendInFront() }
         _toolbarState.value = when {
             // The result is a transaction page, which has its own Close, as on SORA2.
-            step == OtherNetworkSend.Step.RESULT -> initNoToolbar()
+            _sendState.value.status != null || step == OtherNetworkSend.Step.RESULT -> initNoToolbar()
             step != null -> initSmallTitle2(
                 title = if (step == OtherNetworkSend.Step.REVIEW) R.string.confirm_sending else R.string.common_send,
             )
@@ -732,17 +744,7 @@ class TransferAmountViewModel @AssistedInject constructor(
 
     fun onConfirmClick() = confirmTransfer(confirmedDuplicate = false)
 
-    /**
-     * Sends the reviewed transfer and shows exactly what is known afterwards. Confirmed and
-     * still-waiting transfers open the transaction page, which carries the status and follows
-     * it. A transfer that failed on chain, was refused by the node before broadcast, or could
-     * not be prepared is explained in a dialog and the screen stays; it is never announced as
-     * submitted.
-     *
-     * The result arrives after a wait of up to two minutes, so the app can be in the background
-     * or behind the PIN lock by then. The toast and the dialogs are delivered when the screen is
-     * shown again; the transaction page opens when it is in front (see [openTransactionPage]).
-     */
+    /** Keeps the confirmed form closed while the transfer runs and until its outcome is known. */
     private fun confirmTransfer(confirmedDuplicate: Boolean) {
         if (sentTxHash != null || confirmInFlight) return
         // Nothing is sent while a Confirm is still running or before the fee review allows it.
@@ -758,8 +760,18 @@ class TransferAmountViewModel @AssistedInject constructor(
             return
         }
         confirmInFlight = true
-        // Shown at once, so the button reads as busy before the coroutine starts.
-        _sendState.value = _sendState.value.copy(inProgress = true)
+        val status = SendStatusModel(
+            amount = AmountFormat.exact(amount, curAsset.token.symbol, numbersFormatter),
+            symbol = curAsset.token.symbol,
+            tokenId = curAsset.token.id,
+            tokenIcon = curAsset.token.iconFile,
+            recipient = recipient,
+            recipientShort = recipient.truncateUserAddress(),
+            step = SendStatusStep.PROCESSING,
+            startedAtMillis = System.currentTimeMillis(),
+        )
+        _sendState.value = _sendState.value.copy(inProgress = true, status = status)
+        updateToolbar()
         viewModelScope.launch {
             try {
                 sendTransfer(recipient, curAsset, amount, fee, expectedWalletId, confirmedDuplicate)
@@ -767,7 +779,9 @@ class TransferAmountViewModel @AssistedInject constructor(
                 // The result was shown. A transfer that reached the network keeps Confirm off
                 // through sentTxHash; in every other case Confirm may be used again.
                 confirmInFlight = false
-                _sendState.value = _sendState.value.copy(inProgress = false)
+                val state = _sendState.value
+                _sendState.value = state.copy(inProgress = false, status = state.status.takeIf { sentTxHash != null })
+                updateToolbar()
             }
         }
     }
@@ -810,9 +824,25 @@ class TransferAmountViewModel @AssistedInject constructor(
             is TransactionOutcome.Confirmed,
             is TransactionOutcome.Waiting -> {
                 sentTxHash = outcome.txHash
-                _sendState.value = _sendState.value.copy(reviewEnabled = false)
-                _transactionSuccessEvent.value = outcome.badge()
-                openTransactionPage(outcome.txHash)
+                val state = _sendState.value
+                val status = state.status?.takeIf { currentWalletId == expectedWalletId }
+                val step = when {
+                    outcome is TransactionOutcome.Waiting && outcome.acceptedByNode -> SendStatusStep.CONFIRMING
+                    outcome is TransactionOutcome.Waiting -> SendStatusStep.UNKNOWN
+                    else -> SendStatusStep.SUCCEEDED
+                }
+                _sendState.value = state.copy(
+                    reviewEnabled = false,
+                    status = status?.copy(
+                        step = step,
+                        succeededAtMillis = if (step == SendStatusStep.SUCCEEDED) System.currentTimeMillis() else null,
+                    ),
+                )
+                // The journal continues to follow pending transfers in the transaction page.
+                if (outcome is TransactionOutcome.Waiting && status != null) {
+                    _transactionSuccessEvent.value = outcome.badge()
+                    openTransactionPage(outcome.txHash)
+                }
             }
             is TransactionOutcome.FailedOnChain -> {
                 val text = TransactionOutcomeTexts.describe(resourceManager, outcome)
@@ -831,13 +861,22 @@ class TransferAmountViewModel @AssistedInject constructor(
         }
     }
 
+    fun openSendStatusDetails() {
+        if (_sendState.value.status?.step?.isEnd == true) sentTxHash?.let(::openTransactionPage)
+    }
+
+    fun closeSendStatus() {
+        if (_sendState.value.status?.step?.hasLeft == true) assetsRouter.popBackStackFragment()
+    }
+
     /**
      * Opens the transaction's page in place of this screen, only while this screen is in front.
      * A result that arrives while the app is in the background, or while the PIN lock is on
      * top, is held and the page opens on the next resume; nothing is navigated before that.
      */
     private fun openTransactionPage(txHash: String) = showWhenInFront {
-        assetsRouter.showTxResult(txHash, TransactionScreen.SEND)
+        // A queued navigation can run after unlocking; a different wallet must not open it.
+        _sendState.value.status == null || assetsRouter.showTxResult(txHash, TransactionScreen.SEND)
     }
 
     /**

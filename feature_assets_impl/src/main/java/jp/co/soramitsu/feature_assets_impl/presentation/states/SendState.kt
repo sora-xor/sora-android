@@ -22,6 +22,7 @@ package jp.co.soramitsu.feature_assets_impl.presentation.states
 import jp.co.soramitsu.common.domain.AssetAmountInputState
 import jp.co.soramitsu.common.domain.NetworkFeeUnavailable
 import jp.co.soramitsu.common_wallet.presentation.compose.send.SendButton
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendStatusModel
 import jp.co.soramitsu.feature_assets_api.presentation.selectsearchtoken.SearchTokenFilter
 import jp.co.soramitsu.feature_assets_api.presentation.selectsearchtoken.emptySearchTokenFilter
 
@@ -30,6 +31,7 @@ internal data class SendState(
     val address: String = "",
     val inProgress: Boolean = false,
     val reviewEnabled: Boolean = false,
+    val status: SendStatusModel? = null,
     val input: AssetAmountInputState? = null,
     val fee: String = "",
     val feeFiat: String = "",
