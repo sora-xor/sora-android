@@ -473,6 +473,15 @@ internal class FixtureEthereum(private val world: FixtureWorld) : HashiEthereumG
 
     override suspend fun latestNonce(address: ByteArray): BigInteger = world.read { chain, _ -> BigInteger.valueOf(chain.ethNonce) }
 
+    // The stand-in chain never reorganises: every block it has is final.
+    override suspend fun isUsedFinalized(contract: ByteArray, txHash: ByteArray): Boolean = isUsed(contract, txHash)
+
+    override suspend fun finalizedBlock(): BigInteger = BigInteger.valueOf(Long.MAX_VALUE)
+
+    override suspend fun finalizedNonce(address: ByteArray): BigInteger = latestNonce(address)
+
+    override suspend fun isCanonical(blockNumber: BigInteger, blockHash: ByteArray): Boolean = true
+
     override suspend fun estimateGas(from: ByteArray, to: ByteArray, data: ByteArray, value: BigInteger): BigInteger = world.read { chain, controls ->
         val kind = kindOf(data)
         if (kind == FixtureWorld.KIND_CLAIM && (controls.alreadyPaid || chain.requests.keys.any { it in chain.paid && EthHex.encode(data).contains(it.removePrefix("0x")) })) {
@@ -562,7 +571,10 @@ internal class FixtureEthereum(private val world: FixtureWorld) : HashiEthereumG
                 .map { EthLog(HashiBridgeContract.bridge, listOf(HashiReceiptProof.WITHDRAWAL_TOPIC), EthHex.decode(it)) }
             else -> emptyList()
         }
-        EthReceipt(transaction.status ?: 0, BigInteger.valueOf(21_000_000L + transaction.nonce), BigInteger(transaction.gasLimit), logs, hash)
+        EthReceipt(
+            transaction.status ?: 0, BigInteger.valueOf(21_000_000L + transaction.nonce), BigInteger(transaction.gasLimit), logs, hash,
+            blockHash = EthHex.toFixed(BigInteger.valueOf(21_000_000L + transaction.nonce), 32),
+        )
     }
 
     override suspend fun lookupEverywhere(hash: ByteArray): EthTransactionLookup = world.read { chain, _ ->
@@ -584,11 +596,16 @@ internal class FixtureEthereum(private val world: FixtureWorld) : HashiEthereumG
         val data: ByteArray,
     )
 
-    /** `0x02 ‖ rlp([chainId, nonce, maxPriorityFeePerGas, maxFeePerGas, gasLimit, to, value, data, accessList, yParity, r, s])`. */
+    /**
+     * `0x02 ‖ rlp([chainId, nonce, maxPriorityFeePerGas, maxFeePerGas, gasLimit, to, value, data, accessList, yParity, r, s])`.
+     * The stand-in takes only transactions signed for its own chain id, never Ethereum mainnet's.
+     */
     private fun decode(raw: ByteArray): Fields {
         require(raw.isNotEmpty() && raw[0] == 2.toByte()) { "FIXTURE_NOT_EIP1559" }
         val items = RlpReader(raw, 1).list()
-        require(items.size == 12 && BigInteger(1, items[0]) == BigInteger.ONE) { "FIXTURE_TRANSACTION_INVALID" }
+        require(items.size == 12 && BigInteger(1, items[0]) == BigInteger.valueOf(HashiBridgeTestChains.STAND_IN_CHAIN_ID)) {
+            "FIXTURE_TRANSACTION_INVALID"
+        }
         return Fields(
             nonce = BigInteger(1, items[1]).toLong(),
             maxPriorityFeePerGas = BigInteger(1, items[2]),

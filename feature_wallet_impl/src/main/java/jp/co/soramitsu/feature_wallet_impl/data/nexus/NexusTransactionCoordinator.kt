@@ -2,16 +2,22 @@ package jp.co.soramitsu.feature_wallet_impl.data.nexus
 
 import java.math.BigDecimal
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 import jp.co.soramitsu.common.account.WalletMutationCoordinator
 import jp.co.soramitsu.common.account.WalletRecoveryCapabilityGate
+import jp.co.soramitsu.common.logger.WalletDiagnostics
 import jp.co.soramitsu.common.nexus.IrohaAddressCodec
+import jp.co.soramitsu.common.nexus.NexusAssetBalance
+import jp.co.soramitsu.common.nexus.NexusAssetDefinition
+import jp.co.soramitsu.common.nexus.NexusNetwork
 import jp.co.soramitsu.common.nexus.NexusNetworks
 import jp.co.soramitsu.common.nexus.NexusQuantityContract
 import jp.co.soramitsu.common.nexus.NexusToriiClient
 import jp.co.soramitsu.common.nexus.NexusToriiException
+import jp.co.soramitsu.common.nexus.NexusToriiFailureCategory
 import jp.co.soramitsu.common.nexus.NexusTransactionHash
 import jp.co.soramitsu.common.nexus.TairaTestnetContract
 import jp.co.soramitsu.common.nexus.WalletNetworkId
@@ -23,6 +29,25 @@ import jp.co.soramitsu.core_db.model.WalletMigrationIds
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserRepository
 import jp.co.soramitsu.feature_blockexplorer_api.data.ProductionFeatureManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class NexusSendRequest(
     val walletId: String,
@@ -86,7 +111,7 @@ class NexusPreparedSend internal constructor(
  * transport, so process death and ambiguous responses can be reconciled by transaction hash.
  */
 @Singleton
-class NexusTransactionCoordinator @Inject constructor(
+class NexusTransactionCoordinator internal constructor(
     private val database: AppDatabase,
     private val userRepository: UserRepository,
     private val torii: NexusToriiClient,
@@ -96,13 +121,64 @@ class NexusTransactionCoordinator @Inject constructor(
     private val pendingRecoveryScheduler: NexusPendingRecoveryScheduler,
     private val pendingReconciler: NexusPendingReconciler,
     private val submissionActivity: NexusSubmissionActivityRegistry,
+    /** Where a send works, off the main thread: its screen moves all the while. */
+    private val work: CoroutineDispatcher,
+    /** A handed-over transfer is followed here, whatever becomes of the screen it was sent from. */
+    private val handOverScope: CoroutineScope,
+    private val timing: NexusSendTiming,
 ) {
+    @Inject constructor(
+        database: AppDatabase,
+        userRepository: UserRepository,
+        torii: NexusToriiClient,
+        signer: NexusTransactionSigner,
+        finalityReader: NexusFinalityReader,
+        featureManager: ProductionFeatureManager,
+        pendingRecoveryScheduler: NexusPendingRecoveryScheduler,
+        pendingReconciler: NexusPendingReconciler,
+        submissionActivity: NexusSubmissionActivityRegistry,
+    ) : this(
+        database, userRepository, torii, signer, finalityReader, featureManager,
+        pendingRecoveryScheduler, pendingReconciler, submissionActivity,
+        work = Dispatchers.Default,
+        handOverScope = CoroutineScope(
+            SupervisorJob() + Dispatchers.Default +
+                CoroutineExceptionHandler { _, error -> WalletDiagnostics.recordException(error) }
+        ),
+        timing = NexusSendTiming(),
+    )
+
+    private val follower = NexusSendFollower(
+        torii = torii,
+        timing = timing,
+        journal = { transfer, state ->
+            update(transfer.localId, transfer.transactionHash, state, ambiguous = state == "UNKNOWN")
+        },
+        ended = { transfer -> sending.remove(transfer.walletId to transfer.network.id) },
+        reconcile = { transfer -> reconcileUntilTerminal(transfer.localId) },
+    )
+
+    /** The wallets a transfer is on its way from: confirmed, and its end not told yet. One at a time on each network. */
+    private val sending: MutableSet<Pair<String, WalletNetworkId>> = ConcurrentHashMap.newKeySet()
+
+    /** A transfer of this wallet is on its way: another is not offered until its end is known. */
+    fun isSending(walletId: String, networkId: WalletNetworkId): Boolean = (walletId to networkId) in sending
+
+    /** Opens the connections a send reads over, so that Review does not wait for them. Nothing is checked. */
+    suspend fun warm(networkId: WalletNetworkId) {
+        val network = NexusNetworks.find(networkId)?.takeIf(NexusNetworks::isLive) ?: return
+        withContext(work) {
+            supervisorScope {
+                List(WARM_CONNECTIONS) { async { runCatching { torii.health(network) } } }.joinAll()
+            }
+        }
+    }
 
     /**
      * Performs address, amount, fee, balance, selected-wallet, and signer qualification checks
      * without signing. The returned values are the confirmation contract shown to the user.
      */
-    suspend fun prepare(request: NexusSendRequest): NexusPreparedSend {
+    suspend fun prepare(request: NexusSendRequest): NexusPreparedSend = withContext(work) {
         val network = NexusNetworks.requireLive(requireNetwork(request.networkId))
         val state = featureManager.getStateForNetwork(request.networkId)
         requireSendEnabled(state, request.networkId)
@@ -111,82 +187,128 @@ class NexusTransactionCoordinator @Inject constructor(
             "NEXUS_FINALITY_READER_NOT_QUALIFIED"
         }
         requirePendingChainRecoveryClear()
-        torii.health(network)
-
+        check(!isSending(request.walletId, request.networkId)) { NEXUS_SEND_UNDER_WAY }
         val account = requireActiveAccount(request.walletId, request.networkId)
         val canonicalRecipient =
             IrohaAddressCodec.parse(request.recipient, network.chainDiscriminant).address
         val canonicalAmount = canonicalPositiveQuantity(request.amount)
         requireNetworkXorQuantity(network, canonicalAmount)
-        val xorDefinition = torii.resolveXorDefinition(network)
-        if (network.id == WalletNetworkId.TAIRA) {
-            check(xorDefinition.id == TairaTestnetContract.XOR_ASSET_DEFINITION_ID) {
-                "TAIRA_XOR_ASSET_DEFINITION_MISMATCH"
-            }
-        }
-        val balance = torii.getXorBalance(network, account.address)
-        check(balance.asset == xorDefinition.id) { "NEXUS_ASSET_DEFINITION_CHANGED" }
 
-        val signingRequest = NexusTransferSigningRequest(
-            network = network,
-            account = account,
-            recipient = canonicalRecipient,
-            assetDefinitionId = xorDefinition.id,
-            amount = canonicalAmount,
-        )
-        val quote = signer.quote(signingRequest)
-        validateQuote(signingRequest, quote)
-        validateQuoteExpiry(network, quote)
-        val fee = canonicalNonNegativeQuantity(quote.fee)
-        requireNetworkXorQuantity(network, fee)
-        requireNetworkXorQuantity(network, balance.quantity)
-        val availableBalance = canonicalNonNegativeQuantity(balance.quantity)
-        check(availableBalance.toBigDecimalExact() >=
-            canonicalAmount.toBigDecimalExact() + fee.toBigDecimalExact()) {
-            "NEXUS_INSUFFICIENT_XOR"
+        supervisorScope {
+            // Asked for together, judged in the order they have always been read: a send that is
+            // refused is refused for the same reason.
+            val start = readStart(network)
+            val health = async(start = start) { torii.health(network) }
+            val definition = async(start = start) { torii.resolveXorDefinition(network) }
+            val balanceRead = async(start = start) { xorBalance(network, account.address) }
+            val signing = async(start = start) {
+                NexusTransferSigningRequest(
+                    network = network,
+                    account = account,
+                    recipient = canonicalRecipient,
+                    assetDefinitionId = pinnedXorDefinition(network) ?: definition.await().id,
+                    amount = canonicalAmount,
+                )
+            }
+            val quoteRead = async(start = start) { signer.quote(signing.await()) }
+            health.await()
+            val xorDefinition = definition.await()
+            if (network.id == WalletNetworkId.TAIRA) {
+                check(xorDefinition.id == TairaTestnetContract.XOR_ASSET_DEFINITION_ID) {
+                    "TAIRA_XOR_ASSET_DEFINITION_MISMATCH"
+                }
+            }
+            val balance = balanceRead.await()
+            check(balance.asset == xorDefinition.id) { "NEXUS_ASSET_DEFINITION_CHANGED" }
+
+            val signingRequest = signing.await()
+            val quote = quoteRead.await()
+            validateQuote(signingRequest, quote)
+            validateQuoteExpiry(network, quote)
+            val fee = canonicalNonNegativeQuantity(quote.fee)
+            requireNetworkXorQuantity(network, fee)
+            requireNetworkXorQuantity(network, balance.quantity)
+            val availableBalance = canonicalNonNegativeQuantity(balance.quantity)
+            check(availableBalance.toBigDecimalExact() >=
+                canonicalAmount.toBigDecimalExact() + fee.toBigDecimalExact()) {
+                "NEXUS_INSUFFICIENT_XOR"
+            }
+            NexusPreparedSend(
+                request = request,
+                canonicalRecipient = canonicalRecipient,
+                canonicalAmount = canonicalAmount,
+                assetDefinitionId = xorDefinition.id,
+                fee = fee,
+                availableBalance = availableBalance,
+                quoteIdentity = quote.quoteIdentity,
+                signingRequest = signingRequest,
+                quote = quote,
+            )
         }
-        return NexusPreparedSend(
-            request = request,
-            canonicalRecipient = canonicalRecipient,
-            canonicalAmount = canonicalAmount,
-            assetDefinitionId = xorDefinition.id,
-            fee = fee,
-            availableBalance = availableBalance,
-            quoteIdentity = quote.quoteIdentity,
-            signingRequest = signingRequest,
-            quote = quote,
-        )
     }
 
     /**
-     * Revalidates a displayed confirmation and submits exactly once. Submission errors that may
-     * have reached Torii are recorded as ambiguous and are only resolved by hash lookup.
+     * Revalidates a displayed confirmation, submits it exactly once and tells what becomes of it.
+     * The flow fails with [NexusNotSubmittedException] while nothing has left the phone. After the
+     * hand-over it always ends by itself, and who stops watching it changes nothing: the transfer
+     * is followed all the same, and its hash is in the journal.
      */
-    suspend fun submit(prepared: NexusPreparedSend): NexusSendResult {
+    fun send(prepared: NexusPreparedSend): Flow<NexusSendProgress> = channelFlow {
         // Reusing a confirmation can follow a completed handoff, so this check must stay
         // outside the classification of a new attempt's failures.
         check(prepared.reserveSubmission()) {
             "NEXUS_CONFIRMATION_ALREADY_SUBMITTED"
         }
-        var handoffStarted = false
-        return try {
-            submitReserved(prepared) { handoffStarted = true }
+        send(NexusSendProgress(NexusSendStage.PREPARING))
+        val transfer = try {
+            handOver(prepared, onSigning = { send(NexusSendProgress(NexusSendStage.SIGNING)) })
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {
             // Expired quotes and other preflight failures never submit a transaction. Return
             // their draft for a fresh review instead of displaying an unknown submission.
-            if (!handoffStarted) throw NexusNotSubmittedException(error)
-            throw error
+            throw NexusNotSubmittedException(error)
         }
+        transfer.progress.collect { send(it) }
+    }.flowOn(work)
+
+    /** Everything up to the hand-over. A failure here means that no byte left the phone. */
+    private suspend fun handOver(
+        prepared: NexusPreparedSend,
+        onSigning: suspend () -> Unit,
+    ): NexusHandOver {
+        val wallet = prepared.request.walletId to prepared.request.networkId
+        check(sending.add(wallet)) { NEXUS_SEND_UNDER_WAY }
+        var staged: StagedSubmission? = null
+        var transfer: NexusHandOver? = null
+        try {
+            val network = NexusNetworks.requireLive(requireNetwork(prepared.request.networkId))
+            val account = requireSendable(prepared, network)
+            val freshQuote = withTimeoutOrNull(NexusSendTiming.FRESH_ROUND_MILLIS) {
+                freshRound(prepared, network, account)
+            } ?: throw NexusToriiException(
+                safeCode = "NEXUS_NETWORK_TIMEOUT",
+                category = NexusToriiFailureCategory.TRANSPORT,
+            )
+            onSigning()
+            stage(prepared, network, freshQuote) { staged = it }
+            transmit(prepared, network, checkNotNull(staged)) { transfer = it }
+        } catch (error: Throwable) {
+            // Everything up to the hand-over provably precedes it. Afterwards (the screen can be
+            // closed in the very moment the lock is given back) the transfer is followed whatever
+            // happens here, and nothing may call it unsent.
+            transfer?.let { if (error is CancellationException) throw error else return it }
+            staged?.let { withContext(NonCancellable) { abandon(it) } }
+            throw error
+        } finally {
+            if (transfer == null) sending.remove(wallet)
+        }
+        return checkNotNull(transfer)
     }
 
-    private suspend fun submitReserved(
-        prepared: NexusPreparedSend,
-        onHandoffStarted: () -> Unit,
-    ): NexusSendResult {
+    /** What this phone alone can say against sending [prepared]. */
+    private suspend fun requireSendable(prepared: NexusPreparedSend, network: NexusNetwork): NetworkAccountLocal {
         val request = prepared.request
-        val network = NexusNetworks.requireLive(requireNetwork(request.networkId))
         val state = featureManager.getStateForNetwork(request.networkId)
         requireSendEnabled(state, request.networkId)
         check(signer.isQualifiedFor(network)) { "NEXUS_SIGNER_NOT_QUALIFIED" }
@@ -208,29 +330,18 @@ class NexusTransactionCoordinator @Inject constructor(
         check(prepared.canonicalAmount == prepared.signingRequest.amount) {
             "NEXUS_AMOUNT_CHANGED"
         }
-        val xorDefinition = torii.resolveXorDefinition(network)
-        check(xorDefinition.id == prepared.assetDefinitionId) {
-            "NEXUS_ASSET_DEFINITION_CHANGED"
-        }
-        val freshQuote = signer.quote(prepared.signingRequest)
-        validateQuote(prepared.signingRequest, freshQuote)
-        validateQuoteExpiry(network, freshQuote)
-        val freshFee = canonicalNonNegativeQuantity(freshQuote.fee)
-        check(
-            freshQuote.quoteIdentity == prepared.quoteIdentity &&
-                freshFee == prepared.fee &&
-                freshQuote.validUntilBlock == prepared.quote.validUntilBlock
-        ) { "NEXUS_QUOTE_CHANGED" }
-        val latestBalanceResponse = torii.getXorBalance(network, account.address)
-        check(latestBalanceResponse.asset == xorDefinition.id) {
-            "NEXUS_ASSET_DEFINITION_CHANGED"
-        }
-        val latestBalance = canonicalNonNegativeQuantity(latestBalanceResponse.quantity)
-        check(
-            latestBalance.toBigDecimalExact() >=
-                prepared.canonicalAmount.toBigDecimalExact() + freshFee.toBigDecimalExact()
-        ) { "NEXUS_BALANCE_CHANGED" }
-        val staged = WalletMutationCoordinator.withLock {
+        return account
+    }
+
+    /** Signs the transfer and journals its hash, under the lock. On Taira nothing there waits for the network. */
+    private suspend fun stage(
+        prepared: NexusPreparedSend,
+        network: NexusNetwork,
+        freshQuote: NexusTransferFeeQuote,
+        onStaged: (StagedSubmission) -> Unit,
+    ) {
+        val request = prepared.request
+        WalletMutationCoordinator.withLock {
             val finalState = featureManager.getStateForNetwork(request.networkId)
             requireSendEnabled(finalState, request.networkId)
             check(signer.isQualifiedFor(network)) { "NEXUS_SIGNER_NOT_QUALIFIED" }
@@ -246,30 +357,10 @@ class NexusTransactionCoordinator @Inject constructor(
             check(!database.walletIdentityDao().hasActiveDeletionOperation()) {
                 "WALLET_DELETION_ACTIVE"
             }
-            val finalXorDefinition = torii.resolveXorDefinition(network)
-            check(
-                finalXorDefinition.id == xorDefinition.id &&
-                    finalXorDefinition.id == prepared.assetDefinitionId
-            ) { "NEXUS_ASSET_DEFINITION_CHANGED" }
-            val finalQuote = signer.quote(prepared.signingRequest)
-            validateQuote(prepared.signingRequest, finalQuote)
-            validateQuoteExpiry(network, finalQuote)
-            val finalFee = canonicalNonNegativeQuantity(finalQuote.fee)
-            check(
-                finalQuote.quoteIdentity == freshQuote.quoteIdentity &&
-                    finalFee == freshFee &&
-                    finalQuote.validUntilBlock == freshQuote.validUntilBlock
-            ) { "NEXUS_QUOTE_CHANGED" }
-            val finalBalanceResponse = torii.getXorBalance(network, finalAccount.address)
-            check(finalBalanceResponse.asset == finalXorDefinition.id) {
-                "NEXUS_ASSET_DEFINITION_CHANGED"
-            }
-            val finalBalance = canonicalNonNegativeQuantity(finalBalanceResponse.quantity)
-            check(
-                finalBalance.toBigDecimalExact() >=
-                    prepared.canonicalAmount.toBigDecimalExact() +
-                    finalFee.toBigDecimalExact()
-            ) { "NEXUS_BALANCE_CHANGED" }
+            // Taira's signer pins the definition and signs the very payload that was just
+            // quoted: asked again here, the network could prove nothing more.
+            val finalQuote = if (isPinned(network)) freshQuote
+            else finalRound(prepared, network, finalAccount, freshQuote)
 
             WalletRecoveryCapabilityGate.requireUserMutationAllowed()
             requirePendingChainRecoveryClear()
@@ -278,6 +369,9 @@ class NexusTransactionCoordinator @Inject constructor(
             try {
                 check(signed.noritoBytes.isNotEmpty()) {
                     "NEXUS_EMPTY_SIGNED_TRANSACTION"
+                }
+                check(signed.noritoBytes.size <= MAX_TRANSACTION_BYTES) {
+                    "NEXUS_TRANSACTION_TOO_LARGE"
                 }
                 val canonicalHash = canonicalHash(signed.transactionHash)
                 val now = System.currentTimeMillis()
@@ -293,7 +387,7 @@ class NexusTransactionCoordinator @Inject constructor(
                             networkId = request.networkId.wireId,
                             chainId = network.chainId,
                             transactionHash = canonicalHash,
-                            assetId = finalXorDefinition.id,
+                            assetId = prepared.assetDefinitionId,
                             amount = prepared.canonicalAmount,
                             recipient = prepared.canonicalRecipient,
                             state = "SIGNED",
@@ -302,10 +396,13 @@ class NexusTransactionCoordinator @Inject constructor(
                             updatedAt = now,
                         )
                     )
-                    StagedSubmission(
-                        signed = signed,
-                        localId = localId,
-                        transactionHash = canonicalHash,
+                    onStaged(
+                        StagedSubmission(
+                            walletId = request.walletId,
+                            signed = signed,
+                            localId = localId,
+                            transactionHash = canonicalHash,
+                        )
                     )
                 } catch (error: Throwable) {
                     submissionActivity.release(localId)
@@ -319,108 +416,198 @@ class NexusTransactionCoordinator @Inject constructor(
                 throw error
             }
         }
-        var transportStarted = false
-        try {
-            try {
-                val receipt = WalletMutationCoordinator.withLock {
-                    val transportState = featureManager.getStateForNetwork(request.networkId)
-                    requireSendEnabled(transportState, request.networkId)
-                    check(signer.isQualifiedFor(network)) {
-                        "NEXUS_SIGNER_NOT_QUALIFIED"
-                    }
-                    check(finalityReader.isQualifiedFor(network)) {
-                        "NEXUS_FINALITY_READER_NOT_QUALIFIED"
-                    }
-                    requirePendingChainRecoveryClear()
-                    validatePreparedContract(prepared, network)
-                    val transportAccount = requireActiveAccount(
-                        request.walletId,
-                        request.networkId,
-                    )
-                    check(transportAccount == prepared.signingRequest.account) {
-                        "NEXUS_ACCOUNT_CHANGED"
-                    }
-                    check(!database.walletIdentityDao().hasActiveDeletionOperation()) {
-                        "WALLET_DELETION_ACTIVE"
-                    }
-                    val transportXorDefinition = torii.resolveXorDefinition(
-                        network
-                    )
-                    check(
-                        transportXorDefinition.id == prepared.assetDefinitionId
-                    ) { "NEXUS_ASSET_DEFINITION_CHANGED" }
-                    WalletRecoveryCapabilityGate.requireUserMutationAllowed()
-                    requirePendingChainRecoveryClear()
-                    transportStarted = true
-                    onHandoffStarted()
-                    torii.submit(
-                        network = network,
-                        signedNorito = staged.signed.noritoBytes,
-                        expectedHash = staged.transactionHash,
-                    )
-                }
-                val receiptHash = canonicalHash(receipt.payload.transactionHash)
-                val entrypointHash = receipt.payload.entrypointHash
-                    ?.let(::canonicalHash)
-                val signedReceiptHash = receipt.payload.signedTransactionHash
-                    ?.let(::canonicalHash)
-                if (
-                    receiptHash != staged.transactionHash ||
-                    (entrypointHash != null &&
-                        entrypointHash != staged.transactionHash) ||
-                    (signedReceiptHash != null &&
-                        signedReceiptHash != staged.transactionHash) ||
-                    receipt.payload.submittedAtMillis <= 0 ||
-                    receipt.payload.submittedAtHeight < 0
-                ) {
-                    update(
-                        staged.localId,
-                        staged.transactionHash,
-                        "UNKNOWN",
-                        ambiguous = true,
-                    )
-                    throw IllegalStateException("NEXUS_RECEIPT_INVALID")
-                }
-                val persisted = update(
-                    staged.localId,
-                    staged.transactionHash,
-                    "SUBMITTED",
-                    ambiguous = false,
-                )
-                return NexusSendResult(
-                    staged.localId,
-                    staged.transactionHash,
-                    persisted.state,
-                )
-            } catch (error: NexusToriiException) {
-                val ambiguous = error.submissionMayHaveReachedTorii
-                update(
-                    localId = staged.localId,
-                    transactionHash = staged.transactionHash,
-                    state = if (ambiguous) "UNKNOWN" else "REJECTED",
-                    ambiguous = ambiguous,
-                )
-                throw error
-            } catch (error: Throwable) {
-                // A failure while waiting for the final wallet/feature validation lock provably
-                // precedes submission. Once Torii handoff begins, any unclassified failure is
-                // ambiguous. Persist the exact hash in either case and never sign or submit again.
-                update(
-                    staged.localId,
-                    staged.transactionHash,
-                    state = if (transportStarted) "UNKNOWN" else "REJECTED",
-                    ambiguous = transportStarted,
-                )
-                throw error
+    }
+
+    /** Looks once more at everything on this phone that can stop a send, and hands it over, under the lock. */
+    private suspend fun transmit(
+        prepared: NexusPreparedSend,
+        network: NexusNetwork,
+        staged: StagedSubmission,
+        onHandedOver: (NexusHandOver) -> Unit,
+    ) {
+        val request = prepared.request
+        WalletMutationCoordinator.withLock {
+            val transportState = featureManager.getStateForNetwork(request.networkId)
+            requireSendEnabled(transportState, request.networkId)
+            check(signer.isQualifiedFor(network)) {
+                "NEXUS_SIGNER_NOT_QUALIFIED"
             }
-        } finally {
-            staged.signed.noritoBytes.fill(0)
-            submissionActivity.release(staged.localId)
-            // Scheduling must never rewrite an already observed submission outcome. If the local
-            // scheduler is temporarily unavailable, app startup will enqueue the same unique work.
-            runCatching { pendingRecoveryScheduler.kickAfterJournal() }
+            check(finalityReader.isQualifiedFor(network)) {
+                "NEXUS_FINALITY_READER_NOT_QUALIFIED"
+            }
+            requirePendingChainRecoveryClear()
+            validatePreparedContract(prepared, network)
+            val transportAccount = requireActiveAccount(
+                request.walletId,
+                request.networkId,
+            )
+            check(transportAccount == prepared.signingRequest.account) {
+                "NEXUS_ACCOUNT_CHANGED"
+            }
+            check(!database.walletIdentityDao().hasActiveDeletionOperation()) {
+                "WALLET_DELETION_ACTIVE"
+            }
+            if (!isPinned(network)) {
+                val transportXorDefinition = torii.resolveXorDefinition(
+                    network
+                )
+                check(
+                    transportXorDefinition.id == prepared.assetDefinitionId
+                ) { "NEXUS_ASSET_DEFINITION_CHANGED" }
+            }
+            WalletRecoveryCapabilityGate.requireUserMutationAllowed()
+            requirePendingChainRecoveryClear()
+            currentCoroutineContext().ensureActive()
+            onHandedOver(startHandOver(network, staged))
         }
     }
+
+    /**
+     * Gives the signed transfer to the network, once, and has it followed. Called under the lock:
+     * the call has been made when this returns, and nothing waits for its answer here. Until that
+     * call is over recovery leaves the row alone ([submissionActivity]), and the row itself keeps
+     * the wallet from being removed.
+     */
+    private fun startHandOver(network: NexusNetwork, staged: StagedSubmission): NexusHandOver {
+        val transfer = NexusHandOver(
+            walletId = staged.walletId,
+            network = network,
+            localId = staged.localId,
+            transactionHash = staged.transactionHash,
+            lifeMillis = timing.lifeMillis(staged.signed.expiresAtMillis),
+        )
+        val call = handOverScope.async(start = CoroutineStart.UNDISPATCHED) { submitOnce(network, staged) }
+        handOverScope.launch { follower.follow(transfer, call) }
+        return transfer
+    }
+
+    /** The one submit call. Whatever it meets is an answer: nothing is ever signed or submitted again. */
+    private suspend fun submitOnce(network: NexusNetwork, staged: StagedSubmission): NexusSubmitAnswer = try {
+        val receipt = torii.submit(
+            network = network,
+            signedNorito = staged.signed.noritoBytes,
+            expectedHash = staged.transactionHash,
+        )
+        val receiptHash = canonicalHash(receipt.payload.transactionHash)
+        val entrypointHash = receipt.payload.entrypointHash
+            ?.let(::canonicalHash)
+        val signedReceiptHash = receipt.payload.signedTransactionHash
+            ?.let(::canonicalHash)
+        when {
+            receiptHash != staged.transactionHash ||
+                (entrypointHash != null &&
+                    entrypointHash != staged.transactionHash) ||
+                (signedReceiptHash != null &&
+                    signedReceiptHash != staged.transactionHash) ||
+                receipt.payload.submittedAtMillis <= 0 ||
+                receipt.payload.submittedAtHeight < 0 ->
+                NexusSubmitAnswer.Unclear(IllegalStateException("NEXUS_RECEIPT_INVALID"), refused = true)
+            // Taira's call gives its receipt only with the applied status of this very hash
+            // (TairaMcpContract.validateSubmitAndWaitResult).
+            network.id == WalletNetworkId.TAIRA -> NexusSubmitAnswer.Applied
+            else -> NexusSubmitAnswer.Accepted
+        }
+    } catch (error: NexusToriiException) {
+        if (error.submissionMayHaveReachedTorii) NexusSubmitAnswer.Unclear(error, error.isAnsweredByNode())
+        else NexusSubmitAnswer.NotSent(error)
+    } catch (error: Throwable) {
+        // Once the hand-over has begun, any unclassified failure is ambiguous.
+        NexusSubmitAnswer.Unclear(error, error.isAnsweredByNode())
+    } finally {
+        release(staged)
+    }
+
+    /** The submit call is over, or will never be made: recovery may have the row. */
+    private fun release(staged: StagedSubmission) {
+        staged.signed.noritoBytes.fill(0)
+        submissionActivity.release(staged.localId)
+        // Scheduling must never rewrite an already observed submission outcome. If the local
+        // scheduler is temporarily unavailable, app startup will enqueue the same unique work.
+        runCatching { pendingRecoveryScheduler.kickAfterJournal() }
+    }
+
+    /** A signed transfer that never left the phone, and never will. */
+    private suspend fun abandon(staged: StagedSubmission) {
+        runCatching {
+            update(staged.localId, staged.transactionHash, "REJECTED", ambiguous = false)
+        }
+        release(staged)
+    }
+
+    /**
+     * What the network says right before the transfer is signed, all of it asked for at once where
+     * the definition is pinned, and judged in one order. The quote is the one that is signed.
+     */
+    private suspend fun freshRound(
+        prepared: NexusPreparedSend,
+        network: NexusNetwork,
+        account: NetworkAccountLocal,
+    ): NexusTransferFeeQuote = supervisorScope {
+        val start = readStart(network)
+        val definition = async(start = start) { torii.resolveXorDefinition(network) }
+        val quote = async(start = start) { signer.quote(prepared.signingRequest) }
+        val balance = async(start = start) { xorBalance(network, account.address) }
+        judgeRound(prepared, network, prepared.quote, definition, quote, balance)
+    }
+
+    /** The same once more inside the lock, for a network whose signer does not pin what it signs. */
+    private suspend fun finalRound(
+        prepared: NexusPreparedSend,
+        network: NexusNetwork,
+        account: NetworkAccountLocal,
+        freshQuote: NexusTransferFeeQuote,
+    ): NexusTransferFeeQuote = supervisorScope {
+        val definition = async(start = CoroutineStart.LAZY) { torii.resolveXorDefinition(network) }
+        val quote = async(start = CoroutineStart.LAZY) { signer.quote(prepared.signingRequest) }
+        val balance = async(start = CoroutineStart.LAZY) { xorBalance(network, account.address) }
+        judgeRound(prepared, network, freshQuote, definition, quote, balance)
+    }
+
+    private suspend fun judgeRound(
+        prepared: NexusPreparedSend,
+        network: NexusNetwork,
+        before: NexusTransferFeeQuote,
+        definition: Deferred<NexusAssetDefinition>,
+        quote: Deferred<NexusTransferFeeQuote>,
+        balance: Deferred<NexusAssetBalance>,
+    ): NexusTransferFeeQuote {
+        val xorDefinition = definition.await()
+        check(xorDefinition.id == prepared.assetDefinitionId) {
+            "NEXUS_ASSET_DEFINITION_CHANGED"
+        }
+        val freshQuote = quote.await()
+        validateQuote(prepared.signingRequest, freshQuote)
+        validateQuoteExpiry(network, freshQuote)
+        val freshFee = canonicalNonNegativeQuantity(freshQuote.fee)
+        check(
+            freshQuote.quoteIdentity == before.quoteIdentity &&
+                freshFee == prepared.fee &&
+                freshQuote.validUntilBlock == before.validUntilBlock
+        ) { "NEXUS_QUOTE_CHANGED" }
+        val latestBalanceResponse = balance.await()
+        check(latestBalanceResponse.asset == xorDefinition.id) {
+            "NEXUS_ASSET_DEFINITION_CHANGED"
+        }
+        val latestBalance = canonicalNonNegativeQuantity(latestBalanceResponse.quantity)
+        check(
+            latestBalance.toBigDecimalExact() >=
+                prepared.canonicalAmount.toBigDecimalExact() + freshFee.toBigDecimalExact()
+        ) { "NEXUS_BALANCE_CHANGED" }
+        return freshQuote
+    }
+
+    /** Whether the network's XOR definition is pinned in the app, in its signer and in what that signs. */
+    private fun isPinned(network: NexusNetwork): Boolean = network.id == WalletNetworkId.TAIRA
+
+    private fun pinnedXorDefinition(network: NexusNetwork): String? =
+        TairaTestnetContract.XOR_ASSET_DEFINITION_ID.takeIf { isPinned(network) }
+
+    /** Reads that do not need each other's answers start together; the others as each is asked for. */
+    private fun readStart(network: NexusNetwork): CoroutineStart =
+        if (isPinned(network)) CoroutineStart.DEFAULT else CoroutineStart.LAZY
+
+    private suspend fun xorBalance(network: NexusNetwork, address: String): NexusAssetBalance =
+        if (isPinned(network)) torii.getPinnedXorBalance(network, address) else torii.getXorBalance(network, address)
 
     /** Advances the exact hash through the capability-limited status-only reconciler. */
     suspend fun reconcile(localId: String): NexusSendResult =
@@ -435,20 +622,6 @@ class NexusTransactionCoordinator @Inject constructor(
         maxAttempts = maxAttempts,
         pollDelayMillis = pollDelayMillis,
     )
-
-    /** [onSubmitted] hears as soon as Torii has the transfer; following it to its end takes longer. */
-    suspend fun submitAndTrack(
-        prepared: NexusPreparedSend,
-        onSubmitted: (NexusSendResult) -> Unit = {},
-    ): NexusSendResult {
-        return submitAndTrackNexus(
-            submit = { submit(prepared) },
-            track = { submitted ->
-                onSubmitted(submitted)
-                reconcileUntilTerminal(submitted.localId)
-            },
-        )
-    }
 
     suspend fun recoverAfterRestart(): NexusRecoveryPass =
         pendingReconciler.recoverAfterRestart()
@@ -691,6 +864,7 @@ class NexusTransactionCoordinator @Inject constructor(
     }
 
     private data class StagedSubmission(
+        val walletId: String,
         val signed: NexusSignedTransaction,
         val localId: String,
         val transactionHash: String,
@@ -718,29 +892,13 @@ class NexusTransactionCoordinator @Inject constructor(
         const val MAX_STATUS_ATTEMPTS = 20
         const val STATUS_POLL_DELAY_MILLIS = 3_000L
         const val SUPPORTED_DERIVATION_VERSION = 1
+
+        const val MAX_TRANSACTION_BYTES = 2 * 1024 * 1024
+
+        /** The connections one send reads over at the same time. */
+        const val WARM_CONNECTIONS = 4
     }
 }
 
 /** Evidence from the submit stage, never inferred from a later status-read error. */
 class NexusNotSubmittedException internal constructor(cause: Throwable) : IllegalStateException(cause.message, cause)
-
-internal suspend fun submitAndTrackNexus(
-    submit: suspend () -> NexusSendResult,
-    track: suspend (NexusSendResult) -> NexusSendResult,
-): NexusSendResult {
-    val submitted = try {
-        submit()
-    } catch (error: NexusToriiException) {
-        if (!error.submissionMayHaveReachedTorii) throw NexusNotSubmittedException(error)
-        throw error
-    }
-    // Torii has this transfer. A failed status lookup can neither authorize another send nor make
-    // the submission unknown: it stays pending, and the recovery worker keeps following its hash.
-    return try {
-        track(submitted)
-    } catch (error: CancellationException) {
-        throw error
-    } catch (_: Throwable) {
-        submitted
-    }
-}

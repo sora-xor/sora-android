@@ -39,10 +39,6 @@
     <string name="wallet_technical_details">Detalles técnicos</string>
     <string name="wallet_hide_details">Ocultar detalles técnicos</string>
     <string name="wallet_receive_notice">Envía únicamente activos de %1$s a esta dirección.</string>
-    <string name="wallet_available_xor">Disponible: %1$s XOR</string>
-    <string name="wallet_send_xor">Enviar XOR</string>
-    <string name="wallet_total_xor">Total: %1$s XOR</string>
-    <string name="wallet_review_network">Comprueba el destinatario y la red antes de enviar.</string>
     <string name="wallet_submission_uncertain">La red no ha confirmado el resultado. Consulta la actividad antes de volver a enviar para evitar una transferencia duplicada.</string>
     <string name="wallet_pending_notice">Tu transferencia se ha enviado. Su estado se actualizará en Actividad. No la envíes de nuevo mientras esté pendiente de confirmación.</string>
     <string name="wallet_submission_failed">La transferencia no se completó. Consulta la actividad antes de volver a intentarlo.</string>
@@ -155,7 +151,6 @@
     <string name="wallet_market_minimum">Mínimo %1$s</string>
     <string name="wallet_market_claim_payouts">Reclamar pagos (%1$d)</string>
     <string name="wallet_market_activity">Mercados activos: %1$d · Operadores: %2$d</string>
-    <string name="wallet_send_network_notice">Usa una dirección de destinatario de %1$s.</string>
     <string name="wallet_assets_unavailable">Activos no disponibles</string>
     <string name="asset_reorder">Reordenar elemento</string>
     <string name="asset_move_up">Mover hacia arriba</string>

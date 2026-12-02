@@ -59,10 +59,6 @@ var Bundle.address: String
     get() = this.requireString(ADDRESS_KEY)
     set(value) = this.putString(ADDRESS_KEY, value)
 
-var Bundle.addressOrEmpty: String
-    get() = this.getString(ADDRESS_KEY, "")
-    set(value) = this.putString(ADDRESS_KEY, value)
-
 private const val TRANSACTION_HASH_KEY = "TRANSACTION_HASH_KEY"
 var Bundle.txHash: String
     get() = this.requireString(TRANSACTION_HASH_KEY)

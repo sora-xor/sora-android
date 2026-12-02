@@ -31,6 +31,7 @@ import io.mockk.mockkClass
 import jp.co.soramitsu.common.nexus.*
 import jp.co.soramitsu.common.presentation.compose.theme.SoraAppTheme
 import jp.co.soramitsu.common.util.QrCodeDecoder
+import jp.co.soramitsu.common_wallet.presentation.compose.send.*
 import jp.co.soramitsu.feature_assets_api.domain.AssetsInteractor
 import jp.co.soramitsu.feature_assets_impl.presentation.screens.scan.QRCodeScannerActivity
 import jp.co.soramitsu.feature_assets_impl.presentation.screens.scan.QrCodeScannerViewModel
@@ -90,30 +91,31 @@ class WalletUxAcceptanceTest {
     @Test fun narrowSendKeyboardAndExactReview() {
         ActivityScenario.launch(OnboardingActivity::class.java).use { scenario ->
             val state = mutableStateOf(NexusSendUiState(visible = true, network = sampleNetwork()))
+            val recipient = SendRecipientModel(avatar = { null }, onRecipient = { state.value = state.value.copy(recipient = it) })
+            recipient.start(SendRecipientRules(WalletNetworkId.TAIRA, null) { _, text -> text == sampleRecipient })
             var confirmed = false
             scenario.onActivity { activity ->
                 activity.setContent {
                     SoraAppTheme {
                         NexusSendScreen(
-                            state = state.value, xorIcon = null, xorName = "SORA",
-                            scrollState = androidx.compose.foundation.rememberScrollState(),
-                            recipientAvatar = { null }, dateTime = { "" },
-                            onRecipient = { state.value = state.value.copy(recipient = it.trim()) },
+                            state = state.value, recipient = recipient.state.collectAsState().value, recipientActions = recipient.actions(),
+                            xorIcon = null, xorName = "SORA",
+                            scrollState = androidx.compose.foundation.rememberScrollState(), dateTime = { "" },
                             onAmount = { state.value = state.value.copy(amount = it) },
-                            onScan = {},
                             onReview = { state.value = state.value.copy(prepared = prepared(state.value.recipient, state.value.amount)) },
-                            onConfirm = { confirmed = true }, onClose = {}, onCopy = {}, onOpenExplorer = {}, onRecovery = {},
+                            onConfirm = { confirmed = true }, onRetryChecks = {}, onClose = {}, onCopy = {}, onOpenExplorer = {}, onRecovery = {},
                         )
                     }
                 }
             }
             waitUntil { editableNodes().size >= 2 }
-            // The recipient field of SORA2's recipient screen takes a pasted or typed address.
+            // The recipient field takes a pasted or typed address: it is the recipient at once.
             assertTrue("Recipient input rejected ACTION_SET_TEXT", editableNodes().first().performAction(
                 AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
                     putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, sampleRecipient)
                 }))
             waitUntil { state.value.recipient == sampleRecipient }
+            waitUntil { editableNodes().size == 1 }
             val editable = editableNodes().last()
             editable.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             assertTrue("Amount input rejected ACTION_SET_TEXT", editable.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
@@ -133,21 +135,22 @@ class WalletUxAcceptanceTest {
                 }
                 visible.get()
             } else android.util.Log.w("WalletUxAcceptanceTest", "No input method on this device; keyboard overlap not checked")
-            val recipientBounds = Rect().also { requireNotNull(findText(sampleRecipient)).getBoundsInScreen(it) }
+            val recipientBounds = Rect().also { requireNotNull(findText(shortAddress(sampleRecipient))).getBoundsInScreen(it) }
             assertTrue("Keyboard must keep the recipient on screen", recipientBounds.top >= 0 && recipientBounds.bottom > 0)
             capture("send-keyboard")
-            revealText("Review")
+            // Review stands above the keyboard, without scrolling.
             clickText("Review")
             waitUntil { state.value.prepared != null }
             capture("send-review-top")
-            revealText("Total: 12.51 XOR")
-            assertNotNull(findText("Total: 12.51 XOR"))
+            revealText("12.51 XOR")
+            assertNotNull(findText("12.51 XOR"))
+            assertNotNull(findText("Send 12.5 XOR"))
             assertEquals(sampleRecipient, state.value.recipient)
             capture("send-exact-review")
             assertFalse(confirmed)
             // Back from the review is the view model's edit; the draft stays.
             instrumentation.runOnMainSync { state.value = state.value.copy(prepared = null) }
-            waitUntil { findText("Total: 12.51 XOR") == null }
+            waitUntil { findText("12.51 XOR") == null }
             assertEquals(sampleRecipient, state.value.recipient)
             assertEquals("12.5", state.value.amount)
         }
@@ -302,7 +305,7 @@ class WalletUxAcceptanceTest {
                     .setMaxLifecycle(fragment, Lifecycle.State.CREATED).commitNow()
                 (fragment.lifecycle as LifecycleRegistry).handleLifecycleEvent(Lifecycle.Event.ON_START)
                 bindSampleWallet(vm, network)
-                vm.openNexusSend(network); vm.setNexusAmount("12.5"); vm.setNexusRecipient(sampleRecipient)
+                vm.openNexusSend(network); vm.setNexusAmount("12.5")
             }
             val monitor = instrumentation.addMonitor(QRCodeScannerActivity::class.java.name,
                 Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null), true)
@@ -310,26 +313,29 @@ class WalletUxAcceptanceTest {
                 scenario.onActivity {
                     CardsHubFragment::class.java.getDeclaredMethod("scanNexusRecipient").apply { isAccessible = true }.invoke(fragment)
                 }
-                waitUntil { vm.nexusSend.value.scannerPermissionDenied }
-                assertEquals(sampleRecipient, vm.nexusSend.value.recipient)
+                waitUntil { vm.nexusRecipient.state.value.notice == SendRecipientNotice.CameraUnavailable }
                 assertEquals("12.5", vm.nexusSend.value.amount)
                 scenario.onActivity { activity ->
                     activity.setContent {
                         val state by vm.nexusSend.collectAsState()
+                        val recipient by vm.nexusRecipient.state.collectAsState()
                         SoraAppTheme {
                             NexusSendScreen(
-                                state = state, xorIcon = null, xorName = null,
-                                scrollState = androidx.compose.foundation.rememberScrollState(),
-                                recipientAvatar = { null }, dateTime = { "" },
-                                onRecipient = vm::setNexusRecipient, onAmount = vm::setNexusAmount,
-                                onScan = {}, onReview = {}, onConfirm = {}, onClose = {}, onCopy = {}, onOpenExplorer = {}, onRecovery = {},
+                                state = state, recipient = recipient, recipientActions = vm.nexusRecipient.actions(), xorIcon = null, xorName = null,
+                                scrollState = androidx.compose.foundation.rememberScrollState(), dateTime = { "" },
+                                onAmount = vm::setNexusAmount, onReview = {}, onConfirm = {}, onRetryChecks = {}, onClose = {},
+                                onCopy = {}, onOpenExplorer = {}, onRecovery = {},
                             )
                         }
                     }
                 }
                 waitUntil { findText("Camera access is unavailable") != null }
-                assertNotNull(findText(sampleRecipient))
+                // The address can still be pasted, right where it says so.
+                assertNotNull(findText(context.getString(jp.co.soramitsu.common.R.string.send_paste)))
                 capture("send-denied-preserved-draft")
+                scenario.onActivity { vm.nexusRecipient.paste(sampleRecipient) }
+                assertEquals(sampleRecipient, vm.nexusSend.value.recipient)
+                scenario.onActivity { vm.nexusRecipient.clear() }
                 // Changing wallet while a result is queued must not apply the previous wallet's scan.
                 scenario.onActivity {
                     CardsHubFragment::class.java.getDeclaredMethod("scanNexusRecipient").apply { isAccessible = true }.invoke(fragment)
@@ -339,7 +345,7 @@ class WalletUxAcceptanceTest {
                 }
                 instrumentation.waitForIdleSync()
                 assertEquals("new-wallet-draft", vm.nexusSend.value.recipient)
-                assertFalse(vm.nexusSend.value.scannerPermissionDenied)
+                assertNull(vm.nexusRecipient.state.value.notice)
             } finally { instrumentation.removeMonitor(monitor) }
             scenario.onActivity {
                 (fragment.lifecycle as LifecycleRegistry).handleLifecycleEvent(Lifecycle.Event.ON_STOP)
@@ -389,6 +395,18 @@ class WalletUxAcceptanceTest {
         }
     }
 
+    /** The form's actions on its recipient, as its page wires them. */
+    private fun SendRecipientModel.actions() = object : SendRecipientActions {
+        override fun onEdit(text: String) = edit(text)
+        override fun onPaste(text: String) = paste(text)
+        override fun onScan() = Unit
+        override fun onLeave() = leave()
+        override fun onPick(address: String) = pick(address)
+        override fun onClear() = clear()
+        override fun onCopy(address: String) = Unit
+        override fun onSwitchNetwork(network: WalletNetworkId, text: String) = Unit
+    }
+
     @Test fun networkPickerListsEveryNetworkAndOpensThePickedOne() {
         val taira = sampleNetwork()
         val picked = mutableListOf<WalletNetworkChoice>()
@@ -401,17 +419,16 @@ class WalletUxAcceptanceTest {
             canSend = { it != WalletNetworkId.MINAMOTO },
             directory = directory,
         )
-        val asking = mutableStateOf<WalletNetworkAction?>(WalletNetworkAction.RECEIVE)
+        val asking = mutableStateOf(true)
         ActivityScenario.launch(OnboardingActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 activity.setContent {
                     SoraAppTheme {
-                        asking.value?.let { action ->
+                        if (asking.value) {
                             NetworkPickerSheet(
-                                action = action,
-                                choices = choices(action, withTaira = true),
-                                onPick = { choice -> picked += choice; asking.value = null },
-                                onClose = { asking.value = null },
+                                choices = choices(WalletNetworkAction.RECEIVE, withTaira = true),
+                                onPick = { choice -> picked += choice; asking.value = false },
+                                onClose = { asking.value = false },
                             )
                         }
                     }
@@ -426,18 +443,18 @@ class WalletUxAcceptanceTest {
             waitUntil { picked.isNotEmpty() }
             assertEquals(WalletNetworkId.TAIRA, picked.last().id)
             waitUntil { findText("Receive on") == null }
-            instrumentation.runOnMainSync { asking.value = WalletNetworkAction.SEND }
-            waitUntil { findText("Send on") != null }
-            assertNotNull(findText("Sending on SORA Nexus starts when the network launches."))
-            capture("network-choice-send")
+            instrumentation.runOnMainSync { asking.value = true }
+            waitUntil { findText("Receive on") != null }
             clickText("Close")
-            waitUntil { findText("Send on") == null }
+            waitUntil { findText("Receive on") == null }
             assertEquals(1, picked.size)
-            // Without Taira only SORA2 is live: there is nothing to ask, Send opens it straight away.
+            // Without Taira only SORA2 is live: there is nothing to ask, and Send's form has no pills.
             assertEquals(
                 WalletNetworkId.SORA2,
-                WalletNetworkChoices.onlyChoice(choices(WalletNetworkAction.SEND, withTaira = false))?.id,
+                WalletNetworkChoices.onlyChoice(choices(WalletNetworkAction.RECEIVE, withTaira = false))?.id,
             )
+            assertTrue(SendNetworkRules.offered(choices(WalletNetworkAction.SEND, withTaira = false)).isEmpty())
+            assertEquals(2, SendNetworkRules.offered(choices(WalletNetworkAction.SEND, withTaira = true)).size)
         }
     }
 
@@ -547,6 +564,11 @@ class WalletUxAcceptanceTest {
         every { cards.subscribeVisibleCardsHubList() } returns emptyFlow()
         val portfolio = mockk<NexusPortfolioRepository>(relaxed = true)
         every { portfolio.observeCurrentWallet() } returns emptyFlow()
+        val presentation = mockk<NexusAssetPresentation>(relaxed = true)
+        every { presentation.recipients } returns object : jp.co.soramitsu.feature_wallet_api.domain.interfaces.SendRecipientBook {
+            override suspend fun suggestions(network: WalletNetworkId, walletId: String, sentTo: List<String>) = emptyList<SendRecipientRow>()
+            override fun isAddress(network: WalletNetworkId, text: String) = text == sampleRecipient
+        }
         val result = AtomicReference<CardsHubViewModel>()
         instrumentation.runOnMainSync {
             val constructor = CardsHubViewModel::class.java.constructors.single()
@@ -555,6 +577,7 @@ class WalletUxAcceptanceTest {
                     AssetsInteractor::class.java -> assets
                     CardsHubInteractorImpl::class.java -> cards
                     NexusPortfolioRepository::class.java -> portfolio
+                    NexusAssetPresentation::class.java -> presentation
                     else -> mockkClass(type.kotlin, relaxed = true)
                 }
             }.toTypedArray()

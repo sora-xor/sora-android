@@ -59,6 +59,10 @@ class CardsHubFragment : SoraBaseFragment<CardsHubViewModel>() {
 
     @javax.inject.Inject
     lateinit var qrScannerFactory: jp.co.soramitsu.feature_assets_api.presentation.QrScannerContractFactory
+
+    /** Lends this home's sends to the Send screen, for its network pills. */
+    @javax.inject.Inject
+    lateinit var nexusSends: NexusSends
     private lateinit var nexusRecipientScanner: androidx.activity.result.ActivityResultLauncher<Unit>
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -81,6 +85,7 @@ class CardsHubFragment : SoraBaseFragment<CardsHubViewModel>() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         (activity as BottomBarController).showBottomBar()
+        nexusSends.attach(viewModel)
         // Receive's Share, as on SORA2: the QR code as an image, with the address in the text.
         viewModel.nexusShare.observe { (qrCodeFile, message) ->
             context?.let { context ->
@@ -92,6 +97,12 @@ class CardsHubFragment : SoraBaseFragment<CardsHubViewModel>() {
                 )
             }
         }
+    }
+
+    override fun onDestroy() {
+        // Turned round, the home comes back with the same view model; otherwise it is gone.
+        if (activity?.isChangingConfigurations != true) nexusSends.detach(viewModel)
+        super.onDestroy()
     }
 
     override fun onResume() {

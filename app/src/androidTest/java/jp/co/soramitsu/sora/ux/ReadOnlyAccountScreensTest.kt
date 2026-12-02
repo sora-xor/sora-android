@@ -354,7 +354,6 @@ class ReadOnlyAccountScreensTest {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             listOf(
                 jp.co.soramitsu.feature_assets_impl.presentation.screens.send.TransferAmountFragment(),
-                jp.co.soramitsu.feature_wallet_impl.presentation.contacts.ContactsFragment(),
                 jp.co.soramitsu.feature_polkaswap_impl.presentation.screens.swap.SwapFragment(),
                 jp.co.soramitsu.feature_polkaswap_impl.presentation.screens.liquidityadd.LiquidityAddFragment(),
                 jp.co.soramitsu.feature_polkaswap_impl.presentation.screens.liquidityremove.LiquidityRemoveFragment(),
@@ -370,7 +369,7 @@ class ReadOnlyAccountScreensTest {
             ).forEach { others[it.javaClass.simpleName] = it.explainsReadOnlyAccount }
         }
 
-        assertEquals(9, signing.size)
+        assertEquals(8, signing.size)
         assertTrue(signing.toString(), signing.values.all { it })
         // The home screen has its own card, and the account screens are where the repair is.
         assertTrue(others.toString(), others.values.none { it })

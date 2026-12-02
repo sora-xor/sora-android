@@ -4,11 +4,7 @@
     <string name="network_tag_coming_soon">Tulossa pian</string>
     <string name="network_tag_testnet">Testiverkko</string>
     <string name="wallet_receive_on">Vastaanota verkossa</string>
-    <string name="wallet_send_on">Lähetä verkossa</string>
     <string name="wallet_receive_on_notice">Jokaisella verkolla on oma osoitteensa. Jaa sen verkon osoite, jota lähettäjä käyttää.</string>
-    <string name="wallet_send_on_notice">Vastaanottaja tarvitsee osoitteen valitsemassasi verkossa.</string>
-    <string name="wallet_send_not_live">Lähettäminen verkossa %1$s alkaa, kun verkko käynnistyy.</string>
-    <string name="wallet_send_paused">Lähettäminen verkossa %1$s on tällä hetkellä keskeytetty.</string>
     <string name="network_address_ready">Osoite valmis</string>
     <string name="wallet_other_networks">XOR muissa verkoissa</string>
     <string name="portfolio_title">Salkku</string>

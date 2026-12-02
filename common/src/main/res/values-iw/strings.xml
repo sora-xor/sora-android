@@ -30,7 +30,6 @@
   <string name="add_liquidity_alert_text">אתה תרוויח עמלות באופן יחסי לחלק שלך במאגר מאספקת נזילות.</string>
   <string name="add_liquidity_confirmation_title">אשר אספקה</string>
   <string name="add_node_name_already_existing">צומת בשם זה כבר נוסף</string>
-  <string name="address_not_found_1">לא נמצאו נמענים</string>
   <string name="amount_error_no_funds">אנחנו מצטערים, אין לך מספיק כספים כדי להעביר את הסכום שצויין</string>
   <string name="appearance_title">מראה חיצוני</string>
   <string name="apr_description">APR in farming denotes the annualized return on investment for participating in DeFi liquidity provision or staking activities.</string>
@@ -183,7 +182,6 @@
   <string name="common_yesterday">אתמול</string>
   <string name="confirm_sending">אשר את השליחה</string>
   <string name="confirn_supply_liquidity_first_provider_warning">אתה ספק הנזילות הראשון. יחס הטוקנים שתוסיף יקבע את מחיר המאגר הזה.</string>
-  <string name="contacts_search_results">תוצאות חיפוש</string>
   <string name="copy_to_clipboard">העתק ללוח</string>
   <string name="create_account_title">צור חשבון</string>
   <string name="create_backup_password_button_text">הגדר סיסמת גיבוי</string>
@@ -205,7 +203,6 @@
   <string name="discovery_polkaswap_pools">מאגרי פולקסוואפ</string>
   <string name="edit_farm">Edit farm</string>
   <string name="edit_view">ערוך תצוגה</string>
-  <string name="empty_recent_recipients_2">הנמענים יופיעו כאן</string>
   <string name="enter_backup_password_title">הזן סיסמת גיבוי</string>
   <string name="enter_password_description">הזן סיסמת גיבוי עבור החשבון שנבחר לייבוא</string>
   <string name="enter_password_title">הזן סיסמה</string>
@@ -337,7 +334,6 @@
   <string name="qr_code">קוד QR</string>
   <string name="receive_tokens">קבל טוקנים</string>
   <string name="received_from_adar">Received from ADAR</string>
-  <string name="recent_recipients">נמענים אחרונים</string>
   <string name="recipient_address">כתובת הנמען</string>
   <string name="recovery_enter_passphrase_title">הזן את מילות המפתח הסודיות שלך</string>
   <string name="recovery_enter_seed_title">הזן את קוד הסיד הסודי שלך</string>
@@ -387,7 +383,6 @@
   <string name="scan_qr_show_my_qr">הצג את קוד ה-QR שלי</string>
   <string name="search_empty_state">אין תוצאות</string>
   <string name="search_token_placeholder">Search by Asset ID, Name or Ticker Symbol</string>
-  <string name="select_account_address_1">חפש או הוסף כתובת חדשה</string>
   <string name="select_account_import">בחר חשבון לייבוא</string>
   <string name="select_node_add_custom_node">הוסף צומת מותאם אישית</string>
   <string name="select_node_custom_node_edit_node">ערוך צומת</string>

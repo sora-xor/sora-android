@@ -47,6 +47,7 @@ internal object TairaMcpContract {
         SUBMIT_AND_WAIT_TOOL to mapOf(
             "body_base64" to SchemaType.STRING, "hash" to SchemaType.STRING,
             "status_accept" to SchemaType.STRING, "timeout_ms" to SchemaType.INTEGER,
+            "poll_interval_ms" to SchemaType.INTEGER,
         ),
     )
 
@@ -97,6 +98,8 @@ internal object TairaMcpContract {
                         NexusToriiRoutes.JSON_RESPONSE_MEDIA_TYPE
                     ),
                     "timeout_ms" to JsonPrimitive(120_000),
+                    // Torii reads the status only every 500 ms when nothing is said; a block takes 230.
+                    "poll_interval_ms" to JsonPrimitive(100),
                 )
             ),
         )

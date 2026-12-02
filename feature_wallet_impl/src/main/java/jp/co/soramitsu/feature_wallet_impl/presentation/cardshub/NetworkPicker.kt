@@ -26,12 +26,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import jp.co.soramitsu.common.R
-import jp.co.soramitsu.common.nexus.WalletNetworkAction
 import jp.co.soramitsu.common.nexus.WalletNetworkChoice
 import jp.co.soramitsu.common.nexus.WalletNetworkDirectory
 import jp.co.soramitsu.common.nexus.WalletNetworkId
 import jp.co.soramitsu.common.nexus.WalletNetworkTag
-import jp.co.soramitsu.common.nexus.WalletNetworkUnavailable
 import jp.co.soramitsu.common.domain.AssetHolder
 import jp.co.soramitsu.common.presentation.compose.TokenBadge
 import jp.co.soramitsu.common.presentation.compose.components.WalletSheet
@@ -81,22 +79,19 @@ internal fun NetworkTagChip(tag: WalletNetworkTag, modifier: Modifier = Modifier
 }
 
 /**
- * The one question the wallet asks about networks: which network to receive or send on. The
+ * The one question the wallet asks about networks: which network to receive on. The
  * main network is first. The networks are listed as the SORA2 asset list lists tokens: in a card,
  * each with XOR's icon, its balance and address, and its tag.
  */
 @Composable
 internal fun NetworkPickerSheet(
-    action: WalletNetworkAction,
     choices: List<WalletNetworkChoice>,
     onPick: (WalletNetworkChoice) -> Unit,
     onClose: () -> Unit,
     xorIcon: String? = null,
 ) {
     WalletSheet(
-        title = stringResource(
-            if (action == WalletNetworkAction.RECEIVE) R.string.wallet_receive_on else R.string.wallet_send_on
-        ),
+        title = stringResource(R.string.wallet_receive_on),
         onClose = onClose,
     ) {
         ContentCard(modifier = Modifier.fillMaxWidth()) {
@@ -108,10 +103,7 @@ internal fun NetworkPickerSheet(
             }
         }
         Text(
-            text = stringResource(
-                if (action == WalletNetworkAction.RECEIVE) R.string.wallet_receive_on_notice
-                else R.string.wallet_send_on_notice
-            ),
+            text = stringResource(R.string.wallet_receive_on_notice),
             style = MaterialTheme.customTypography.paragraphS,
             color = MaterialTheme.customColors.fgSecondary,
         )
@@ -124,15 +116,10 @@ private fun NetworkChoiceRow(choice: WalletNetworkChoice, icon: String?, onClick
     val name = choice.network.name
     val amount = if (!choice.network.isLive) stringResource(R.string.network_address_ready)
     else choice.balance?.let { "$it XOR" }
-    val reason = when (choice.unavailable) {
-        WalletNetworkUnavailable.NOT_LIVE -> stringResource(R.string.wallet_send_not_live, name)
-        WalletNetworkUnavailable.PAUSED -> stringResource(R.string.wallet_send_paused, name)
-        null -> null
-    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = choice.isAvailable, role = Role.Button, onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = Dimens.x3)
             .testTag("NetworkChoice${choice.id.wireId}"),
         verticalAlignment = Alignment.CenterVertically,
@@ -144,9 +131,7 @@ private fun NetworkChoiceRow(choice: WalletNetworkChoice, icon: String?, onClick
                 .padding(horizontal = 12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            val content = if (choice.isAvailable) MaterialTheme.customColors.fgPrimary
-            else MaterialTheme.customColors.fgSecondary
-            Text(name, style = MaterialTheme.customTypography.textM, color = content)
+            Text(name, style = MaterialTheme.customTypography.textM, color = MaterialTheme.customColors.fgPrimary)
             amount?.let {
                 Text(it, style = MaterialTheme.customTypography.textXSBold, color = MaterialTheme.customColors.fgSecondary)
             }
@@ -155,9 +140,6 @@ private fun NetworkChoiceRow(choice: WalletNetworkChoice, icon: String?, onClick
                 style = MaterialTheme.customTypography.textXS,
                 color = MaterialTheme.customColors.fgSecondary,
             )
-            reason?.let {
-                Text(it, style = MaterialTheme.customTypography.textXS, color = MaterialTheme.customColors.fgSecondary)
-            }
         }
         choice.tag?.let { NetworkTagChip(it) }
     }
@@ -199,7 +181,7 @@ private fun NetworkAssetRow(
     icon: String?,
     onClick: () -> Unit,
 ) {
-    val pending = balance.pendingTransactions.size + balance.recoveryPendingTransactions.size
+    val pending = balance.unsettledTransfers + balance.recoveryPendingTransactions.size
     val numbers = remember { NumbersFormatter() }
     val amount = when {
         !balance.networkLive -> stringResource(R.string.network_address_ready)

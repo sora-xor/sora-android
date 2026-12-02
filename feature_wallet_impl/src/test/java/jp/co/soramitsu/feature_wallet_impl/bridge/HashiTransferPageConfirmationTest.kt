@@ -13,6 +13,7 @@ import jp.co.soramitsu.androidfoundation.testing.MainCoroutineRule
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.ethereum.EthHex
 import jp.co.soramitsu.common.hashi.HashiApprovedRequest
+import jp.co.soramitsu.common.hashi.HashiBridgeContract
 import jp.co.soramitsu.common.hashi.HashiCurrency
 import jp.co.soramitsu.common.hashi.HashiPeerSignature
 import jp.co.soramitsu.common.hashi.HashiRequestStatus
@@ -215,6 +216,122 @@ class HashiTransferPageConfirmationTest {
         assertEquals(sent + 1, ethereum.sent.size)
         assertEquals(shown, texts.eth(deposits.single().maximumCost))
         assertEquals(HashiEthStepState.CONFIRMED, deposits.single().state)
+        finish()
+    }
+
+    // --- What a sheet says (review of 2026-11-27) ------------------------------------------------
+
+    @Test
+    fun `a sheet shows every digit that is signed, not the 8 decimals of a list row`() {
+        // 1.000000009 ETH must not read "1 ETH" above the Confirm button.
+        val wei = BigInteger("1000000009000000000")
+        assertEquals("1 ETH", texts.amount(wei, 18, "ETH"))
+        assertEquals("1.000000009 ETH", texts.amountExact(wei, 18, "ETH"))
+        assertEquals("0.000000000000000001 XOR", texts.sorafee(BigInteger.ONE).value)
+        assertEquals("1 USDT", texts.amountExact(million, 6, "USDT"))
+    }
+
+    @Test
+    fun `speeding up a token approval shows the spender it approves, not the SORA destination`() = runTest {
+        val service = service()
+        // The approval of a deposit is out and not mined yet.
+        ethereum.failNextSends(java.io.IOException("connection lost"))
+        val started = runCatching { service.startIncoming(testAccount, service.quoteIncoming(testAccount, USDT_ID, BigDecimal.ONE), "USDT") }
+        val record = started.getOrNull() ?: store.transfers(testAccount.substrateAddress).single()
+        ethereum.sendFailure = null
+        service.refreshOpen()
+        assertEquals(HashiEthStepState.BROADCAST, store.get(testAccount.substrateAddress, record.id)!!.step(HashiEthIntent.APPROVE)!!.state)
+
+        val page = page(service, record.id)
+        advanceUntilIdle()
+        page.onSpeedUp()
+        advanceUntilIdle()
+        val sheet = page.state.value.confirm!!
+        assertEquals(HashiBridgeContract.BRIDGE_ADDRESS, sheet.to)
+        assertEquals("s${R.string.hashi_bridge_spender}", sheet.toLabel)
+        assertEquals("the approved amount", "1 USDT", sheet.amount)
+        assertEquals("an approval moves nothing to SORA", null, sheet.receive)
+        assertEquals(TestEthAccount.ADDRESS, sheet.from)
+        assertTrue(sheet.title!!.contains("s${R.string.hashi_bridge_step_allowance}"))
+        finish()
+    }
+
+    @Test
+    fun `continuing a deposit names the token approvals the PIN also signs`() = runTest {
+        every { resources.getString(R.string.hashi_bridge_confirm_approval) } returns "approve %1\$s to %2\$s"
+        val service = service()
+        // The first approval was refused by the node; an older, smaller allowance exists.
+        ethereum.allowance = BigInteger.TEN
+        ethereum.failNextSends(jp.co.soramitsu.common.hashi.HashiRpcErrorException(-32000, "insufficient funds for gas", null))
+        val failed = service.startIncoming(testAccount, service.quoteIncoming(testAccount, USDT_ID, BigDecimal.ONE), "USDT")
+        assertEquals(HashiTransferState.ETHEREUM_STEP_FAILED, failed.state)
+        ethereum.sendFailure = null
+
+        val page = page(service, failed.id)
+        advanceUntilIdle()
+        page.onPrimaryAction()
+        advanceUntilIdle()
+        val sheet = page.state.value.confirm!!
+        assertEquals(
+            listOf("approve 1 USDT to ${HashiBridgeContract.BRIDGE_ADDRESS}", "s${R.string.hashi_bridge_confirm_approval_reset}"),
+            sheet.notes,
+        )
+        // With the allowance in place only the deposit is left: nothing else is named.
+        page.onDismissConfirm()
+        ethereum.allowance = million
+        page.onPrimaryAction()
+        advanceUntilIdle()
+        assertTrue(page.state.value.confirm!!.notes.isEmpty())
+        finish()
+    }
+
+    @Test
+    fun `speeding up a claim shows what SORA approved, the amount its replacement pays`() = runTest {
+        every { resources.getString(R.string.hashi_bridge_claim_amount_changed) } returns "approved %1\$s expected %2\$s"
+        val service = service()
+        val record = service.readyToClaim()
+        // The token's denomination changed before SORA took the transfer: SORA approved tenfold.
+        sora.factors[USDT_ID] = BigInteger.TEN
+        sora.approved[EthHex.encode(requestHash)] = HashiApprovedRequest(
+            HashiCurrency.TokenAddress(USDT_TOKEN), million.multiply(BigInteger.TEN), TestEthAccount.address,
+            ByteArray(20) { 3 }, requestHash, listOf(HashiPeerSignature(ByteArray(32) { 1 }, ByteArray(32) { 2 }, 1)),
+        )
+        // The claim of the approved amount is out, not mined yet.
+        service.sendClaim(testAccount, record.id, service.quoteClaim(testAccount, record.id))
+        val page = page(service, record.id)
+        advanceUntilIdle()
+        page.onSpeedUp()
+        advanceUntilIdle()
+        val sheet = page.state.value.confirm!!
+        assertEquals("10 USDT", sheet.amount)
+        assertEquals("10 USDT", sheet.receive)
+        assertEquals("approved 10 USDT expected 1 USDT", sheet.warning)
+        finish()
+    }
+
+    @Test
+    fun `a claim of another amount than the transfer's sheet showed says so`() = runTest {
+        every { resources.getString(R.string.hashi_bridge_claim_amount_changed) } returns "approved %1\$s expected %2\$s"
+        val service = service()
+        val record = service.readyToClaim()
+        val page = page(service, record.id)
+        advanceUntilIdle()
+        page.onPrimaryAction()
+        advanceUntilIdle()
+        assertEquals("the approved amount is the confirmed one: no note", null, page.state.value.confirm!!.warning)
+        page.onDismissConfirm()
+
+        // The token's denomination changed before SORA took the transfer: SORA approved tenfold.
+        sora.factors[USDT_ID] = BigInteger.TEN
+        sora.approved[EthHex.encode(requestHash)] = HashiApprovedRequest(
+            HashiCurrency.TokenAddress(USDT_TOKEN), million.multiply(BigInteger.TEN), TestEthAccount.address,
+            ByteArray(20) { 3 }, requestHash, listOf(HashiPeerSignature(ByteArray(32) { 1 }, ByteArray(32) { 2 }, 1)),
+        )
+        page.onPrimaryAction()
+        advanceUntilIdle()
+        val sheet = page.state.value.confirm!!
+        assertEquals("10 USDT", sheet.amount)
+        assertEquals("approved 10 USDT expected 1 USDT", sheet.warning)
         finish()
     }
 }

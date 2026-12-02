@@ -42,10 +42,6 @@
     <string name="wallet_technical_details">Tekniset tiedot</string>
     <string name="wallet_hide_details">Piilota tekniset tiedot</string>
     <string name="wallet_receive_notice">Lähetä tähän osoitteeseen vain verkon %1$s varoja.</string>
-    <string name="wallet_available_xor">Käytettävissä: %1$s XOR</string>
-    <string name="wallet_send_xor">Lähetä XOR</string>
-    <string name="wallet_total_xor">Yhteensä: %1$s XOR</string>
-    <string name="wallet_review_network">Tarkista vastaanottaja ja verkko ennen lähettämistä.</string>
     <string name="wallet_submission_uncertain">Verkko ei ole vahvistanut lopputulosta. Tarkista tapahtumat ennen uutta lähetystä, jotta et tee samaa siirtoa kahdesti.</string>
     <string name="wallet_pending_notice">Siirtosi on lähetetty. Sen tila päivittyy tapahtumiin. Älä lähetä sitä uudelleen vahvistuksen ollessa kesken.</string>
     <string name="wallet_submission_failed">Siirto ei valmistunut. Tarkista tapahtumat ennen uutta yritystä.</string>
@@ -159,7 +155,6 @@
     <string name="wallet_market_minimum">Vähintään %1$s</string>
     <string name="wallet_market_claim_payouts">Lunasta maksut (%1$d)</string>
     <string name="wallet_market_activity">Aktiiviset markkinat: %1$d · Kaupankävijät: %2$d</string>
-    <string name="wallet_send_network_notice">Käytä vastaanottajan osoitetta verkosta %1$s.</string>
     <string name="wallet_assets_unavailable">Varat eivät ole saatavilla</string>
     <string name="asset_reorder">Järjestä kohde uudelleen</string>
     <string name="asset_move_up">Siirrä ylös</string>

@@ -707,7 +707,7 @@ class PolkaswapIndexerClientTest {
     }
 
     @Test
-    fun `recent peers come from the account's own signed history, newest first`() = runTest {
+    fun `recent peers are whom the account sent to in its own signed history, newest first`() = runTest {
         restClient.enqueue(
             """
             {
@@ -716,10 +716,10 @@ class PolkaswapIndexerClientTest {
                   "totalCount": 4,
                   "pageInfo": { "hasNextPage": false },
                   "edges": [
-                    { "node": { "id": "0x1111111111111111111111111111111111111111111111111111111111111111", "timestamp": 4, "networkFee": "0", "execution": { "success": true }, "address": "cnAccount", "dataFrom": "cnAccount", "dataTo": "cnBob", "data": {} } },
-                    { "node": { "id": "0x2222222222222222222222222222222222222222222222222222222222222222", "timestamp": 3, "networkFee": "0", "execution": { "success": true }, "address": "cnAccount", "dataFrom": "cnAccount", "dataTo": "cnCarol", "data": { "to": "cnCarol" } } },
-                    { "node": { "id": "0x3333333333333333333333333333333333333333333333333333333333333333", "timestamp": 2, "networkFee": "0", "execution": { "success": true }, "address": "cnAccount", "dataFrom": "cnAccount", "dataTo": "cnBob", "data": { "memo": "cnMemo", "amount": "1" } } },
-                    { "node": { "id": "0x4444444444444444444444444444444444444444444444444444444444444444", "timestamp": 1, "networkFee": "0", "execution": { "success": true }, "address": "cnAccount", "data": { "from": "cnAccount", "to": "cnDave" } } }
+                    { "node": { "id": "0x1111111111111111111111111111111111111111111111111111111111111111", "timestamp": 4, "networkFee": "0", "module": "assets", "method": "transfer", "execution": { "success": true }, "address": "cnAccount", "dataFrom": "cnAccount", "dataTo": "cnBob", "data": {} } },
+                    { "node": { "id": "0x2222222222222222222222222222222222222222222222222222222222222222", "timestamp": 3, "networkFee": "0", "module": "assets", "method": "transfer", "execution": { "success": true }, "address": "cnAccount", "dataFrom": "cnAccount", "dataTo": "cnCarol", "data": { "to": "cnCarol" } } },
+                    { "node": { "id": "0x3333333333333333333333333333333333333333333333333333333333333333", "timestamp": 2, "networkFee": "0", "module": "assets", "method": "transfer", "execution": { "success": true }, "address": "cnAccount", "dataFrom": "cnAccount", "dataTo": "cnBob", "data": { "memo": "cnMemo", "amount": "1" } } },
+                    { "node": { "id": "0x4444444444444444444444444444444444444444444444444444444444444444", "timestamp": 1, "networkFee": "0", "module": "assets", "method": "transfer", "execution": { "success": true }, "address": "cnAccount", "data": { "from": "cnAccount", "to": "cnDave" } } }
                   ]
                 }
               }
@@ -735,6 +735,35 @@ class PolkaswapIndexerClientTest {
         assertThat(request.variables.toString()).contains("\"address\":{\"equalTo\":\"cnAccount\"}")
         assertThat(request.variables.toString()).doesNotContain("includesInsensitive")
         assertThat(request.variables.toString()).contains("\"first\":100")
+    }
+
+    @Test
+    fun `recent peers leave out whoever only sent something to the account`() = runTest {
+        // The indexer answers the every-role question: received transfers are in the page as well.
+        restClient.enqueue(
+            """
+            {
+              "data": {
+                "historyElements": {
+                  "totalCount": 6,
+                  "pageInfo": { "hasNextPage": false },
+                  "edges": [
+                    { "node": { "id": "0x1111111111111111111111111111111111111111111111111111111111111111", "timestamp": 6, "networkFee": "0", "module": "assets", "method": "transfer", "execution": { "success": true }, "address": "cnBobLookalike", "dataFrom": "cnBobLookalike", "dataTo": "cnAccount", "data": { "from": "cnBobLookalike", "to": "cnAccount", "amount": "0.0000001" } } },
+                    { "node": { "id": "0x2222222222222222222222222222222222222222222222222222222222222222", "timestamp": 5, "networkFee": "0", "module": "assets", "method": "transfer", "execution": { "success": true }, "address": "cnAccount", "dataFrom": "cnAccount", "dataTo": "cnBob", "data": { "from": "cnAccount", "to": "cnBob", "amount": "5" } } },
+                    { "node": { "id": "0x3333333333333333333333333333333333333333333333333333333333333333", "timestamp": 4, "networkFee": "0", "module": "assets", "method": "transfer", "execution": { "success": true }, "address": "cnCarol", "dataTo": "cnAccount", "data": { "to": "cnAccount" } } },
+                    { "node": { "id": "0x4444444444444444444444444444444444444444444444444444444444444444", "timestamp": 3, "networkFee": "0", "module": "assets", "method": "transfer", "execution": { "success": true }, "address": "cnDave", "dataFrom": "cnAccount", "dataTo": "cnDave", "data": { "from": "cnAccount", "to": "cnDave" } } },
+                    { "node": { "id": "0x5555555555555555555555555555555555555555555555555555555555555555", "timestamp": 2, "networkFee": "0", "module": "referrals", "method": "setReferrer", "execution": { "success": true }, "address": "cnAccount", "dataFrom": "cnAccount", "dataTo": "cnReferrer", "data": { "from": "cnAccount", "to": "cnReferrer" } } },
+                    { "node": { "id": "0x6666666666666666666666666666666666666666666666666666666666666666", "timestamp": 1, "networkFee": "0", "module": "assets", "method": "transfer", "execution": { "success": true }, "address": "cnAccount", "dataFrom": "cnEve", "dataTo": "cnFrank", "data": { "from": "cnEve", "to": "cnFrank" } } }
+                  ]
+                }
+              }
+            }
+            """
+        )
+
+        // A sender, a transfer somebody else signed, another operation and another sender's
+        // transfer are nobody this account has sent to.
+        assertThat(client.getRecentTransactionPeers("cnAccount")).containsExactly("cnBob")
     }
 
     @Test

@@ -38,10 +38,6 @@
     <string name="wallet_technical_details">פרטים טכניים</string>
     <string name="wallet_hide_details">הסתרת פרטים טכניים</string>
     <string name="wallet_receive_notice">יש לשלוח לכתובת זו רק נכסים ברשת %1$s.</string>
-    <string name="wallet_available_xor">זמין: %1$s XOR</string>
-    <string name="wallet_send_xor">שליחת XOR</string>
-    <string name="wallet_total_xor">סך הכול: %1$s XOR</string>
-    <string name="wallet_review_network">יש לבדוק את הנמען ואת הרשת לפני השליחה.</string>
     <string name="wallet_submission_uncertain">הרשת טרם אישרה את התוצאה. יש לבדוק את הפעילות לפני שליחה חוזרת כדי למנוע העברה כפולה.</string>
     <string name="wallet_pending_notice">ההעברה נשלחה. מצבה יתעדכן בפעילות. אין לשלוח אותה שוב בזמן ההמתנה לאישור.</string>
     <string name="wallet_submission_failed">ההעברה לא הושלמה. יש לבדוק את הפעילות לפני ניסיון נוסף.</string>
@@ -153,7 +149,6 @@
     <string name="wallet_market_minimum">מינימום %1$s</string>
     <string name="wallet_market_claim_payouts">קבלת תשלומים (%1$d)</string>
     <string name="wallet_market_activity">שווקים פעילים: %1$d · סוחרים: %2$d</string>
-    <string name="wallet_send_network_notice">יש להשתמש בכתובת נמען מרשת %1$s.</string>
     <string name="wallet_assets_unavailable">הנכסים אינם זמינים</string>
     <string name="asset_reorder">שינוי סדר הפריט</string>
     <string name="asset_move_up">הזזה למעלה</string>

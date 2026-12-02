@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="send_paste">Dán</string>
+    <string name="send_amount">Gửi %1$s</string>
+    <string name="send_other_network">Địa chỉ %1$s</string>
+    <string name="send_not_enough">Không đủ %1$s</string>
+    <string name="send_address_invalid">Địa chỉ không hợp lệ</string>
+    <string name="send_checking">Đang kiểm tra…</string>
+    <string name="send_total">Tổng</string>
+</resources>

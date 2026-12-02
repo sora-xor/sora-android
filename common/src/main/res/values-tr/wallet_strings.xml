@@ -40,10 +40,6 @@
     <string name="wallet_technical_details">Teknik ayrıntılar</string>
     <string name="wallet_hide_details">Teknik ayrıntıları gizle</string>
     <string name="wallet_receive_notice">Bu adrese yalnızca %1$s ağındaki varlıkları gönderin.</string>
-    <string name="wallet_available_xor">Kullanılabilir: %1$s XOR</string>
-    <string name="wallet_send_xor">XOR gönder</string>
-    <string name="wallet_total_xor">Toplam: %1$s XOR</string>
-    <string name="wallet_review_network">Göndermeden önce alıcıyı ve ağı kontrol edin.</string>
     <string name="wallet_submission_uncertain">Ağ sonucu henüz onaylamadı. Çift transferi önlemek için tekrar göndermeden önce işlem geçmişini kontrol edin.</string>
     <string name="wallet_pending_notice">Transferiniz gönderildi. Durumu işlem geçmişinde güncellenecek. Onay beklenirken tekrar göndermeyin.</string>
     <string name="wallet_submission_failed">Transfer tamamlanmadı. Tekrar denemeden önce işlem geçmişini kontrol edin.</string>
@@ -157,7 +153,6 @@
     <string name="wallet_market_minimum">En az %1$s</string>
     <string name="wallet_market_claim_payouts">Ödemeleri al (%1$d)</string>
     <string name="wallet_market_activity">Etkin piyasalar: %1$d · Yatırımcıler: %2$d</string>
-    <string name="wallet_send_network_notice">%1$s ağından bir alıcı adresi kullanın.</string>
     <string name="wallet_assets_unavailable">Varlıklar kullanılamıyor</string>
     <string name="asset_reorder">Öğeyi yeniden sırala</string>
     <string name="asset_move_up">Yukarı taşı</string>

@@ -25,11 +25,9 @@ import jp.co.soramitsu.common.domain.TransactionOutcome
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsRepository
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserRepository
 import jp.co.soramitsu.feature_assets_api.data.AssetsRepository
-import jp.co.soramitsu.feature_blockexplorer_api.data.TransactionHistoryRepository
 import jp.co.soramitsu.feature_wallet_api.domain.interfaces.WalletInteractor
 import jp.co.soramitsu.feature_wallet_api.domain.interfaces.WalletRepository
 import jp.co.soramitsu.feature_wallet_api.domain.model.MigrationStatus
-import jp.co.soramitsu.sora.substrate.runtime.RuntimeManager
 import jp.co.soramitsu.sora.substrate.runtime.SubstrateOptionsProvider
 import jp.co.soramitsu.sora.substrate.substrate.sora2TransactionOutcome
 import kotlinx.coroutines.flow.Flow
@@ -39,10 +37,8 @@ import kotlinx.coroutines.flow.flow
 class WalletInteractorImpl(
     private val assetsRepository: AssetsRepository,
     private val walletRepository: WalletRepository,
-    private val transactionHistoryRepository: TransactionHistoryRepository,
     private val userRepository: UserRepository,
     private val credentialsRepository: CredentialsRepository,
-    private val runtimeManager: RuntimeManager,
 ) : WalletInteractor {
 
     /**
@@ -124,20 +120,6 @@ class WalletInteractorImpl(
      */
     private suspend fun claimDoneWhenConfirmed(outcome: TransactionOutcome?, account: SoraAccount) {
         if (outcome is TransactionOutcome.Confirmed) userRepository.markClaimConfirmed(account)
-    }
-
-    override suspend fun getContacts(query: String): List<String>? {
-        val curAccount = userRepository.getCurSoraAccount().substrateAddress
-        if (curAccount == query) return null
-        val contacts = transactionHistoryRepository.getContacts(curAccount, query).filter {
-            it != curAccount && it != query && runtimeManager.isAddressOk(it)
-        }
-        return buildList {
-            if (runtimeManager.isAddressOk(query) && query != curAccount) {
-                add(query)
-            }
-            addAll(contacts)
-        }
     }
 
     override suspend fun getFeeToken(): Token {

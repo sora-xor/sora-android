@@ -33,14 +33,12 @@ import jp.co.soramitsu.common.domain.TransactionOutcome
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsRepository
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserRepository
 import jp.co.soramitsu.feature_assets_api.data.AssetsRepository
-import jp.co.soramitsu.feature_blockexplorer_api.data.TransactionHistoryRepository
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.TransactionBuilder
 import jp.co.soramitsu.feature_wallet_api.domain.interfaces.WalletInteractor
 import jp.co.soramitsu.feature_wallet_api.domain.interfaces.WalletRepository
 import jp.co.soramitsu.sora.substrate.models.BlockEntry
 import jp.co.soramitsu.sora.substrate.models.BlockResponse
 import jp.co.soramitsu.sora.substrate.models.ExtrinsicSubmitStatus
-import jp.co.soramitsu.sora.substrate.runtime.RuntimeManager
 import jp.co.soramitsu.sora.substrate.substrate.extrinsicHash
 import jp.co.soramitsu.test_data.TestAssets
 import jp.co.soramitsu.xsubstrate.encrypt.keypair.substrate.Sr25519Keypair
@@ -75,16 +73,10 @@ class WalletInteractorTest {
     private lateinit var walletRepository: WalletRepository
 
     @Mock
-    private lateinit var transactionHistoryRepository: TransactionHistoryRepository
-
-    @Mock
     private lateinit var userRepository: UserRepository
 
     @Mock
     private lateinit var credentialsRepository: CredentialsRepository
-
-    @Mock
-    private lateinit var runtimeManager: RuntimeManager
 
     @Mock
     private lateinit var builder: TransactionBuilder
@@ -106,10 +98,8 @@ class WalletInteractorTest {
         interactor = WalletInteractorImpl(
             assetsRepository,
             walletRepository,
-            transactionHistoryRepository,
             userRepository,
             credentialsRepository,
-            runtimeManager,
         )
     }
 
@@ -131,23 +121,6 @@ class WalletInteractorTest {
         given(walletRepository.checkSubmittedClaim("address", "0xhash")).willReturn(outcome)
 
         assertEquals(outcome, interactor.checkSubmittedClaim("0xhash"))
-    }
-
-    @Test
-    fun `find other users`() = runTest {
-        given(runtimeManager.isAddressOk(anyString())).willReturn(true)
-        given(
-            transactionHistoryRepository.getContacts(
-                soraAccount.substrateAddress,
-                "use",
-            )
-        ).willReturn(
-            setOf(
-                "contact1",
-                "contact2"
-            )
-        )
-        assertEquals(accountList(), interactor.getContacts("use"))
     }
 
     @Test
@@ -250,10 +223,6 @@ class WalletInteractorTest {
             anyString(),
         )
     }
-
-    private fun accountList() = listOf(
-        "use", "contact1", "contact2",
-    )
 
     private fun assetList() = listOf(
         Asset(oneToken(), true, 1, TestAssets.balance(BigDecimal.ONE), true),

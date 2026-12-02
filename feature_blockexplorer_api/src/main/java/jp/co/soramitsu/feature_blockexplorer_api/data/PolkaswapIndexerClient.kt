@@ -397,22 +397,30 @@ class PolkaswapIndexerClient private constructor(
     private val pagedHistoryRoles = ConcurrentHashMap<String, PiHistoryRoles>()
 
     /**
-     * Counterparties of the newest operations [address] signed (one page of up to
+     * Whom [address] sent something to in its newest operations (one page of up to
      * [MAX_HISTORY_PAGE_SIZE] rows), newest first and without duplicates or the account itself.
-     * The deployed indexer serves account history only by signer ([PiHistoryCoverage]); a
-     * substring search across every account's history has no storage plan and is rejected, so
+     *
+     * Only transfers the account signed count, whichever roles the page covers
+     * ([PiHistoryCoverage]): whoever merely sent something to it is left out. Otherwise anyone
+     * could put a look-alike address among the people it is offered to send to.
+     *
+     * A substring search across every account's history has no storage plan and is rejected, so
      * contact search filters this list on the device instead.
      */
     suspend fun getRecentTransactionPeers(address: String): List<String> {
         val canonicalAddress = validatedIdentifier(address)
         return getLastTransactionsQualified(canonicalAddress, MAX_HISTORY_PAGE_SIZE).value
             .asSequence()
+            .filter { it.address == canonicalAddress && (it.dataFrom ?: canonicalAddress) == canonicalAddress }
             .flatMap { item ->
-                val params = item.data.orEmpty() +
-                    item.nestedData.orEmpty().flatMap { nested -> nested.data }
-                sequenceOf(item.dataTo, item.dataFrom) + params.asSequence()
-                    .filter { it.paramName == "to" || it.paramName == "from" }
-                    .map { it.paramValue }
+                val own = if (isTransfer(item.module, item.method)) {
+                    sequenceOf(item.dataTo) + item.data.orEmpty().receivers(canonicalAddress)
+                } else {
+                    emptySequence()
+                }
+                own + item.nestedData.orEmpty().asSequence()
+                    .filter { isTransfer(it.module, it.method) }
+                    .flatMap { it.data.receivers(canonicalAddress) }
             }
             .filterNotNull()
             .map(String::trim)
@@ -420,6 +428,17 @@ class PolkaswapIndexerClient private constructor(
             .distinct()
             .toList()
     }
+
+    private fun isTransfer(module: String, method: String): Boolean =
+        module.equals(TRANSFER_MODULE, ignoreCase = true) && method.equals(TRANSFER_METHOD, ignoreCase = true)
+
+    /** The receivers among a transfer's parameters, when they name no other sender than [account]. */
+    private fun List<IndexerHistoryItemParam>.receivers(account: String): Sequence<String> =
+        if (any { it.paramName == "from" && it.paramValue.trim() != account }) {
+            emptySequence()
+        } else {
+            asSequence().filter { it.paramName == "to" }.map { it.paramValue }
+        }
 
     suspend fun getTransaction(txHash: String): List<IndexerHistoryElement> =
         getTransactionQualified(txHash).value
@@ -3065,6 +3084,8 @@ class PolkaswapIndexerClient private constructor(
         const val MAXIMUM_CACHED_RESPONSE_BYTES = 4 * 1_024 * 1_024
         const val MAXIMUM_LIVE_RESPONSE_BYTES = 8 * 1_024 * 1_024
         const val MAX_HISTORY_PAGE_SIZE = 100
+        const val TRANSFER_MODULE = "assets"
+        const val TRANSFER_METHOD = "transfer"
         const val MAX_CURSOR_LENGTH = 2_048
         const val MAX_PAGED_HISTORY_ACCOUNTS = 32
         const val HASH_HEX_LENGTH = 64

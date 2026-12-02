@@ -8,5 +8,9 @@
         <activity
             android:name="jp.co.soramitsu.feature_wallet_impl.presentation.bridge.debug.HashiBridgeScreenshotActivity"
             android:exported="true" />
+        <!-- The send status screen, played through steps given on the command line. -->
+        <activity
+            android:name="jp.co.soramitsu.feature_wallet_impl.presentation.cardshub.debug.SendStatusScreenshotActivity"
+            android:exported="true" />
     </application>
 </manifest>

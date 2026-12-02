@@ -4,11 +4,7 @@
     <string name="network_tag_coming_soon">जल्द आ रहा है</string>
     <string name="network_tag_testnet">परीक्षण नेटवर्क</string>
     <string name="wallet_receive_on">प्राप्त करने का नेटवर्क</string>
-    <string name="wallet_send_on">भेजने का नेटवर्क</string>
     <string name="wallet_receive_on_notice">हर नेटवर्क का अपना पता होता है। भेजने वाला जिस नेटवर्क का उपयोग करता है, उसी का पता साझा करें।</string>
-    <string name="wallet_send_on_notice">प्राप्तकर्ता के पास आपके चुने हुए नेटवर्क का पता होना चाहिए।</string>
-    <string name="wallet_send_not_live">%1$s पर भेजना नेटवर्क शुरू होने के बाद उपलब्ध होगा।</string>
-    <string name="wallet_send_paused">%1$s पर भेजना अभी रुका हुआ है।</string>
     <string name="network_address_ready">पता तैयार है</string>
     <string name="wallet_other_networks">अन्य नेटवर्क पर XOR</string>
     <string name="portfolio_title">पोर्टफोलियो</string>

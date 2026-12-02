@@ -30,7 +30,6 @@
   <string name="add_liquidity_alert_text">您将从流动性提供中赚取与您在流动池中的份额成比例的费用。</string>
   <string name="add_liquidity_confirmation_title">确认供应</string>
   <string name="add_node_name_already_existing">已添加同名节点</string>
-  <string name="address_not_found_1">未找到接收人</string>
   <string name="amount_error_no_funds">很抱歉，您没有足够的资金来转账指定的金额。</string>
   <string name="appearance_title">外观</string>
   <string name="apr_description">在农业中，APR代表参与DeFi流动性提供或质押活动的年化投资回报率。</string>
@@ -183,7 +182,6 @@
   <string name="common_yesterday">昨天</string>
   <string name="confirm_sending">确认发送</string>
   <string name="confirn_supply_liquidity_first_provider_warning">您是第一个提供流动性的人。您添加代币的比例将决定该池子的价格。</string>
-  <string name="contacts_search_results">搜索结果</string>
   <string name="copy_to_clipboard">复制到剪贴板</string>
   <string name="create_account_title">注册</string>
   <string name="create_backup_password_button_text">设置备份密码</string>
@@ -205,7 +203,6 @@
   <string name="discovery_polkaswap_pools">Polkaswap池</string>
   <string name="edit_farm">编辑农场</string>
   <string name="edit_view">编辑视图</string>
-  <string name="empty_recent_recipients_2">接收人将出现在此处</string>
   <string name="enter_backup_password_title">输入备份密码</string>
   <string name="enter_password_description">输入选定账户的备份密码以进行导入</string>
   <string name="enter_password_title">输入密码</string>
@@ -336,7 +333,6 @@
   <string name="qr_code">QR 代码</string>
   <string name="receive_tokens">接收代币</string>
   <string name="received_from_adar">从 ADAR 收到</string>
-  <string name="recent_recipients">最近的接收人</string>
   <string name="recipient_address">接收人地址</string>
     <string name="recovery_enter_passphrase_title">输入您的秘密助记词</string>
     <string name="recovery_enter_seed_title">输入您的秘密原始种子</string>
@@ -384,7 +380,6 @@
   <string name="scan_qr_show_my_qr">显示我的二维码</string>
   <string name="search_empty_state">没有结果</string>
   <string name="search_token_placeholder">按资产ID、名称或代币符号搜索</string>
-  <string name="select_account_address_1">搜索或添加新地址</string>
   <string name="select_account_import">选择要导入的账户</string>
   <string name="select_node_add_custom_node">添加自定义节点</string>
   <string name="select_node_custom_node_edit_node">编辑节点</string>

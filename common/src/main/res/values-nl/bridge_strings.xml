@@ -70,6 +70,12 @@
     <string name="hashi_bridge_error_allowance">De goedkeuring is niet doorgevoerd. Er is niets gestort.</string>
     <string name="hashi_bridge_error_pending">Een eerdere transactie is nog in behandeling. Probeer het opnieuw zodra die is bevestigd.</string>
     <string name="hashi_bridge_error_cost_changed">De kosten zijn gestegen. Controleer ze en bevestig opnieuw.</string>
+    <string name="hashi_bridge_error_payout_changed">Het bedrag dat je op Ethereum ontvangt is veranderd. Controleer het en bevestig opnieuw.</string>
+    <string name="hashi_bridge_confirm_approval">Met deze bevestiging onderteken je ook een tokengoedkeuring: het bridgecontract %2$s mag %1$s van je Ethereum-account afnemen.</string>
+    <string name="hashi_bridge_confirm_approval_reset">Eerst wordt de eerdere goedkeuring in een aparte transactie op 0 gezet.</string>
+    <string name="hashi_bridge_spender">Goedgekeurd voor (bridgecontract)</string>
+    <string name="hashi_bridge_ethereum_backup">Alleen de herstelzin herstelt dit Ethereum-account. Een raw seed of een JSON-back-up herstelt alleen het SORA-account.</string>
+    <string name="hashi_bridge_claim_amount_changed">De bridge keurde %1$s goed. Toen je de overdracht bevestigde, werd %2$s verwacht.</string>
     <string name="hashi_bridge_error_limit">De bridge-limiet voor deze token is bereikt. Probeer een kleiner bedrag of probeer het later opnieuw.</string>
     <string name="hashi_bridge_fee_sora">SORA-netwerkkosten</string>
     <string name="hashi_bridge_fee_ethereum">Ethereum-gas</string>

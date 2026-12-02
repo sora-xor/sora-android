@@ -57,15 +57,20 @@ class NavigationArgumentsContractTest {
         subject.showAssetDetails("asset-id"); assertEquals("asset-id", args(R.id.assetDetailsFragment).getString("assetId"))
         subject.showTxList("asset-id"); assertEquals("asset-id", args(R.id.txListFragment).tokenId)
     }
-    @Test fun contactPickerPreservesTokenAndOptionalRecipient() {
-        subject.showContacts("asset-id"); assertEquals("asset-id", args(R.id.contactsFragment).tokenId)
-        assertEquals("asset-id", bundle.captured.tokenId)
+    @Test fun sendOpensItsFormWithTheTokenAndNobodyToSendTo() {
+        subject.showSend("asset-id", anyNetwork = false)
+        val args = args(R.id.transferAmountFragment)
+        assertEquals("asset-id", args.getString("arg_asset_id")); assertEquals("", args.getString("arg_recipient_id"))
+        assertFalse(args.containsKey("arg_initial_amount")); assertFalse(args.getBoolean("arg_any_network"))
+        subject.showSend("asset-id", anyNetwork = true)
+        assertTrue(bundle.captured.getBoolean("arg_any_network"))
     }
     @Test fun transferEntryKeepsRecipientAssetAndExactAmount() {
         subject.showValTransferAmount("recipient", "asset-id", "0.000000000000000001")
         val args = args(R.id.transferAmountFragment)
         assertEquals("recipient", args.getString("arg_recipient_id")); assertEquals("asset-id", args.getString("arg_asset_id"))
         assertEquals("0.000000000000000001", args.getString("arg_initial_amount"))
+        assertFalse("the caller fixed the network", args.getBoolean("arg_any_network"))
         subject.showValTransferAmount("recipient", "asset-id", null)
         assertFalse(bundle.captured.containsKey("arg_initial_amount"))
     }

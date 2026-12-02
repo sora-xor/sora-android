@@ -4,11 +4,7 @@
     <string name="network_tag_coming_soon">בקרוב</string>
     <string name="network_tag_testnet">רשת בדיקה</string>
     <string name="wallet_receive_on">קבלה ברשת</string>
-    <string name="wallet_send_on">שליחה ברשת</string>
     <string name="wallet_receive_on_notice">לכל רשת יש כתובת משלה. יש לשתף את הכתובת של הרשת שבה השולח משתמש.</string>
-    <string name="wallet_send_on_notice">הנמען צריך כתובת ברשת שבחרת.</string>
-    <string name="wallet_send_not_live">השליחה ברשת %1$s תתאפשר כשהרשת תושק.</string>
-    <string name="wallet_send_paused">השליחה ברשת %1$s מושהית כרגע.</string>
     <string name="network_address_ready">הכתובת מוכנה</string>
     <string name="wallet_other_networks">XOR ברשתות אחרות</string>
     <string name="portfolio_title">תיק נכסים</string>

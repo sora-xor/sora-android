@@ -15,6 +15,7 @@ import jp.co.soramitsu.common.nexus.IrohaAddressCodec
 import jp.co.soramitsu.common.nexus.NexusNetworks
 import jp.co.soramitsu.common.nexus.WalletNetworkId
 import jp.co.soramitsu.common.util.QrCodeGenerator
+import jp.co.soramitsu.feature_wallet_api.domain.interfaces.SendRecipientBook
 
 /**
  * What the XOR pages of SORA Nexus and Taira need besides the wallet state, done the way the
@@ -28,6 +29,8 @@ class NexusAssetPresentation @Inject constructor(
     private val fileManager: FileManager,
     private val resourceManager: ResourceManager,
     private val dateTimeFormatter: DateTimeFormatter,
+    /** Who Send offers as a recipient, and which texts are addresses. */
+    val recipients: SendRecipientBook,
 ) {
 
     fun copy(text: String) = clipboardManager.addToClipboard(text)
@@ -36,15 +39,15 @@ class NexusAssetPresentation @Inject constructor(
     fun qrCode(address: String): Bitmap = qrCodeGenerator.generateQrBitmap(address)
 
     /**
-     * The address's avatar, drawn from its public key as SORA2 draws an account's. Null when the
-     * text is not an address of [network].
+     * The address's avatar, drawn from its public key as SORA2 draws an account's, for the size it
+     * is shown at: the picture is not scaled. Null when the text is not an address of [network].
      */
-    fun avatar(network: WalletNetworkId, address: String): Drawable? = try {
+    fun avatar(network: WalletNetworkId, address: String, sizeDp: Int = AVATAR_SIZE_DP): Drawable? = try {
         val publicKey = IrohaAddressCodec.parse(
             address,
             NexusNetworks.require(network).chainDiscriminant,
         ).publicKeyHex
-        avatarGenerator.createAvatarFromPublicKey(publicKey, AVATAR_SIZE_DP)
+        avatarGenerator.createAvatarFromPublicKey(publicKey, sizeDp)
     } catch (_: Exception) {
         null
     }

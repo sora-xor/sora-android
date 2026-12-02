@@ -32,7 +32,24 @@ class AppHashiEthereumAccountsTest {
         assertEquals(TestEthAccount.ADDRESS, accounts.address(testAccount))
         assertEquals(TestEthAccount.ADDRESS, accounts.address(testAccount))
         assertEquals(TestEthAccount.ADDRESS, store.ethereumAddress(testAccount.substrateAddress))
-        coVerify(exactly = 1) { credentials.retrieveBackupMaterial(testAccount) }
+        // Once to derive it, once to see that the phrase is still there before the saved one is shown.
+        coVerify(exactly = 2) { credentials.retrieveBackupMaterial(testAccount) }
+    }
+
+    @Test
+    fun `an account imported again without its phrase no longer shows the saved Ethereum address`() = runBlocking {
+        val store = InMemoryStore()
+        assertEquals(TestEthAccount.ADDRESS, AppHashiEthereumAccounts(credentials, store).address(testAccount))
+        // Forgotten and imported again from its raw seed or JSON file: the bridge's file with the
+        // address is still on the phone, but nothing here can sign for that address any more.
+        coEvery { credentials.retrieveBackupMaterial(any()) } returns material(emptyList())
+        val reimported = AppHashiEthereumAccounts(credentials, store)
+        assertEquals(TestEthAccount.ADDRESS, store.ethereumAddress(testAccount.substrateAddress))
+        assertNull("never offered as a receiving address", reimported.address(testAccount))
+        assertNull(reimported.verifiedAddress(testAccount))
+        // With the phrase back, it is the account's address again.
+        coEvery { credentials.retrieveBackupMaterial(any()) } returns material(phrase.split(" "))
+        assertEquals(TestEthAccount.ADDRESS, reimported.address(testAccount))
     }
 
     @Test

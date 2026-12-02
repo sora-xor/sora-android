@@ -24,6 +24,7 @@ import jp.co.soramitsu.common.presentation.compose.uikit.tokens.ScreenStatus
 import jp.co.soramitsu.feature_assets_impl.presentation.components.compose.receiverequest.*
 import jp.co.soramitsu.common_wallet.presentation.compose.receive.*
 import jp.co.soramitsu.common_wallet.presentation.compose.send.SendConfirmScreen
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendReviewNetwork
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
@@ -58,11 +59,20 @@ class ReceiveAndSendInteractionTest {
         RequestTokenConfirmScreen(rememberScrollState(), state.value, { events += "copy" }, { events += "share" }, { events += "retry" })
     }
     private fun showSend(enabled: State<Boolean> = mutableStateOf(true), busy: State<Boolean> = mutableStateOf(false)) = show {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            SendConfirmScreen(address, avatar, { events += "copy" }, { events += "long-copy" }, amount().copy(readOnly = true),
-                { events += "confirm" }, busy.value, "0.007 XOR", "$0.01", enabled.value)
-        }
+        SendConfirmScreen(
+            address = address, icon = avatar, onAddressClick = { events += "copy" }, inputState = review.value,
+            amount = "1.234567890123456789 XOR", onConfirmClick = { events += "confirm" }, inProgress = busy.value,
+            feeAmount = "0.007 XOR", feeFiat = "$0.01", total = total.value, reviewEnabled = enabled.value,
+            name = name.value, network = network.value,
+        )
     }
+    private val review by lazy { mutableStateOf(amount().copy(readOnly = true)) }
+    private val total = mutableStateOf<String?>("1.241567890123456789 XOR")
+    private val name = mutableStateOf<String?>(null)
+    private val network = mutableStateOf<SendReviewNetwork?>(null)
+    /** The address stands in groups of four; it is spoken and copied whole. */
+    private fun recipient() = compose.onNodeWithContentDescription(address)
+    private fun confirmButton() = compose.onNodeWithText(compose.activity.getString(R.string.send_amount, "1.234567890123456789 XOR"))
     @Before fun setup() { WalletRecoveryCapabilityGate.enterNormal() }
     @After fun cleanup() { WalletRecoveryCapabilityGate.enterNormal(); qr.recycle() }
 
@@ -166,33 +176,63 @@ class ReceiveAndSendInteractionTest {
         node(R.string.commom_scan_qr).performScrollTo().performClick()
         compose.runOnIdle { assertEquals(listOf("receive-share", "create", "scan"), events) }
     }
-    @Test fun sendConfirmationShowsRecipientAmountAndFeeBeforeSubmit() {
+    @Test fun sendConfirmationShowsRecipientAmountFeeAndTotalBeforeSubmit() {
         showSend()
-        compose.onNodeWithText(address).assertExists()
-        compose.onNodeWithText("1.234567890123456789").assertExists()
+        recipient().performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("1.234567890123456789 XOR").assertExists()
+        compose.onNodeWithText("$1.23").assertExists()
         compose.onNodeWithText("0.007 XOR").assertExists()
         compose.onNodeWithText("$0.01").assertExists()
+        compose.onNodeWithText("1.241567890123456789 XOR").assertExists()
         compose.runOnIdle { assertTrue(events.isEmpty()) }
-        node(R.string.common_confirm).performScrollTo().performClick()
+        confirmButton().performClick()
         compose.runOnIdle { assertEquals(listOf("confirm"), events) }
+    }
+    @Test fun sendConfirmationWithoutOneTotalShowsNone() {
+        showSend(); compose.runOnIdle { total.value = null }
+        node(R.string.send_total).assertDoesNotExist()
+    }
+    @Test fun sendConfirmationNamesTheNetworkOnlyWhenThereIsMoreThanOneAndTheTestnetAsThat() {
+        showSend()
+        node(R.string.portfolio_network).assertDoesNotExist()
+        compose.runOnIdle { network.value = SendReviewNetwork("SORA2", testnet = false) }
+        compose.onNodeWithText("SORA2").assertExists()
+        compose.runOnIdle { network.value = SendReviewNetwork("Taira", testnet = true) }
+        compose.onNodeWithText("Taira · ${compose.activity.getString(R.string.network_tag_testnet)}").assertExists()
+    }
+    @Test fun sendConfirmationNamesOneOfThePhonesOwnWallets() {
+        showSend()
+        compose.onNodeWithText("Savings").assertDoesNotExist()
+        compose.runOnIdle { name.value = "Savings" }
+        compose.onNodeWithText("Savings").assertExists()
+    }
+    @Test fun sendConfirmationSaysWhyTheAmountNoLongerFits() {
+        val enabled = mutableStateOf(true); showSend(enabled)
+        compose.runOnIdle { review.value = review.value.copy(error = true, errorHint = "Not enough funds"); enabled.value = false }
+        compose.onNodeWithText("Not enough funds").performScrollTo().assertIsDisplayed()
+        confirmButton().assertIsNotEnabled()
     }
     @Test fun sendConfirmationReactsToRevokedReviewReadiness() {
         val enabled = mutableStateOf(true); showSend(enabled)
         compose.runOnIdle { enabled.value = false }
-        node(R.string.common_confirm).performScrollTo().assertIsNotEnabled()
+        confirmButton().assertIsNotEnabled()
+    }
+    @Test fun sendConfirmationHasNoButtonWhileItsTransferIsSent() {
+        val busy = mutableStateOf(false); showSend(busy = busy)
+        compose.runOnIdle { busy.value = true }
+        confirmButton().assertDoesNotExist()
     }
     @Test fun sendConfirmationCannotSignAfterSwitchingToReadOnly() {
         showSend(); compose.runOnIdle { readOnly.value = true }
-        node(R.string.common_confirm).performScrollTo().assertIsNotEnabled()
+        confirmButton().assertIsNotEnabled()
     }
     @Test fun sendConfirmationCannotSignDuringRecoveryMode() {
         showSend(); compose.runOnIdle { WalletRecoveryCapabilityGate.enterBlocked(); WalletRecoveryCapabilityGate.enterLegacyReadOnly() }
-        node(R.string.common_confirm).performScrollTo().assertIsNotEnabled()
+        confirmButton().assertIsNotEnabled()
     }
-    @Test fun sendConfirmationRecipientSupportsCopyAndLongCopy() {
+    @Test fun sendConfirmationRecipientIsCopiedByATap() {
         showSend()
-        compose.onNodeWithText(address).performClick()
-        compose.onNodeWithText(address).performTouchInput { longClick() }
-        compose.runOnIdle { assertEquals(listOf("copy", "long-copy"), events) }
+        recipient().performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf("copy"), events) }
     }
 }

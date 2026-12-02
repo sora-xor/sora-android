@@ -27,6 +27,8 @@ data class NexusTransferFeeQuote(
 data class NexusSignedTransaction(
     val noritoBytes: ByteArray,
     val transactionHash: String,
+    /** When the signed transaction expires by itself; null when its signature names no time. */
+    val expiresAtMillis: Long? = null,
 )
 
 /**

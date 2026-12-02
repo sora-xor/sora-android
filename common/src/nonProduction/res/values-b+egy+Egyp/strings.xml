@@ -27,7 +27,6 @@
   <string name="add_liquidity_alert_text">𓈖𓏏𓎡 𓂋 𓈙𓋴𓊪 𓃀𓄿𓎡𓅱 𓅓𓇋𓊪𓋴𓈙𓏏 𓂋 𓈖𓎡 𓊪𓋴𓈙 𓈖 𓈙 𓅓 𓐍𓏏𓅱𓈙𓅓𓅱 𓂋𓂧𓇋𓏏.</string>
   <string name="add_liquidity_confirmation_title">𓋴𓅓𓈖 𓂋𓂧𓇋</string>
   <string name="add_node_name_already_existing">𓋴𓃀𓄿𓈖𓇋𓄿𓂧𓏏 𓎛𓈖𓂝 𓊪𓈖 𓂋𓈖 𓅱𓄿𓎛 𓅓𓎛𓄿𓏏</string>
-  <string name="address_not_found_1">𓈙𓋴𓊪𓅱 𓈖 𓎼𓅓</string>
   <string name="amount_error_no_funds">𓅓𓎛𓏏𓊪, 𓈖𓏏𓎡 𓈖 𓈖 𓂝𓈙𓄿 𓐍𓏏𓅱 𓂋 𓉔𓄿𓃀𓐍𓏏 𓊪𓈖 𓂝𓈙𓄿𓏏.</string>
   <string name="appearance_title">𓈎𓂧</string>
   <string name="apr_description">APR 𓅓 𓋴𓎡𓄿𓐍𓏏 𓋴𓈙𓅓 𓈖𓂋𓈖𓊪𓏏 𓇋𓋴𓅱 𓅓 𓂋𓂧𓇋𓏏𓐍𓏏 𓈖 𓂧𓅓𓆓𓅓 𓅓 DeFi 𓐍𓏏𓅱𓈙𓅓𓅱 𓂋𓂧𓇋𓏏 𓂋𓊪𓅱 𓍿𓋴𓐍𓏏 𓇋𓂋𓅱𓏏.</string>
@@ -179,7 +178,6 @@
   <string name="common_yesterday">𓋴𓆑</string>
   <string name="confirm_sending">𓋴𓅓𓈖 𓉔𓄿𓃀</string>
   <string name="confirn_supply_liquidity_first_provider_warning">𓈖𓏏𓎡 𓏏𓊪𓇋 𓐍𓏏𓅱𓈙𓅓𓅱 𓂋𓂧𓇋𓅱. 𓎛𓋴𓃀𓊪𓋴𓈙 𓈖 𓇋𓐍𓏏 𓈖𓏏𓎡 𓅱𓄿𓎛 𓂋 𓋴𓅓𓈖 𓇋𓋴𓅱 𓈖 𓊪𓈖 𓈙.</string>
-  <string name="contacts_search_results">𓎛𓎛 𓊪𓂋𓅱𓏏</string>
   <string name="copy_to_clipboard">𓋴𓈙𓅓𓇋𓏏𓏏 𓂋 𓈙𓂝𓏏𓆓𓂋𓏏</string>
   <string name="create_account_title">𓇋𓂋 𓎛𓋴𓃀</string>
   <string name="create_backup_password_button_text">𓋴𓅓𓈖 𓋴𓈙𓋴𓈖𓈖𓅱 𓅓𓂧𓅱𓋴𓈙𓏏𓄿</string>
@@ -201,7 +199,6 @@
   <string name="discovery_polkaswap_pools">Polkaswap 𓈙𓅱</string>
   <string name="edit_farm">𓎡𓆓𓅓𓅓𓄿𓅱 𓋴𓐍𓏏</string>
   <string name="edit_view">𓎡𓆓𓅓𓅓𓄿𓅱 𓅓𓄿𓄿</string>
-  <string name="empty_recent_recipients_2">𓈙𓋴𓊪𓅱 𓂋 𓋴𓐍𓂝 𓅓𓋴𓏏𓏏𓈖</string>
   <string name="enter_backup_password_title">𓂋𓂧𓇋𓅓𓄡𓈖𓅱 𓋴𓈙𓋴𓈖𓈖𓅱 𓅓𓂧𓅱𓋴𓈙𓏏𓄿</string>
   <string name="enter_password_description">𓂋𓂧𓇋𓅓𓄡𓈖𓅱 𓋴𓈙𓋴𓈖𓈖𓅱 𓅓𓂧𓅱𓋴𓈙𓏏𓄿 𓈖 𓋴𓏏𓊪 𓎛𓋴𓃀 𓂋 𓇋𓈖𓇋𓅓𓄡𓈖𓅱</string>
   <string name="enter_password_title">𓂋𓂧𓇋𓅓𓄡𓈖𓅱 𓅓𓂧𓅱𓋴𓈙𓏏𓄿</string>
@@ -326,7 +323,6 @@
   <string name="qr_code">QR 𓐍𓏏𓅓</string>
   <string name="receive_tokens">𓈙𓋴𓊪 𓇋𓐍𓏏</string>
   <string name="received_from_adar">𓈙𓋴𓊪 𓅓 ADAR</string>
-  <string name="recent_recipients">𓅓𓄿𓅱 𓈙𓋴𓊪𓅱</string>
   <string name="recipient_address">𓈙𓋴𓊪𓅱 𓋴𓏏𓈖𓎛𓋴𓃀</string>
   <string name="recovery_enter_passphrase_title">𓂋𓂧𓇋𓅓𓄡𓈖𓅱 𓈖𓎡 𓋴𓈙𓏏𓄿 𓅓𓂧𓅱𓋴𓐍𓄿</string>
   <string name="recovery_enter_seed_title">𓂋𓂧𓇋𓅓𓄡𓈖𓅱 𓈖𓎡 𓋴𓈙𓏏𓄿 𓈖𓎡𓄿𓏏 𓊪𓂋𓏏</string>
@@ -375,7 +371,6 @@
   <string name="scan_qr_show_my_qr">𓋴𓐍𓂝 𓈖𓇋 QR 𓐍𓏏𓅓</string>
   <string name="search_empty_state">𓈖𓈖 𓊪𓂋𓅱𓏏</string>
   <string name="search_token_placeholder">𓎛𓎛 𓇋𓈖 𓇋𓐍𓏏 𓂋𓈖, 𓂋𓈖 𓂋𓊪𓅱 𓏏𓇋𓏏𓂋𓈖𓈖𓆓𓋴 𓏏𓇋𓏏</string>
-  <string name="select_account_address_1">𓎛𓎛 𓂋𓊪𓅱 𓅱𓄿𓎛 𓅓𓄿𓅱 𓋴𓏏𓈖𓎛𓋴𓃀</string>
   <string name="select_account_import">𓋴𓏏𓊪 𓎛𓋴𓃀 𓂋 𓇋𓈖𓇋𓅓𓄡𓈖𓅱</string>
   <string name="select_node_add_custom_node">𓅱𓄿𓎛 𓈖𓅓𓂋𓂋𓏏 𓋴𓃀𓄿𓈖𓇋𓄿𓂧𓏏</string>
   <string name="select_node_custom_node_edit_node">𓎡𓆓𓅓𓅓𓄿𓅱 𓋴𓃀𓄿𓈖𓇋𓄿𓂧𓏏</string>
@@ -468,10 +463,6 @@
   <string name="wallet_technical_details">𓈖𓇋𓂋𓏏 𓅓𓂧𓅱𓈖𓃀</string>
   <string name="wallet_hide_details">𓇋𓅓𓈖 𓈖𓇋𓂋𓏏 𓅓𓂧𓅱𓈖𓃀</string>
   <string name="wallet_receive_notice">𓅱𓂝 𓉔𓄿𓃀 𓇋𓐍𓏏 𓅓 %1$s 𓂋 𓊪𓈖 𓋴𓏏𓈖𓎛𓋴𓃀.</string>
-  <string name="wallet_available_xor">𓅱𓈖: %1$s XOR</string>
-  <string name="wallet_send_xor">𓉔𓄿𓃀 XOR</string>
-  <string name="wallet_total_xor">𓂧𓅓𓆓: %1$s XOR</string>
-  <string name="wallet_review_network">𓋴𓅓𓈖 𓈙𓋴𓊪𓅱 𓎛𓈖𓂝 𓇋𓄿𓂧𓏏𓈖𓏏𓅱𓄿𓅱𓏏 𓅓𓎛𓄿𓏏 𓉔𓄿𓃀.</string>
   <string name="wallet_submission_uncertain">𓇋𓄿𓂧𓏏𓈖𓏏𓅱𓄿𓅱𓏏 𓈖 𓋴𓅓𓈖 𓊪𓂋𓏏. 𓋴𓅓𓈖 𓇋𓂋𓅱𓏏 𓅓𓎛𓄿𓏏 𓉔𓄿𓃀 𓅓𓅓𓄿𓅱 𓂋 𓐍𓋴𓆑 𓋴𓈖𓅱𓅓𓇋𓏏𓏏 𓉔𓄿𓃀𓐍𓏏.</string>
   <string name="wallet_pending_notice">𓈖𓎡 𓉔𓄿𓃀𓐍𓏏 𓂋𓂧𓇋. 𓈖𓋴𓏏 𓅱𓈖𓈖 𓂋 𓋴𓅓𓄿𓅱 𓅓 𓇋𓂋𓅱𓏏. 𓇋𓂋 𓈖 𓉔𓄿𓃀 𓋴𓏏 𓅓𓅓𓄿𓅱 𓅓𓏏𓂋 𓋴𓅓𓈖 𓎛𓂋𓅱𓄿𓎛.</string>
   <string name="wallet_submission_failed">𓉔𓄿𓃀𓐍𓏏 𓈖 𓏏𓅓. 𓋴𓅓𓈖 𓇋𓂋𓅱𓏏 𓅓𓎛𓄿𓏏 𓎛𓂋𓇋𓂋 𓅓𓅓𓄿𓅱.</string>
@@ -583,7 +574,6 @@
     <string name="wallet_market_minimum">𓈖𓆓𓋴 %1$s</string>
     <string name="wallet_market_claim_payouts">𓈙𓋴𓊪 𓂋𓂧𓇋𓅱𓏏 (%1$d)</string>
     <string name="wallet_market_activity">%1$d 𓂝𓈖𓐍 · %2$d 𓇋𓂋𓇋𓅱𓋴𓅱𓈖𓏏</string>
-    <string name="wallet_send_network_notice">𓇋𓂋𓅓 𓈙𓋴𓊪𓅱 𓋴𓏏𓈖𓎛𓋴𓃀 𓅓 %1$s.</string>
   <string name="wallet_assets_unavailable">𓇋𓐍𓏏 𓈖𓅱𓈖</string>
   <!-- ak1-signing-compat: signing is decided by the stored key; repair in place; truthful backup and upgrade text -->
   <!-- ak2-readonly-ux: read-only accounts are labelled, explained and repairable; removal shows the matching backup first -->

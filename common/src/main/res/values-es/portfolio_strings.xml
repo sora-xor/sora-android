@@ -4,11 +4,7 @@
     <string name="network_tag_coming_soon">Próximamente</string>
     <string name="network_tag_testnet">Red de pruebas</string>
     <string name="wallet_receive_on">Recibir en</string>
-    <string name="wallet_send_on">Enviar en</string>
     <string name="wallet_receive_on_notice">Cada red tiene su propia dirección. Comparte la dirección de la red que utiliza el remitente.</string>
-    <string name="wallet_send_on_notice">El destinatario necesita una dirección en la red que elijas.</string>
-    <string name="wallet_send_not_live">Los envíos en %1$s estarán disponibles cuando se lance la red.</string>
-    <string name="wallet_send_paused">Los envíos en %1$s están pausados por el momento.</string>
     <string name="network_address_ready">Dirección lista</string>
     <string name="wallet_other_networks">XOR en otras redes</string>
     <string name="portfolio_title">Cartera de activos</string>

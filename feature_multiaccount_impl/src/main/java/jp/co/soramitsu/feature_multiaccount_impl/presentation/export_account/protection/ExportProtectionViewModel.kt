@@ -83,7 +83,9 @@ class ExportProtectionViewModel @AssistedInject constructor(
                         ExportProtectionSelectableModel(
                             textString = R.string.export_protection_seed_3
                         )
-                    )
+                    ),
+                    // The seed restores the SORA account only: the bridge's Ethereum address needs the phrase.
+                    noteResource = R.string.hashi_bridge_ethereum_backup,
                 )
             }
             Type.JSON -> {
@@ -100,7 +102,8 @@ class ExportProtectionViewModel @AssistedInject constructor(
                         ExportProtectionSelectableModel(
                             textString = R.string.export_protection_json_3
                         )
-                    )
+                    ),
+                    noteResource = R.string.hashi_bridge_ethereum_backup,
                 )
             }
             Type.PASSPHRASE -> {

@@ -81,8 +81,15 @@ class AppHashiSoraGateway(
 
     override suspend fun signTransfer(account: SoraAccount, assetId: String, to: ByteArray, amount: BigInteger): PreparedSoraTransfer {
         val keypair = credentials.retrieveKeyPair(account)
-        val prepared = extrinsicManager.prepareExtrinsic(account.substrateAddress, keypair) {
-            transferToSidechain(assetId, to, amount, HashiBridgeContract.NETWORK_ID)
+        val prepared = try {
+            extrinsicManager.prepareExtrinsic(account.substrateAddress, keypair) {
+                transferToSidechain(assetId, to, amount, HashiBridgeContract.NETWORK_ID)
+            }
+        } finally {
+            // The decrypted signing key is this call's own copy: it is wiped as soon as the
+            // transfer is signed, and also when signing is refused or fails.
+            keypair.privateKey.fill(0)
+            keypair.nonce.fill(0)
         }
         return PreparedSoraTransfer(prepared.transactionHash, prepared.encoded, prepared)
     }
@@ -157,9 +164,13 @@ class AppHashiEthereumGateway(private val client: EthereumRpcClient) : HashiEthe
     override suspend fun sidechainAssetOfToken(token: ByteArray) = client.sidechainAssetOfToken(token)
     override suspend fun isAcceptedEthToken(token: ByteArray) = client.isAcceptedEthToken(token)
     override suspend fun isUsed(contract: ByteArray, txHash: ByteArray) = client.isUsed(contract, txHash)
+    override suspend fun isUsedFinalized(contract: ByteArray, txHash: ByteArray) = client.isUsedFinalized(contract, txHash)
     override suspend fun hasNoCode(address: ByteArray) = client.hasNoCode(address)
     override suspend fun pendingNonce(address: ByteArray) = client.pendingNonce(address)
     override suspend fun latestNonce(address: ByteArray) = client.latestNonce(address)
+    override suspend fun finalizedBlock() = client.finalizedBlockNumber()
+    override suspend fun finalizedNonce(address: ByteArray) = client.finalizedNonce(address)
+    override suspend fun isCanonical(blockNumber: BigInteger, blockHash: ByteArray) = client.isCanonicalBlock(blockNumber, blockHash)
     override suspend fun estimateGas(from: ByteArray, to: ByteArray, data: ByteArray, value: BigInteger) =
         client.estimateGas(from, to, data, value)
     override suspend fun baseFee() = client.latestBaseFee()
@@ -185,12 +196,21 @@ class AppHashiEthereumAccounts(
      * [SoraAccount] may sign, else the reason it may not (recovery mode, read-only account).
      */
     private val signingRefusal: suspend (SoraAccount) -> String? = { null },
+    /** Whether a SORA account (SS58) is still on this phone; a removed one's transfers are never sent. */
+    private val walletInstalled: suspend (String) -> Boolean = { true },
     /** Key derivation (PBKDF2, secp256k1) is CPU work: never on the screen's thread. */
     private val keyWork: CoroutineDispatcher = Dispatchers.Default,
 ) : HashiEthereumAccounts {
 
     override suspend fun address(account: SoraAccount): String? {
-        store.ethereumAddress(account.substrateAddress)?.let { return it }
+        val cached = store.ethereumAddress(account.substrateAddress)
+        if (cached != null) {
+            // The saved address is shown as a receiving address only while this account still has
+            // the phrase that makes its key. An account imported again from a raw seed or a JSON
+            // file keeps its bridge file, but can no longer sign for that address: funds sent
+            // there could not be moved from this phone.
+            return cached.takeIf { withContext(keyWork) { hasPhrase(account) } }
+        }
         return withContext(keyWork) {
             val key = deriveOrNull(account) ?: return@withContext null
             try {
@@ -200,6 +220,8 @@ class AppHashiEthereumAccounts(
             }
         }
     }
+
+    override suspend fun hasWallet(wallet: String): Boolean = walletInstalled(wallet)
 
     override suspend fun verifiedAddress(account: SoraAccount): String? = withContext(keyWork) {
         // A key is derived here too: the same gates as a signature.
@@ -238,6 +260,10 @@ class AppHashiEthereumAccounts(
         if (!material.hasPhrase) return null
         return EthereumKeyDerivation.derive(material.phraseWords.joinToString(" "))
     }
+
+    /** The account still has the recovery phrase that re-derives it (and so its Ethereum key). */
+    private suspend fun hasPhrase(account: SoraAccount): Boolean =
+        !credentials.isExplicitWatchOnly(account) && credentials.retrieveBackupMaterial(account).hasPhrase
 }
 
 /** The operators' signer report from the app's remote config document, read fresh each time. */

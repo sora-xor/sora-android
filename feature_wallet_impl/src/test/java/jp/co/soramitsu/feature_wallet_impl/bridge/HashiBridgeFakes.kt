@@ -4,6 +4,7 @@ import java.io.IOException
 import java.math.BigInteger
 import jp.co.soramitsu.common.account.SoraAccount
 import jp.co.soramitsu.common.ethereum.EthAbi
+import jp.co.soramitsu.common.ethereum.EthAddress
 import jp.co.soramitsu.common.ethereum.EthHex
 import jp.co.soramitsu.common.hashi.EthCallRevertedException
 import jp.co.soramitsu.common.hashi.EthLog
@@ -138,13 +139,67 @@ internal class FakeEthereum : HashiEthereumGateway {
     var onIsUsed: (suspend () -> Unit)? = null
     override suspend fun isUsed(contract: ByteArray, txHash: ByteArray): Boolean {
         onIsUsed?.invoke()
-        return EthHex.encode(contract) + EthHex.encode(txHash) in used
+        val key = EthHex.encode(contract) + EthHex.encode(txHash)
+        return key in used || key in usedInNewBlocks
+    }
+
+    /** Claims paid in blocks that are not final yet (a reorganisation can still undo them). */
+    val usedInNewBlocks = mutableSetOf<String>()
+
+    /**
+     * Claims (contract + request hash) the chain has NOT paid, whatever receipt a node shows for
+     * them: a lagging node's receipt from a block that was dropped.
+     */
+    val notPaidOnChain = mutableSetOf<String>()
+
+    /**
+     * used() at the finalized block: marked [used], or paid by a successful claim receipt in a
+     * finalized block (the bridge's withdrawal event for the request, or a VAL mint by the VAL
+     * master), unless the test says the chain did not keep it.
+     */
+    override suspend fun isUsedFinalized(contract: ByteArray, txHash: ByteArray): Boolean {
+        val key = EthHex.encode(contract) + EthHex.encode(txHash)
+        if (key in used) return true
+        if (key in notPaidOnChain) return false
+        val isVal = EthAddress.equal(contract, HashiBridgeContract.valMaster)
+        return receipts.values.any { receipt ->
+            receipt.status == 1 && receipt.blockNumber <= finalizedBlock && receipt.logs.any { log ->
+                if (isVal) {
+                    EthAddress.equal(log.address, HashiBridgeContract.valToken)
+                } else {
+                    EthAddress.equal(log.address, HashiBridgeContract.bridge) &&
+                        log.topics.firstOrNull()?.contentEquals(HashiReceiptProof.WITHDRAWAL_TOPIC) == true &&
+                        log.data.contentEquals(txHash)
+                }
+            }
+        }
     }
     override suspend fun hasNoCode(address: ByteArray) = EthHex.encode(address) !in withCode
     /** Answers of the next pendingNonce reads, before [pendingNonce] (endpoints that disagree). */
     val pendingNonceAnswers = ArrayDeque<BigInteger>()
     override suspend fun pendingNonce(address: ByteArray) = pendingNonceAnswers.removeFirstOrNull() ?: pendingNonce
     override suspend fun latestNonce(address: ByteArray) = latestNonce
+
+    /** The newest block no reorganisation can undo. Receipts of [confirm] are in block 100: final unless a test says otherwise. */
+    var finalizedBlock: BigInteger = BigInteger.valueOf(1_000_000)
+    override suspend fun finalizedBlock() = finalizedBlock
+
+    /** The account's count at the finalized block; follows [latestNonce] unless a test holds it back. */
+    var finalizedNonce: BigInteger? = null
+
+    /** Runs inside the next finalizedNonce() read (the chain moves on while it is out). */
+    var onFinalizedNonce: (() -> Unit)? = null
+    override suspend fun finalizedNonce(address: ByteArray): BigInteger {
+        onFinalizedNonce?.let { onFinalizedNonce = null; it() }
+        return finalizedNonce ?: latestNonce
+    }
+
+    /** Blocks (hash, see [blockHashAt]) the chain dropped: a lagging node still serves receipts from them. */
+    val orphanedBlocks = mutableSetOf<String>()
+    override suspend fun isCanonical(blockNumber: BigInteger, blockHash: ByteArray) = EthHex.encode(blockHash) !in orphanedBlocks
+
+    /** The hash the fake gives the block at [block] (one block per height). */
+    fun blockHashAt(block: Long): ByteArray = EthHex.toFixed(BigInteger.valueOf(block), 32)
     /** Gas the node estimates per call; a test can raise it (a token whose transfer costs more). */
     var gasEstimate: (ByteArray) -> BigInteger = { data ->
         when (EthHex.encode(data.copyOfRange(0, 4))) {
@@ -182,8 +237,8 @@ internal class FakeEthereum : HashiEthereumGateway {
         used += EthHex.encode(contract) + EthHex.encode(txHash)
     }
 
-    fun confirm(hash: String, logs: List<EthLog>, status: Int = 1) {
-        receipts[hash] = EthReceipt(status, BigInteger.valueOf(100), BigInteger.valueOf(50_000), logs, EthHex.decode(hash))
+    fun confirm(hash: String, logs: List<EthLog>, status: Int = 1, block: Long = 100) {
+        receipts[hash] = EthReceipt(status, BigInteger.valueOf(block), BigInteger.valueOf(50_000), logs, EthHex.decode(hash), blockHashAt(block))
     }
 
     fun failNextSends(error: Exception = IOException("timeout")) {
@@ -215,6 +270,10 @@ internal class FakeAccounts(var address: String? = TestEthAccount.ADDRESS) : Has
     var beforeKey: (suspend () -> Unit)? = null
 
     override suspend fun address(account: SoraAccount) = address
+
+    /** SORA accounts (SS58) that were removed from the phone. */
+    val removed = mutableSetOf<String>()
+    override suspend fun hasWallet(wallet: String) = wallet !in removed
 
     override suspend fun <T> withPrivateKey(account: SoraAccount, expectedAddress: String, block: (ByteArray) -> T): T {
         beforeKey?.invoke()

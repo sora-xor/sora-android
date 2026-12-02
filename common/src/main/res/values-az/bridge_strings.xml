@@ -70,6 +70,12 @@
     <string name="hashi_bridge_error_allowance">Təsdiq qüvvəyə minmədi. Heç nə depozit edilmədi.</string>
     <string name="hashi_bridge_error_pending">Əvvəlki əməliyyat hələ gözləmədədir. Təsdiqləndikdən sonra yenidən cəhd edin.</string>
     <string name="hashi_bridge_error_cost_changed">Xərc artıb. Yoxlayın və yenidən təsdiqləyin.</string>
+    <string name="hashi_bridge_error_payout_changed">Ethereum-da alacağınız məbləğ dəyişib. Yoxlayın və yenidən təsdiqləyin.</string>
+    <string name="hashi_bridge_confirm_approval">Bu təsdiq token təsdiqini də imzalayır: körpü müqaviləsi %2$s Ethereum hesabınızdan %1$s çıxa bilər.</string>
+    <string name="hashi_bridge_confirm_approval_reset">Əvvəlcə əvvəlki təsdiq ayrı əməliyyatla 0 edilir.</string>
+    <string name="hashi_bridge_spender">Xərcləmə icazəsi olan (körpü müqaviləsi)</string>
+    <string name="hashi_bridge_ethereum_backup">Bu Ethereum hesabını yalnız bərpa ifadəsi bərpa edir. Xam toxum və ya JSON ehtiyat nüsxəsi yalnız SORA hesabını bərpa edir.</string>
+    <string name="hashi_bridge_claim_amount_changed">Körpü %1$s təsdiqlədi. Köçürməni təsdiqləyəndə %2$s gözlənilirdi.</string>
     <string name="hashi_bridge_error_limit">Bu token üçün körpü limiti dolub. Daha kiçik məbləğ yoxlayın və ya sonra yenidən cəhd edin.</string>
     <string name="hashi_bridge_fee_sora">SORA şəbəkə haqqı</string>
     <string name="hashi_bridge_fee_ethereum">Ethereum gas haqqı</string>

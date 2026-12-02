@@ -183,9 +183,10 @@ class HashiRpcClientsTest {
         // Only then does the reverted receipt count.
         b = { null }
         assertEquals(EthTransactionLookup.Mined(0), client.lookupEverywhere(hash))
-        // The other endpoint has it mined but no receipt to show: the same mined transaction.
+        // The other endpoint has it mined but no receipt to show: during a reorganisation that can
+        // be another block, where it succeeded. It is live, never "reverted, sign it again".
         b = { method -> if (method == "eth_getTransactionByHash") buildJsonObject { put("hash", EthHex.encode(hash)); put("blockNumber", "0x10") } else null }
-        assertEquals(EthTransactionLookup.Mined(0), client.lookupEverywhere(hash))
+        assertEquals(EthTransactionLookup.Pending, client.lookupEverywhere(hash))
         // The other endpoint does not answer: a reverted receipt alone is not enough to sign again.
         b = { IOException("timeout") }
         assertTrue(runCatching { client.lookupEverywhere(hash) }.exceptionOrNull() is HashiRpcUnavailableException)
@@ -219,17 +220,22 @@ class HashiRpcClientsTest {
 
     @Test
     fun `receipts, base fee and contract reads parse`() = runBlocking {
+        val block = "0x" + "ab".repeat(32)
         val client = EthereumRpcClient(
-            Scripted { _, method, params ->
+            Scripted { endpoint, method, params ->
                 when (method) {
                     "eth_chainId" -> "0x1"
                     "eth_getTransactionReceipt" -> when {
                         params[0].jsonPrimitive.content.endsWith("01") -> JsonNull
                         // A receipt without its log list.
                         params[0].jsonPrimitive.content.endsWith("02") ->
-                            buildJsonObject { put("status", "0x1"); put("blockNumber", "0x10"); put("gasUsed", "0x5208") }
+                            buildJsonObject { put("status", "0x1"); put("blockNumber", "0x10"); put("gasUsed", "0x5208"); put("blockHash", block) }
+                        // The first endpoint leaves out the block hash: the next one is asked.
+                        params[0].jsonPrimitive.content.endsWith("03") && endpoint == endpoints[0] ->
+                            buildJsonObject { put("status", "0x1"); put("blockNumber", "0x10"); put("logs", JsonArray(emptyList())) }
                         else -> buildJsonObject {
                             put("status", "0x1"); put("blockNumber", "0x10"); put("gasUsed", "0x5208"); put("logs", JsonArray(emptyList()))
+                            put("blockHash", block)
                         }
                     }
                     "eth_getBlockByNumber" -> buildJsonObject { put("baseFeePerGas", "0x3b9aca00"); put("number", "0x1") }
@@ -243,10 +249,142 @@ class HashiRpcClientsTest {
         val receipt = checkNotNull(client.receipt(ByteArray(32)))
         assertEquals(1, receipt.status)
         assertEquals(BigInteger.valueOf(16), receipt.blockNumber)
+        assertArrayEquals(EthHex.decode(block), receipt.blockHash)
+        assertArrayEquals(EthHex.decode(block), checkNotNull(client.receipt(ByteArray(31) + byteArrayOf(3))).blockHash)
         // Missing logs are an unreadable receipt (read again later), not an empty event list.
         assertTrue(runCatching { client.receipt(ByteArray(31) + byteArrayOf(2)) }.isFailure)
         assertEquals(BigInteger.valueOf(1_000_000_000), client.latestBaseFee())
         assertTrue(client.isUsed(HashiBridgeContract.bridge, ByteArray(32)))
+    }
+
+    @Test
+    fun `what is final is read at Ethereum's finalized block`() = runBlocking {
+        val asked = mutableListOf<Pair<String, String>>()
+        val client = EthereumRpcClient(
+            Scripted { _, method, params ->
+                when (method) {
+                    "eth_chainId" -> "0x1"
+                    "eth_getBlockByNumber" -> {
+                        asked += method to params[0].jsonPrimitive.content
+                        buildJsonObject { put("number", "0x64"); put("baseFeePerGas", "0x1") }
+                    }
+                    "eth_getTransactionCount" -> {
+                        asked += method to params[1].jsonPrimitive.content
+                        "0x7"
+                    }
+                    "eth_call" -> {
+                        asked += method to params[1].jsonPrimitive.content
+                        // Claimed in the newest block, not yet in the finalized one.
+                        EthHex.encode(EthAbi.uintWord(if (params[1].jsonPrimitive.content == "latest") BigInteger.ONE else BigInteger.ZERO))
+                    }
+                    else -> error(method)
+                }
+            },
+            endpoints,
+        )
+        assertEquals(BigInteger.valueOf(100), client.finalizedBlockNumber())
+        assertEquals(BigInteger.valueOf(7), client.finalizedNonce(ByteArray(20)))
+        assertTrue(client.isUsed(HashiBridgeContract.bridge, ByteArray(32)))
+        assertFalse(client.isUsedFinalized(HashiBridgeContract.bridge, ByteArray(32)))
+        // What is final is asked of every endpoint (two here); the latest state of the first only.
+        assertEquals(
+            listOf(
+                "eth_getBlockByNumber" to "finalized", "eth_getBlockByNumber" to "finalized",
+                "eth_getTransactionCount" to "finalized", "eth_getTransactionCount" to "finalized",
+                "eth_call" to "latest", "eth_call" to "finalized", "eth_call" to "finalized",
+            ),
+            asked,
+        )
+    }
+
+    @Test
+    fun `a finalized read one endpoint cannot answer is asked of the next one`() = runBlocking {
+        val three = endpoints + "https://c.example"
+        val client = EthereumRpcClient(
+            Scripted { endpoint, method, _ ->
+                when {
+                    method == "eth_chainId" -> "0x1"
+                    // The first endpoint has no finalized block to give (a null result) and no number.
+                    endpoint == endpoints[0] -> null
+                    method == "eth_getBlockByNumber" -> buildJsonObject { put("number", "0x64") }
+                    method == "eth_getTransactionCount" -> "0x7"
+                    method == "eth_call" -> EthHex.encode(EthAbi.uintWord(BigInteger.ONE))
+                    else -> error(method)
+                }
+            },
+            three,
+        )
+        assertEquals(BigInteger.valueOf(100), client.finalizedBlockNumber())
+        assertEquals(BigInteger.valueOf(7), client.finalizedNonce(ByteArray(20)))
+        assertTrue(client.isUsedFinalized(HashiBridgeContract.bridge, ByteArray(32)))
+        // With only one endpoint able to answer, what is final is not known (never one node's word).
+        val lonely = EthereumRpcClient(
+            Scripted { endpoint, method, _ -> if (method == "eth_chainId") "0x1" else if (endpoint == endpoints[0]) null else "0x7" },
+            endpoints,
+        )
+        assertTrue(runCatching { lonely.finalizedNonce(ByteArray(20)) }.exceptionOrNull() is HashiRpcUnavailableException)
+    }
+
+    @Test
+    fun `what is final is the most cautious answer of the endpoints`() = runBlocking {
+        val client = EthereumRpcClient(
+            Scripted { endpoint, method, _ ->
+                val first = endpoint == endpoints[0]
+                when (method) {
+                    "eth_chainId" -> "0x1"
+                    // The first endpoint calls its newest block "finalized".
+                    "eth_getBlockByNumber" -> buildJsonObject { put("number", if (first) "0xc8" else "0x64") }
+                    "eth_getTransactionCount" -> if (first) "0x9" else "0x7"
+                    "eth_call" -> EthHex.encode(EthAbi.uintWord(if (first) BigInteger.ONE else BigInteger.ZERO))
+                    else -> error(method)
+                }
+            },
+            endpoints,
+        )
+        assertEquals(BigInteger.valueOf(100), client.finalizedBlockNumber())
+        assertEquals(BigInteger.valueOf(7), client.finalizedNonce(ByteArray(20)))
+        assertFalse("paid for good only when every endpoint says so", client.isUsedFinalized(HashiBridgeContract.bridge, ByteArray(32)))
+    }
+
+    @Test
+    fun `a receipt's block counts as the chain's only when most endpoints name it`() = runBlocking {
+        val kept = "0x" + "aa".repeat(32)
+        val dropped = "0x" + "bb".repeat(32)
+        var answers = listOf<String?>(kept, kept, dropped)
+        val three = endpoints + "https://c.example"
+        val client = EthereumRpcClient(
+            Scripted { endpoint, method, params ->
+                when (method) {
+                    "eth_chainId" -> "0x1"
+                    "eth_getBlockByNumber" -> {
+                        assertEquals("0x64", params[0].jsonPrimitive.content)
+                        answers[three.indexOf(endpoint)]?.let { hash -> buildJsonObject { put("hash", hash) } }
+                    }
+                    else -> error(method)
+                }
+            },
+            three,
+        )
+        val height = BigInteger.valueOf(100)
+        // One lagging node still has the dropped block: the two others outweigh it.
+        assertTrue(client.isCanonicalBlock(height, EthHex.decode(kept)))
+        assertFalse("the dropped block is not the chain's", client.isCanonicalBlock(height, EthHex.decode(dropped)))
+        // One for, one against, one without the height: not proven.
+        answers = listOf(kept, dropped, null)
+        assertFalse(client.isCanonicalBlock(height, EthHex.decode(kept)))
+        // Only one endpoint answers: unknown, never a yes.
+        answers = listOf(kept, null, null)
+        assertTrue(runCatching { client.isCanonicalBlock(height, EthHex.decode(kept)) }.exceptionOrNull() is HashiRpcUnavailableException)
+    }
+
+    @Test
+    fun `an empty number from a node is unreadable, never a zero balance`() = runBlocking {
+        var reply = "0x"
+        val client = EthereumRpcClient(Scripted { _, method, _ -> if (method == "eth_chainId") "0x1" else reply }, endpoints)
+        // The balance is unknown: the read fails, nothing is shown as 0.
+        assertTrue(runCatching { client.balance(ByteArray(20)) }.isFailure)
+        reply = "0x0"
+        assertEquals(BigInteger.ZERO, client.balance(ByteArray(20)))
     }
 
     // --- SORA ---------------------------------------------------------------------------------

@@ -4,11 +4,7 @@
     <string name="network_tag_coming_soon">Ускоро</string>
     <string name="network_tag_testnet">Тестна мрежа</string>
     <string name="wallet_receive_on">Пријем на мрежи</string>
-    <string name="wallet_send_on">Слање на мрежи</string>
     <string name="wallet_receive_on_notice">Свака мрежа има своју адресу. Поделите адресу мреже коју пошиљалац користи.</string>
-    <string name="wallet_send_on_notice">Примаоцу је потребна адреса на мрежи коју изаберете.</string>
-    <string name="wallet_send_not_live">Слање на %1$s биће доступно када се мрежа покрене.</string>
-    <string name="wallet_send_paused">Слање на %1$s је тренутно паузирано.</string>
     <string name="network_address_ready">Адреса је спремна</string>
     <string name="wallet_other_networks">XOR на другим мрежама</string>
     <string name="portfolio_title">Портфолио</string>

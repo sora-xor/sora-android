@@ -42,10 +42,6 @@
     <string name="wallet_technical_details">Tekniske detaljer</string>
     <string name="wallet_hide_details">Skjul tekniske detaljer</string>
     <string name="wallet_receive_notice">Send bare eiendeler på %1$s til denne adressen.</string>
-    <string name="wallet_available_xor">Tilgjengelig: %1$s XOR</string>
-    <string name="wallet_send_xor">Send XOR</string>
-    <string name="wallet_total_xor">Totalt: %1$s XOR</string>
-    <string name="wallet_review_network">Kontroller mottakeren og nettverket før du sender.</string>
     <string name="wallet_submission_uncertain">Nettverket har ikke bekreftet utfallet. Se Aktivitet før du sender igjen for å unngå en dobbel overføring.</string>
     <string name="wallet_pending_notice">Overføringen er sendt inn. Statusen oppdateres i Aktivitet. Ikke send den på nytt mens du venter på bekreftelse.</string>
     <string name="wallet_submission_failed">Overføringen ble ikke fullført. Se Aktivitet før du prøver igjen.</string>
@@ -159,7 +155,6 @@
     <string name="wallet_market_minimum">Minimum %1$s</string>
     <string name="wallet_market_claim_payouts">Krev utbetalinger (%1$d)</string>
     <string name="wallet_market_activity">Aktive markeder: %1$d · Tradere: %2$d</string>
-    <string name="wallet_send_network_notice">Bruk en mottakeradresse fra %1$s.</string>
     <string name="wallet_assets_unavailable">Eiendeler utilgjengelige</string>
     <string name="asset_reorder">Endre rekkefølgen på elementet</string>
     <string name="asset_move_up">Flytt opp</string>

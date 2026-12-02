@@ -70,6 +70,12 @@
     <string name="hashi_bridge_error_allowance">L’approbation n’a pas pris effet. Rien n’a été déposé.</string>
     <string name="hashi_bridge_error_pending">Une transaction précédente est encore en attente. Réessayez une fois qu’elle est confirmée.</string>
     <string name="hashi_bridge_error_cost_changed">Le coût a augmenté. Vérifiez-le et confirmez à nouveau.</string>
+    <string name="hashi_bridge_error_payout_changed">Le montant que vous recevrez sur Ethereum a changé. Vérifiez-le et confirmez à nouveau.</string>
+    <string name="hashi_bridge_confirm_approval">Cette confirmation signe aussi une approbation du jeton : le contrat du pont %2$s pourra prélever %1$s sur votre compte Ethereum.</string>
+    <string name="hashi_bridge_confirm_approval_reset">L’approbation précédente est d’abord remise à 0, dans une transaction distincte.</string>
+    <string name="hashi_bridge_spender">Autorisé à dépenser (contrat du pont)</string>
+    <string name="hashi_bridge_ethereum_backup">Seule la phrase de récupération restaure ce compte Ethereum. Une raw seed ou une sauvegarde JSON ne restaure que le compte SORA.</string>
+    <string name="hashi_bridge_claim_amount_changed">Le pont a approuvé %1$s. Quand vous avez confirmé le transfert, %2$s étaient attendus.</string>
     <string name="hashi_bridge_error_limit">La limite du pont pour ce jeton est atteinte. Essayez un montant plus petit ou réessayez plus tard.</string>
     <string name="hashi_bridge_fee_sora">Frais du réseau SORA</string>
     <string name="hashi_bridge_fee_ethereum">Gaz Ethereum</string>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="send_paste">Налепи</string>
+    <string name="send_amount">Пошаљи %1$s</string>
+    <string name="send_other_network">%1$s адреса</string>
+    <string name="send_not_enough">Нема довољно %1$s</string>
+    <string name="send_address_invalid">Адреса није исправна</string>
+    <string name="send_checking">Провера…</string>
+    <string name="send_total">Укупно</string>
+</resources>

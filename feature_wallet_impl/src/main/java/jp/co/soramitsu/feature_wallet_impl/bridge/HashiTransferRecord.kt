@@ -179,8 +179,17 @@ data class HashiEthStep(
     val state: HashiEthStepState,
     val confirmedHash: String? = null,
     val failure: String? = null,
+    /**
+     * The attempts of the step this one was signed in place of, at the same nonce (the node refused
+     * them, or they were taken back unsent). They are still looked up: if one of them is mined
+     * after all, it is the one that counts, and nothing is ever signed beside it.
+     */
+    val superseded: List<HashiEthAttempt> = emptyList(),
 ) {
     val nonceValue: BigInteger get() = BigInteger(nonce)
+
+    /** [superseded] and [attempts]: every transaction that can still be mined at this nonce. */
+    val everyAttempt: List<HashiEthAttempt> get() = superseded + attempts
     val latest: HashiEthAttempt get() = attempts.last()
 
     /** The most the latest attempt can cost in gas. */

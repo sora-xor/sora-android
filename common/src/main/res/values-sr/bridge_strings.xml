@@ -70,6 +70,12 @@
     <string name="hashi_bridge_error_allowance">Одобрење није ступило на снагу. Ништа није депоновано.</string>
     <string name="hashi_bridge_error_pending">Претходна трансакција је још на чекању. Покушајте поново када буде потврђена.</string>
     <string name="hashi_bridge_error_cost_changed">Трошак је порастао. Проверите га и потврдите поново.</string>
+    <string name="hashi_bridge_error_payout_changed">Износ који ћете примити на Ethereum-у се променио. Проверите га и потврдите поново.</string>
+    <string name="hashi_bridge_confirm_approval">Ова потврда потписује и одобрење токена: уговор моста %2$s моћи ће да узме %1$s са вашег Ethereum налога.</string>
+    <string name="hashi_bridge_confirm_approval_reset">Прво се претходно одобрење поставља на 0 у засебној трансакцији.</string>
+    <string name="hashi_bridge_spender">Овлашћени корисник (уговор моста)</string>
+    <string name="hashi_bridge_ethereum_backup">Само фраза за опоравак враћа овај Ethereum налог. Сирови сид или JSON резервна копија враћају само SORA налог.</string>
+    <string name="hashi_bridge_claim_amount_changed">Мост је одобрио %1$s. Када сте потврдили пренос, очекивано је било %2$s.</string>
     <string name="hashi_bridge_error_limit">Достигнут је лимит моста за овај токен. Пробајте мањи износ или покушајте касније.</string>
     <string name="hashi_bridge_fee_sora">SORA мрежна накнада</string>
     <string name="hashi_bridge_fee_ethereum">Ethereum гас</string>

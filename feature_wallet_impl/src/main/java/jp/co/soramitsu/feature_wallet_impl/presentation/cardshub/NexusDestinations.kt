@@ -5,6 +5,8 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -15,7 +17,13 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import jp.co.soramitsu.common.nexus.WalletNetworkId
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendNetworks
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendRecipientActions
 import jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusPortfolioBalance
+import kotlinx.coroutines.delay
+
+/** Torii closes a connection nobody uses for about a minute. */
+private const val NEXUS_KEEP_WARM_MILLIS = 20_000L
 
 /**
  * The XOR pages of SORA Nexus and Taira in the Wallet tab: the asset page, Receive, a transfer's
@@ -61,8 +69,9 @@ internal fun NavHostController.openNexusReceive(balance: NexusPortfolioBalance) 
 @Composable
 internal fun FollowNexusSend(hub: CardsHubViewModel, entry: NavBackStackEntry, navController: NavHostController) {
     val send by hub.nexusSend.collectAsStateWithLifecycle()
-    LaunchedEffect(send.visible) {
-        if (send.visible && navController.currentBackStackEntry?.id == entry.id) {
+    LaunchedEffect(send.visible, send.onSendScreen) {
+        // A send of the Send screen is shown there, with the home's pages under it.
+        if (send.visible && !send.onSendScreen && navController.currentBackStackEntry?.id == entry.id) {
             navController.navigate(NexusRoutes.SEND) { launchSingleTop = true }
         }
     }
@@ -199,32 +208,80 @@ private fun NexusSendDestination(
     onScanRecipient: () -> Unit,
 ) {
     val send by hub.nexusSend.collectAsStateWithLifecycle()
-    val sora2 by hub.sora2Portfolio.collectAsStateWithLifecycle()
     CloseWhenGone(!send.visible || send.network == null, entry, navController)
     // Back from the review returns to the form, as on SORA2; nothing is left while it works.
     BackHandler(enabled = send.visible) { hub.nexusSendBack() }
-    val step = send.step()
-    LaunchedEffect(step) { scrollState.scrollTo(0) }
-    val uriHandler = LocalUriHandler.current
-    NexusSendScreen(
-        state = send,
-        xorIcon = sora2?.xorIcon,
-        xorName = sora2?.xorName,
+    NexusSendPage(
+        hub = hub,
         scrollState = scrollState,
-        recipientAvatar = { address -> send.network?.let { hub.nexusAvatar(it.networkId, address) } },
-        dateTime = hub::nexusDateTime,
-        onRecipient = hub::setNexusRecipient,
-        onAmount = hub::setNexusAmount,
-        onScan = onScanRecipient,
-        onReview = hub::prepareNexusSend,
-        onConfirm = hub::confirmNexusSend,
-        onClose = hub::closeNexusSend,
-        onCopy = hub::copyNexusValue,
-        onOpenExplorer = { url -> uriHandler.openUri(url) },
+        onScanRecipient = onScanRecipient,
         // As the old Send did: Send closes first, then the wallet's options open.
         onRecovery = {
             hub.closeNexusSend()
             hub.onBackupBannerClick()
         },
+    )
+}
+
+/**
+ * The send [hub] has open, at whichever step it is: the same on the home's own page (the network
+ * is the caller's) and on the Send screen (with its pills, [networks]).
+ */
+@Composable
+internal fun NexusSendPage(
+    hub: CardsHubViewModel,
+    scrollState: ScrollState,
+    onScanRecipient: () -> Unit,
+    onRecovery: () -> Unit,
+    networks: SendNetworks? = null,
+    onNetwork: (WalletNetworkId) -> Unit = {},
+    onSwitchNetwork: (WalletNetworkId, String) -> Unit = { _, _ -> },
+) {
+    val send by hub.nexusSend.collectAsStateWithLifecycle()
+    val recipient by hub.nexusRecipient.state.collectAsStateWithLifecycle()
+    val sora2 by hub.sora2Portfolio.collectAsStateWithLifecycle()
+    val step = send.step()
+    LaunchedEffect(step) { scrollState.scrollTo(0) }
+    val drafting = send.visible && send.stage == null
+    LaunchedEffect(drafting) {
+        while (drafting) {
+            delay(NEXUS_KEEP_WARM_MILLIS)
+            hub.warmNexusSend()
+        }
+    }
+    val uriHandler = LocalUriHandler.current
+    val latestScan by rememberUpdatedState(onScanRecipient)
+    val latestSwitch by rememberUpdatedState(onSwitchNetwork)
+    val recipientActions = remember(hub) {
+        object : SendRecipientActions {
+            override fun onEdit(text: String) = hub.nexusRecipient.edit(text)
+            override fun onPaste(text: String) = hub.nexusRecipient.paste(text)
+            override fun onScan() = latestScan()
+            override fun onLeave() = hub.nexusRecipient.leave()
+            override fun onPick(address: String) = hub.nexusRecipient.pick(address)
+            override fun onClear() = hub.nexusRecipient.clear()
+            override fun onCopy(address: String) = hub.copyNexusValue(address)
+            override fun onSwitchNetwork(network: WalletNetworkId, text: String) = latestSwitch(network, text)
+        }
+    }
+    NexusSendScreen(
+        state = send,
+        recipient = recipient,
+        recipientActions = recipientActions,
+        xorIcon = sora2?.xorIcon,
+        xorName = sora2?.xorName,
+        scrollState = scrollState,
+        dateTime = hub::nexusDateTime,
+        onAmount = hub::setNexusAmount,
+        onReview = hub::prepareNexusSend,
+        onConfirm = hub::confirmNexusSend,
+        onRetryChecks = hub::retryNexusSendChecks,
+        onClose = hub::closeNexusSend,
+        onCopy = hub::copyNexusValue,
+        onOpenExplorer = { url -> uriHandler.openUri(url) },
+        onRecovery = onRecovery,
+        networks = networks,
+        onNetwork = onNetwork,
+        onDetails = hub::showNexusSendDetails,
     )
 }

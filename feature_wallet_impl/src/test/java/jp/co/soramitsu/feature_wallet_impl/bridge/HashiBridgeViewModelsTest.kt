@@ -11,6 +11,7 @@ import java.math.BigInteger
 import jp.co.soramitsu.androidfoundation.phone.BasicClipboardManager
 import jp.co.soramitsu.androidfoundation.resource.ResourceManager
 import jp.co.soramitsu.androidfoundation.testing.MainCoroutineRule
+import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.domain.Asset
 import jp.co.soramitsu.common.domain.createAssetBalance
 import jp.co.soramitsu.common.domain.Token
@@ -149,7 +150,8 @@ class HashiBridgeViewModelsTest {
         val record = store.transfers(testAccount.substrateAddress).single()
         assertEquals("1500000", record.ethAmount)
         viewModel.onScreenResumed()
-        verify { walletRouter.openHashiBridgeTransfer(record.id) }
+        // The new transfer's page replaces the form: Back does not return to a form that could start it again.
+        verify { walletRouter.openHashiBridgeTransfer(record.id, replacingForm = true) }
     }
 
     @Test
@@ -226,5 +228,50 @@ class HashiBridgeViewModelsTest {
         assertEquals(HashiTransferState.CLAIM_SUBMITTED, store.get(testAccount.substrateAddress, record.id)!!.state)
         assertTrue(viewModel.state.value.canSpeedUp)
         assertEquals(HashiBridgeContract.BRIDGE_ADDRESS.lowercase(), store.get(testAccount.substrateAddress, record.id)!!.step(HashiEthIntent.CLAIM)!!.to)
+    }
+
+    @Test
+    fun `the deposit sheet names the token approvals its one PIN also signs`() = runTest {
+        every { resources.getString(R.string.hashi_bridge_confirm_approval) } returns "approve %1\$s to %2\$s"
+        // An older, smaller allowance exists: it is reset to 0 first, then the amount is approved.
+        ethereum.allowance = java.math.BigInteger.TEN
+        val viewModel = bridgeViewModel()
+        advanceUntilIdle()
+        viewModel.onDirection(HashiDirection.ETHEREUM_TO_SORA)
+        advanceUntilIdle()
+        viewModel.onAmount(BigDecimal("1.000009"))
+        viewModel.onContinue()
+        advanceUntilIdle()
+        val sheet = checkNotNull(viewModel.state.value.confirm)
+        assertEquals("1.000009 USDT", sheet.amount)
+        assertEquals(
+            listOf(
+                "approve 1.000009 USDT to ${jp.co.soramitsu.common.hashi.HashiBridgeContract.BRIDGE_ADDRESS}",
+                "s${R.string.hashi_bridge_confirm_approval_reset}",
+            ),
+            sheet.notes,
+        )
+
+        // With the allowance in place the PIN signs the deposit alone: nothing else is named.
+        viewModel.onDismissConfirm()
+        ethereum.allowance = java.math.BigInteger.valueOf(2_000_000)
+        viewModel.onContinue()
+        advanceUntilIdle()
+        assertTrue(checkNotNull(viewModel.state.value.confirm).notes.isEmpty())
+    }
+
+    @Test
+    fun `the token picker never prints a 0 for a balance the wallet has not read yet`() = runTest {
+        // A newly imported account: the wallet's saved row is a placeholder of 0 until the first sync.
+        coEvery { assets.getWhitelistAssets() } returns listOf(Asset(usdt, false, 0, createAssetBalance(BigDecimal.ZERO), true))
+        val viewModel = bridgeViewModel(assetId = null)
+        advanceUntilIdle()
+        assertEquals("no figure, not a false 0", "", viewModel.state.value.assets.single().balance)
+
+        // The balance is read; the picker shows it the next time it opens.
+        coEvery { assets.getWhitelistAssets() } returns listOf(Asset(usdt, false, 0, createAssetBalance(BigDecimal.TEN), true))
+        viewModel.onOpenPicker()
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.assets.single().balance.contains("10"))
     }
 }

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="send_paste">Yapıştır</string>
+    <string name="send_amount">%1$s gönder</string>
+    <string name="send_other_network">%1$s adresi</string>
+    <string name="send_not_enough">Yeterli %1$s yok</string>
+    <string name="send_address_invalid">Geçerli bir adres değil</string>
+    <string name="send_checking">Kontrol ediliyor…</string>
+    <string name="send_total">Toplam</string>
+</resources>

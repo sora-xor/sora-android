@@ -4,11 +4,7 @@
     <string name="network_tag_coming_soon">Скоро</string>
     <string name="network_tag_testnet">Тестовая сеть</string>
     <string name="wallet_receive_on">Получить в сети</string>
-    <string name="wallet_send_on">Отправить в сети</string>
     <string name="wallet_receive_on_notice">У каждой сети свой адрес. Поделитесь адресом в той сети, которую использует отправитель.</string>
-    <string name="wallet_send_on_notice">Получателю нужен адрес в выбранной вами сети.</string>
-    <string name="wallet_send_not_live">Отправка в сети %1$s станет доступна после её запуска.</string>
-    <string name="wallet_send_paused">Отправка в сети %1$s сейчас приостановлена.</string>
     <string name="network_address_ready">Адрес готов</string>
     <string name="wallet_other_networks">XOR в других сетях</string>
     <string name="portfolio_title">Портфель</string>

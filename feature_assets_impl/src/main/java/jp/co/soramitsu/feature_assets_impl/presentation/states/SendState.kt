@@ -19,15 +19,15 @@ limitations under the License.
 
 package jp.co.soramitsu.feature_assets_impl.presentation.states
 
-import android.graphics.drawable.Drawable
 import jp.co.soramitsu.common.domain.AssetAmountInputState
 import jp.co.soramitsu.common.domain.NetworkFeeUnavailable
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendButton
 import jp.co.soramitsu.feature_assets_api.presentation.selectsearchtoken.SearchTokenFilter
 import jp.co.soramitsu.feature_assets_api.presentation.selectsearchtoken.emptySearchTokenFilter
 
 internal data class SendState(
-    val address: String,
-    val icon: Drawable,
+    /** The recipient of this send; "" while nobody is chosen. */
+    val address: String = "",
     val inProgress: Boolean = false,
     val reviewEnabled: Boolean = false,
     val input: AssetAmountInputState? = null,
@@ -43,4 +43,26 @@ internal data class SendState(
      * voting or vesting): says how much, so a balance smaller than the total is understood.
      */
     val lockedNote: String? = null,
-)
+    /** The balances have arrived: a token that is missing from them is missing, not late. */
+    val loaded: Boolean = false,
+    /** The symbol of the token there is too little of for what is entered, while that is so. */
+    val shortOf: String? = null,
+    /** The exact amount with its symbol, as the review says it and sends it. */
+    val amountText: String = "",
+    /** Amount and fee together, when the fee is paid in the token that is sent. */
+    val total: String? = null,
+) {
+    /** What the form's one button says. */
+    val button: SendButton
+        get() = SendButton.of(
+            checking = !loaded,
+            hasRecipient = address.isNotEmpty(),
+            // Without a balance there is no amount to enter: the button says that instead.
+            hasAmount = input == null || (input.amount?.signum() ?: 0) > 0,
+            shortOf = shortOf,
+            balanceKnown = input != null,
+            feeUnavailable = feeUnavailable != null,
+            readingFee = feeLoading,
+            ready = reviewEnabled,
+        )
+}

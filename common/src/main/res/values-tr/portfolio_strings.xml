@@ -4,11 +4,7 @@
     <string name="network_tag_coming_soon">Yakında</string>
     <string name="network_tag_testnet">Test ağı</string>
     <string name="wallet_receive_on">Alınacak ağ</string>
-    <string name="wallet_send_on">Gönderilecek ağ</string>
     <string name="wallet_receive_on_notice">Her ağın kendi adresi vardır. Gönderenin kullandığı ağın adresini paylaşın.</string>
-    <string name="wallet_send_on_notice">Alıcının seçtiğiniz ağda bir adresi olmalıdır.</string>
-    <string name="wallet_send_not_live">%1$s üzerinden gönderim, ağ kullanıma açıldığında başlar.</string>
-    <string name="wallet_send_paused">%1$s üzerinden gönderim şu anda duraklatıldı.</string>
     <string name="network_address_ready">Adres hazır</string>
     <string name="wallet_other_networks">Diğer ağlardaki XOR</string>
     <string name="portfolio_title">Portföy</string>

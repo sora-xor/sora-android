@@ -5,6 +5,7 @@ import java.io.IOException
 import java.security.MessageDigest
 import jp.co.soramitsu.common.ethereum.EthHex
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emitAll
@@ -39,6 +40,24 @@ interface HashiTransferStore {
 
     suspend fun ethereumAddress(wallet: String): String?
     suspend fun putEthereumAddress(wallet: String, address: String)
+}
+
+/**
+ * The bridge transfers of an account that have a signed transaction on its way: a SORA transfer
+ * whose result is not known yet, or an Ethereum transaction that is not settled. While there is
+ * one, the account is not removed from the phone (see [WalletBridgeTransfersInFlight]). A transfer
+ * that only waits (for the bridge, or for the person to claim) does not count: its file stays on
+ * the phone and it is there again when the account is imported again.
+ */
+object HashiTransfersInFlight {
+    fun isInFlight(record: HashiTransferRecord): Boolean =
+        !record.state.isFinal && (record.state.isSoraUnresolved || record.ethSteps.any { it.state.isOpen })
+
+    suspend fun count(store: HashiTransferStore, wallets: Set<String>): Int {
+        // A saved file that cannot be read may hold exactly such a transfer.
+        check(store.isComplete()) { "HASHI_STORE_UNREADABLE" }
+        return wallets.sumOf { wallet -> store.transfers(wallet).count(::isInFlight) }
+    }
 }
 
 /**
@@ -149,8 +168,12 @@ class FileHashiTransferStore(private val directory: File) : HashiTransferStore {
         val flow = state(record.wallet)
         val others = flow.value.transfers.filterNot { it.id == record.id }
         val next = flow.value.copy(transfers = others + record)
-        write(record.wallet, next)
-        flow.value = next
+        // The file and the copy in memory change together, whatever cancels the caller (a screen
+        // that closes): a file ahead of memory would lose its newest transfer with the next save.
+        withContext(NonCancellable) {
+            write(record.wallet, next)
+            flow.value = next
+        }
     }
 
     override suspend fun ethereumAddress(wallet: String): String? = mutex.withLock { state(wallet).value.ethereumAddress }
@@ -158,7 +181,9 @@ class FileHashiTransferStore(private val directory: File) : HashiTransferStore {
     override suspend fun putEthereumAddress(wallet: String, address: String) = mutex.withLock {
         val flow = state(wallet)
         val next = flow.value.copy(ethereumAddress = address)
-        write(wallet, next)
-        flow.value = next
+        withContext(NonCancellable) {
+            write(wallet, next)
+            flow.value = next
+        }
     }
 }

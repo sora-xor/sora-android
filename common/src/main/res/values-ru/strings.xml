@@ -30,7 +30,6 @@
   <string name="add_liquidity_alert_text">Вы будете получать комиссионные, пропорциональные вашей доле в пуле, от предоставления ликвидности.</string>
   <string name="add_liquidity_confirmation_title">Confirm supply</string>
   <string name="add_node_name_already_existing">Нода с таким именем уже добавлена</string>
-  <string name="address_not_found_1">Получатели не найдены</string>
   <string name="amount_error_no_funds">Извините, у вас недостаточно средств для осуществления перевода.</string>
   <string name="appearance_title">Внешний вид</string>
   <string name="apr_description">APR в фарминге обозначает годовую доходность инвестиций за участие в предоставлении ликвидности DeFi или стейкинге.</string>
@@ -183,7 +182,6 @@
   <string name="common_yesterday">Вчера</string>
   <string name="confirm_sending">Подтверждение отправки</string>
   <string name="confirn_supply_liquidity_first_provider_warning">Вы - первый поставщик ликвидности. Соотношение токенов, которые вы добавляете, будет определять цену этого пула.</string>
-  <string name="contacts_search_results">Результаты поиска</string>
   <string name="copy_to_clipboard">Скопировать в буфер</string>
   <string name="create_account_title">Создать аккаунт</string>
   <string name="create_backup_password_button_text">Установка пароля резервной копии</string>
@@ -205,7 +203,6 @@
   <string name="discovery_polkaswap_pools">Polkaswap pools</string>
   <string name="edit_farm">Edit farm</string>
   <string name="edit_view">Режим редактирования</string>
-  <string name="empty_recent_recipients_2">Получатели появятся здесь</string>
   <string name="enter_backup_password_title">Введите пароль резервной копии</string>
   <string name="enter_password_description">Введите пароль резервной копии для выбранного аккаунта</string>
   <string name="enter_password_title">Введите пароль</string>
@@ -337,7 +334,6 @@
   <string name="qr_code">QR код</string>
   <string name="receive_tokens">Получить токены</string>
   <string name="received_from_adar">Получено от ADAR</string>
-  <string name="recent_recipients">Недавние получатели</string>
   <string name="recipient_address">Адрес получателя</string>
     <string name="recovery_enter_passphrase_title">Введите секретную фразу</string>
     <string name="recovery_enter_seed_title">Введите секретный исходный seed</string>
@@ -388,7 +384,6 @@
   <string name="scan_qr_show_my_qr">Показать мой QR-код</string>
   <string name="search_empty_state">Нет результатов</string>
   <string name="search_token_placeholder">Поиск по идентификатору токена, названию или тикеру</string>
-  <string name="select_account_address_1">Поиск или добавление нового адреса</string>
   <string name="select_account_import">Выберите аккаунт для импорта</string>
   <string name="select_node_add_custom_node">Добавить ноду</string>
   <string name="select_node_custom_node_edit_node">Изменить ноду</string>

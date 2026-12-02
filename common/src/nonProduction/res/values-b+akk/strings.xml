@@ -27,7 +27,6 @@
   <string name="add_liquidity_alert_text">Ina nadān mê kaspim miksī ana zittika teleqqe</string>
   <string name="add_liquidity_confirmation_title">Nadānam kunnûm</string>
   <string name="add_node_name_already_existing">Bābum ša šum annîm šaknum ša pānim</string>
-  <string name="address_not_found_1">Maḫirū ul innamrū</string>
   <string name="amount_error_no_funds">Kaspūka ana šūbil šīmim annîm ul mādu</string>
   <string name="appearance_title">Siknum</string>
   <string name="apr_description">APR ina errešūtim šīm namāʾim ša šattim ana nadān mê kaspim u rakās makkūrim ušakkan</string>
@@ -179,7 +178,6 @@
   <string name="common_yesterday">Ūma pānam</string>
   <string name="confirm_sending">Šipram kunnûm</string>
   <string name="confirn_supply_liquidity_first_provider_warning">Atta rēš nādin mê kaspim. Mitḫār kaspī ša tanaddinu šīm būrtim ušakkan</string>
-  <string name="contacts_search_results">Namerāt baqārim</string>
   <string name="copy_to_clipboard">Ana ṭuppim qātim nasāḫum</string>
   <string name="create_account_title">Nikkassam banûm</string>
   <string name="create_backup_password_button_text">Awāt pītim ša ṭuppim šanêm šakānum</string>
@@ -201,7 +199,6 @@
   <string name="discovery_polkaswap_pools">Būrū Polkaswap</string>
   <string name="edit_farm">Eqlam šanûm</string>
   <string name="edit_view">Pānam šanûm</string>
-  <string name="empty_recent_recipients_2">Maḫirū annakam innamrū</string>
   <string name="enter_backup_password_title">Awāt pītim ša ṭuppim šanêm šuknum</string>
   <string name="enter_password_description">Awāt pītim ša ṭuppim šanêm ana nikkassim ḫayyārim u šūrubim šuknum</string>
   <string name="enter_password_title">Awāt pītim šuknum</string>
@@ -326,7 +323,6 @@
   <string name="qr_code">Kunukkum QR</string>
   <string name="receive_tokens">Kaspī maḫārum</string>
   <string name="received_from_adar">Ištu ADAR maḫir</string>
-  <string name="recent_recipients">Maḫirū eḫrūtum</string>
   <string name="recipient_address">Ašar maḫirim</string>
   <string name="recovery_enter_passphrase_title">Ṣerret awāt niṣirtika šuknum</string>
   <string name="recovery_enter_seed_title">Zēr niṣirtika šuknum</string>
@@ -375,7 +371,6 @@
   <string name="scan_qr_show_my_qr">Kunuk QR-ya kullum</string>
   <string name="search_empty_state">Namerāt ul bašât</string>
   <string name="search_token_placeholder">Ina šum makkūrim, šumim ū kunuk šīmtim baqārum</string>
-  <string name="select_account_address_1">Ašram baqārum ū eššam waṣābum</string>
   <string name="select_account_import">Nikkassam ana šūrubim ḫayyārum</string>
   <string name="select_node_add_custom_node">Bābam ša qātika waṣābum</string>
   <string name="select_node_custom_node_edit_node">Bābam šanûm</string>

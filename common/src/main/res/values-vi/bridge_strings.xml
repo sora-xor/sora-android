@@ -70,6 +70,12 @@
     <string name="hashi_bridge_error_allowance">Phê duyệt chưa có hiệu lực. Chưa nạp gì cả.</string>
     <string name="hashi_bridge_error_pending">Một giao dịch trước đó vẫn đang chờ. Hãy thử lại khi nó được xác nhận.</string>
     <string name="hashi_bridge_error_cost_changed">Chi phí đã tăng. Hãy kiểm tra và xác nhận lại.</string>
+    <string name="hashi_bridge_error_payout_changed">Số lượng bạn sẽ nhận trên Ethereum đã thay đổi. Hãy kiểm tra và xác nhận lại.</string>
+    <string name="hashi_bridge_confirm_approval">Xác nhận này cũng ký một phê duyệt token: hợp đồng cầu %2$s có thể rút %1$s từ tài khoản Ethereum của bạn.</string>
+    <string name="hashi_bridge_confirm_approval_reset">Trước tiên, phê duyệt cũ được đặt về 0 trong một giao dịch riêng.</string>
+    <string name="hashi_bridge_spender">Bên được phép chi tiêu (hợp đồng cầu)</string>
+    <string name="hashi_bridge_ethereum_backup">Chỉ cụm từ khôi phục mới khôi phục được tài khoản Ethereum này. Raw seed hoặc bản sao lưu JSON chỉ khôi phục tài khoản SORA.</string>
+    <string name="hashi_bridge_claim_amount_changed">Cầu đã phê duyệt %1$s. Khi bạn xác nhận giao dịch chuyển, số dự kiến là %2$s.</string>
     <string name="hashi_bridge_error_limit">Đã đạt giới hạn của cầu cho token này. Hãy thử số lượng nhỏ hơn hoặc thử lại sau.</string>
     <string name="hashi_bridge_fee_sora">Phí mạng SORA</string>
     <string name="hashi_bridge_fee_ethereum">Gas Ethereum</string>

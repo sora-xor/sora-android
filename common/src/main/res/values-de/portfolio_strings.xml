@@ -4,11 +4,7 @@
     <string name="network_tag_coming_soon">Demnächst verfügbar</string>
     <string name="network_tag_testnet">Testnetz</string>
     <string name="wallet_receive_on">Empfangen auf</string>
-    <string name="wallet_send_on">Senden auf</string>
     <string name="wallet_receive_on_notice">Jedes Netzwerk hat eine eigene Adresse. Teile die Adresse des Netzwerks, das der Absender verwendet.</string>
-    <string name="wallet_send_on_notice">Der Empfänger benötigt eine Adresse im gewählten Netzwerk.</string>
-    <string name="wallet_send_not_live">Das Senden auf %1$s wird mit dem Start des Netzwerks verfügbar.</string>
-    <string name="wallet_send_paused">Das Senden auf %1$s ist derzeit pausiert.</string>
     <string name="network_address_ready">Adresse bereit</string>
     <string name="wallet_other_networks">XOR in anderen Netzwerken</string>
     <string name="portfolio_title">Portfolio</string>

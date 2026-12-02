@@ -70,6 +70,12 @@
     <string name="hashi_bridge_error_allowance">Persetujuan tidak berlaku. Tidak ada yang disetor.</string>
     <string name="hashi_bridge_error_pending">Transaksi sebelumnya masih tertunda. Coba lagi setelah dikonfirmasi.</string>
     <string name="hashi_bridge_error_cost_changed">Biayanya naik. Periksa lalu konfirmasi lagi.</string>
+    <string name="hashi_bridge_error_payout_changed">Jumlah yang akan Anda terima di Ethereum berubah. Periksa lalu konfirmasi lagi.</string>
+    <string name="hashi_bridge_confirm_approval">Konfirmasi ini juga menandatangani persetujuan token: kontrak jembatan %2$s boleh mengambil %1$s dari akun Ethereum Anda.</string>
+    <string name="hashi_bridge_confirm_approval_reset">Lebih dulu, persetujuan sebelumnya diatur ke 0 dalam transaksi tersendiri.</string>
+    <string name="hashi_bridge_spender">Yang diizinkan membelanjakan (kontrak jembatan)</string>
+    <string name="hashi_bridge_ethereum_backup">Hanya frasa pemulihan yang memulihkan akun Ethereum ini. Raw seed atau cadangan JSON hanya memulihkan akun SORA.</string>
+    <string name="hashi_bridge_claim_amount_changed">Jembatan menyetujui %1$s. Saat Anda mengonfirmasi transfer, yang diharapkan %2$s.</string>
     <string name="hashi_bridge_error_limit">Batas jembatan untuk token ini telah tercapai. Coba jumlah yang lebih kecil atau coba lagi nanti.</string>
     <string name="hashi_bridge_fee_sora">Biaya jaringan SORA</string>
     <string name="hashi_bridge_fee_ethereum">Gas Ethereum</string>

@@ -244,6 +244,15 @@ private fun HashiEthereumAccountCard(state: HashiBridgeUiState, onCopyAddress: (
                 color = MaterialTheme.customColors.fgSecondary,
             )
             val address = state.ethereumAccount
+            if (address != null) {
+                // Before anything is sent to this address: what restores it, and what does not.
+                Text(
+                    modifier = Modifier.testTagAsId("HashiEthereumBackupNote"),
+                    text = stringResource(R.string.hashi_bridge_ethereum_backup),
+                    style = MaterialTheme.customTypography.paragraphXS,
+                    color = MaterialTheme.customColors.fgSecondary,
+                )
+            }
             if (address == null) {
                 val loading = stringResource(R.string.common_loading)
                 Text(
@@ -417,10 +426,19 @@ fun HashiConfirmDialog(confirm: HashiConfirmUi, busy: Boolean, onConfirm: () -> 
                         color = MaterialTheme.customColors.fgPrimary,
                     )
                 }
-                HashiDetail(stringResource(R.string.hashi_bridge_you_receive), confirm.receive)
+                confirm.receive?.let { HashiDetail(stringResource(R.string.hashi_bridge_you_receive), it) }
                 HashiDetail(stringResource(R.string.hashi_bridge_from), confirm.from, mono = true)
-                HashiDetail(stringResource(R.string.hashi_bridge_to), confirm.to, mono = true)
+                HashiDetail(confirm.toLabel ?: stringResource(R.string.hashi_bridge_to), confirm.to, mono = true)
                 confirm.fees.forEach { fee -> HashiDetail(fee.label, fee.value) }
+                // Everything the PIN authorises is on the sheet: the approvals a deposit signs too.
+                confirm.notes.forEach { note ->
+                    Text(
+                        note,
+                        modifier = Modifier.testTagAsId("HashiConfirmNote"),
+                        style = MaterialTheme.customTypography.paragraphS,
+                        color = MaterialTheme.customColors.fgPrimary,
+                    )
+                }
                 confirm.warning?.let {
                     Text(
                         it,

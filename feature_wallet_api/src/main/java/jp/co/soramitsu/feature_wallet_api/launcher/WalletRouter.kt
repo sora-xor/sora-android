@@ -41,6 +41,10 @@ interface WalletRouter {
     /** The HASHI bridge screen, with [assetId] chosen, or with the token picker when null. */
     fun openHashiBridge(assetId: String? = null)
 
-    /** The progress page of one bridge transfer. */
-    fun openHashiBridgeTransfer(transferId: String)
+    /**
+     * Opens the progress page of one bridge transfer. [replacingForm]: it was just started from the bridge's
+     * form, which it replaces, so Back returns to where the bridge was opened and not to a form
+     * that would start the same transfer again.
+     */
+    fun openHashiBridgeTransfer(transferId: String, replacingForm: Boolean = false)
 }

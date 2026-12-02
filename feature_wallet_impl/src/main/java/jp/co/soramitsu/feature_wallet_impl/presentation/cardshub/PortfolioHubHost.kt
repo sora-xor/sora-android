@@ -73,44 +73,42 @@ internal fun PortfolioHomeHost(
     val pinned by portfolio.pinnedTilt.collectAsStateWithLifecycle()
     val inFront = navController.isCurrent(theOnlyRoute)
     if (model != null) OnFirstFrameDrawn(UnlockJourneyTrace::homeDrawn)
-    // Send and Receive ask which network only when the wallet has a real choice, as on the
-    // classic home. All wallets first asks which wallet, then the same question for that wallet.
+    // Receive asks which network only when the wallet has a real choice, as on the classic home.
+    // All wallets first asks which wallet, then the same question for that wallet. Send asks
+    // nothing: its form has the networks on top.
     val latestModel by rememberUpdatedState(model)
-    var networkPick by remember(sora2Portfolio?.address) { mutableStateOf<WalletNetworkAction?>(null) }
     val homeWalletId = sora2Portfolio?.address
-    val openNetwork: (WalletNetworkAction, WalletNetworkChoice) -> Unit = remember(portfolio, hub, navController, homeWalletId) {
-        open@{ action, choice ->
+    var networkPick by remember(homeWalletId) { mutableStateOf(false) }
+    val openReceive: (WalletNetworkChoice) -> Unit = remember(portfolio, hub, navController, homeWalletId) {
+        open@{ choice ->
             if (portfolio.busy.value || homeWalletId == null || !hub.isCurrentSora2Wallet(homeWalletId)) return@open
             if (choice.id == WalletNetworkId.SORA2) {
-                portfolio.openSora2Action(if (action == WalletNetworkAction.SEND) WalletAction.SEND else WalletAction.RECEIVE)
+                portfolio.openSora2Action(WalletAction.RECEIVE)
             } else {
                 hub.nexusPortfolio.value.firstOrNull {
                     it.networkId == choice.id && it.address == choice.address && hub.isCurrentNexusBalance(it)
-                }?.let { balance ->
-                    if (action == WalletNetworkAction.SEND) hub.openNexusSend(balance)
-                    else navController.openNexusReceive(balance)
-                }
+                }?.let(navController::openNexusReceive)
             }
         }
     }
-    val chooseNetwork: (WalletNetworkAction) -> Boolean = remember(hub, openNetwork, sora2Portfolio?.address) {
-        { action ->
-            val choices = hub.networkChoices(action)
+    val chooseReceive: () -> Boolean = remember(hub, openReceive, sora2Portfolio?.address) {
+        {
+            val choices = hub.networkChoices(WalletNetworkAction.RECEIVE)
             val only = WalletNetworkChoices.onlyChoice(choices)
             when {
                 choices.isEmpty() || only?.id == WalletNetworkId.SORA2 -> false
                 only != null -> {
-                    openNetwork(action, only)
+                    openReceive(only)
                     true
                 }
                 else -> {
-                    networkPick = action
+                    networkPick = true
                     true
                 }
             }
         }
     }
-    val startNetworkAction: (WalletNetworkAction) -> Unit = remember(portfolio, hub, chooseNetwork, homeWalletId) {
+    val startNetworkAction: (WalletNetworkAction) -> Unit = remember(portfolio, hub, chooseReceive, homeWalletId) {
         start@{ action ->
             val current = latestModel ?: return@start
             val latest = portfolio.model.value ?: return@start
@@ -119,25 +117,22 @@ internal fun PortfolioHomeHost(
                 val walletId = current.selectedWallet?.id ?: return@start
                 if (current.snapshot.saved || walletId != latest.selectedWallet?.id) return@start
                 if (walletId != homeWalletId || !hub.isCurrentSora2Wallet(walletId)) return@start
-                if (chooseNetwork(action)) return@start
+                if (action == WalletNetworkAction.RECEIVE && chooseReceive()) return@start
             }
             if (action == WalletNetworkAction.SEND) portfolio.onQuickSend() else portfolio.onQuickReceive()
         }
     }
-    PortfolioEffects(portfolio, hub, navController, sora2Portfolio?.address, chooseNetwork)
-    if (inFront) {
-        networkPick?.let { action ->
-            NetworkPickerSheet(
-                action = action,
-                choices = hub.networkChoices(action),
-                onPick = { choice ->
-                    networkPick = null
-                    openNetwork(action, choice)
-                },
-                onClose = { networkPick = null },
-                xorIcon = sora2Portfolio?.xorIcon,
-            )
-        }
+    PortfolioEffects(portfolio, hub, navController, sora2Portfolio?.address, chooseReceive)
+    if (inFront && networkPick) {
+        NetworkPickerSheet(
+            choices = hub.networkChoices(WalletNetworkAction.RECEIVE),
+            onPick = { choice ->
+                networkPick = false
+                openReceive(choice)
+            },
+            onClose = { networkPick = false },
+            xorIcon = sora2Portfolio?.xorIcon,
+        )
     }
     val homeActions = remember(portfolio, hub, navController, startNetworkAction) {
         HomeActions(portfolio, hub, navController, startNetworkAction)
@@ -155,7 +150,7 @@ internal fun PortfolioHomeHost(
         pinned = pinned,
         homeActions = homeActions,
         sheetActions = sheetActions,
-        coveredByHost = inFront && (networkPick != null || learnMore),
+        coveredByHost = inFront && (networkPick || learnMore),
         notices = {
             ReadOnlyHomeBanner(learnMore = learnMore, onLearnMore = { learnMore = it })
             if (accountReadOnly) {
@@ -200,7 +195,7 @@ internal fun PortfolioWhereItLivesHost(
     hub: CardsHubViewModel,
     holdingKey: String? = null,
 ) {
-    PortfolioEffects(portfolio, hub, navController, homeWalletId = null, chooseNetwork = { false })
+    PortfolioEffects(portfolio, hub, navController, homeWalletId = null, chooseReceive = { false })
     val model by portfolio.model.collectAsStateWithLifecycle()
     val sheet by portfolio.sheet.collectAsStateWithLifecycle()
     val busy by portfolio.busy.collectAsStateWithLifecycle()
@@ -234,12 +229,12 @@ private fun PortfolioEffects(
     hub: CardsHubViewModel,
     navController: NavHostController,
     homeWalletId: String?,
-    chooseNetwork: (WalletNetworkAction) -> Boolean,
+    chooseReceive: () -> Boolean,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val latestChooseNetwork by rememberUpdatedState(chooseNetwork)
+    val latestChooseReceive by rememberUpdatedState(chooseReceive)
     val latestWalletId by rememberUpdatedState(homeWalletId)
     LaunchedEffect(portfolio, hub, navController, lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -252,7 +247,18 @@ private fun PortfolioEffects(
 
                     is PortfolioEffect.OpenNexusPage -> openNexusPage(context, hub, navController, effect)
 
-                    is PortfolioEffect.ContinueAction -> {
+                    is PortfolioEffect.ContinueAction -> if (effect.action == WalletAction.SEND) {
+                        // Only for the home to have switched to this wallet: the form starts on one of
+                        // its networks, and takes the others as they show.
+                        val ready = withTimeoutOrNull(NEXUS_SEND_WAIT_MS) {
+                            hub.sora2Portfolio.first { it?.address == effect.walletId }
+                        }
+                        if (ready == null || portfolio.busy.value || !hub.isCurrentSora2Wallet(effect.walletId)) {
+                            Toast.makeText(context, R.string.balance_unavailable, Toast.LENGTH_SHORT).show()
+                            return@collect
+                        }
+                        portfolio.openSora2Action(effect.action)
+                    } else {
                         // The home's view model follows the selected account on its own, and its
                         // network rows for this wallet show after a moment, not always together.
                         // A wallet with no other network has nothing to wait for.
@@ -269,8 +275,7 @@ private fun PortfolioEffects(
                             Toast.makeText(context, R.string.balance_unavailable, Toast.LENGTH_SHORT).show()
                             return@collect
                         }
-                        val action = if (effect.action == WalletAction.SEND) WalletNetworkAction.SEND else WalletNetworkAction.RECEIVE
-                        if (!latestChooseNetwork(action)) portfolio.openSora2Action(effect.action)
+                        if (!latestChooseReceive()) portfolio.openSora2Action(effect.action)
                     }
 
                     is PortfolioEffect.Message -> {

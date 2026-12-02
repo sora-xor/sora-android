@@ -70,6 +70,12 @@
     <string name="hashi_bridge_error_allowance">मंज़ूरी लागू नहीं हुई। कुछ भी जमा नहीं हुआ।</string>
     <string name="hashi_bridge_error_pending">पिछला लेनदेन अभी लंबित है। उसकी पुष्टि होने के बाद फिर से कोशिश करें।</string>
     <string name="hashi_bridge_error_cost_changed">लागत बढ़ गई है। इसे जाँचें और फिर से पुष्टि करें।</string>
+    <string name="hashi_bridge_error_payout_changed">Ethereum पर आपको मिलने वाली राशि बदल गई है। इसे जाँचें और फिर से पुष्टि करें।</string>
+    <string name="hashi_bridge_confirm_approval">यह पुष्टि टोकन की मंज़ूरी पर भी हस्ताक्षर करती है: ब्रिज कॉन्ट्रैक्ट %2$s आपके Ethereum खाते से %1$s ले सकेगा।</string>
+    <string name="hashi_bridge_confirm_approval_reset">पहले, पिछली मंज़ूरी एक अलग लेन-देन में 0 की जाती है।</string>
+    <string name="hashi_bridge_spender">मंज़ूर खर्चकर्ता (ब्रिज कॉन्ट्रैक्ट)</string>
+    <string name="hashi_bridge_ethereum_backup">यह Ethereum खाता केवल रिकवरी फ़्रेज़ से वापस आता है। Raw Seed या JSON बैकअप से केवल SORA खाता वापस आता है।</string>
+    <string name="hashi_bridge_claim_amount_changed">ब्रिज ने %1$s मंज़ूर किया। जब आपने ट्रांसफ़र की पुष्टि की थी, तब %2$s अपेक्षित था।</string>
     <string name="hashi_bridge_error_limit">इस टोकन के लिए ब्रिज की सीमा पूरी हो गई है। कम राशि आज़माएँ या बाद में फिर से कोशिश करें।</string>
     <string name="hashi_bridge_fee_sora">SORA नेटवर्क शुल्क</string>
     <string name="hashi_bridge_fee_ethereum">Ethereum गैस</string>

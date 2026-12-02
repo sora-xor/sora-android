@@ -4,11 +4,7 @@
     <string name="network_tag_coming_soon">Segera hadir</string>
     <string name="network_tag_testnet">Jaringan uji</string>
     <string name="wallet_receive_on">Terima di</string>
-    <string name="wallet_send_on">Kirim di</string>
     <string name="wallet_receive_on_notice">Setiap jaringan memiliki alamat sendiri. Bagikan alamat jaringan yang digunakan pengirim.</string>
-    <string name="wallet_send_on_notice">Penerima memerlukan alamat di jaringan yang Anda pilih.</string>
-    <string name="wallet_send_not_live">Pengiriman di %1$s tersedia setelah jaringan diluncurkan.</string>
-    <string name="wallet_send_paused">Pengiriman di %1$s sedang dijeda.</string>
     <string name="network_address_ready">Alamat siap</string>
     <string name="wallet_other_networks">XOR di jaringan lain</string>
     <string name="portfolio_title">Portofolio</string>

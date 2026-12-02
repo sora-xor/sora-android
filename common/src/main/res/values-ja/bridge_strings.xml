@@ -70,6 +70,12 @@
     <string name="hashi_bridge_error_allowance">承認が反映されませんでした。預け入れは行われていません。</string>
     <string name="hashi_bridge_error_pending">前のトランザクションがまだ処理中です。確定してからもう一度お試しください。</string>
     <string name="hashi_bridge_error_cost_changed">必要なガス代が増えました。内容を確かめて、もう一度確認してください。</string>
+    <string name="hashi_bridge_error_payout_changed">Ethereumで受け取る数量が変わりました。内容を確かめて、もう一度確認してください。</string>
+    <string name="hashi_bridge_confirm_approval">この確認でトークンの承認にも署名します。ブリッジのコントラクト（%2$s）が、あなたのEthereumアカウントから%1$sを引き出せるようになります。</string>
+    <string name="hashi_bridge_confirm_approval_reset">先に、以前の承認を0に戻すトランザクションを別に送ります。</string>
+    <string name="hashi_bridge_spender">承認先（ブリッジのコントラクト）</string>
+    <string name="hashi_bridge_ethereum_backup">このEthereumアカウントを復元できるのはリカバリーフレーズだけです。シードやJSONバックアップで復元できるのはSORAアカウントだけです。</string>
+    <string name="hashi_bridge_claim_amount_changed">ブリッジが承認したのは%1$sです。送金を確認したときの予定は%2$sでした。</string>
     <string name="hashi_bridge_error_limit">このトークンのブリッジ上限に達しています。数量を減らすか、しばらくしてからお試しください。</string>
     <string name="hashi_bridge_fee_sora">SORAネットワーク手数料</string>
     <string name="hashi_bridge_fee_ethereum">Ethereumのガス代</string>

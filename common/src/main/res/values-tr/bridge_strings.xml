@@ -70,6 +70,12 @@
     <string name="hashi_bridge_error_allowance">Onay geçerli olmadı. Hiçbir şey yatırılmadı.</string>
     <string name="hashi_bridge_error_pending">Önceki bir işlem hâlâ beklemede. Onaylandıktan sonra tekrar deneyin.</string>
     <string name="hashi_bridge_error_cost_changed">Maliyet arttı. Kontrol edip yeniden onaylayın.</string>
+    <string name="hashi_bridge_error_payout_changed">Ethereum’da alacağınız tutar değişti. Kontrol edip yeniden onaylayın.</string>
+    <string name="hashi_bridge_confirm_approval">Bu onay bir token onayını da imzalar: köprü sözleşmesi %2$s, Ethereum hesabınızdan %1$s çekebilir.</string>
+    <string name="hashi_bridge_confirm_approval_reset">Önce, önceki onay ayrı bir işlemle 0 yapılır.</string>
+    <string name="hashi_bridge_spender">Harcama izni verilen (köprü sözleşmesi)</string>
+    <string name="hashi_bridge_ethereum_backup">Bu Ethereum hesabını yalnızca kurtarma ifadesi geri yükler. Raw seed veya JSON yedeği yalnızca SORA hesabını geri yükler.</string>
+    <string name="hashi_bridge_claim_amount_changed">Köprü %1$s onayladı. Transferi onayladığınızda %2$s bekleniyordu.</string>
     <string name="hashi_bridge_error_limit">Bu token için köprü limiti doldu. Daha küçük bir tutar deneyin veya daha sonra tekrar deneyin.</string>
     <string name="hashi_bridge_fee_sora">SORA ağ ücreti</string>
     <string name="hashi_bridge_fee_ethereum">Ethereum gas ücreti</string>

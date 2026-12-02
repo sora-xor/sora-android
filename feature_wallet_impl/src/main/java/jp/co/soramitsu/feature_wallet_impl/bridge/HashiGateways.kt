@@ -65,9 +65,24 @@ interface HashiEthereumGateway {
     suspend fun sidechainAssetOfToken(token: ByteArray): ByteArray
     suspend fun isAcceptedEthToken(token: ByteArray): Boolean
     suspend fun isUsed(contract: ByteArray, txHash: ByteArray): Boolean
+
+    /** [isUsed] as of Ethereum's finalized block: the claim is paid and that cannot be undone. */
+    suspend fun isUsedFinalized(contract: ByteArray, txHash: ByteArray): Boolean
     suspend fun hasNoCode(address: ByteArray): Boolean
     suspend fun pendingNonce(address: ByteArray): BigInteger
     suspend fun latestNonce(address: ByteArray): BigInteger
+
+    /**
+     * The number of the newest block Ethereum has finalized. What is in a block at or below it no
+     * reorganisation can undo; a receipt from a newer block can still disappear or change.
+     */
+    suspend fun finalizedBlock(): BigInteger
+
+    /** [latestNonce] as of the finalized block. */
+    suspend fun finalizedNonce(address: ByteArray): BigInteger
+
+    /** Whether the chain's block at [blockNumber] is [blockHash] (most endpoints agree). */
+    suspend fun isCanonical(blockNumber: BigInteger, blockHash: ByteArray): Boolean
     suspend fun estimateGas(from: ByteArray, to: ByteArray, data: ByteArray, value: BigInteger): BigInteger
     suspend fun baseFee(): BigInteger
     suspend fun priorityFee(): BigInteger
@@ -93,6 +108,15 @@ interface HashiBridgeTestChains {
      * re-sends the saved bytes of unfinished transfers). Null exactly when [gateways] is null.
      */
     fun transfersDirectory(): java.io.File?
+
+    companion object {
+        /**
+         * The chain id the stand-in's Ethereum transactions are signed for. Not Ethereum mainnet's
+         * (1) and no public network's: the wallet's real key signs them, and the signed bytes are
+         * saved, so they must be worthless anywhere else.
+         */
+        const val STAND_IN_CHAIN_ID = 1_337_001L
+    }
 }
 
 /** The wallet's Ethereum account (spec §1). */
@@ -112,4 +136,10 @@ interface HashiEthereumAccounts {
      * before a transfer whose claim this account will have to sign.
      */
     suspend fun verifiedAddress(account: SoraAccount): String? = address(account)
+
+    /**
+     * Whether the SORA account [wallet] (SS58) is still one of this phone's accounts. The saved
+     * transactions of an account that was removed are never sent.
+     */
+    suspend fun hasWallet(wallet: String): Boolean = true
 }

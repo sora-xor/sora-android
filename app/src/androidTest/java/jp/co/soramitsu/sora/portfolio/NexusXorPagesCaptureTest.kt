@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.mockk.mockk
 import java.io.File
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.domain.DEFAULT_ICON_URI
@@ -28,6 +29,8 @@ import jp.co.soramitsu.common.presentation.compose.neon.NeonBackground
 import jp.co.soramitsu.common.presentation.compose.theme.SoraAppTheme
 import jp.co.soramitsu.common_wallet.presentation.compose.assetdetails.AssetDetailsPage
 import jp.co.soramitsu.common_wallet.presentation.compose.states.PoolsListState
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendRecipientItem
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendRecipientState
 import jp.co.soramitsu.feature_assets_impl.presentation.screens.assetdetails.AssetDetailsScreen
 import jp.co.soramitsu.feature_assets_impl.presentation.states.AssetCardStateData
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.EventUiModel
@@ -136,14 +139,14 @@ class NexusXorPagesCaptureTest {
 
     private fun send(state: NexusSendUiState, toolbar: SoramitsuToolbarState, name: String) = shoot(name) {
         Page(toolbar) { scroll ->
-            NexusSendScreen(state, DEFAULT_ICON_URI, "SORA", scroll, { null }, { "08 Nov. 2026, 04:30" },
-                {}, {}, {}, {}, {}, {}, {}, {}, {})
+            NexusSendScreen(state, SendRecipientState(chosen = SendRecipientItem(peer)), mockk(relaxed = true), DEFAULT_ICON_URI, "SORA", scroll,
+                { "08 Nov. 2026, 04:30" }, {}, {}, {}, {}, {}, {}, {}, {})
         }
     }
 
     @Test fun tairaSendForm() = send(
         NexusSendUiState(visible = true, network = taira(), recipient = peer, amount = "12.5"),
-        initSmallTitle2(R.string.wallet_send_xor), "fixture-taira-send-form",
+        initSmallTitle2(R.string.common_send), "fixture-taira-send-form",
     )
 
     @Test fun tairaSendReview() = send(

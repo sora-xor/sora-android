@@ -30,7 +30,6 @@
   <string name="add_liquidity_alert_text">You will earn fees proportional to your share of the pool from liquidity provision.</string>
   <string name="add_liquidity_confirmation_title">Confirm supply</string>
   <string name="add_node_name_already_existing">Node with this name has been added already</string>
-  <string name="address_not_found_1">Recipients not found</string>
   <string name="amount_error_no_funds">Sorry, you don\' t have enough funds to transfer specified amount.</string>
   <string name="appearance_title">Appearance</string>
   <string name="apr_description">APR in farming denotes the annualized return on investment for participating in DeFi liquidity provision or staking activities.</string>
@@ -185,7 +184,6 @@
   <string name="common_yesterday">Yesterday</string>
   <string name="confirm_sending">Confirm sending</string>
   <string name="confirn_supply_liquidity_first_provider_warning">You are the first liquidity provider. The ratio of tokens you add will set the price of this pool.</string>
-  <string name="contacts_search_results">Search results</string>
   <string name="copy_to_clipboard">Copy to clipboard</string>
   <string name="create_account_title">Create account</string>
   <string name="create_backup_password_button_text">Set backup password</string>
@@ -207,7 +205,6 @@
   <string name="discovery_polkaswap_pools">Polkaswap pools</string>
   <string name="edit_farm">Edit farm</string>
   <string name="edit_view">Edit view</string>
-  <string name="empty_recent_recipients_2">Recipients will appear here</string>
   <string name="enter_backup_password_title">Enter backup password</string>
   <string name="enter_password_description">Enter backup password for the selected account to import</string>
   <string name="enter_password_title">Enter password</string>
@@ -335,7 +332,6 @@
   <string name="qr_code">QR code</string>
   <string name="receive_tokens">Receive</string>
   <string name="received_from_adar">Received from ADAR</string>
-  <string name="recent_recipients">Recent recipients</string>
   <string name="recipient_address">Recipient address</string>
   <string name="recovery_enter_passphrase_title">Enter your secret Passphrase</string>
   <string name="recovery_enter_seed_title">Enter your secret Raw Seed</string>
@@ -384,7 +380,6 @@
   <string name="scan_qr_show_my_qr">My QR code</string>
   <string name="search_empty_state">No results</string>
   <string name="search_token_placeholder">Search by Asset ID, Name or Ticker Symbol</string>
-  <string name="select_account_address_1">Search or add a new address</string>
   <string name="select_account_import">Select account to import</string>
   <string name="select_node_add_custom_node">Add Custom Node</string>
   <string name="select_node_custom_node_edit_node">Edit node</string>
@@ -481,10 +476,6 @@
   <string name="wallet_technical_details">Technical details</string>
   <string name="wallet_hide_details">Hide technical details</string>
   <string name="wallet_receive_notice">%1$s assets only.</string>
-  <string name="wallet_available_xor">Available: %1$s XOR</string>
-  <string name="wallet_send_xor">Send XOR</string>
-  <string name="wallet_total_xor">Total: %1$s XOR</string>
-  <string name="wallet_review_network">Check the recipient and network before sending.</string>
   <string name="wallet_submission_uncertain">The network has not confirmed the outcome. Check Activity before sending again to avoid a duplicate transfer.</string>
   <string name="wallet_pending_notice">Your transfer has been submitted. Its status will update in Activity. Do not send it again while confirmation is pending.</string>
   <string name="wallet_submission_failed">The transfer was not completed. Check Activity before trying again.</string>
@@ -601,7 +592,6 @@
     <string name="wallet_market_minimum">Minimum %1$s</string>
     <string name="wallet_market_claim_payouts">Claim payouts (%1$d)</string>
     <string name="wallet_market_activity">Active markets: %1$d · Traders: %2$d</string>
-    <string name="wallet_send_network_notice">Use a recipient address from %1$s.</string>
   <string name="wallet_assets_unavailable">Assets unavailable</string>
     <string name="nexus_production_address">Mainnet address</string>
     <string name="nexus_production_address_notice">Address only. Transfers start after launch.</string>
@@ -613,11 +603,7 @@
   <string name="network_tag_coming_soon">Coming soon</string>
   <string name="network_tag_testnet">Testnet</string>
   <string name="wallet_receive_on">Receive on</string>
-  <string name="wallet_send_on">Send on</string>
   <string name="wallet_receive_on_notice">Share the address for the sender’s network.</string>
-  <string name="wallet_send_on_notice">Use a recipient address on this network.</string>
-  <string name="wallet_send_not_live">%1$s has not launched.</string>
-  <string name="wallet_send_paused">Sending paused on %1$s.</string>
   <string name="network_address_ready">Address ready</string>
   <string name="wallet_other_networks">XOR on other networks</string>
   <string name="safe_mode_technical_details">Technical details</string>

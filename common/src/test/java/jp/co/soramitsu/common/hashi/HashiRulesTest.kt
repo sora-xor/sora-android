@@ -189,6 +189,59 @@ class HashiRulesTest {
     }
 
     @Test
+    fun `the wallet's own RLP reads back item for item, and anything damaged is refused`() {
+        val long = ByteArray(60) { it.toByte() }
+        val encoded = Rlp.encode(
+            Rlp.list(Rlp.scalar(1), Rlp.scalar(0), Rlp.bytes(long), Rlp.list(emptyList()), Rlp.bytes("dog".toByteArray())),
+        )
+        val items = Rlp.readList(encoded)
+        assertEquals(5, items.size)
+        assertArrayEquals(byteArrayOf(1), items[0])
+        assertArrayEquals(ByteArray(0), items[1])
+        assertArrayEquals(long, items[2])
+        assertNull("a nested list", items[3])
+        assertArrayEquals("dog".toByteArray(), items[4])
+        // With a type byte in front (EIP-1559), read from offset 1.
+        assertEquals(5, Rlp.readList(byteArrayOf(2) + encoded, 1).size)
+        // Cut short, with bytes after it, a length past the end, not a list, empty.
+        for (damaged in listOf(encoded.copyOf(encoded.size - 1), encoded + 0, byteArrayOf(0xc3.toByte(), 0x83.toByte(), 1), byteArrayOf(0x83.toByte(), 1, 2, 3), ByteArray(0))) {
+            assertTrue(runCatching { Rlp.readList(damaged) }.exceptionOrNull() is IllegalArgumentException)
+        }
+        // A long length that does not need the long form, or a length of length too big.
+        assertTrue(runCatching { Rlp.readList(byteArrayOf(0xf8.toByte(), 1, 0x01)) }.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { Rlp.readList(byteArrayOf(0xff.toByte(), 0x7f, -1, -1, -1, -1, -1, -1, -1)) }.exceptionOrNull() is IllegalArgumentException)
+        // One byte below 0x80 written with a length in front.
+        assertTrue(runCatching { Rlp.readList(byteArrayOf(0xc2.toByte(), 0x81.toByte(), 0x05)) }.exceptionOrNull() is IllegalArgumentException)
+    }
+
+    @Test
+    fun `a saved transaction reads back only when it is exactly what the wallet writes`() {
+        val to = ByteArray(20) { 7 }
+        val signature = jp.co.soramitsu.common.ethereum.EthSignature(ByteArray(32) { 2 }, ByteArray(32) { 3 }, 1)
+        val transaction = jp.co.soramitsu.common.ethereum.Eip1559Transaction(
+            1_337_001L, BigInteger.ZERO, BigInteger.ONE, BigInteger.TEN, BigInteger.valueOf(60_000), to, BigInteger.ZERO, ByteArray(0),
+        )
+        val raw = transaction.signedSerialized(signature)
+        val saved = jp.co.soramitsu.common.ethereum.Eip1559Transaction.readSigned(raw)
+        assertEquals(BigInteger.valueOf(1_337_001), saved.chainId)
+        assertEquals(BigInteger.ZERO, saved.nonce)
+        assertEquals(BigInteger.valueOf(60_000), saved.gasLimit)
+        assertArrayEquals(to, saved.to)
+        assertEquals(0, saved.data.size)
+        fun signed(nonce: Rlp.Item, accessList: Rlp.Item) = byteArrayOf(2) + Rlp.encode(
+            Rlp.list(
+                Rlp.scalar(1_337_001L), nonce, Rlp.scalar(1), Rlp.scalar(10), Rlp.scalar(60_000), Rlp.bytes(to), Rlp.scalar(0),
+                Rlp.bytes(ByteArray(0)), accessList, Rlp.scalar(1), Rlp.bytes(ByteArray(32) { 2 }), Rlp.bytes(ByteArray(32) { 3 }),
+            ),
+        )
+        assertArrayEquals(raw, signed(Rlp.scalar(0), Rlp.list(emptyList())))
+        // A nonce with a leading zero, or an access list that is not empty: not the wallet's bytes.
+        for (damaged in listOf(signed(Rlp.bytes(byteArrayOf(0, 5)), Rlp.list(emptyList())), signed(Rlp.scalar(0), Rlp.list(Rlp.bytes(to))))) {
+            assertTrue(runCatching { jp.co.soramitsu.common.ethereum.Eip1559Transaction.readSigned(damaged) }.exceptionOrNull() is IllegalArgumentException)
+        }
+    }
+
+    @Test
     fun `revert reasons are read from Error(string) data`() {
         val data = EthAbi.selector("Error(string)") +
             EthAbi.uintWord(BigInteger.valueOf(32)) + EthAbi.uintWord(BigInteger.valueOf(19)) +

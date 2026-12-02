@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import jp.co.soramitsu.common.R
@@ -17,7 +18,9 @@ import jp.co.soramitsu.common.presentation.compose.theme.SoraAppTheme
 import jp.co.soramitsu.common.presentation.compose.uikit.tokens.ScreenStatus
 import jp.co.soramitsu.common.util.PACKAGE_ID
 import jp.co.soramitsu.common_wallet.presentation.compose.receive.ReceiveTokenByQrScreenState
+import jp.co.soramitsu.common_wallet.presentation.compose.send.*
 import jp.co.soramitsu.feature_wallet_impl.data.nexus.*
+import jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusSendStage
 import jp.co.soramitsu.feature_wallet_impl.presentation.cardshub.*
 import org.junit.*
 import org.junit.Assert.*
@@ -215,14 +218,28 @@ class NexusXorPagesTest {
         node(R.string.nexus_production_address_notice).assertExists()
     }
 
+    private val recipient = mutableStateOf(SendRecipientState())
+    private val networks = mutableStateOf<SendNetworks?>(null)
+    private val recipientActions = object : SendRecipientActions {
+        override fun onEdit(text: String) { events += "edit:$text" }
+        override fun onPaste(text: String) { events += "paste:$text" }
+        override fun onScan() { events += "scan" }
+        override fun onLeave() { events += "leave" }
+        override fun onPick(address: String) { events += "pick:$address" }
+        override fun onClear() { events += "clear" }
+        override fun onCopy(address: String) { events += "copy:$address" }
+        override fun onSwitchNetwork(network: WalletNetworkId, text: String) { events += "switch:${network.wireId}:$text" }
+    }
+    private fun chosen(name: String? = null) = SendRecipientState(chosen = SendRecipientItem(peer, name))
     private fun showSend(state: State<NexusSendUiState>) = show {
         NexusSendScreen(
-            state = state.value, xorIcon = null, xorName = "SORA", scrollState = rememberScrollState(),
-            recipientAvatar = { null }, dateTime = { "date" },
-            onRecipient = { events += "recipient:$it" }, onAmount = { events += "amount:$it" },
-            onScan = { events += "scan" }, onReview = { events += "review" }, onConfirm = { events += "confirm" },
+            state = state.value, recipient = recipient.value, recipientActions = recipientActions,
+            xorIcon = null, xorName = "SORA", scrollState = rememberScrollState(), dateTime = { "date" },
+            onAmount = { events += "amount:$it" }, onReview = { events += "review" }, onConfirm = { events += "confirm" },
+            onRetryChecks = { events += "retry-checks" },
             onClose = { events += "close" }, onCopy = { events += "copy:$it" }, onOpenExplorer = { events += "explorer:$it" },
-            onRecovery = { events += "recovery" },
+            onRecovery = { events += "recovery" }, networks = networks.value, onNetwork = { events += "network:${it.wireId}" },
+            onDetails = { events += "details" },
         )
     }
 
@@ -235,25 +252,23 @@ class NexusXorPagesTest {
             peer, "12.5", "xor", "0.01", "25000", "fixture", request, quote)
     }
 
-    @Test fun sendIsTheSora2SendFormWithTheRecipientTypedOrScanned() {
+    @Test fun sendIsTheSora2SendFormWithTheRecipientOnIt() {
         val state = mutableStateOf(NexusSendUiState(visible = true, network = taira()))
+        recipient.value = SendRecipientState(rows = listOf(SendRecipientItem(peer, "Savings")))
         showSend(state)
         compose.onAllNodesWithText(text(R.string.recipient_address)).onFirst().assertExists()
-        compose.onNodeWithText(text(R.string.wallet_send_network_notice, "Taira Testnet")).assertExists()
         compose.onNodeWithText(text(R.string.asset_balance_value, "25${nbsp}000 XOR")).assertExists()
-        compose.onNodeWithText(text(R.string.network_fee), substring = true).assertExists()
-        compose.onNodeWithTag(review, useUnmergedTree = true).assertIsNotEnabled()
-        compose.onAllNodes(hasSetTextAction())[0].performTextReplacement(peer)
-        compose.runOnIdle { assertTrue("recipient:$peer" in events) }
+        // The fee is quoted with the review: until then there is no fee line.
+        compose.onNodeWithText(text(R.string.network_fee), substring = true).assertDoesNotExist()
+        node(R.string.select_recipient).assertExists()
+        compose.onNodeWithText("Savings").performClick()
+        compose.onAllNodes(hasSetTextAction())[0].performTextReplacement("typed")
+        compose.runOnIdle { assertEquals(listOf("pick:$peer", "edit:typed"), events.filter { it != "leave" }) }
         compose.onAllNodes(hasSetTextAction())[1].performTextReplacement("12.5")
         compose.waitUntil(5_000) { events.any { it == "amount:12.5" } }
-        compose.runOnIdle { state.value = state.value.copy(recipient = peer, amount = "12.5") }
+        compose.runOnIdle { recipient.value = chosen("Savings"); state.value = state.value.copy(recipient = peer, amount = "12.5") }
         compose.onNodeWithTag(review, useUnmergedTree = true).assertIsEnabled().performClick()
         compose.runOnIdle { assertTrue("review" in events) }
-        // A scanned address replaces the typed one; a refused camera says what to do instead.
-        compose.runOnIdle { state.value = state.value.copy(recipient = "scanned-address", scannerPermissionDenied = true) }
-        compose.onNodeWithText("scanned-address").assertExists()
-        node(R.string.wallet_scan_unavailable).assertExists()
         // A quote that failed: the message, and Check again prepares it again.
         compose.runOnIdle { state.value = state.value.copy(errorCode = "NEXUS_INVALID_ADDRESS") }
         node(R.string.wallet_issue_address).performScrollTo().assertExists()
@@ -267,11 +282,56 @@ class NexusXorPagesTest {
         compose.runOnIdle { assertEquals("recovery", events.last()) }
     }
 
+    @Test fun theFormOpensBeforeItsChecksAreDoneAndSaysSo() {
+        val state = mutableStateOf(NexusSendUiState(visible = true, network = taira().copy(xorQuantity = null, sendAvailable = false, sendChecking = true)))
+        showSend(state)
+        compose.onNodeWithText(text(R.string.asset_balance_value, text(R.string.common_loading))).assertExists()
+        node(R.string.send_checking).assertExists()
+        compose.onNodeWithTag(review, useUnmergedTree = true).assertIsNotEnabled()
+        // Meanwhile it can be filled in.
+        compose.onAllNodes(hasSetTextAction())[0].performTextReplacement("typed")
+        compose.runOnIdle { assertTrue("edit:typed" in events); state.value = state.value.copy(network = taira()) }
+        compose.onNodeWithText(text(R.string.asset_balance_value, "25${nbsp}000 XOR")).assertExists()
+        node(R.string.send_checking).assertDoesNotExist()
+    }
+
+    @Test fun failedChecksStandInTheFormWithTheirReasonAndARetry() {
+        val state = mutableStateOf(NexusSendUiState(visible = true, network = taira().copy(xorQuantity = null, sendAvailable = false, errorCode = "NEXUS_BALANCE_UNAVAILABLE"),
+            recipient = peer, amount = "1"))
+        recipient.value = chosen(); showSend(state)
+        node(R.string.wallet_issue_balance).performScrollTo().assertExists()
+        node(R.string.balance_unavailable).assertExists()
+        compose.onNodeWithTag(review, useUnmergedTree = true).assertIsNotEnabled()
+        node(R.string.wallet_check_again).performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf("retry-checks"), events); state.value = state.value.copy(rechecking = true) }
+        node(R.string.wallet_issue_balance).assertDoesNotExist()
+        node(R.string.send_checking).assertExists()
+        // Sending that is off is said as that, without a Retry that could not help.
+        compose.runOnIdle { state.value = NexusSendUiState(visible = true, network = taira().copy(sendAvailable = false), recipient = peer, amount = "1") }
+        node(R.string.nexus_send_not_available).performScrollTo().assertExists()
+        node(R.string.wallet_check_again).assertDoesNotExist()
+        compose.onNodeWithTag(review, useUnmergedTree = true).assertIsNotEnabled()
+    }
+
+    @Test fun whileTheExactFeeIsReadTheFormIsLocked() {
+        networks.value = SendNetworks(listOf(SendNetworkPill(WalletNetworkId.SORA2, "SORA2", false), SendNetworkPill(WalletNetworkId.TAIRA, "Taira", true)), WalletNetworkId.TAIRA)
+        val state = mutableStateOf(NexusSendUiState(visible = true, network = taira(), recipient = peer, amount = "12.5", preparing = true))
+        recipient.value = chosen(); showSend(state)
+        node(R.string.send_checking).assertExists()
+        compose.onNodeWithText("SORA2").performClick()
+        compose.onNodeWithContentDescription(text(R.string.common_remove)).performClick()
+        compose.onNodeWithTag(review, useUnmergedTree = true).performClick()
+        compose.runOnIdle { assertTrue(events.toString(), events.isEmpty()); state.value = state.value.copy(preparing = false) }
+        compose.onNodeWithText("SORA2").performClick()
+        compose.runOnIdle { assertEquals(listOf("network:sora2"), events) }
+    }
+
     @Test fun anAmountAboveTheBalanceIsMarkedAndKeepsReviewOff() {
         val state = mutableStateOf(NexusSendUiState(visible = true, network = taira(), recipient = peer, amount = "25000.5"))
-        showSend(state)
+        recipient.value = chosen(); showSend(state)
         // SORA2's own hint and rule for an amount the account does not have.
         node(R.string.amount_error_no_funds).assertExists()
+        compose.onNodeWithText(text(R.string.send_not_enough, "XOR")).assertExists()
         compose.onNodeWithTag(review, useUnmergedTree = true).assertIsNotEnabled()
         compose.runOnIdle { state.value = state.value.copy(amount = "25000") }
         node(R.string.amount_error_no_funds).assertDoesNotExist()
@@ -280,26 +340,102 @@ class NexusXorPagesTest {
 
     @Test fun theScanIconOfTheRecipientFieldOpensTheScanner() {
         showSend(mutableStateOf(NexusSendUiState(visible = true, network = taira())))
-        // The field's trailing icon, as on SORA2's recipient screen.
-        compose.onNode(hasClickAction() and !hasSetTextAction() and hasAnyAncestor(hasTestTag("$PACKAGE_ID:id/NexusRecipientInput")),
-            useUnmergedTree = true).performClick()
+        compose.onNodeWithContentDescription(text(R.string.wallet_scan_recipient)).performClick()
         compose.runOnIdle { assertEquals(listOf("scan"), events) }
     }
 
-    @Test fun theReviewIsTheSora2ConfirmationWithTheExactTransfer() {
+    @Test fun anAddressOfSora2IsOfferedToItsFormWhereThePillsAre() {
+        recipient.value = SendRecipientState(text = "cnAddress", notice = SendRecipientNotice.OtherNetwork(WalletNetworkId.SORA2, "cnAddress"))
+        showSend(mutableStateOf(NexusSendUiState(visible = true, network = taira())))
+        compose.onNodeWithText(text(R.string.send_other_network, "SORA2")).assertExists()
+        compose.onNodeWithText(text(R.string.portfolio_send_on, "SORA2")).assertDoesNotExist()
+        compose.runOnIdle { networks.value = SendNetworks(listOf(SendNetworkPill(WalletNetworkId.SORA2, "SORA2", false), SendNetworkPill(WalletNetworkId.TAIRA, "Taira", true)), WalletNetworkId.TAIRA) }
+        compose.onNodeWithText(text(R.string.portfolio_send_on, "SORA2")).performClick()
+        compose.runOnIdle { assertEquals(listOf("switch:sora2:cnAddress"), events) }
+    }
+
+    @Test fun theReviewIsTheSora2ReviewWithTheExactTransfer() {
         val state = mutableStateOf(NexusSendUiState(visible = true, network = taira(), recipient = peer, amount = "12.5", prepared = prepared()))
-        showSend(state)
-        compose.onNodeWithText(peer).assertExists()
-        compose.onNodeWithText("Taira · Testnet").assertExists()
+        recipient.value = chosen("Savings"); showSend(state)
+        compose.onNodeWithText("Savings").assertExists()
+        compose.onNodeWithText("12.5 XOR").assertExists()
+        compose.onNodeWithText("Taira · ${text(R.string.network_tag_testnet)}").performScrollTo().assertExists()
         compose.onNodeWithText("0.01 XOR").assertExists()
-        compose.onNodeWithText(text(R.string.wallet_total_xor, "12.51")).assertExists()
-        compose.onNodeWithText(text(R.string.wallet_available_xor, "25${nbsp}000")).assertExists()
-        node(R.string.wallet_review_network).assertExists()
-        compose.onNodeWithText(peer).performClick()
-        node(R.string.common_confirm).performScrollTo().performClick()
+        node(R.string.send_total).performScrollTo().assertExists()
+        compose.onNodeWithText("12.51 XOR").assertExists()
+        compose.onNodeWithContentDescription(peer).performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.send_amount, "12.5 XOR")).performClick()
         compose.runOnIdle { assertEquals(listOf("copy:$peer", "confirm"), events) }
-        compose.runOnIdle { state.value = state.value.copy(submitting = true) }
-        node(R.string.common_confirm).assertDoesNotExist()
+        // A name is shown only for the very address that is sent to.
+        compose.runOnIdle { recipient.value = SendRecipientState(chosen = SendRecipientItem("another", "Savings")) }
+        compose.onNodeWithText("Savings").assertDoesNotExist()
+        compose.onNodeWithText("12.5 XOR").assertExists()
+    }
+
+    private fun status(id: String) = compose.onNodeWithTag("$PACKAGE_ID:id/send.status.$id", useUnmergedTree = true)
+
+    @Test fun fromConfirmOnTheScreenIsTheTransfersStatus() {
+        val confirmed = NexusSendUiState(visible = true, network = taira(), recipient = peer, amount = "12.5",
+            prepared = prepared(), submitting = true, stage = NexusSendStage.PREPARING, confirmedAtMillis = 1_000)
+        val state = mutableStateOf(confirmed)
+        showSend(state)
+        // No form, no spinner and nothing to press until the transfer is on its way.
+        compose.onNodeWithTag(review, useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.send_amount, "12.5 XOR")).assertDoesNotExist()
+        compose.onNodeWithText("12.5 XOR").assertExists()
+        status("close").assertDoesNotExist()
+        for ((stage, word) in listOf(
+            NexusSendStage.PREPARING to R.string.send_status_preparing,
+            NexusSendStage.SIGNING to R.string.send_status_signing,
+            NexusSendStage.SENDING to R.string.send_status_sending,
+            NexusSendStage.RECEIVED to R.string.send_status_confirming,
+        )) {
+            compose.runOnIdle { state.value = confirmed.copy(stage = stage, submitting = !stage.isHandedOver) }
+            status("word").assertTextEquals(text(word))
+            for (end in listOf("done", "details", "elapsed", "note")) status(end).assertDoesNotExist()
+        }
+        // Once it has left the phone it can be closed; it goes on without the screen.
+        status("close").performClick()
+        compose.runOnIdle {
+            assertEquals("close", events.removeAt(events.lastIndex))
+            state.value = state.value.copy(stage = NexusSendStage.CHECKING)
+        }
+        status("word").assertTextEquals(text(R.string.send_status_checking))
+        status("note").assertTextEquals(text(R.string.wallet_submission_uncertain))
+        compose.runOnIdle {
+            state.value = state.value.copy(stage = NexusSendStage.SUCCEEDED, succeededAtMillis = 2_430,
+                result = NexusSendResult("local", sentHash, "COMMITTED_PENDING_RECONCILIATION"))
+        }
+        status("word").assertTextEquals(text(R.string.common_sent))
+        status("elapsed").assertTextEquals(text(R.string.send_status_seconds,
+            SendStatusFormat.elapsed(1_000, 2_430, compose.activity.resources.configuration.locales[0])!!))
+        status("note").assertDoesNotExist()
+        status("close").assertDoesNotExist()
+        status("details").performClick()
+        status("done").performClick()
+        compose.runOnIdle { assertEquals(listOf("details", "close"), events) }
+        // Details is the transfer's own page: done, although its journal row still waits for its proofs.
+        compose.runOnIdle { state.value = state.value.copy(detailsShown = true) }
+        node(R.string.status_successful).assertExists()
+        node(R.string.wallet_transfer_complete).assertExists()
+    }
+
+    @Test fun aTransferThatDidNotGoThroughSaysWhichWayAndWhatToDo() {
+        val state = mutableStateOf(NexusSendUiState(visible = true, network = taira(), recipient = peer, amount = "12.5",
+            prepared = prepared(), stage = NexusSendStage.REJECTED, result = NexusSendResult("local", sentHash, "REJECTED")))
+        showSend(state)
+        for ((stage, shown) in listOf(
+            NexusSendStage.REJECTED to (R.string.tx_outcome_not_sent_title to R.string.wallet_submission_failed),
+            NexusSendStage.EXPIRED to (R.string.send_status_expired to R.string.wallet_submission_failed),
+            NexusSendStage.UNKNOWN to (R.string.wallet_transaction_status_unknown to R.string.wallet_submission_uncertain),
+        )) {
+            compose.runOnIdle { state.value = state.value.copy(stage = stage) }
+            status("word").assertTextEquals(text(shown.first))
+            status("note").assertTextEquals(text(shown.second))
+            status("done").assertExists()
+            status("details").assertExists()
+            status("elapsed").assertDoesNotExist()
+        }
     }
 
     @Test fun theOutcomeIsTheSora2TransactionPage() {

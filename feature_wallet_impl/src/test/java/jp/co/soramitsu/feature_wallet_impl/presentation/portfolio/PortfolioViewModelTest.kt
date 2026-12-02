@@ -810,10 +810,10 @@ class PortfolioViewModelTest {
         advanceUntilIdle()
         assertEquals(listOf(SAVINGS), fake.selected)
         assertNull(vm.sheet.value)
-        // The host asks which network, if this wallet has a choice, then SORA2's own Send.
+        // The host opens the Send form, which has this wallet's networks on top.
         assertEquals(listOf(PortfolioEffect.ContinueAction(WalletAction.SEND, SAVINGS)), effects)
         vm.openSora2Action(WalletAction.SEND)
-        verify { assetsRouter.showContacts(AssetHolder.XOR_ASSET_ID) }
+        verify { assetsRouter.showSend(AssetHolder.XOR_ASSET_ID, anyNetwork = true) }
         vm.onQuickReceive()
         assertEquals(PortfolioSheet.PickWallet(WalletAction.RECEIVE), vm.sheet.value)
         vm.onPickWallet(WalletAction.RECEIVE, SAVINGS)
@@ -823,14 +823,14 @@ class PortfolioViewModelTest {
         verify { walletRouter.openQrCodeFlow() }
     }
 
-    @Test fun `selected wallet quick actions open contacts and receive directly`() = runTest {
+    @Test fun `selected wallet quick actions open the Send form and receive directly`() = runTest {
         val vm = viewModel(source())
         vm.selectWallet(MAIN)
         advanceUntilIdle()
         vm.onQuickSend()
         vm.onQuickReceive()
         assertNull(vm.sheet.value)
-        verify { assetsRouter.showContacts(AssetHolder.XOR_ASSET_ID) }
+        verify { assetsRouter.showSend(AssetHolder.XOR_ASSET_ID, anyNetwork = true) }
         verify { walletRouter.openQrCodeFlow() }
     }
 
@@ -862,14 +862,14 @@ class PortfolioViewModelTest {
         verify { assetsRouter.showFullAssetsSettings() }
     }
 
-    @Test fun `send uses contacts for sora2 and the matching nexus account for nexus holdings`() = runTest {
+    @Test fun `send uses the sora2 form for sora2 and the matching nexus account for nexus holdings`() = runTest {
         val fake = source()
         val vm = viewModel(fake)
         val effects = effectsOf(vm)
         vm.send(savingsXor.key)
         advanceUntilIdle()
         assertEquals(listOf(SAVINGS), fake.selected)
-        verify { assetsRouter.showContacts(xor.id) }
+        verify { assetsRouter.showSend(xor.id, anyNetwork = false) }
         vm.send(mainMinamoto.key)
         advanceUntilIdle()
         assertEquals(listOf(PortfolioEffect.OpenNexusSend(MAIN, WalletNetworkId.MINAMOTO, mainMinamoto.address, null, null)), effects)
@@ -883,7 +883,7 @@ class PortfolioViewModelTest {
         advanceUntilIdle()
         assertEquals(listOf(PortfolioEffect.Message(R.string.portfolio_sample_handoff_off)), effects)
         assertTrue(fake.selected.isEmpty())
-        verify(exactly = 0) { assetsRouter.showContacts(any()) }
+        verify(exactly = 0) { assetsRouter.showSend(any(), any()) }
     }
 
     @Test fun `send requires a holding that is still present visible and sendable after the switch`() = runTest {
@@ -898,7 +898,7 @@ class PortfolioViewModelTest {
             gate.complete(Unit)
             advanceUntilIdle()
         }
-        verify(exactly = 0) { assetsRouter.showContacts(any()) }
+        verify(exactly = 0) { assetsRouter.showSend(any(), any()) }
     }
 
     @Test fun `nexus send and details require a fresh tap when the source address changes`() = runTest {
@@ -940,7 +940,7 @@ class PortfolioViewModelTest {
         advanceUntilIdle()
         assertTrue(fake.selected.isEmpty())
         assertTrue(sample.selected.isEmpty())
-        verify(exactly = 0) { assetsRouter.showContacts(any()) }
+        verify(exactly = 0) { assetsRouter.showSend(any(), any()) }
         verify(exactly = 0) { assetsRouter.showAssetDetails(any()) }
     }
 
@@ -1038,7 +1038,7 @@ class PortfolioViewModelTest {
         vm.openAssetDetails(mainXor.key)
         runCurrent()
         assertEquals(listOf(SAVINGS), fake.selected)
-        verify(exactly = 0) { assetsRouter.showContacts(any()) }
+        verify(exactly = 0) { assetsRouter.showSend(any(), any()) }
         verify(exactly = 0) { assetsRouter.showAssetDetails(any()) }
         gate.complete(Unit)
         advanceUntilIdle()

@@ -70,6 +70,12 @@
     <string name="hashi_bridge_error_allowance">Die Freigabe ist nicht wirksam geworden. Es wurde nichts eingezahlt.</string>
     <string name="hashi_bridge_error_pending">Eine frühere Transaktion ist noch ausstehend. Versuche es erneut, sobald sie bestätigt ist.</string>
     <string name="hashi_bridge_error_cost_changed">Die Kosten sind gestiegen. Prüfe sie und bestätige erneut.</string>
+    <string name="hashi_bridge_error_payout_changed">Der Betrag, den du auf Ethereum erhältst, hat sich geändert. Prüfe ihn und bestätige erneut.</string>
+    <string name="hashi_bridge_confirm_approval">Mit dieser Bestätigung wird auch eine Token-Freigabe signiert: Der Bridge-Vertrag %2$s darf %1$s von deinem Ethereum-Konto einziehen.</string>
+    <string name="hashi_bridge_confirm_approval_reset">Zuerst wird die frühere Freigabe in einer eigenen Transaktion auf 0 gesetzt.</string>
+    <string name="hashi_bridge_spender">Freigabe für (Bridge-Vertrag)</string>
+    <string name="hashi_bridge_ethereum_backup">Nur die Wiederherstellungsphrase stellt dieses Ethereum-Konto wieder her. Ein Raw Seed oder ein JSON-Backup stellt nur das SORA-Konto wieder her.</string>
+    <string name="hashi_bridge_claim_amount_changed">Die Bridge hat %1$s bestätigt. Als du die Überweisung bestätigt hast, wurden %2$s erwartet.</string>
     <string name="hashi_bridge_error_limit">Das Bridge-Limit für diesen Token ist erreicht. Versuche einen kleineren Betrag oder später erneut.</string>
     <string name="hashi_bridge_fee_sora">SORA-Netzwerkgebühr</string>
     <string name="hashi_bridge_fee_ethereum">Ethereum-Gas</string>

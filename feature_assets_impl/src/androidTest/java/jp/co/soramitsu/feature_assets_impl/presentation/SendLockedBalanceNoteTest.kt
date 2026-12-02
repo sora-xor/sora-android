@@ -35,6 +35,9 @@ import jp.co.soramitsu.common.presentation.compose.components.NetworkFeeUnavaila
 import jp.co.soramitsu.common.presentation.compose.components.previewAssetAmountInputState
 import jp.co.soramitsu.common.presentation.compose.theme.SoraAppTheme
 import jp.co.soramitsu.common.util.AppStoreListing
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendButton
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendRecipientItem
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendRecipientState
 import jp.co.soramitsu.common_wallet.presentation.compose.send.SendScreen
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -63,20 +66,16 @@ class SendLockedBalanceNoteTest {
             SoraAppTheme(darkTheme = false) {
                 Column {
                     SendScreen(
-                        address = "cnVkoGs3rEMqLqY27c2nfVXJRGdzNJk2ns78DcqtppaSRe8qm",
-                        icon = null,
-                        onAddressClick = {},
-                        onAddressLongClick = {},
-                        inputState = previewAssetAmountInputState,
+                        recipient = SendRecipientState(chosen = SendRecipientItem("cnVkoGs3rEMqLqY27c2nfVXJRGdzNJk2ns78DcqtppaSRe8qm")),
+                        recipientActions = NoRecipientActions,
+                        inputState = previewAssetAmountInputState.copy(amount = java.math.BigDecimal.ONE),
                         onAmountChange = {},
                         onSelectToken = {},
                         onFocusChange = {},
+                        button = SendButton.Review(enabled = feeUnavailable == null),
                         onReviewClick = {},
                         feeAmount = "0.007 XOR",
                         feeFiat = "$0.01",
-                        feeLoading = false,
-                        reviewEnabled = feeUnavailable == null,
-                        shouldTransactionReminderInsufficientWarningBeShown = false,
                         feeUnavailable = feeUnavailable,
                         lockedNote = lockedNote,
                         readOnly = false,

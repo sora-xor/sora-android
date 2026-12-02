@@ -4,8 +4,9 @@ import java.io.ByteArrayOutputStream
 import java.math.BigInteger
 
 /**
- * Recursive Length Prefix encoding (Ethereum yellow paper, appendix B). Only encoding is needed:
- * the wallet writes its own transactions and never parses RLP from the network.
+ * Recursive Length Prefix encoding (Ethereum yellow paper, appendix B). The wallet writes its own
+ * transactions and never parses RLP from the network; [readList] only reads back the wallet's own
+ * saved transactions, to check them against the transfer they belong to.
  */
 object Rlp {
 
@@ -60,6 +61,56 @@ object Rlp {
         }
         out.write(body)
         return out.toByteArray()
+    }
+
+    /**
+     * The items of the single RLP list that starts at [offset] and ends exactly at the end of
+     * [bytes]: each string item's bytes, null for a nested list. Anything malformed (a length past
+     * the end, trailing bytes, a non-canonical length) throws [IllegalArgumentException].
+     */
+    fun readList(bytes: ByteArray, offset: Int = 0): List<ByteArray?> {
+        val (start, length, isList) = header(bytes, offset)
+        require(isList && start + length == bytes.size) { "RLP_INVALID" }
+        val end = start + length
+        val items = mutableListOf<ByteArray?>()
+        var position = start
+        while (position < end) {
+            val (itemStart, itemLength, nested) = header(bytes, position)
+            require(itemStart + itemLength <= end) { "RLP_INVALID" }
+            items += if (nested) null else bytes.copyOfRange(itemStart, itemStart + itemLength)
+            position = itemStart + itemLength
+        }
+        return items
+    }
+
+    /** (payload start, payload length, is a list) of the item at [position], within [bytes]. */
+    private fun header(bytes: ByteArray, position: Int): Triple<Int, Int, Boolean> {
+        require(position >= 0 && position < bytes.size) { "RLP_INVALID" }
+        val first = bytes[position].toInt() and 0xff
+        val (start, length, isList) = when {
+            first < SHORT_STRING -> Triple(position, 1, false)
+            first <= LONG_STRING -> {
+                // One byte below 0x80 is written as itself, never with a length in front.
+                require(first != SHORT_STRING + 1 || position + 1 >= bytes.size || (bytes[position + 1].toInt() and 0xff) >= SHORT_STRING) {
+                    "RLP_INVALID"
+                }
+                Triple(position + 1, first - SHORT_STRING, false)
+            }
+            first < SHORT_LIST -> longHeader(bytes, position, first - LONG_STRING, false)
+            first <= LONG_LIST -> Triple(position + 1, first - SHORT_LIST, true)
+            else -> longHeader(bytes, position, first - LONG_LIST, true)
+        }
+        require(length >= 0 && start.toLong() + length <= bytes.size) { "RLP_INVALID" }
+        return Triple(start, length, isList)
+    }
+
+    private fun longHeader(bytes: ByteArray, position: Int, lengthOfLength: Int, isList: Boolean): Triple<Int, Int, Boolean> {
+        require(lengthOfLength in 1..4 && position.toLong() + lengthOfLength < bytes.size) { "RLP_INVALID" }
+        require(bytes[position + 1] != 0.toByte()) { "RLP_INVALID" }
+        var length = 0L
+        for (index in 1..lengthOfLength) length = (length shl 8) or (bytes[position + index].toLong() and 0xff)
+        require(length in 56..Int.MAX_VALUE.toLong()) { "RLP_INVALID" }
+        return Triple(position + 1 + lengthOfLength, length.toInt(), isList)
     }
 
     private const val SHORT_STRING = 0x80

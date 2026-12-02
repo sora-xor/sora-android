@@ -52,7 +52,11 @@ interface AssetsRouter {
 
     fun showTxList(assetId: String)
 
-    fun showContacts(tokenId: String)
+    /**
+     * Opens the Send form with [tokenId] chosen and nobody to send it to yet. [anyNetwork]: the
+     * wallet home's Send, which is on none of the networks: the form offers all of them.
+     */
+    fun showSend(tokenId: String, anyNetwork: Boolean)
 
     fun showFullAssetsSettings()
 

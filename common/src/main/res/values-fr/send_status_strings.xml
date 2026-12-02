@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="send_status_preparing">Préparation</string>
+    <string name="send_status_signing">Signature</string>
+    <string name="send_status_sending">Envoi</string>
+    <string name="send_status_confirming">Confirmation</string>
+    <string name="send_status_checking">Vérification en cours</string>
+    <string name="send_status_expired">Expirée</string>
+    <string name="send_status_details">Détails</string>
+    <string name="send_status_seconds">%1$s s</string>
+</resources>

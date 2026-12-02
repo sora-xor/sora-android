@@ -70,6 +70,12 @@
     <string name="hashi_bridge_error_allowance">لم تُفعَّل الموافقة. لم يُودَع شيء.</string>
     <string name="hashi_bridge_error_pending">توجد معاملة سابقة ما زالت معلّقة. حاول مرة أخرى بعد تأكيدها.</string>
     <string name="hashi_bridge_error_cost_changed">ارتفعت التكلفة. راجعها وأكّد مرة أخرى.</string>
+    <string name="hashi_bridge_error_payout_changed">تغيّر المبلغ الذي ستستلمه على Ethereum. راجعه وأكّد مرة أخرى.</string>
+    <string name="hashi_bridge_confirm_approval">هذا التأكيد يوقّع أيضًا موافقة على الرمز: يستطيع عقد الجسر %2$s سحب %1$s من حسابك على Ethereum.</string>
+    <string name="hashi_bridge_confirm_approval_reset">أولًا تُعاد الموافقة السابقة إلى 0 في معاملة مستقلة.</string>
+    <string name="hashi_bridge_spender">الجهة المصرّح لها (عقد الجسر)</string>
+    <string name="hashi_bridge_ethereum_backup">عبارة الاسترداد وحدها تستعيد حساب Ethereum هذا. الرمز السري (Raw Seed) أو نسخة JSON الاحتياطية يستعيدان حساب SORA فقط.</string>
+    <string name="hashi_bridge_claim_amount_changed">وافق الجسر على %1$s. عند تأكيدك التحويل كان المتوقع %2$s.</string>
     <string name="hashi_bridge_error_limit">تم بلوغ حد الجسر لهذا الرمز. جرّب مبلغًا أصغر أو حاول لاحقًا.</string>
     <string name="hashi_bridge_fee_sora">رسوم شبكة SORA</string>
     <string name="hashi_bridge_fee_ethereum">غاز Ethereum</string>

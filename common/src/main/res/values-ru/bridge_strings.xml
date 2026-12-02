@@ -70,6 +70,12 @@
     <string name="hashi_bridge_error_allowance">Одобрение не вступило в силу. Депозит не выполнен.</string>
     <string name="hashi_bridge_error_pending">Предыдущая транзакция ещё не подтверждена. Повторите попытку после её подтверждения.</string>
     <string name="hashi_bridge_error_cost_changed">Стоимость выросла. Проверьте её и подтвердите снова.</string>
+    <string name="hashi_bridge_error_payout_changed">Сумма, которую вы получите в Ethereum, изменилась. Проверьте её и подтвердите снова.</string>
+    <string name="hashi_bridge_confirm_approval">Этим подтверждением также подписывается одобрение токена: контракт моста %2$s сможет списать %1$s с вашего аккаунта Ethereum.</string>
+    <string name="hashi_bridge_confirm_approval_reset">Сначала прежнее одобрение обнуляется отдельной транзакцией.</string>
+    <string name="hashi_bridge_spender">Кому разрешено списание (контракт моста)</string>
+    <string name="hashi_bridge_ethereum_backup">Этот аккаунт Ethereum восстанавливает только фраза восстановления. Raw seed или резервная копия JSON восстанавливают только аккаунт SORA.</string>
+    <string name="hashi_bridge_claim_amount_changed">Мост одобрил %1$s. Когда вы подтверждали перевод, ожидалось %2$s.</string>
     <string name="hashi_bridge_error_limit">Достигнут лимит моста для этого токена. Попробуйте меньшую сумму или повторите позже.</string>
     <string name="hashi_bridge_fee_sora">Комиссия сети SORA</string>
     <string name="hashi_bridge_fee_ethereum">Газ Ethereum</string>

@@ -119,16 +119,30 @@ class HashiBridgeViewModel @Inject constructor(
         service.resumeMonitoring()
     }
 
-    private suspend fun loadAssets(preselected: String?) {
+    /**
+     * The tokens that can cross, with the balance the wallet has saved for each. Before an
+     * account's first balance read the wallet's saved row is a placeholder of 0, which cannot be
+     * told from an empty balance: a 0 is therefore not printed at all, so a funded token never
+     * reads "0". The list is read again each time the picker opens, once the balances are in.
+     */
+    private suspend fun readAssets(): List<HashiAssetItem> {
         val registered = runCatching { service.registeredAssets().map { it.assetId }.toSet() }.getOrDefault(emptySet())
-        val items = assetsInteractor.getWhitelistAssets()
+        return assetsInteractor.getWhitelistAssets()
             .filter { it.token.id.lowercase() in registered }
             .map { asset ->
                 HashiAssetItem(
                     token = asset.token,
-                    balance = asset.token.printBalance(asset.balance.transferable, numbers, AssetHolder.ROUNDING),
+                    balance = if (asset.balance.transferable.signum() > 0) {
+                        asset.token.printBalance(asset.balance.transferable, numbers, AssetHolder.ROUNDING)
+                    } else {
+                        ""
+                    },
                 )
             }
+    }
+
+    private suspend fun loadAssets(preselected: String?) {
+        val items = readAssets()
         _state.update { it.copy(assets = items) }
         val initial = items.firstOrNull { it.token.id.equals(preselected, ignoreCase = true) }
         if (initial != null) onSelectAsset(initial.token.id) else if (preselected == null) _state.update { it.copy(pickerOpen = items.isNotEmpty()) }
@@ -157,7 +171,13 @@ class HashiBridgeViewModel @Inject constructor(
         selected?.let { item -> viewModelScope.launch { applySelection(item) } }
     }
 
-    fun onOpenPicker() = _state.update { it.copy(pickerOpen = true) }
+    fun onOpenPicker() {
+        _state.update { it.copy(pickerOpen = true) }
+        // The balances may have been read since the screen opened: show them as they are now.
+        viewModelScope.launch {
+            runCatching { readAssets() }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { items -> _state.update { it.copy(assets = items) } }
+        }
+    }
 
     fun onClosePicker() = _state.update { it.copy(pickerOpen = false) }
 
@@ -234,7 +254,7 @@ class HashiBridgeViewModel @Inject constructor(
                 _state.value.ethereumAccount?.let { address ->
                     runCatching {
                         // Ether pays its own gas: Max leaves the deposit's gas in the account.
-                        val reserve = if (asset.isNativeEther) service.etherDepositReserve() else java.math.BigInteger.ZERO
+                        val reserve = if (asset.isNativeEther) service.etherDepositReserve(checkNotNull(account)) else java.math.BigInteger.ZERO
                         service.tokenBalance(asset, address).subtract(reserve)
                     }.getOrNull()?.takeIf { it.signum() > 0 }?.let { HashiAmounts.fromUnits(it, asset.ethDecimals) }
                 }
@@ -298,8 +318,8 @@ class HashiBridgeViewModel @Inject constructor(
 
     private fun confirmOf(quote: OutgoingQuote, item: HashiAssetItem) = HashiConfirmUi(
         title = resources.getString(R.string.hashi_bridge_to_ethereum),
-        amount = texts.amount(quote.soraAmount, quote.asset.soraPrecision, item.token.symbol),
-        receive = texts.amount(quote.ethAmount, quote.asset.ethDecimals, item.token.symbol),
+        amount = texts.amountExact(quote.soraAmount, quote.asset.soraPrecision, item.token.symbol),
+        receive = texts.amountExact(quote.ethAmount, quote.asset.ethDecimals, item.token.symbol),
         from = account?.substrateAddress.orEmpty(),
         // What will be signed, not what the field shows now.
         to = EthAddress.checksum(quote.recipient),
@@ -309,11 +329,17 @@ class HashiBridgeViewModel @Inject constructor(
 
     private fun confirmOf(quote: IncomingQuote, item: HashiAssetItem) = HashiConfirmUi(
         title = resources.getString(R.string.hashi_bridge_to_sora),
-        amount = texts.amount(quote.ethAmount, quote.asset.ethDecimals, item.token.symbol),
-        receive = texts.amount(quote.soraAmount, quote.asset.soraPrecision, item.token.symbol),
+        amount = texts.amountExact(quote.ethAmount, quote.asset.ethDecimals, item.token.symbol),
+        receive = texts.amountExact(quote.soraAmount, quote.asset.soraPrecision, item.token.symbol),
         from = _state.value.ethereumAccount.orEmpty(),
         to = account?.substrateAddress.orEmpty(),
         fees = listOf(texts.gas(quote.gasCostEstimate)),
+        // The one PIN also signs the token approvals the deposit needs: they are named here.
+        notes = if (quote.needsApprove) {
+            texts.approvalNotes(texts.amountExact(quote.ethAmount, quote.asset.ethDecimals, item.token.symbol), quote.needsApproveZero)
+        } else {
+            emptyList()
+        },
     )
 
     fun onDismissConfirm() {
@@ -345,7 +371,7 @@ class HashiBridgeViewModel @Inject constructor(
                 }
                 clearQuote()
                 showWhenInFront {
-                    walletRouter.openHashiBridgeTransfer(record.id)
+                    walletRouter.openHashiBridgeTransfer(record.id, replacingForm = true)
                     true
                 }
             } catch (cancel: CancellationException) {

@@ -40,6 +40,7 @@ import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsDatasour
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserDatasource
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserRepository
 import jp.co.soramitsu.feature_account_api.domain.interfaces.WalletRemovalListener
+import jp.co.soramitsu.feature_account_api.domain.interfaces.WalletBridgeTransfersInFlight
 import jp.co.soramitsu.feature_account_impl.data.repository.UserRepositoryImpl
 import jp.co.soramitsu.feature_account_impl.data.repository.UserRepositorySr25519Crypto
 import jp.co.soramitsu.feature_account_impl.data.repository.datasource.PrefsUserDatasource
@@ -62,6 +63,7 @@ class AccountFeatureModule {
         userRepositorySr25519Crypto: UserRepositorySr25519Crypto,
         phoneScreenLock: PhoneScreenLock,
         removalListeners: Provider<Set<@JvmSuppressWildcards WalletRemovalListener>>,
+        bridgeTransfersInFlight: WalletBridgeTransfersInFlight,
     ): UserRepository =
         UserRepositoryImpl(
             ud,
@@ -73,6 +75,7 @@ class AccountFeatureModule {
             userRepositorySr25519Crypto,
             phoneScreenLock,
             removalListeners,
+            bridgeTransfersInFlight,
         )
 
     /**

@@ -346,7 +346,6 @@
     <string name="tx_outcome_screen_needs_network">This screen needs the SORA network to check fees, and it can\'t be reached right now. Check your internet connection and try again. Your funds are safe on the blockchain.</string>
     <string name="tx_outcome_waiting_title">Submitted, waiting for confirmation</string>
     <string name="wallet_assets_unavailable">Assets unavailable</string>
-    <string name="wallet_available_xor">Available: %1$s XOR</string>
     <string name="wallet_backup_options">Wallet and backup options</string>
     <string name="wallet_chart_insufficient">Price history needs at least two dated observations.</string>
     <string name="wallet_chart_range_all">All</string>
@@ -472,15 +471,8 @@
     <string name="wallet_receive_on_notice">Each network has its own address. Share the address of the network the sender uses.</string>
     <string name="wallet_restore_backup_confirm">I have a recovery phrase or a working backup for every wallet on this phone.</string>
     <string name="wallet_restore_cancel_pending">Cancel restart and restore</string>
-    <string name="wallet_review_network">Check the recipient and network before sending.</string>
     <string name="wallet_scan_recipient">Scan recipient address</string>
     <string name="wallet_scan_unavailable">Camera access is unavailable. Paste the recipient address, or enable Camera in Settings.</string>
-    <string name="wallet_send_network_notice">Use a recipient address from %1$s.</string>
-    <string name="wallet_send_not_live">Sending on %1$s starts when the network launches.</string>
-    <string name="wallet_send_on">Send on</string>
-    <string name="wallet_send_on_notice">The recipient needs an address on the network you choose.</string>
-    <string name="wallet_send_paused">Sending on %1$s is paused right now.</string>
-    <string name="wallet_send_xor">Send XOR</string>
     <string name="wallet_status_checking">Checking transaction status</string>
     <string name="wallet_status_failed">Not completed</string>
     <string name="wallet_status_pending">Pending confirmation</string>
@@ -488,7 +480,6 @@
     <string name="wallet_submission_uncertain">The network has not confirmed the outcome. Check Activity before sending again to avoid a duplicate transfer.</string>
     <string name="wallet_swap_direction">Reverse the tokens you pay and receive</string>
     <string name="wallet_technical_details">Technical details</string>
-    <string name="wallet_total_xor">Total: %1$s XOR</string>
     <string name="wallet_transfer_complete">Your transfer is complete.</string>
     <string name="wallet_transfer_pending">Your transfer is awaiting confirmation. Follow its progress in Activity.</string>
     <string name="asset_add_to_favorites">Add %1$s to favorites</string>

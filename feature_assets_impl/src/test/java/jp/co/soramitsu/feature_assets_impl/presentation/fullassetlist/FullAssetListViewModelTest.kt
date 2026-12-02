@@ -134,6 +134,36 @@ class FullAssetListViewModelTest {
     }
 
     @Test
+    fun `an empty priced token beside a held token without a price shows no total, never zero`() = runTest {
+        // XOR has a price and a balance of 0; 1 VAL is held and has no price. The header said "$0".
+        val emptyXor = TestAssets.xorAsset(BigDecimal.ZERO).copy(token = TestTokens.xorToken.copy(fiatPrice = 2.0, fiatSymbol = "$"))
+        val viewModel = viewModel(visible = flowOf(listOf(emptyXor, valAsset)), all = listOf(emptyXor, valAsset))
+        advanceUntilIdle()
+        assertEquals("the list's worth is unknown, not $0", "", viewModel.state.value.fiatSum)
+
+        // Nothing is held at all: $0 is the truth and stays.
+        val nothing = viewModel(visible = flowOf(listOf(emptyXor)), all = listOf(emptyXor))
+        advanceUntilIdle()
+        assertTrue(nothing.state.value.fiatSum, nothing.state.value.fiatSum.contains("0"))
+
+        // The held token without a price is one Polkaswap does not list (shown on top, marked):
+        // the list on screen is still not worth "$0".
+        val unpricedNotListed = TestAssets.ethAsset(BigDecimal("5")).let { it.copy(token = it.token.copy(fiatPrice = null)) }
+        val beside = viewModel(visible = flowOf(listOf(emptyXor)), all = listOf(emptyXor), notListed = flowOf(listOf(unpricedNotListed)))
+        advanceUntilIdle()
+        assertTrue(beside.state.value.topList.any { it.notListed })
+        assertEquals("", beside.state.value.fiatSum)
+
+        // All of it reserved, nothing transferable: still held, still not "$0".
+        val reservedOnly = unpricedNotListed.copy(
+            balance = unpricedNotListed.balance.copy(transferable = BigDecimal.ZERO, reserved = BigDecimal("5"), total = BigDecimal("5")),
+        )
+        val reserved = viewModel(visible = flowOf(listOf(emptyXor)), all = listOf(emptyXor), notListed = flowOf(listOf(reservedOnly)))
+        advanceUntilIdle()
+        assertEquals("", reserved.state.value.fiatSum)
+    }
+
+    @Test
     fun `a search that finds only holdings without a price shows no total`() = runTest {
         val viewModel = viewModel()
         advanceUntilIdle()

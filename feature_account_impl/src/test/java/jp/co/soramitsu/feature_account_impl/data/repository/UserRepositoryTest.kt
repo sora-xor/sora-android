@@ -72,6 +72,7 @@ import jp.co.soramitsu.feature_account_api.domain.model.RetainedWallet
 import jp.co.soramitsu.feature_account_api.domain.model.UnavailableWalletReason
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserDatasource
 import jp.co.soramitsu.feature_account_api.domain.interfaces.WalletRemovalListener
+import jp.co.soramitsu.feature_account_api.domain.interfaces.WalletBridgeTransfersInFlight
 import jp.co.soramitsu.feature_account_api.domain.model.OnboardingState
 import jp.co.soramitsu.feature_account_api.domain.model.WalletDeletionPreview
 import jp.co.soramitsu.feature_account_api.domain.model.WalletDeletionScope
@@ -1067,6 +1068,45 @@ class UserRepositoryTest {
                 any(),
             )
         }
+    }
+
+    @Test
+    fun `an account with a bridge transaction on its way is not removed`() = runTest {
+        val address = "accountAddress"
+        coEvery { accountDao.getAccounts() } returns listOf(
+            SoraAccountLocal(address, "Primary")
+        )
+        coEvery {
+            walletIdentityDao.countUnresolvedTransactionsForJournal(listOf(address))
+        } returns 0
+        // The wallet's own journal is clear; the bridge has a signed transaction out.
+        var inFlight = 1
+        val asked = mutableListOf<Set<String>>()
+        val repository = UserRepositoryImpl(
+            userDatasource,
+            credentialsDatasource,
+            db,
+            coroutineManager,
+            languagesHolder,
+            runtimeManager,
+            userRepositorySr25519Crypto,
+            phoneScreenLock,
+            bridgeTransfersInFlight = WalletBridgeTransfersInFlight { wallets ->
+                asked += wallets
+                inFlight.also { if (it < 0) throw IllegalStateException("HASHI_STORE_UNREADABLE") }
+            },
+        )
+
+        val blocked = runCatching { repository.createWalletDeletionPreview(listOf(address)) }
+        // The same refusal as an unresolved transaction: the removal screen says to wait.
+        assertEquals("WALLET_DELETION_PENDING_TRANSACTIONS", blocked.exceptionOrNull()?.message)
+        assertEquals(listOf(setOf(address)), asked)
+
+        // Bridge files that cannot be read may hold such a transaction: not removed either.
+        inFlight = -1
+        val unreadable = runCatching { repository.createWalletDeletionPreview(listOf(address)) }
+        assertEquals("WALLET_DELETION_BRIDGE_TRANSFERS_UNREADABLE", unreadable.exceptionOrNull()?.message)
+        coVerify(exactly = 0) { walletIdentityDao.beginDeletionOperation(any(), any()) }
     }
 
     @Test

@@ -30,7 +30,6 @@
   <string name="add_liquidity_alert_text">Bạn sẽ kiếm được tương ứng với tỷ lệ chia sẻ của bạn trong pool từ việc cung cấp thanh khoản.</string>
   <string name="add_liquidity_confirmation_title">Xác nhận cung cấp</string>
   <string name="add_node_name_already_existing">Node với tên này đã được thêm vào</string>
-  <string name="address_not_found_1">Không tìm thấy người nhận</string>
   <string name="amount_error_no_funds">Xin lỗi, bạn không có đủ tiền để chuyển số tiền đã chỉ định.</string>
   <string name="appearance_title">Hiện thị</string>
   <string name="apr_description">APR trong farm biểu thị lợi tức đầu tư hàng năm khi tham gia vào các hoạt động cung cấp thanh khoản DeFi hoặc đặt cược.</string>
@@ -183,7 +182,6 @@
   <string name="common_yesterday">Hôm qua</string>
   <string name="confirm_sending">Xác nhận gửi</string>
   <string name="confirn_supply_liquidity_first_provider_warning">Bạn là nhà cung cấp thanh khoản đầu tiên. Tỷ lệ  token bạn thêm vào sẽ là giá của pool này.</string>
-  <string name="contacts_search_results">Kết quả tìm kiếm</string>
   <string name="copy_to_clipboard">Sao chép vào khay nhớ tạm</string>
   <string name="create_account_title">Tạo tài khoản</string>
   <string name="create_backup_password_button_text">Đặt mật khẩu sao lưu</string>
@@ -205,7 +203,6 @@
   <string name="discovery_polkaswap_pools">Polkaswap pools</string>
   <string name="edit_farm">Chỉnh sửa farm</string>
   <string name="edit_view">Chỉnh sửa dạng xem</string>
-  <string name="empty_recent_recipients_2">Người nhận sẽ xuất hiện ở đây</string>
   <string name="enter_backup_password_title">Nhập mật khẩu dự phòng</string>
   <string name="enter_password_description">Nhập mật khẩu dự phòng cho tài khoản đã chọn để nhập</string>
   <string name="enter_password_title">Nhập mật khẩu</string>
@@ -337,7 +334,6 @@
   <string name="qr_code">Mã QR</string>
   <string name="receive_tokens">Nhận token</string>
   <string name="received_from_adar">Đã nhận từ ADAR</string>
-  <string name="recent_recipients">Người nhận gần đây</string>
   <string name="recipient_address">Địa chỉ người nhận</string>
   <string name="recovery_enter_passphrase_title">Nhập cụm mật khẩu ví gốc (Raw seed)</string>
   <string name="recovery_enter_seed_title">Nhập cụm mật khẩu ví gốc (Raw seed)</string>
@@ -385,7 +381,6 @@
   <string name="scan_qr_show_my_qr">Hiển thị mã QR của tôi</string>
   <string name="search_empty_state">Không có kết quả tìm kiếm</string>
   <string name="search_token_placeholder">Tìm kiếm theo ID nội dung, tên hoặc mã token</string>
-  <string name="select_account_address_1">Tìm kiếm hoặc thêm địa chỉ mới</string>
   <string name="select_account_import">Chọn tài khoản để nhập</string>
   <string name="select_node_add_custom_node">Thêm node tùy chỉnh</string>
   <string name="select_node_custom_node_edit_node">Chỉnh sửa node</string>

@@ -137,10 +137,49 @@ class HashiLiveMainnetTest {
             val claim = HashiClaimPlanner.plan(asset, request, request.to, request.amount)
             assertEquals(case.getValue("calldata").jsonPrimitive.content, EthHex.encode(claim.data))
             assertTrue(ethereum.isUsed(claim.contract, claim.txHash))
+            // Paid long ago: also as of the finalized block (the read that closes a transfer for good).
+            assertTrue(ethereum.isUsedFinalized(claim.contract, claim.txHash))
             val revert = runCatching { ethereum.estimateGas(request.to, claim.contract, claim.data) }.exceptionOrNull()
             println("LIVE claim ${case.getValue("requestHash").jsonPrimitive.content}: $revert ${(revert as? EthCallRevertedException)?.reason}")
             assertTrue(revert is EthCallRevertedException)
             assertEquals("txHash already used", (revert as EthCallRevertedException).reason)
+        }
+    }
+
+    @Test
+    fun `the public Ethereum endpoints answer at the finalized block, and SORA's node is SORA mainnet`() = runBlocking {
+        val latest = ethereum.blockNumber()
+        val finalized = ethereum.finalizedBlockNumber()
+        val account = EthHex.decode("0x9858EfFD232B4033E47d90003D41EC34EcaEda94")
+        val finalizedNonce = ethereum.finalizedNonce(account)
+        println("LIVE latest=$latest finalized=$finalized (behind by ${latest.subtract(finalized)}) finalizedNonce=$finalizedNonce genesis=${sora.genesisHash()}")
+        // Two epochs or more behind the head, and within what a public node keeps state for.
+        assertTrue(finalized < latest)
+        assertTrue(latest.subtract(finalized) < java.math.BigInteger.valueOf(1_000))
+        assertTrue(finalizedNonce <= ethereum.latestNonce(account))
+        assertEquals(HashiSoraRpcClient.SORA_MAINNET_GENESIS, sora.genesisHash())
+        // Each public endpoint on its own: every one answers the finalized reads, and the finalized
+        // block is the same block on all of them (the canonical check asks them all).
+        val block = HashiBridgeContract.ETHEREUM_RPC_ENDPOINTS.map { endpoint ->
+            val one = EthereumRpcClient(transport, listOf(endpoint))
+            val number = one.finalizedBlockNumber()
+            assertTrue(endpoint, one.finalizedNonce(account) <= one.latestNonce(account))
+            println("LIVE $endpoint finalized=$number")
+            number
+        }.minOrNull()!!
+        val finalizedBlock = ethereum.request("eth_getBlockByNumber", kotlinx.serialization.json.buildJsonArray { add(EthHex.quantity(block)); add(false) })
+            as kotlinx.serialization.json.JsonObject
+        val hash = (finalizedBlock["hash"] as kotlinx.serialization.json.JsonPrimitive).content
+        assertTrue(ethereum.isCanonicalBlock(block, EthHex.decodeFixed(hash, 32)))
+        assertFalse(ethereum.isCanonicalBlock(block, ByteArray(32) { 1 }))
+        // Each endpoint on its own names that block, and gives a receipt of one of its transactions
+        // with the block's hash (a receipt without it is never believed).
+        val transaction = EthHex.decodeFixed((finalizedBlock["transactions"]!!.jsonArray.first() as kotlinx.serialization.json.JsonPrimitive).content, 32)
+        HashiBridgeContract.ETHEREUM_RPC_ENDPOINTS.forEach { endpoint ->
+            val one = EthereumRpcClient(transport, listOf(endpoint))
+            assertTrue(endpoint, one.isCanonicalBlock(block, EthHex.decodeFixed(hash, 32)))
+            val receipt = checkNotNull(one.receipt(transaction)) { endpoint }
+            assertEquals(endpoint, hash, EthHex.encode(checkNotNull(receipt.blockHash)))
         }
     }
 

@@ -30,7 +30,6 @@
   <string name="add_liquidity_alert_text">شما متناسب با سهم خود از مخزن بابت تامین نقدینگی کارمزد دریافت خواهید کرد.</string>
   <string name="add_liquidity_confirmation_title">تاییدیه برای تامین</string>
   <string name="add_node_name_already_existing">Node with this name has been added already</string>
-  <string name="address_not_found_1">دریافت کننده پیدا نشد</string>
   <string name="amount_error_no_funds">متأسفیم ، بودجه کافی برای انتقال مبلغ مشخص شده ندارید.</string>
   <string name="appearance_title">Appearance</string>
   <string name="apr_description">APR in farming denotes the annualized return on investment for participating in DeFi liquidity provision or staking activities.</string>
@@ -183,7 +182,6 @@
   <string name="common_yesterday">دیروز</string>
   <string name="confirm_sending">Confirm sending</string>
   <string name="confirn_supply_liquidity_first_provider_warning">You are the first liquidity provider. The ratio of tokens you add will set the price of this pool.</string>
-  <string name="contacts_search_results">نتایج جستجو</string>
   <string name="copy_to_clipboard">Copy to clipboard</string>
   <string name="create_account_title">ایجاد حساب کاربری</string>
   <string name="create_backup_password_button_text">Set backup password</string>
@@ -205,7 +203,6 @@
   <string name="discovery_polkaswap_pools">Polkaswap pools</string>
   <string name="edit_farm">Edit farm</string>
   <string name="edit_view">Edit view</string>
-  <string name="empty_recent_recipients_2">دریافت کنندگان اینجا نشان داده خواهند شد</string>
   <string name="enter_backup_password_title">Enter backup password</string>
   <string name="enter_password_description">Enter backup password for the selected account to import</string>
   <string name="enter_password_title">Enter password</string>
@@ -335,7 +332,6 @@
   <string name="qr_code">کد QR</string>
   <string name="receive_tokens">Receive tokens</string>
   <string name="received_from_adar">Received from ADAR</string>
-  <string name="recent_recipients">Recent recipients</string>
   <string name="recipient_address">Recipient address</string>
   <string name="recovery_enter_passphrase_title">Enter your secret Passphrase</string>
   <string name="recovery_enter_seed_title">Enter your secret Raw Seed</string>
@@ -384,7 +380,6 @@
   <string name="scan_qr_show_my_qr">Show my QR code</string>
   <string name="search_empty_state">هیچ نتیجه ای برای جستجو یافت نشد</string>
   <string name="search_token_placeholder">Search by Asset ID, Name or Ticker Symbol</string>
-  <string name="select_account_address_1">جستجو یا افزودن یک آدرس جدید</string>
   <string name="select_account_import">Select account to import</string>
   <string name="select_node_add_custom_node">Add Custom Node</string>
   <string name="select_node_custom_node_edit_node">Edit node</string>
