@@ -513,6 +513,7 @@ class TransferAmountViewModelTest {
 
     @Test
     fun `a confirmed transfer shows its receipt until Details or Done is pressed`() = runTest {
+        every { assetsRouter.popBackStackFragment() } returns Unit
         readyToConfirm()
         transferAnswers(false) { TransactionOutcome.Confirmed(txHash, "0xblock") }
 
