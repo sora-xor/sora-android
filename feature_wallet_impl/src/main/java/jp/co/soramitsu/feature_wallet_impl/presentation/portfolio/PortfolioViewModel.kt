@@ -426,7 +426,7 @@ class PortfolioViewModel @Inject constructor(
         val networkSeed = PortfolioSlots.seed(PortfolioLens.NETWORKS)
         val networkSlots = PortfolioSlots.assign(maps[networkKey], model.networkFan.mapNotNull { it.key }, networkSeed)
         val updates = buildMap {
-            if (networkSlots != (maps[networkKey] ?: networkSeed)) put(networkKey, networkSlots)
+            if (networkSlots.isNotEmpty() && networkSlots != (maps[networkKey] ?: networkSeed)) put(networkKey, networkSlots)
             if (model.wallets.isNotEmpty() && walletSlots != maps[walletKey]) put(walletKey, walletSlots)
             // An absent v1 token map already assigns the full seed on every reader.
             if (slots.isNotEmpty() && slots != (maps[key] ?: tokenSeed)) put(key, slots)
