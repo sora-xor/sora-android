@@ -162,7 +162,7 @@
   <string name="common_select_asset">アセットの選択</string>
   <string name="common_select_email_app_title">メールアプリの選択</string>
   <string name="common_select_node">ノードの選択</string>
-  <string name="common_send">送る</string>
+  <string name="common_send">送信</string>
   <string name="common_sender">送信者</string>
   <string name="common_sent">送信済み</string>
   <string name="common_serbian">セルビア語</string>
@@ -334,7 +334,7 @@
   <string name="qr_code">QRコード</string>
   <string name="receive_tokens">受け取り</string>
   <string name="received_from_adar">Received from ADAR</string>
-  <string name="recipient_address">受信者アドレス</string>
+  <string name="recipient_address">送金先アドレス</string>
   <string name="recovery_enter_passphrase_title">秘密のパスフレーズを入力してください</string>
   <string name="recovery_enter_seed_title">秘密のシードを入力してください</string>
   <string name="recovery_input_raw_seed_hint">シード（16進数64桁）</string>
@@ -381,6 +381,7 @@
   <string name="scan_qr_show_my_qr">自分のQRコード</string>
   <string name="search_empty_state">検索結果が存在しません</string>
   <string name="search_token_placeholder">Search by Asset ID, Name or Ticker Symbol</string>
+  <string name="select_account_address_1">アドレスを検索・貼り付け</string>
   <string name="select_account_import">Select account to import</string>
   <string name="select_node_add_custom_node">カスタムノードの追加</string>
   <string name="select_node_custom_node_edit_node">ノードの編集</string>
@@ -396,7 +397,7 @@
   <string name="select_node_unable_join_node_message">後でもう一度やり直してください</string>
   <string name="select_node_unable_join_node_title">ノードに参加できません</string>
   <string name="select_pool_share">Select your pool share to stake</string>
-  <string name="select_recipient">受信者アドレスの選択</string>
+  <string name="select_recipient">送金先を選ぶ</string>
   <string name="settings_accounts">アカウント</string>
   <string name="settings_crypto_accounts">アカウント</string>
   <string name="settings_header_app">アプリ設定</string>

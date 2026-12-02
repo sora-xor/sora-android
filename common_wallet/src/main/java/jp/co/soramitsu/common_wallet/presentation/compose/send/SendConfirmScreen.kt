@@ -242,14 +242,18 @@ fun SendConfirmScreen(
 }
 
 /**
- * An address in groups of four, its ends in red ink: the parts worth comparing. The end is the
- * last group, with the one before it when the last is only a rest.
+ * An address in groups of four, its ends in red ink: the parts worth comparing. A rest too short
+ * for a group of its own is part of the last one.
  */
 internal fun addressInGroups(address: String, ends: SpanStyle): AnnotatedString = buildAnnotatedString {
-    val groups = address.chunked(ADDRESS_GROUP)
-    val end = if (groups.isNotEmpty() && groups.last().length < ADDRESS_GROUP) groups.lastIndex - 1 else groups.lastIndex
+    val chunks = address.chunked(ADDRESS_GROUP)
+    val groups = if (chunks.size > 1 && chunks.last().length < ADDRESS_GROUP) {
+        chunks.dropLast(2) + (chunks[chunks.lastIndex - 1] + chunks.last())
+    } else {
+        chunks
+    }
     groups.forEachIndexed { index, group ->
-        if (index == 0 || index >= end) withStyle(ends) { append(group) } else append(group)
+        if (index == 0 || index == groups.lastIndex) withStyle(ends) { append(group) } else append(group)
         if (index < groups.lastIndex) append(' ')
     }
 }

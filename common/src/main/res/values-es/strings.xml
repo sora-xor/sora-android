@@ -382,6 +382,7 @@
   <string name="scan_qr_show_my_qr">Show my QR code</string>
   <string name="search_empty_state">No hay resultados de búsqueda</string>
   <string name="search_token_placeholder">Search by Asset ID, Name or Ticker Symbol</string>
+  <string name="select_account_address_1">Search or add a new address</string>
   <string name="select_account_import">Select account to import</string>
   <string name="select_node_add_custom_node">Añadir Nodo personalizado</string>
   <string name="select_node_custom_node_edit_node">Editar Nodo</string>

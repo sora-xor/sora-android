@@ -384,6 +384,7 @@
   <string name="scan_qr_show_my_qr">Показать мой QR-код</string>
   <string name="search_empty_state">Нет результатов</string>
   <string name="search_token_placeholder">Поиск по идентификатору токена, названию или тикеру</string>
+  <string name="select_account_address_1">Поиск или добавление нового адреса</string>
   <string name="select_account_import">Выберите аккаунт для импорта</string>
   <string name="select_node_add_custom_node">Добавить ноду</string>
   <string name="select_node_custom_node_edit_node">Изменить ноду</string>

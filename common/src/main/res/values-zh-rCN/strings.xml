@@ -380,6 +380,7 @@
   <string name="scan_qr_show_my_qr">显示我的二维码</string>
   <string name="search_empty_state">没有结果</string>
   <string name="search_token_placeholder">按资产ID、名称或代币符号搜索</string>
+  <string name="select_account_address_1">搜索或添加新地址</string>
   <string name="select_account_import">选择要导入的账户</string>
   <string name="select_node_add_custom_node">添加自定义节点</string>
   <string name="select_node_custom_node_edit_node">编辑节点</string>

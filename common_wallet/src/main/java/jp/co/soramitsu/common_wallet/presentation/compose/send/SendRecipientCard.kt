@@ -161,6 +161,7 @@ private fun AnimatedContentTransitionScope<*>.cardChange(still: Boolean): Conten
 
 private const val CARD_MILLIS = 280
 private const val ADDRESS_STEPS = 8
+private const val HINT_STEPS = 6
 
 @Composable
 private fun RecipientField(
@@ -185,7 +186,7 @@ private fun RecipientField(
             .litWell(radius = Lit.ControlRadius, depth = 2.dp, ruled = true)
             .then(
                 if (focused) {
-                    Modifier.border(BorderStroke(2.dp, MaterialTheme.neon.focusRing), RoundedCornerShape(Lit.ControlRadius))
+                    Modifier.border(BorderStroke(1.5.dp, MaterialTheme.neon.textSecondary), RoundedCornerShape(Lit.ControlRadius))
                 } else {
                     Modifier
                 }
@@ -219,6 +220,21 @@ private fun RecipientField(
             cursorBrush = SolidColor(MaterialTheme.customColors.fgPrimary),
             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+            decorationBox = { input ->
+                Box(contentAlignment = Alignment.CenterStart) {
+                    if (field.text.isEmpty()) {
+                        FittedText(
+                            text = stringResource(R.string.select_account_address_1),
+                            // The field says what it is itself.
+                            modifier = Modifier.testTagAsId("SendRecipientHint").clearAndSetSemantics { },
+                            style = MaterialTheme.customTypography.textM,
+                            color = MaterialTheme.customColors.fgSecondary,
+                            shrinkSteps = HINT_STEPS,
+                        )
+                    }
+                    input()
+                }
+            },
         )
         if (field.text.isEmpty()) {
             Box(

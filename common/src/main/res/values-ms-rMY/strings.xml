@@ -381,6 +381,7 @@
   <string name="scan_qr_show_my_qr">Tunjukkan kod QR saya</string>
   <string name="search_empty_state">Tiada hasil carian</string>
   <string name="search_token_placeholder">Search by Asset ID, Name or Ticker Symbol</string>
+  <string name="select_account_address_1">Cari atau tambah alamat baharu</string>
   <string name="select_account_import">Pilih akaun untuk diimport</string>
   <string name="select_node_add_custom_node">Tambah Nod Tersuai</string>
   <string name="select_node_custom_node_edit_node">Edit nod</string>

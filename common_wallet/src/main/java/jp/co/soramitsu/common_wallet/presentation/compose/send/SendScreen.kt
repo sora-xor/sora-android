@@ -20,21 +20,29 @@ limitations under the License.
 package jp.co.soramitsu.common_wallet.presentation.compose.send
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Divider
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +50,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.tooling.preview.Preview
@@ -63,10 +72,16 @@ import jp.co.soramitsu.common.presentation.compose.neon.safemode.ReadOnlyReason
 import jp.co.soramitsu.common.presentation.compose.neon.safemode.rememberWalletReadOnly
 import jp.co.soramitsu.common.presentation.compose.previewDrawable
 import jp.co.soramitsu.common.presentation.compose.theme.neon.LocalFx
+import jp.co.soramitsu.common.presentation.compose.theme.neon.neon
 import jp.co.soramitsu.common.util.testTagAsId
 import jp.co.soramitsu.common.view.WarningTextCard
+import jp.co.soramitsu.ui_core.component.button.ButtonLabel
+import jp.co.soramitsu.ui_core.component.button.buttonLabelEnds
 import jp.co.soramitsu.ui_core.component.button.properties.Order
 import jp.co.soramitsu.ui_core.component.button.properties.Size
+import jp.co.soramitsu.ui_core.lit.Lit
+import jp.co.soramitsu.ui_core.lit.litPad
+import jp.co.soramitsu.ui_core.lit.litPress
 import jp.co.soramitsu.ui_core.resources.Dimens
 import jp.co.soramitsu.ui_core.sacred.SacredSeal
 import jp.co.soramitsu.ui_core.sacred.SacredSealState
@@ -220,7 +235,10 @@ fun SendScreen(
     }
 }
 
-/** The form's one button. It is off while it only says what is wrong; a missing part is one tap away. */
+/**
+ * The form's one button. It is off while it only says what is wrong; a missing part is one tap away.
+ * Red glass is for a transfer that can go on to its review; until then it is a soft white pad.
+ */
 @Composable
 private fun SendFormButton(button: SendButton, allowed: Boolean, onClick: () -> Unit) {
     val text = when (button) {
@@ -237,21 +255,33 @@ private fun SendFormButton(button: SendButton, allowed: Boolean, onClick: () -> 
         is SendButton.Review -> button.enabled
         else -> false
     }
-    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+    val modifier = Modifier.testTagAsId("ReviewButton").fillMaxWidth()
+    if (enabled && allowed && button is SendButton.Review) {
         FilledButton(
-            modifier = Modifier
-                .testTagAsId("ReviewButton")
-                .fillMaxWidth()
-                .semantics { if (button == SendButton.Checking) stateDescription = text },
-            enabled = enabled && allowed,
+            modifier = modifier,
             text = text,
             size = Size.Large,
             order = Order.PRIMARY,
             maxLines = 2,
             onClick = onClick,
         )
+        return
+    }
+    val ink = when (button) {
+        SendButton.EnterRecipient, SendButton.EnterAmount ->
+            if (allowed) MaterialTheme.neon.redText else MaterialTheme.customColors.fgSecondary
+        is SendButton.NotEnough -> MaterialTheme.customColors.statusError
+        else -> MaterialTheme.customColors.fgSecondary
+    }
+    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+        SendFormPad(
+            text = text,
+            ink = ink,
+            enabled = enabled && allowed,
+            modifier = modifier.semantics { if (button == SendButton.Checking) stateDescription = text },
+            onClick = onClick,
+        )
         if (button == SendButton.Checking) {
-            val ink = MaterialTheme.customColors.fgSecondary
             SacredSeal(
                 state = SacredSealState.WORKING,
                 working = ink,
@@ -262,6 +292,36 @@ private fun SendFormButton(button: SendButton, allowed: Boolean, onClick: () -> 
                 loops = LocalFx.current.loops,
             )
         }
+    }
+}
+
+/** A soft raised pad with [text] in [ink]. It keeps its ink where it cannot be tapped: that is what it says. */
+@Composable
+private fun SendFormPad(text: String, ink: Color, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val focused by interaction.collectIsFocusedAsState()
+    Box(
+        modifier = modifier
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .litPress(pressed, motion = !LocalFx.current.reduceMotion)
+            .litPad(Lit.ControlRadius, elevation = 8.dp, pressed = pressed)
+            .then(
+                if (focused) {
+                    Modifier.border(2.dp, MaterialTheme.neon.textSecondary, RoundedCornerShape(Lit.ControlRadius))
+                } else {
+                    Modifier
+                }
+            )
+            .heightIn(min = Size.Large),
+        contentAlignment = Alignment.Center,
+    ) {
+        ButtonLabel(
+            text = text,
+            modifier = Modifier.padding(vertical = Dimens.x1).buttonLabelEnds(start = Dimens.x3, end = Dimens.x3),
+            maxLines = 2,
+            color = ink,
+        )
     }
 }
 

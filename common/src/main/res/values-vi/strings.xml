@@ -381,6 +381,7 @@
   <string name="scan_qr_show_my_qr">Hiển thị mã QR của tôi</string>
   <string name="search_empty_state">Không có kết quả tìm kiếm</string>
   <string name="search_token_placeholder">Tìm kiếm theo ID nội dung, tên hoặc mã token</string>
+  <string name="select_account_address_1">Tìm kiếm hoặc thêm địa chỉ mới</string>
   <string name="select_account_import">Chọn tài khoản để nhập</string>
   <string name="select_node_add_custom_node">Thêm node tùy chỉnh</string>
   <string name="select_node_custom_node_edit_node">Chỉnh sửa node</string>

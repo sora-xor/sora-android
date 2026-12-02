@@ -386,6 +386,7 @@
   <string name="scan_qr_show_my_qr">Show my QR code</string>
   <string name="search_empty_state">لا توجد نتائج بحث</string>
   <string name="search_token_placeholder">Search by Asset ID, Name or Ticker Symbol</string>
+  <string name="select_account_address_1">بحث أو إضافة عنوان جديد</string>
   <string name="select_account_import">Select account to import</string>
   <string name="select_node_add_custom_node">أضف عقدة مخصصة</string>
   <string name="select_node_custom_node_edit_node">تحرير العقدة</string>

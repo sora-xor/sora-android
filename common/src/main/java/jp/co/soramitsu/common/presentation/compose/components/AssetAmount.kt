@@ -96,7 +96,8 @@ fun AssetAmountInput(
         modifier = modifier
             .fillMaxWidth()
             .litWell(radius = Lit.ControlRadius, depth = 2.dp, ruled = true)
-            .then(if (focusedInput.value) Modifier.border(BorderStroke(2.dp, MaterialTheme.neon.focusRing), shape) else Modifier)
+            // Red is for what is wrong: where the keyboard types is said in ink.
+            .then(if (focusedInput.value) Modifier.border(BorderStroke(1.5.dp, MaterialTheme.neon.textSecondary), shape) else Modifier)
             .padding(horizontal = Dimens.x2, vertical = Dimens.x1),
     ) {
         if (label != null) {

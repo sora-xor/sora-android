@@ -124,8 +124,9 @@ class SendNetworksAndButtonTest {
         val text = addressInGroups(address, ends)
         assertEquals(address, text.text.replace(" ", ""))
         assertEquals("cnVk oGs3 rEMq", text.text.take(14))
-        // 49 letters: the last group is one letter, so the one before it is marked with it.
-        assertEquals(listOf("cnVk", "Re8q", "m"), text.spanStyles.map { text.text.substring(it.start, it.end) })
+        // 49 letters: the one that is left over stays with the last group.
+        assertEquals(" Re8qm", text.text.takeLast(6))
+        assertEquals(listOf("cnVk", "Re8qm"), text.spanStyles.map { text.text.substring(it.start, it.end) })
         val even = addressInGroups("abcdefghijkl", ends)
         assertEquals(listOf("abcd", "ijkl"), even.spanStyles.map { even.text.substring(it.start, it.end) })
     }

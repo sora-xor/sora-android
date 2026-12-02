@@ -378,6 +378,7 @@
   <string name="scan_qr_show_my_qr">Show my QR code</string>
   <string name="search_empty_state">無搜尋結果</string>
   <string name="search_token_placeholder">Search by Asset ID, Name or Ticker Symbol</string>
+  <string name="select_account_address_1">搜索或添加新地址</string>
   <string name="select_account_import">Select account to import</string>
   <string name="select_node_add_custom_node">添加自定義節點</string>
   <string name="select_node_custom_node_edit_node">編輯節點</string>
