@@ -57,6 +57,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -224,12 +225,11 @@ private fun RecipientField(
                 Box(contentAlignment = Alignment.CenterStart) {
                     if (field.text.isEmpty()) {
                         FittedText(
-                            text = stringResource(R.string.select_account_address_1),
+                            text = AnnotatedString(stringResource(R.string.select_account_address_1)),
                             // The field says what it is itself.
                             modifier = Modifier.testTagAsId("SendRecipientHint").clearAndSetSemantics { },
-                            style = MaterialTheme.customTypography.textM,
-                            color = MaterialTheme.customColors.fgSecondary,
-                            shrinkSteps = HINT_STEPS,
+                            style = MaterialTheme.customTypography.textM.copy(color = MaterialTheme.customColors.fgSecondary),
+                            steps = HINT_STEPS,
                         )
                     }
                     input()
