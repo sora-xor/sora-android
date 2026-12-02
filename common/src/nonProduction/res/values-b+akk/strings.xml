@@ -9,16 +9,14 @@
   <string name="about_source_code">Awāt bānîtim ša GitHub</string>
   <string name="about_telegram">Itti Telegram rakāsum</string>
   <string name="about_twitter">Warki Twitter alākum</string>
-  <string name="about_website">Bīt ḫarrānim kīnum</string>
-  <string name="about_wiki">Ina Wiki lamādum</string>
   <string name="about_youtube">Šumam ina YouTube šakānum</string>
   <string name="account_address">Ašar nikkassim</string>
   <string name="account_already_imported">Šūrub ša pānim</string>
   <string name="account_already_imported_description">Bīt kaspim annûm šūrub ša pānim</string>
   <string name="account_confirmation_title_v2">Ṣerret awātim kunnûm</string>
   <string name="account_options">Tērtū nikkassim</string>
-  <string name="account_options_backup_google">Ṭuppam šanâm ana Google šakānum</string>
-  <string name="account_options_delete_backup">Ṭuppam šanâm ša Google nasāḫum</string>
+  <string name="account_options_backup_google">Ṭuppam šanâm ana Google Drive šakānum</string>
+  <string name="account_options_delete_backup">Ṭuppam šanâm ša Google Drive nasāḫum</string>
   <string name="activity_data_not_up_to_date_title">Ṭuppū šanûtum ul edšū</string>
   <string name="activity_empty_content_title">Kīma tērtam teppušu, epšētīka annakam tammar</string>
   <string name="activity_error_title">Epšētīka ul uštēṣi. Ṭuppī šanītam uddeš</string>
@@ -39,7 +37,6 @@
   <string name="backup_not_enough_space_error">Ṭuppum šanûm ul eppeš. Ina Google Drive ašrum ul mādu. Ašram peti u šanītam epuš</string>
   <string name="backup_now">Ṭuppam šanâm inanna epuš</string>
   <string name="backup_password_mandatory_reqs_fulfilled">Šīmat awāt pītim ša lā nadêm malât</string>
-  <string name="backup_password_requirments">6 šīmātum ina maṭīma. Ana maṣṣartim dannatim šīmātim rabîtim, minâtim u kunukkātim lā ša awātim šukni</string>
   <string name="backup_password_title_2">Awāt pītim ṭuppam šanâm ša Google ukattam. Ana turrim ša bīt kaspika tašakkanši</string>
   <string name="biometric_dialog_title">Šumam kun</string>
   <string name="block_id">Kunuk libittim</string>
@@ -187,7 +184,6 @@
   <string name="create_backup_password_warning_text">Ade, šumma awāt pītim amassi, ḫarrānum ana turrim ul ibašši</string>
   <string name="create_backup_set_password">Awāt pītim šakānum</string>
   <string name="create_new_account_title">Nikkassam eššam banûm</string>
-  <string name="delete_backup_alert_description">Šumma ṭuppam šanâm ša Google tanassaḫ, bīt kaspika ina ṭuppim šanîm ša qātika u ṣerret awātika balṭam tutâr</string>
   <string name="delete_backup_alert_title">Libbaka gamir?</string>
   <string name="demeter_claimed_reward">Qīštum leqîtum</string>
   <string name="demeter_farming_deposit_fee_hint">Miksum ša šakānim eli kaspika ana rakāsim šaknum</string>

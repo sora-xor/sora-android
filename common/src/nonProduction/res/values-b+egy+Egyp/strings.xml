@@ -9,16 +9,14 @@
   <string name="about_source_code">GitHub 𓋴𓏏𓊪𓂋𓏏 𓐍𓏏𓅓</string>
   <string name="about_telegram">𓂧𓅓𓆓 𓅓 Telegram</string>
   <string name="about_twitter">𓈙𓅓𓋴 𓅓 Twitter</string>
-  <string name="about_website">𓅓𓄿𓂝 𓊪𓂋𓈖𓇋𓄿𓂧𓏏𓅓𓂧𓅱</string>
-  <string name="about_wiki">𓂋𓐍 𓅓 Wiki</string>
   <string name="about_youtube">𓂋𓂧𓇋𓂋𓈖 𓅓 YouTube</string>
   <string name="account_address">𓎛𓋴𓃀 𓋴𓏏𓈖𓎛𓋴𓃀</string>
   <string name="account_already_imported">𓅓𓎛𓄿𓏏 𓇋𓈖𓇋𓅓𓄡𓈖𓅱</string>
   <string name="account_already_imported_description">𓊪𓈖 𓊪𓂋𓎛𓆓 𓅓𓎛𓄿𓏏 𓇋𓈖𓇋𓅓𓄡𓈖𓅱</string>
   <string name="account_confirmation_title_v2">𓋴𓅓𓈖 𓅓𓂧𓅱𓋴𓐍𓄿</string>
   <string name="account_options">𓎛𓋴𓃀 𓋴𓏏𓊪𓅱</string>
-  <string name="account_options_backup_google">𓋴𓈙𓋴𓈖𓈖𓅱 𓂋 Google</string>
-  <string name="account_options_delete_backup">𓂧𓂋 Google 𓋴𓈙𓋴𓈖𓈖𓅱</string>
+  <string name="account_options_backup_google">𓋴𓈙𓋴𓈖𓈖𓅱 𓂋 Google Drive</string>
+  <string name="account_options_delete_backup">𓂧𓂋 Google Drive 𓋴𓈙𓋴𓈖𓈖𓅱</string>
   <string name="activity_data_not_up_to_date_title">𓐍𓏏 𓋴𓈙𓅱 𓈖 𓎛𓂋 𓂋 𓉔𓂋𓅱</string>
   <string name="activity_empty_content_title">𓈖𓏏𓎡 𓂋 𓅓𓄿𓄿 𓈖𓎡 𓇋𓂋𓅱𓏏 𓅓𓋴𓏏𓏏𓈖 𓋴𓊪𓅱𓂝 𓈖𓏏𓎡 𓈙𓂝 𓇋𓂋𓏏𓋴𓅱𓈖𓏏</string>
   <string name="activity_error_title">𓂋𓐍 𓈖 𓇋𓈖𓇋 𓈖𓎡 𓇋𓂋𓅱𓏏. 𓇋𓂋 𓂋 𓋴𓅓𓄿𓅱 𓋴𓈙𓅱</string>
@@ -39,7 +37,6 @@
   <string name="backup_not_enough_space_error">𓋴𓈙𓋴𓈖𓈖𓅱 𓈖𓐍𓊪𓂋. 𓈖 𓂝𓈙𓄿 𓋴𓏏 𓅓 𓈖𓎡 Google Drive. 𓈖𓈖𓇋𓋴𓅱 𓐍𓏏 𓋴𓏏 𓎛𓈖𓂝 𓇋𓂋 𓅓𓅓𓄿𓅱.</string>
   <string name="backup_now">𓋴𓈙𓋴𓈖𓈖𓅱 𓅓𓈖𓅱</string>
   <string name="backup_password_mandatory_reqs_fulfilled">𓅱𓆓 𓅱𓆓 𓈖 𓅓𓂧𓅱𓋴𓈙𓏏𓄿 𓅓𓎛</string>
-  <string name="backup_password_requirments">𓈖𓈖𓆓𓋴𓂋𓋴𓇋𓋴𓏏𓇋𓏏𓅱. 𓈖𓋴𓄿𓅱𓅱𓂋𓂋𓂧𓇋𓏏𓇋𓏏𓅱𓂝𓄿𓅱𓎛𓋴𓃀𓅱𓎛𓈖𓂝𓏏𓇋𓏏𓅱𓈖𓅓𓂧𓅱</string>
   <string name="backup_password_title_2">𓋴𓅓𓈖 𓅓𓂧𓅱𓋴𓈙𓏏𓄿 𓂋 𓋴𓈙𓏏𓄿 𓈖𓎡 Google 𓋴𓈙𓋴𓈖𓈖𓅱. 𓈖𓏏𓎡 𓂋 𓐍𓂋 𓂋 𓂋𓂧𓇋𓅓𓄡𓈖𓅱 𓊪𓈖 𓏏𓂋 𓈖𓎛𓅓 𓈖𓎡 𓊪𓂋𓎛𓆓.</string>
   <string name="biometric_dialog_title">𓋴𓅓𓈖𓂋𓈖</string>
   <string name="block_id">𓆓𓃀𓏏 𓐍𓏏𓅓</string>
@@ -187,7 +184,6 @@
   <string name="create_backup_password_warning_text">𓇋𓈖𓎡 𓂋𓐍 𓈖𓏏𓏏 𓇋𓂋 𓇋𓈖𓎡 𓐍𓄿𓂝 𓈖𓇋 𓅓𓂧𓅱𓋴𓈙𓏏𓄿 𓅓𓋴𓏏𓊪𓆑 𓈖𓈖 𓅱𓄿𓏏 𓂋 𓈖𓎛𓅓 𓋴𓏏.</string>
   <string name="create_backup_set_password">𓋴𓅓𓈖 𓅓𓂧𓅱𓋴𓈙𓏏𓄿</string>
   <string name="create_new_account_title">𓇋𓂋 𓅓𓄿𓅱 𓎛𓋴𓃀</string>
-  <string name="delete_backup_alert_description">𓇋𓂋 𓈖𓏏𓎡 𓂧𓂋 𓈖𓎡 Google 𓋴𓈙𓋴𓈖𓈖𓅱, 𓈖𓏏𓎡 𓂋 𓅱𓂝 𓂋𓐍 𓂋 𓈖𓎛𓅓 𓈖𓎡 𓊪𓂋𓎛𓆓 𓎛𓈖𓂝 𓈖𓆓𓂋𓏏 𓋴𓈙𓋴𓈖𓈖𓅱 𓈖 𓈖𓎡 𓅓𓂧𓅱𓋴𓐍𓄿.</string>
   <string name="delete_backup_alert_title">𓈖𓏏𓎡 𓋴𓅓𓈖?</string>
   <string name="demeter_claimed_reward">𓈙𓋴𓊪 𓆑𓎡𓄿𓅱</string>
   <string name="demeter_farming_deposit_fee_hint">𓂋𓂧𓇋𓏏 𓃀𓄿𓎡𓅱 𓇋𓂋 𓂋 𓈖𓎡 𓂝𓈙𓄿𓏏 𓂋 𓍿𓋴𓐍𓏏</string>
@@ -271,7 +267,6 @@
   <string name="pincode_confirm_your_pin_code">𓋴𓅓𓈖 𓎛𓋴𓃀𓋴𓈙𓏏𓄿 𓐍𓏏𓅓</string>
   <string name="pincode_enter_current_pin_code">𓂋𓂧𓇋𓅓𓄡𓈖𓅱 𓅓𓏏𓂋𓊪𓈖 𓎛𓋴𓃀𓋴𓈙𓏏𓄿 𓐍𓏏𓅓</string>
   <string name="pincode_enter_new_pin_code">𓂋𓂧𓇋𓅓𓄡𓈖𓅱 𓅓𓄿𓅱 𓎛𓋴𓃀𓋴𓈙𓏏𓄿 𓐍𓏏𓅓</string>
-  <string name="pincode_enter_pin_code">𓂋𓂧𓇋𓅓𓄡𓈖𓅱 𓎛𓋴𓃀𓋴𓈙𓏏𓄿 𓐍𓏏𓅓</string>
   <string name="pincode_one_try_left">𓈖𓏏𓎡 𓅱𓂝 𓂝𓈙𓄿 𓇋𓂋 𓋴𓊪 𓅓𓎛𓄿𓏏 𓏏𓂋𓈎𓃀𓃀</string>
   <string name="pincode_set_your_pin_code">𓋴𓅓𓈖 𓎛𓋴𓃀𓋴𓈙𓏏𓄿 𓐍𓏏𓅓</string>
   <string name="pincode_touch_fingerprint_scanner">𓂧𓅱𓈖𓆓𓂋𓏏 𓐍𓏏𓅓𓆓𓃀𓂝 𓐍𓏏𓈙𓂧𓏏𓇋𓏏</string>
@@ -466,7 +461,6 @@
   <string name="wallet_submission_uncertain">𓇋𓄿𓂧𓏏𓈖𓏏𓅱𓄿𓅱𓏏 𓈖 𓋴𓅓𓈖 𓊪𓂋𓏏. 𓋴𓅓𓈖 𓇋𓂋𓅱𓏏 𓅓𓎛𓄿𓏏 𓉔𓄿𓃀 𓅓𓅓𓄿𓅱 𓂋 𓐍𓋴𓆑 𓋴𓈖𓅱𓅓𓇋𓏏𓏏 𓉔𓄿𓃀𓐍𓏏.</string>
   <string name="wallet_pending_notice">𓈖𓎡 𓉔𓄿𓃀𓐍𓏏 𓂋𓂧𓇋. 𓈖𓋴𓏏 𓅱𓈖𓈖 𓂋 𓋴𓅓𓄿𓅱 𓅓 𓇋𓂋𓅱𓏏. 𓇋𓂋 𓈖 𓉔𓄿𓃀 𓋴𓏏 𓅓𓅓𓄿𓅱 𓅓𓏏𓂋 𓋴𓅓𓈖 𓎛𓂋𓅱𓄿𓎛.</string>
   <string name="wallet_submission_failed">𓉔𓄿𓃀𓐍𓏏 𓈖 𓏏𓅓. 𓋴𓅓𓈖 𓇋𓂋𓅱𓏏 𓅓𓎛𓄿𓏏 𓎛𓂋𓇋𓂋 𓅓𓅓𓄿𓅱.</string>
-  <string name="wallet_google_explanation">𓈖𓎛𓅓 𓋴𓈙𓏏𓄿 𓋴𓈙𓋴𓈖𓈖𓅱 𓅓 Google Drive, 𓂋𓊪𓅱 𓇋𓂋 𓊪𓂋𓎛𓆓 𓎛𓈖𓂝 𓅓𓂧𓅱𓋴𓈙𓏏𓄿-𓋴𓄿𓅱 Google Drive 𓋴𓈙𓋴𓈖𓈖𓅱.</string>
   <string name="wallet_create_explanation">𓇋𓂋 𓊪𓂋𓎛𓆓 𓎛𓈖𓂝 𓋴𓄿𓅱 𓈖𓋴𓏏 𓈖𓎛𓅓 𓅓𓂧𓅱 𓆓𓋴𓎡.</string>
   <string name="wallet_import_explanation">𓈖𓎛𓅓 𓅱𓈖 𓊪𓂋𓎛𓆓 𓇋𓂋𓅓 𓈖𓋴𓏏 𓈖𓎛𓅓 𓅓𓂧𓅱, 𓐍𓏏𓅓𓋴𓈙𓏏𓄿, 𓂋𓊪𓅱 𓋴𓈙𓋴𓈖𓈖𓅱 𓈙𓂝𓏏.</string>
   <string name="wallet_swap_direction">𓊪𓄡𓂋 𓇋𓐍𓏏 𓈖𓏏𓎡 𓂋𓂧𓇋 𓎛𓈖𓂝 𓈙𓋴𓊪</string>
