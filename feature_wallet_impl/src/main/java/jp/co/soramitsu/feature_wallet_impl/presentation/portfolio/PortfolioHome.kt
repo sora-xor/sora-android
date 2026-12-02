@@ -60,6 +60,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
@@ -115,6 +117,7 @@ import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioGroup
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioHolding
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioWallet
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioReadiness
+import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioRings
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioScope
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.Readiness
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.WalletFreshness
@@ -158,17 +161,19 @@ internal fun PortfolioModel.colorOfWallet(walletId: String, dark: Boolean): Colo
 internal fun PortfolioModel.colorOfGroup(key: String?, dark: Boolean): Color =
     if (key == null || key == OTHER_KEY) PortfolioPalette.other(dark) else PortfolioPalette.slot(slots[key], dark)
 
-/** How far the hero card overlaps the sky: the ring's front passes just above the card. */
+internal fun PortfolioModel.colorOfNetwork(key: String?, dark: Boolean): Color = PortfolioPalette.network(networkSlots[key], dark)
+
+/** How far the hero card overlaps the sky: the base of the stack stands just above the card. */
 internal val HERO_CARD_OVERLAP = 10.dp
 
 /** What passes behind the hero's sheet: the sky's own picture, and how far the page has scrolled, in dp. */
 internal class HeroBackdrop(val sky: GraphicsLayer, val scrollDp: () -> Float)
 
 /**
- * The hero's sheet of glass: the largest, standing highest, the ball's red falling on its top edge and the window's
- * streaks sliding over it as the phone turns. The ball and its ring lag when the page scrolls, so they pass behind
- * this sheet's top edge and show through the glass, blurred. It rises into place the first time it is seen, and a
- * band of fresh light crosses it then and each time a read finishes.
+ * The hero's sheet of glass: the largest, standing highest, the window's streaks sliding over it as the phone turns.
+ * The stack of shell lags when the page scrolls, so it passes behind this sheet's top edge and shows through the
+ * glass, blurred. It rises into place the first time it is seen, and a band of fresh light crosses it then and each
+ * time a read finishes.
  */
 @Composable
 private fun HeroPlate(reading: Boolean, backdrop: HeroBackdrop?, content: @Composable () -> Unit) {
@@ -196,7 +201,7 @@ private fun HeroPlate(reading: Boolean, backdrop: HeroBackdrop?, content: @Compo
         backdrop != null && !dark && fx.tier == FxTier.FULL && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     ) {
         {
-            // At rest nothing lies behind the sheet: the ball comes under it as the page scrolls.
+            // At rest nothing lies behind the sheet: the stack comes under it as the page scrolls.
             if (backdrop.scrollDp() > 4f) {
                 val over = BACKDROP_OVERSCAN.toPx()
                 val reach = min(size.height, (HERO_CARD_OVERLAP + SkyGeometry.HEIGHT * SkyGeometry.SCROLL_LAG).toPx())
@@ -260,17 +265,19 @@ internal fun PortfolioHero(
     covered: Boolean = false,
     scrollDp: () -> Float = { 0f },
     pullDp: () -> Float = { 0f },
+    intro: SkyIntro = rememberSkyIntro(),
 ) {
     val dark = isDarkTheme
     val sky = rememberGraphicsLayer()
     val backdrop = remember(sky, scrollDp) { HeroBackdrop(sky, scrollDp) }
     Box(modifier.fillMaxWidth()) {
         PortfolioSky(
-            fan = if (model.empty) emptyList() else model.fan,
-            colorOf = { key -> model.colorOfGroup(key, dark) },
+            rings = if (model.empty) PortfolioRings.EMPTY else model.rings,
+            look = remember(model.groups, model.slots, model.networkSlots, dark) { model.ringLook(dark) },
             highlighted = model.highlighted,
             tilt = tilt,
-            onSliceTap = actions::onLegend,
+            onPieceTap = actions::onLegend,
+            intro = intro,
             heroVisible = heroVisible,
             covered = covered,
             reading = model.isReading,
@@ -433,6 +440,12 @@ private fun PortfolioHeroCard(model: PortfolioModel, format: PortfolioFormat, ac
             TotalCaption(model, actions::onCaption)
             if (model.fan.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
+                // Where each chip lies in its row, so the one a ring's piece selects can be brought into sight.
+                val places = remember { mutableMapOf<String, IntRange>() }
+                fun placed(key: String) = Modifier.onPlaced { chip ->
+                    val x = chip.positionInParent().x.roundToInt()
+                    places[key] = x..x + chip.size.width
+                }
                 val chips: @Composable () -> Unit = {
                     model.fan.forEach { slice ->
                         val key = slice.key ?: OTHER_KEY
@@ -443,17 +456,44 @@ private fun PortfolioHeroCard(model: PortfolioModel, format: PortfolioFormat, ac
                             color = model.colorOfGroup(slice.key, dark),
                             selected = model.highlighted == key,
                             onClick = { actions.onLegend(key) },
+                            modifier = placed(key),
                         )
+                    }
+                    // The inner ring's networks, once there is more than one to tell apart.
+                    if (model.rings.networks.size > 1) {
+                        model.networkFan.forEach { slice ->
+                            val piece = model.rings.networks.firstOrNull { it.key == slice.key } ?: return@forEach
+                            LegendChip(
+                                label = networkName(piece.network),
+                                percent = format.rays(slice.rays, slice.countedFiat),
+                                fiat = format.fiat(slice.countedFiat),
+                                color = model.colorOfNetwork(piece.key, dark),
+                                selected = model.highlighted == piece.key,
+                                onClick = { actions.onLegend(piece.key) },
+                                modifier = placed(piece.key),
+                            )
+                        }
                     }
                 }
                 if (largeText) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { chips() }
                 } else {
+                    val scroll = rememberScrollState()
+                    val reduceMotion = LocalFx.current.reduceMotion
+                    val edge = with(LocalDensity.current) { 18.dp.roundToPx() }
+                    LaunchedEffect(model.highlighted) {
+                        val place = places[model.highlighted] ?: return@LaunchedEffect
+                        val target = scroll.value.coerceIn(
+                            minimumValue = min(place.last + 2 * edge - scroll.viewportSize, place.first),
+                            maximumValue = place.first,
+                        )
+                        if (reduceMotion) scroll.scrollTo(target) else scroll.animateScrollTo(target)
+                    }
                     // Scrolling clips: the row runs to the sheet's edges, with room for the chips' shadows.
                     Row(
                         Modifier
                             .bleed(horizontal = 18.dp, vertical = 12.dp)
-                            .horizontalScroll(rememberScrollState())
+                            .horizontalScroll(scroll)
                             .padding(horizontal = 18.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) { chips() }
@@ -798,6 +838,7 @@ private fun LegendChip(
     color: Color,
     selected: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val n = MaterialTheme.neon
     val description =
@@ -805,7 +846,7 @@ private fun LegendChip(
     val shape = RoundedCornerShape(12.dp)
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    Box(Modifier.minimumInteractiveComponentSize(), contentAlignment = Alignment.Center) {
+    Box(modifier.minimumInteractiveComponentSize(), contentAlignment = Alignment.Center) {
         Row(
             modifier = Modifier
                 .heightIn(min = 36.dp)

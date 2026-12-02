@@ -487,16 +487,50 @@ class PortfolioViewModelTest {
         assertNull(vm.model.value?.highlighted)
     }
 
-    @Test fun `Other in the legend picks nothing and opens nothing, however often it is tapped`() = runTest {
-        val vm = viewModel(source())
+    @Test fun `Other in the legend is picked and let go, and opens nothing`() = runTest {
+        val many = (1..7).map { holding(MAIN, PortfolioFixtures.token("t$it", "T$it", 1.0), "${it * 10}") }
+        val vm = viewModel(FakeSource(false, PortfolioFixtures.snapshot(many, wallets = listOf(MAIN))))
         val effects = effectsOf(vm)
-        vm.onLegendTap(xor.id)
-        repeat(2) {
-            vm.onLegendTap(OTHER_KEY)
-            advanceUntilIdle()
-        }
+        vm.onLegendTap(OTHER_KEY)
+        advanceUntilIdle()
+        assertEquals(OTHER_KEY, vm.model.value?.highlighted)
+        vm.onLegendTap(OTHER_KEY)
+        advanceUntilIdle()
         assertNull(vm.model.value?.highlighted)
         assertTrue(effects.isEmpty())
+    }
+
+    @Test fun `Other is not picked where nothing is Other`() = runTest {
+        val vm = viewModel(source())
+        vm.onLegendTap(OTHER_KEY)
+        advanceUntilIdle()
+        assertNull(vm.model.value?.highlighted)
+    }
+
+    @Test fun `a network on the rings is picked and let go, and never opens a token`() = runTest {
+        val vm = viewModel(source())
+        val effects = effectsOf(vm)
+        val nexus = WalletNetworkId.MINAMOTO.wireId
+        vm.onLegendTap(nexus)
+        advanceUntilIdle()
+        assertEquals(nexus, vm.model.value?.highlighted)
+        vm.onLegendTap(nexus)
+        advanceUntilIdle()
+        assertNull(vm.model.value?.highlighted)
+        // A network nothing of value lies on is not on the rings.
+        vm.onLegendTap(WalletNetworkId.TAIRA.wireId)
+        advanceUntilIdle()
+        assertNull(vm.model.value?.highlighted)
+        assertTrue(effects.isEmpty())
+    }
+
+    @Test fun `the rings lay the scope's tokens along their networks, each network in its own shade`() = runTest {
+        val model = viewModel(source()).model.value!!
+        assertEquals(listOf(WalletNetworkId.SORA2, WalletNetworkId.MINAMOTO), model.rings.networks.map { it.network })
+        assertEquals(listOf(xor.id, xor.id), model.rings.groups.map { it.key })
+        assertEquals(140.0 / 147.0, model.rings.groups.first().sweep, 1e-9)
+        assertEquals(listOf(0, 1), model.rings.networks.map { model.networkSlots[it.key] })
+        assertEquals(listOf(95, 5), model.networkFan.map { it.rays })
     }
 
     @Test fun `a list row opens and closes on its own`() = runTest {

@@ -42,10 +42,11 @@ import jp.co.soramitsu.common.presentation.compose.neon.HeroCard
 import jp.co.soramitsu.common.presentation.compose.theme.neon.LocalFx
 import jp.co.soramitsu.common.util.NumbersFormatter
 import jp.co.soramitsu.feature_wallet_impl.data.portfolio.PinnedTilt
+import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioRings
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.motion.Deflection
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.motion.TiltState
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.motion.rememberTiltParallax
-import jp.co.soramitsu.ui_core.lit.LitHeroPerformance
+import jp.co.soramitsu.ui_core.lit.PearlChartPerformance
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -103,11 +104,11 @@ internal fun PortfolioHubScreen(
     val skyHeight = with(LocalDensity.current) { SkyGeometry.HEIGHT.toPx() }
     val heroVisible by remember(scrollState) { derivedStateOf { scrollState.value < skyHeight } }
     // A sheet over the home dims or hides it (one of this screen's own, or one its host opens, such as the network
-    // picker): the planet stays where it is, but its comet and its tilt rest until the sheet has gone, instead of
+    // picker): the stack stays where it is, but its sheen and its tilt rest until the sheet has gone, instead of
     // running underneath.
     val covered = sheet != null || coveredByHost
     val tilt = rememberTiltParallax(
-        enabled = !LocalFx.current.reduceMotion && !LitHeroPerformance.isSlow,
+        enabled = !LocalFx.current.reduceMotion && !PearlChartPerformance.isSlow,
         heroVisible = heroVisible && !covered,
         pinned = pinned?.toDeflection(),
     )
@@ -116,6 +117,8 @@ internal fun PortfolioHubScreen(
     val pull = rememberHeroPull()
     val scrollDp = remember(scrollState, density) { { scrollState.value / density } }
     val pullDp = remember(pull, density) { { pull.pulled / density * HERO_PULL_RESISTANCE } }
+    // One entrance for the empty hero of the very first launch and the one that takes its place.
+    val intro = rememberSkyIntro()
     Column(
         Modifier
             .fillMaxSize()
@@ -124,11 +127,11 @@ internal fun PortfolioHubScreen(
             .semantics { paneTitle = title }
     ) {
         if (model == null) {
-            LoadingHero(tilt)
+            LoadingHero(tilt, intro)
         } else {
             PortfolioHero(
                 model, format, tilt, homeActions,
-                heroVisible = heroVisible, covered = covered, scrollDp = scrollDp, pullDp = pullDp,
+                heroVisible = heroVisible, covered = covered, scrollDp = scrollDp, pullDp = pullDp, intro = intro,
             )
         }
         Spacer(Modifier.height(16.dp))
@@ -154,7 +157,7 @@ private const val HERO_PULL_RESISTANCE = 0.55f
 
 /**
  * How far the page is being pulled past its top, in pixels. A scroll stops at zero here and stretches, so the drag
- * it could not use says how far. The planet swells with it and falls back when the finger lifts.
+ * it could not use says how far. The stack swells with it and falls back when the finger lifts.
  */
 @Stable
 internal class HeroPull(private val scope: CoroutineScope) : NestedScrollConnection {
@@ -195,14 +198,16 @@ private fun rememberHeroPull(): HeroPull {
 }
 
 @Composable
-private fun LoadingHero(tilt: TiltState) {
+private fun LoadingHero(tilt: TiltState, intro: SkyIntro) {
     Box(Modifier.fillMaxWidth()) {
         PortfolioSky(
-            fan = emptyList(),
-            colorOf = { PortfolioPalette.other(false) },
+            rings = PortfolioRings.EMPTY,
+            look = RingLook.NONE,
             highlighted = null,
             tilt = tilt,
-            onSliceTap = {},
+            onPieceTap = {},
+            reading = true,
+            intro = intro,
         ) {}
         Box(Modifier.padding(top = SkyGeometry.HEIGHT - HERO_CARD_OVERLAP, start = 16.dp, end = 16.dp)) {
             HeroCard(Modifier.fillMaxWidth()) {

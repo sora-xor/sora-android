@@ -10,7 +10,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
@@ -62,9 +64,12 @@ class PortfolioInteractionCoverageTest {
             wallets.associate { wallet -> wallet.id to WalletNetworkId.entries.associateWith { "${wallet.id}-${it.wireId}" } }, "$")
         val ids = PortfolioCalculator.scopeWalletIds(snapshot, scope)
         val groups = PortfolioCalculator.groups(snapshot, ids, PortfolioLens.TOKENS)
+        val fan = PortfolioCalculator.fan(groups)
+        val networkFan = PortfolioCalculator.fan(PortfolioCalculator.groups(snapshot, ids, PortfolioLens.NETWORKS))
         return PortfolioModel(snapshot, false, now, scope, ids,
             PortfolioCalculator.scopeTotals(snapshot, ids), PortfolioCalculator.worstFreshness(snapshot, ids, now), groups,
-            PortfolioCalculator.fan(groups), groups.mapIndexed { index, group -> group.key to index }.toMap(),
+            fan, PortfolioRings.of(groups, fan, networkFan), networkFan,
+            PortfolioSlots.assign(null, networkFan.mapNotNull { it.key }, PortfolioSlots.seed(PortfolioLens.NETWORKS)), groups.mapIndexed { index, group -> group.key to index }.toMap(),
             mapOf("main" to 0, "savings" to 1), PortfolioCalculator.walletSummaries(snapshot, now),
             PortfolioCalculator.scopeTotals(snapshot, wallets.map { it.id }), PortfolioCalculator.worstFreshness(snapshot, wallets.map { it.id }, now),
             null, if (expanded) groups.map { it.key }.toSet() else emptySet(), false)
@@ -109,21 +114,37 @@ class PortfolioInteractionCoverageTest {
         compose.runOnIdle { assertEquals(listOf("send", "receive", "move", "swap"), actions.events) }
     }
 
-    @Test fun ringTapsPickTheirSliceWhileThePlanetTakesNone() {
+    @Test fun ringTapsPickTheirPieceWhileTheMarkTakesNone() {
         val model = model()
         show { Column(Modifier.verticalScroll(rememberScrollState())) {
             PortfolioHero(model, PortfolioFormat(NumbersFormatter(), "$"), TiltState(), actions)
         } }
         compose.onRoot().performTouchInput {
-            val planet = Offset(width / 2f, SkyGeometry.CENTER_Y.toPx())
-            val pose = RingPose.at(planet, SkyGeometry.RING_RADIUS.toPx(), 0f, 0f)
-            click(planet)
-            // XOR, the largest slice, wraps round behind the planet; VAL comes round to the front.
-            click(pose.point(90f))
-            click(pose.point(0f))
+            val mark = Offset(width / 2f, SkyGeometry.CENTER_Y.toPx())
+            val pose = RingPose.at(mark, 0f, 0f, density)
+            click(mark)
+            (model.rings.groups + model.rings.networks.take(1)).forEach { piece ->
+                val ring = if (model.rings.isNetwork(piece.key)) ChartRing.NETWORKS else ChartRing.GROUPS
+                click(pose.point(piece.middle, ring))
+            }
         }
-        val (xor, valSlice) = model.fan.map { it.key ?: OTHER_KEY }
-        compose.runOnIdle { assertEquals(listOf("legend:$valSlice", "legend:$xor"), actions.events) }
+        val expected = (model.rings.groups + model.rings.networks.take(1)).map { "legend:${it.key}" }
+        assertTrue(expected.size >= 3)
+        compose.runOnIdle { assertEquals(expected, actions.events) }
+    }
+
+    @Test fun networkChipsFollowTheTokensOnceThereIsMoreThanOneNetwork() {
+        val one = model(holdings = listOf(source))
+        val two = model(holdings = listOf(source, secondary.copy(network = WalletNetworkId.MINAMOTO)))
+        var shown by mutableStateOf(one)
+        show { Column(Modifier.verticalScroll(rememberScrollState())) {
+            PortfolioHero(shown, PortfolioFormat(NumbersFormatter(), "$"), TiltState(), actions)
+        } }
+        compose.onNode(hasContentDescription("SORA Nexus", substring = true)).assertDoesNotExist()
+        compose.runOnIdle { shown = two }
+        compose.onNode(hasContentDescription("SORA2", substring = true)).performScrollTo().assertIsDisplayed()
+        compose.onNode(hasContentDescription("SORA Nexus", substring = true)).performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf("legend:${WalletNetworkId.MINAMOTO.wireId}"), actions.events) }
     }
 
     @Test fun beforeTheFirstPictureNothingSpinsAndThereIsNoNumber() {

@@ -2,9 +2,8 @@ package jp.co.soramitsu.feature_wallet_impl.presentation.portfolio
 
 import android.content.Context
 import android.content.res.Configuration
-import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.unit.dp
-import jp.co.soramitsu.ui_core.lit.LitHeroRenderer
+import jp.co.soramitsu.ui_core.lit.PearlChartRenderer
 import jp.co.soramitsu.ui_core.lit.LitPreload
 
 /**
@@ -19,7 +18,7 @@ object PortfolioPreload {
             {
                 // Only a head start: whatever this does not finish is made when it is first drawn.
                 runCatching {
-                    LitHeroRenderer.preload(soraGlyphPath().asAndroidPath(), SORA_GLYPH_VIEWPORT)
+                    PearlChartRenderer.preload()
                     val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
                     LitPreload(resources.displayMetrics.density, night == Configuration.UI_MODE_NIGHT_YES).apply {
                         // The page, then the home from the top down: the scope chip and the scan button, the hero's
