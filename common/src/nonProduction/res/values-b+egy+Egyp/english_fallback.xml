@@ -377,4 +377,26 @@
     <string name="biometric_enrollment_changed_message">A fingerprint or face was added or removed on this phone since biometrics last unlocked SORA. Anyone whose fingerprint or face is on this phone can unlock your wallet. If you didn\'t make this change, turn biometrics off.</string>
     <string name="biometric_enrollment_changed_keep">Keep biometrics</string>
     <string name="biometric_enrollment_changed_turn_off">Turn off</string>
+    <string name="hashi_bridge_claim_amount_changed">The bridge approved %1$s. When you confirmed the transfer, %2$s was expected.</string>
+    <string name="hashi_bridge_confirm_approval">This confirmation also signs a token approval: the bridge contract %2$s may take %1$s from your Ethereum account.</string>
+    <string name="hashi_bridge_confirm_approval_reset">The earlier approval is set to 0 first, in a transaction of its own.</string>
+    <string name="hashi_bridge_error_payout_changed">The amount you would receive on Ethereum changed. Check it and confirm again.</string>
+    <string name="hashi_bridge_ethereum_backup">Only the recovery phrase restores this Ethereum account. A raw seed or a JSON backup restores the SORA account alone.</string>
+    <string name="hashi_bridge_spender">Approved spender (bridge contract)</string>
+    <string name="select_account_address_1">Search or paste address</string>
+    <string name="send_address_invalid">Not a valid address</string>
+    <string name="send_amount">Send %1$s</string>
+    <string name="send_checking">Checking…</string>
+    <string name="send_not_enough">Not enough %1$s</string>
+    <string name="send_other_network">%1$s address</string>
+    <string name="send_paste">Paste</string>
+    <string name="send_status_checking">Still checking</string>
+    <string name="send_status_confirming">Confirming</string>
+    <string name="send_status_details">Details</string>
+    <string name="send_status_expired">Expired</string>
+    <string name="send_status_preparing">Preparing</string>
+    <string name="send_status_seconds">%1$s s</string>
+    <string name="send_status_sending">Sending</string>
+    <string name="send_status_signing">Signing</string>
+    <string name="send_total">Total</string>
 </resources>
