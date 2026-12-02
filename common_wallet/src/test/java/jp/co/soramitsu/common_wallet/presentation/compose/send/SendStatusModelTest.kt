@@ -23,14 +23,17 @@ class SendStatusModelTest {
     fun `the screen can be closed from the hand-over on and offers its buttons at every end`() {
         val steps = SendStatusStep.entries
         assertEquals(
-            listOf(SendStatusStep.PREPARING, SendStatusStep.SIGNING),
+            listOf(SendStatusStep.PREPARING, SendStatusStep.SIGNING, SendStatusStep.PROCESSING),
             steps.filterNot { it.hasLeft },
         )
         assertEquals(
             listOf(SendStatusStep.UNKNOWN, SendStatusStep.REJECTED, SendStatusStep.EXPIRED, SendStatusStep.SUCCEEDED),
             steps.filter { it.isEnd },
         )
-        assertEquals("every step has its own word", steps.size, steps.map { it.word }.distinct().size)
+        val detailed = steps.filterNot { it == SendStatusStep.PROCESSING }
+        assertEquals(detailed.size, detailed.map { it.word }.distinct().size)
+        // SORA2 reports a single outcome, so this step says Sending without promising it has left the phone.
+        assertEquals(SendStatusStep.SENDING.word, SendStatusStep.PROCESSING.word)
     }
 
     @Test
