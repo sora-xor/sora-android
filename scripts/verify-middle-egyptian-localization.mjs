@@ -223,11 +223,8 @@ const nativeLabels = fs.readFileSync(
   path.join(root, "common/src/main/res/values/stringsnottranslate.xml"),
   "utf8"
 );
-const defaultLabels = fs.readFileSync(
-  path.join(root, "common/src/main/res/values/strings.xml"),
-  "utf8"
-);
-if (!defaultLabels.includes('<string name="common_egyptian" translatable="false">Middle Egyptian (Hieroglyphs)</string>')) {
+const defaultLabels = parseResources("common/src/main/res/values/strings.xml");
+if (defaultLabels.get("string:common_egyptian")?.value !== "Middle Egyptian (Hieroglyphs)") {
   fail("strings.xml: the stable English Middle Egyptian selector label is missing");
 }
 if (!nativeLabels.includes('<string name="common_egyptian_native" translatable="false">𓌃𓂧𓅱𓀁 𓈖 𓆎𓅓𓏏𓊖</string>')) {

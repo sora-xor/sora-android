@@ -24,6 +24,41 @@ import jp.co.soramitsu.core_db.model.WalletIdentityLocal
 import jp.co.soramitsu.core_db.model.WalletMigrationJournalLocal
 import kotlinx.coroutines.flow.Flow
 
+private const val ENABLED_NETWORK_ACCOUNTS = """
+    select networkAccounts.* from networkAccounts
+    inner join walletIdentities
+        on walletIdentities.walletId = networkAccounts.walletId
+    where networkAccounts.enabled = 1
+        and walletIdentities.migrationState = 'VERIFIED'
+        and not exists (
+            select 1 from walletMigrationJournal
+            where migrationId = 'wallet-network-v1'
+                and state != 'VERIFIED'
+        )
+        and not exists (select 1 from walletDeletionOperations)
+"""
+
+private const val WALLET_PENDING_TRANSACTIONS = """
+    select * from pendingNetworkTransactions
+    where walletId = :walletId
+        and (
+            state not in ('FINALIZED', 'REJECTED')
+            or chainId is null
+            or not (
+                (networkId = 'sora2' and chainId =
+                    '0x7e4e32d0feafd4f9c9414b0be86373f9a1efa904809b683453a9af6856d38ad5')
+                or (networkId = 'minamoto' and chainId =
+                    '00000000-0000-0000-0000-000000000753')
+                or (
+                    networkId = 'taira'
+                    and chainId = :tairaChainId
+                    and substr(localId, 1, length(:tairaPendingJournalPrefix)) =
+                        :tairaPendingJournalPrefix
+                )
+            )
+        )
+"""
+
 @Dao
 interface WalletIdentityDao {
 
@@ -133,23 +168,11 @@ interface WalletIdentityDao {
         accounts.forEach { upsertNetworkAccount(it) }
     }
 
-    @Query(
-        """
-        select networkAccounts.* from networkAccounts
-        inner join walletIdentities
-            on walletIdentities.walletId = networkAccounts.walletId
-        where networkAccounts.enabled = 1
-            and walletIdentities.migrationState = 'VERIFIED'
-            and not exists (
-                select 1 from walletMigrationJournal
-                where migrationId = 'wallet-network-v1'
-                    and state != 'VERIFIED'
-            )
-            and not exists (select 1 from walletDeletionOperations)
-        order by networkAccounts.networkId
-        """
-    )
+    @Query(ENABLED_NETWORK_ACCOUNTS + " order by networkAccounts.networkId")
     fun observeEnabledNetworkAccounts(): Flow<List<NetworkAccountLocal>>
+
+    @Query(ENABLED_NETWORK_ACCOUNTS + " and networkAccounts.walletId = :walletId order by networkAccounts.networkId")
+    fun observeEnabledNetworkAccounts(walletId: String): Flow<List<NetworkAccountLocal>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMigrationJournal(journal: WalletMigrationJournalLocal)
@@ -708,29 +731,7 @@ interface WalletIdentityDao {
         pruneAuthoritativelyTerminalTransactions()
     }
 
-    @Query(
-        """
-        select * from pendingNetworkTransactions
-        where walletId = :walletId
-            and (
-                state not in ('FINALIZED', 'REJECTED')
-                or chainId is null
-                or not (
-                    (networkId = 'sora2' and chainId =
-                        '0x7e4e32d0feafd4f9c9414b0be86373f9a1efa904809b683453a9af6856d38ad5')
-                    or (networkId = 'minamoto' and chainId =
-                        '00000000-0000-0000-0000-000000000753')
-                    or (
-                        networkId = 'taira'
-                        and chainId = :tairaChainId
-                        and substr(localId, 1, length(:tairaPendingJournalPrefix)) =
-                            :tairaPendingJournalPrefix
-                    )
-                )
-            )
-        order by createdAt desc
-        """
-    )
+    @Query(WALLET_PENDING_TRANSACTIONS + " order by createdAt desc")
     fun observePendingTransactionsForChain(
         walletId: String,
         tairaChainId: String,
@@ -739,6 +740,25 @@ interface WalletIdentityDao {
 
     fun observePendingTransactions(walletId: String): Flow<List<PendingNetworkTransactionLocal>> =
         observePendingTransactionsForChain(
+            walletId,
+            TairaTestnetContract.CHAIN_ID,
+            TairaTestnetContract.PENDING_JOURNAL_PREFIX,
+        )
+
+    // At the first row past the cap the portfolio requires recovery and displays no journal rows.
+    // OFFSET 0 keeps SQLite from moving the sort inside the limited subquery.
+    @Query(
+        "select * from (" + WALLET_PENDING_TRANSACTIONS +
+            " limit $PORTFOLIO_PENDING_READ_LIMIT offset 0) order by createdAt desc"
+    )
+    fun observePortfolioPendingTransactionsForChain(
+        walletId: String,
+        tairaChainId: String,
+        tairaPendingJournalPrefix: String,
+    ): Flow<List<PendingNetworkTransactionLocal>>
+
+    fun observePortfolioPendingTransactions(walletId: String): Flow<List<PendingNetworkTransactionLocal>> =
+        observePortfolioPendingTransactionsForChain(
             walletId,
             TairaTestnetContract.CHAIN_ID,
             TairaTestnetContract.PENDING_JOURNAL_PREFIX,
@@ -1169,6 +1189,8 @@ interface WalletIdentityDao {
 
     companion object {
         private const val MAX_ACTIVE_PENDING_TRANSACTIONS = 500
+        const val MAX_PORTFOLIO_PENDING_TRANSACTIONS = MAX_ACTIVE_PENDING_TRANSACTIONS
+        private const val PORTFOLIO_PENDING_READ_LIMIT = MAX_PORTFOLIO_PENDING_TRANSACTIONS + 1
         private const val MAX_RETAINED_TERMINAL_TRANSACTIONS = 500
         private const val MAX_ACTIVE_SORA2_PENDING_SUBMISSIONS = 500
         private const val MAX_RETAINED_TERMINAL_SORA2_SUBMISSIONS = 500

@@ -33,8 +33,8 @@ import jp.co.soramitsu.common.nexus.NexusToriiReadClient
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsRepository
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserRepository
 import jp.co.soramitsu.feature_assets_api.data.AssetsRepository
-import jp.co.soramitsu.feature_blockexplorer_api.data.TransactionHistoryRepository
 import jp.co.soramitsu.feature_wallet_api.data.NetworkActivityRepository
+import jp.co.soramitsu.feature_wallet_api.domain.interfaces.SendRecipientBook
 import jp.co.soramitsu.feature_wallet_api.domain.interfaces.WalletDatasource
 import jp.co.soramitsu.feature_wallet_api.domain.interfaces.WalletInteractor
 import jp.co.soramitsu.feature_wallet_api.domain.interfaces.WalletRepository
@@ -51,8 +51,8 @@ import jp.co.soramitsu.feature_wallet_impl.data.recovery.Sora2PendingRecoverySch
 import jp.co.soramitsu.feature_wallet_impl.data.repository.WalletRepositoryImpl
 import jp.co.soramitsu.feature_wallet_impl.data.repository.datasource.PrefsWalletDatasource
 import jp.co.soramitsu.feature_wallet_impl.domain.PoolsFeatureStorageManager
+import jp.co.soramitsu.feature_wallet_impl.domain.SendRecipientBookImpl
 import jp.co.soramitsu.feature_wallet_impl.domain.WalletInteractorImpl
-import jp.co.soramitsu.sora.substrate.runtime.RuntimeManager
 import jp.co.soramitsu.sora.substrate.substrate.Sora2PendingRecoveryKick
 import kotlinx.coroutines.FlowPreview
 
@@ -112,23 +112,22 @@ class WalletFeatureModule {
     fun provideWalletDatasource(prefsWalletDatasource: PrefsWalletDatasource): WalletDatasource =
         prefsWalletDatasource
 
+    @Provides
+    fun provideSendRecipientBook(book: SendRecipientBookImpl): SendRecipientBook = book
+
     @Singleton
     @Provides
     fun provideWalletInteractor(
         assetsRepository: AssetsRepository,
         walletRepository: WalletRepository,
-        transactionHistoryRepository: TransactionHistoryRepository,
         credentialsRepository: CredentialsRepository,
         userRepository: UserRepository,
-        runtimeManager: RuntimeManager,
     ): WalletInteractor {
         return WalletInteractorImpl(
             assetsRepository,
             walletRepository,
-            transactionHistoryRepository,
             userRepository,
             credentialsRepository,
-            runtimeManager,
         )
     }
 

@@ -3,6 +3,7 @@ package jp.co.soramitsu.feature_wallet_impl.presentation.portfolio
 import androidx.annotation.StringRes
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.io.IOException
 import java.math.BigDecimal
 import java.util.Optional
 import javax.inject.Inject
@@ -19,14 +20,19 @@ import jp.co.soramitsu.feature_wallet_impl.data.portfolio.LivePortfolioSource
 import jp.co.soramitsu.feature_wallet_impl.data.portfolio.PinnedTilt
 import jp.co.soramitsu.feature_wallet_impl.data.portfolio.PortfolioDebugHooks
 import jp.co.soramitsu.feature_wallet_impl.data.portfolio.PortfolioPreferences
+import jp.co.soramitsu.feature_wallet_impl.data.portfolio.PortfolioSlotState
 import jp.co.soramitsu.feature_wallet_impl.data.portfolio.PortfolioSource
+import jp.co.soramitsu.feature_wallet_impl.data.portfolio.SavedPicture
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.FanSlice
+import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.FreshnessKind
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioCalculator
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioFreshness
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioGroup
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioHolding
+import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioHoldingPicker
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioLens
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioReadiness
+import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioRings
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioScope
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioSlots
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioSnapshot
@@ -47,15 +53,21 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+
+/** Why the total is a dash. */
+enum class NoTotal { PRICE, TESTNET, READING, FAILED }
 
 /** Everything the dashboard draws, computed from one [PortfolioSnapshot]. */
 data class PortfolioModel(
@@ -64,34 +76,89 @@ data class PortfolioModel(
     val nowMillis: Long,
     val scope: PortfolioScope,
     val walletIds: List<String>,
-    val lens: PortfolioLens,
-    val lenses: List<PortfolioLens>,
     val totals: PortfolioTotals,
     val freshness: WalletFreshness?,
+    /** One group per token held in scope, largest counted value first. */
     val groups: List<PortfolioGroup>,
     val fan: List<FanSlice>,
-    /** Slot per entity key for the active scope and lens. */
+    /** The fan laid out by network: what the hero draws. */
+    val rings: PortfolioRings,
+    /** The networks' shares of the counted value, largest first. */
+    val networkFan: List<FanSlice>,
+    /** Slot per network: its shade on the inner ring. */
+    val networkSlots: Map<String, Int>,
+    /** Slot per token for the active scope. */
     val slots: Map<String, Int>,
-    /** Slot per wallet id: a wallet's colour everywhere (dots, avatars, the Wallets lens). */
+    /** Slot per wallet id: a wallet's colour everywhere. */
     val walletSlots: Map<String, Int>,
     val wallets: List<WalletSummary>,
     val allTotals: PortfolioTotals,
     val allFreshness: WalletFreshness?,
+    /** The token (or Other) or the network picked on the rings or in their legend, if any. */
     val highlighted: String?,
+    /** The list's rows opened to their holdings. */
     val expanded: Set<String>,
     val swapDisclaimerPending: Boolean,
 ) {
     val selectedWallet get() = snapshot.selectedWallet
     val allWalletsAvailable: Boolean get() = snapshot.wallets.size >= 2
 
-    /** No holdings at all in scope: the empty state (sky without the fan, "Your wallet is ready"). */
-    val empty: Boolean get() = snapshot.holdings.none { it.walletId in walletIds }
+    /** Set while the total is valued with old prices: the time of the "Prices as of" note. */
+    val pricesAsOf: Long?
+        get() = snapshot.pricesReadAtMillis?.takeIf {
+            totals.known && PortfolioFreshness.pricesAreOld(it, nowMillis)
+        }
 
-    fun holding(key: String): PortfolioHolding? = snapshot.holdings.firstOrNull { it.key == key }
+    /**
+     * Every wallet in scope was read and really holds nothing: "Your wallet is ready". A wallet
+     * that has not been read yet, or a network that could not be reached, is not empty.
+     */
+    val empty: Boolean
+        get() = !holdsAnything &&
+            walletIds.all { id -> snapshot.sync[id]?.let { !it.unread && it.unreachable.isEmpty() } ?: true }
+
+    /** Something is held in scope, hidden or not. */
+    val holdsAnything: Boolean
+        get() = walletIds.any { snapshot.holdingsForWallet(it).isNotEmpty() }
+
+    /**
+     * Why there is no total to show: never a zero. A wallet that could not be read says so first,
+     * since its balance is unknown; while it is still being read the list says that instead.
+     */
+    val noTotal: NoTotal?
+        get() {
+            val failed = freshness?.kind == FreshnessKind.OFFLINE || freshness?.unreachable?.isNotEmpty() == true
+            return when {
+                totals.known -> null
+                failed && (totals.unread > 0 || !holdsAnything) -> NoTotal.FAILED
+                totals.unpriced > 0 -> NoTotal.PRICE
+                totals.testnet > 0 -> NoTotal.TESTNET
+                totals.unread > 0 -> NoTotal.READING
+                // Everything held is hidden, which the caption says; or the empty state shows.
+                else -> null
+            }
+        }
+
+    /** A clock tick can age a wallet or its prices while its balances and chart stay the same. */
+    internal fun atTime(now: Long): PortfolioModel {
+        if (now == nowMillis) return this
+        val updated = wallets.map { summary ->
+            val freshness = PortfolioFreshness.of(snapshot.sync[summary.wallet.id], snapshot.connected, now, snapshot.nodeUp)
+            if (freshness == summary.freshness) summary else summary.copy(freshness = freshness)
+        }
+        if (updated == wallets) return copy(nowMillis = now)
+        val worst = PortfolioCalculator.worstFreshness(updated.mapNotNull { it.freshness })
+        return copy(
+            nowMillis = now,
+            wallets = updated,
+            allFreshness = worst,
+            freshness = if (scope == PortfolioScope.ALL) worst else updated.firstOrNull { it.wallet.selected }?.freshness,
+        )
+    }
+
+    fun holding(key: String): PortfolioHolding? = snapshot.holding(key)
 
     fun wallet(id: String) = snapshot.wallet(id)
-
-    fun walletSummary(id: String): WalletSummary? = wallets.firstOrNull { it.wallet.id == id }
 }
 
 /** Sheets of the dashboard (portfolio-view SPEC §3.2, §3.3, §7). */
@@ -120,6 +187,16 @@ sealed interface PortfolioEffect {
         val amount: String?,
     ) : PortfolioEffect
 
+    /** Opens a network's XOR page for the wallet the dashboard just selected. */
+    data class OpenNexusPage(
+        val walletId: String,
+        val network: WalletNetworkId,
+        val address: String,
+    ) : PortfolioEffect
+
+    /** Send or Receive after the wallet was picked: which network, if the wallet has a choice. */
+    data class ContinueAction(val action: WalletAction, val walletId: String) : PortfolioEffect
+
     data class Message(@param:StringRes val text: Int, val argument: String? = null) : PortfolioEffect
 }
 
@@ -145,28 +222,47 @@ class PortfolioViewModel @Inject constructor(
 
     private val source: StateFlow<PortfolioSource> = (hooks?.sampleSource ?: MutableStateFlow(null))
         .map { it ?: liveSource }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, liveSource)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, hooks?.sampleSource?.value ?: liveSource)
 
     /** Debug builds only: a deflection pinned for screenshots. Always null in production. */
     val pinnedTilt: StateFlow<PinnedTilt?> = hooks?.pinnedTilt ?: MutableStateFlow(null)
 
-    private val snapshot: StateFlow<PortfolioSnapshot?> = source
-        .flatMapLatest { it.observe() }
+    /** The last saved picture: there for the very first frame, before anything has answered. */
+    private val savedPicture: SavedPicture? = if (hooks?.sampleSource?.value == null) liveSource.savedPicture() else null
+
+    private data class SourceSnapshot(val source: PortfolioSource, val snapshot: PortfolioSnapshot)
+
+    private val snapshot = source
+        .flatMapLatest { provider -> provider.observe().map { SourceSnapshot(provider, it) } }
         // Each wallet's reads already fall back on their own; this is the account list itself.
-        // It is recorded and read again a little later, and the hero keeps its loading state.
+        // It is recorded and read again a little later; the saved picture stays meanwhile.
         .retryWhen { error, attempt ->
             if (error is CancellationException) return@retryWhen false
             onBackgroundError(error)
             delay(minOf(RETRY_MAX_MS, RETRY_BASE_MS shl attempt.coerceAtMost(4L).toInt()))
             true
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            savedPicture?.let { SourceSnapshot(liveSource, it.snapshot) },
+        )
 
-    private val scopeRequest = MutableStateFlow<PortfolioScope?>(null)
-    private val lensRequest = MutableStateFlow<PortfolioLens?>(null)
-    private val slotMaps = MutableStateFlow<Map<String, Map<String, Int>>?>(null)
-    private val highlight = MutableStateFlow<String?>(null)
-    private val expandedRows = MutableStateFlow<Set<String>>(emptySet())
+    /** The stored scope; the outer null means it has not been read yet. */
+    private val scopeRequest = MutableStateFlow(savedPicture?.let { Optional.ofNullable(it.scope) })
+    private val scopeWrites = Mutex()
+    private var scopeChosen = false
+    private var allWalletsRevision = 0L
+    private val slotMaps = preferences.observeSlots()
+        .retryWhen { error, _ ->
+            if (error !is IOException) return@retryWhen false
+            onBackgroundError(error)
+            delay(RETRY_MAX_MS)
+            true
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    private data class Interaction(val highlight: String? = null, val expanded: Set<String> = emptySet())
+    private val interaction = MutableStateFlow(Interaction())
     private val visible = MutableStateFlow(false)
     private val clock = MutableStateFlow(System.currentTimeMillis())
     private val disclaimerPending: StateFlow<Boolean> = swapInteractor.getPolkaswapDisclaimerVisibility()
@@ -185,47 +281,76 @@ class PortfolioViewModel @Inject constructor(
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
 
-    private data class Request(
-        val scope: PortfolioScope?,
-        val lens: PortfolioLens?,
-        val slots: Map<String, Map<String, Int>>?,
+    private data class Colored(
+        val model: PortfolioModel,
+        val storedSlots: PortfolioSlotState?,
+        val slotUpdates: Map<String, Map<String, Int>>,
     )
 
-    private data class Selection(val highlight: String?, val expanded: Set<String>)
-
-    private data class Built(val model: PortfolioModel, val slotUpdates: Map<String, Map<String, Int>>)
-
-    val model: StateFlow<PortfolioModel?> = combine(
-        combine(snapshot, source) { snapshot, source -> snapshot?.let { it to source.isSample } },
-        combine(scopeRequest, lensRequest, slotMaps, ::Request),
-        combine(highlight, expandedRows, ::Selection),
-        clock,
-        disclaimerPending,
-    ) { data, request, selection, now, disclaimer ->
-        if (data == null || request.slots == null) null else build(data.first, data.second, request, selection, now, disclaimer)
+    // Price and sort only when the source, holdings, or requested scope changes.
+    private val valuation = combine(snapshot, source, scopeRequest) { picture, active, request ->
+        if (picture == null || picture.source !== active || request == null) null
+        else valuePortfolio(picture.snapshot, active.isSample, request.orElse(null), clock.value)
     }
-        // The debug sample never writes the device's slot maps.
-        .onEach { built ->
-            val updates = built?.slotUpdates.orEmpty()
-            if (built != null && !built.model.sample && updates.isNotEmpty()) storeSlots(updates)
+
+    private fun dashboard(): Flow<PortfolioModel?> = flow {
+        // Only this collection uses these references. Drop them when the dashboard unsubscribes.
+        // Ticks advance freshness from its last value. A tap reuses the same wallet summaries.
+        var previousValue: PortfolioModel? = null
+        var previousSlots: PortfolioSlotState? = null
+        var dated: PortfolioModel? = null
+        val updates = combine(valuation, slotMaps, clock, interaction, disclaimerPending) { value, slots, now, selection, disclaimer ->
+            if (value !== previousValue || slots !== previousSlots) {
+                previousValue = value
+                previousSlots = slots
+                val colors = value?.let { assignColors(it, slots) }
+                dated = colors?.model
+                val stored = colors?.storedSlots
+                if (stored != null && colors.slotUpdates.isNotEmpty()) {
+                    viewModelScope.launch { persistColors(colors, stored) }
+                }
+            }
+            val current = dated?.atTime(now)
+            dated = current
+            current?.copy(
+                highlighted = selection.highlight?.takeIf { key ->
+                    current.fan.any { (it.key ?: OTHER_KEY) == key } || current.rings.isNetwork(key)
+                },
+                expanded = selection.expanded,
+                swapDisclaimerPending = disclaimer,
+            )
         }
-        .map { it?.model }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
+        emitAll(updates)
+    }
+
+    val model: StateFlow<PortfolioModel?> = dashboard().stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+        savedPicture?.let { picture ->
+            assignColors(valuePortfolio(picture.snapshot, false, picture.scope, clock.value), null).model
+        },
+    )
 
     init {
         viewModelScope.launch {
-            scopeRequest.value = preferences.scope()
-            lensRequest.value = preferences.lens()
-            slotMaps.value = preferences.slotMaps()
+            val stored = preferences.scope()
+            scopeWrites.withLock {
+                if (!scopeChosen) {
+                    scopeRequest.value = Optional.ofNullable(stored)
+                    liveSource.rememberScope(stored)
+                }
+            }
         }
         viewModelScope.launch {
             // While the dashboard is visible: tick the freshness ages and re-read wallets that are
-            // due (each wallet at most once a minute). Nothing runs while it is hidden.
+            // due (each wallet at most once a minute), starting as soon as there is a picture to
+            // refresh. Nothing runs while it is hidden.
             visible.collectLatest { shown ->
                 if (!shown) {
                     refreshJob?.cancel()
                     return@collectLatest
                 }
+                snapshot.first { it != null && it.source === source.value && !it.snapshot.saved }
                 while (true) {
                     clock.value = System.currentTimeMillis()
                     // A read that hangs never holds the clock back: the ages keep counting.
@@ -234,70 +359,96 @@ class PortfolioViewModel @Inject constructor(
                 }
             }
         }
-    }
-
-    private fun build(
-        snapshot: PortfolioSnapshot,
-        sample: Boolean,
-        request: Request,
-        selection: Selection,
-        now: Long,
-        disclaimer: Boolean,
-    ): Built {
-        val maps = request.slots.orEmpty()
-        val scope = PortfolioCalculator.effectiveScope(request.scope, snapshot.wallets.size)
-        val walletIds = PortfolioCalculator.scopeWalletIds(snapshot, scope)
-        val lens = PortfolioCalculator.effectiveLens(request.lens, scope)
-        val groups = PortfolioCalculator.groups(snapshot, walletIds, lens)
-        val updates = mutableMapOf<String, Map<String, Int>>()
-
-        // A wallet's colour: one map over every wallet (All wallets · Wallets), largest first.
-        val walletKey = PortfolioSlots.mapKey(PortfolioScope.ALL, null, PortfolioLens.WALLETS)
-        val allIds = snapshot.wallets.map { it.id }
-        val walletRanking = PortfolioCalculator
-            .groups(snapshot, allIds, PortfolioLens.WALLETS)
-            .map { it.key }
-        val walletSeed = PortfolioSlots.seed(PortfolioLens.WALLETS)
-        val walletSlots = PortfolioSlots.assign(maps[walletKey], walletRanking, walletSeed)
-        if (snapshot.wallets.isNotEmpty() && walletSlots != maps[walletKey]) updates[walletKey] = walletSlots
-
-        val slots = if (lens == PortfolioLens.WALLETS) {
-            walletSlots
-        } else {
-            val key = PortfolioSlots.mapKey(scope, snapshot.selectedWallet?.id, lens)
-            val ranked = groups.filter { it.countedFiat > 0.0 }.map { it.key }
-            PortfolioSlots.assign(maps[key], ranked, PortfolioSlots.seed(lens)).also {
-                if (ranked.isNotEmpty() && it != maps[key]) updates[key] = it
+        viewModelScope.launch {
+            // For as long as the home exists, also behind other screens: a wallet that is removed
+            // takes its saved balances with it at once.
+            try {
+                liveSource.pruneRemovedWallets()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                onBackgroundError(error)
             }
         }
-        val model = PortfolioModel(
+    }
+
+    private fun valuePortfolio(
+        snapshot: PortfolioSnapshot,
+        sample: Boolean,
+        requestedScope: PortfolioScope?,
+        now: Long,
+    ): PortfolioModel {
+        val scope = PortfolioCalculator.effectiveScope(requestedScope, snapshot.wallets.size)
+        val walletIds = PortfolioCalculator.scopeWalletIds(snapshot, scope)
+        // Summaries partition the snapshot once. A single-wallet list can then visit only its own rows.
+        val wallets = PortfolioCalculator.walletSummaries(snapshot, now)
+        val groups = PortfolioCalculator.groups(snapshot, walletIds, PortfolioLens.TOKENS)
+        val totalsByWallet = wallets.associate { it.wallet.id to it.totals }
+        val allTotals = totalsByWallet.values.fold(PortfolioTotals.ZERO, PortfolioTotals::plus)
+        val allFreshness = PortfolioCalculator.worstFreshness(wallets.mapNotNull { it.freshness })
+        val fan = PortfolioCalculator.fan(groups)
+        val networkGroups = PortfolioCalculator.groups(snapshot, walletIds, PortfolioLens.NETWORKS)
+        val networkFan = PortfolioCalculator.fan(networkGroups)
+        return PortfolioModel(
             snapshot = snapshot,
             sample = sample,
             nowMillis = now,
             scope = scope,
             walletIds = walletIds,
-            lens = lens,
-            lenses = PortfolioCalculator.availableLenses(scope),
-            totals = PortfolioCalculator.scopeTotals(snapshot, walletIds),
-            freshness = PortfolioCalculator.worstFreshness(snapshot, walletIds, now),
+            totals = if (scope == PortfolioScope.ALL) allTotals else totalsByWallet[snapshot.selectedWallet?.id] ?: PortfolioTotals.ZERO,
+            freshness = if (scope == PortfolioScope.ALL) allFreshness else wallets.firstOrNull { it.wallet.selected }?.freshness,
             groups = groups,
-            fan = PortfolioCalculator.fan(groups),
-            slots = slots,
-            walletSlots = walletSlots,
-            wallets = PortfolioCalculator.walletSummaries(snapshot, now),
-            allTotals = PortfolioCalculator.scopeTotals(snapshot, allIds),
-            allFreshness = PortfolioCalculator.worstFreshness(snapshot, allIds, now),
-            highlighted = selection.highlight?.takeIf { key -> groups.any { it.key == key } },
-            expanded = selection.expanded,
-            swapDisclaimerPending = disclaimer,
+            fan = fan,
+            networkFan = networkFan,
+            rings = PortfolioRings.of(groups, fan, networkFan),
+            networkSlots = emptyMap(),
+            slots = emptyMap(),
+            walletSlots = emptyMap(),
+            wallets = wallets,
+            allTotals = allTotals,
+            allFreshness = allFreshness,
+            highlighted = null,
+            expanded = emptySet(),
+            swapDisclaimerPending = true,
         )
-        return Built(model, updates)
     }
 
-    private fun storeSlots(updates: Map<String, Map<String, Int>>) {
-        val merged = slotMaps.value.orEmpty() + updates
-        slotMaps.value = merged
-        viewModelScope.launch { preferences.setSlotMaps(merged) }
+    private fun assignColors(model: PortfolioModel, stored: PortfolioSlotState?): Colored {
+        val maps = stored?.maps.orEmpty()
+        val walletKey = PortfolioSlots.mapKey(PortfolioScope.ALL, null, PortfolioLens.WALLETS)
+        val walletRanking = PortfolioCalculator.walletSlotRanking(model.wallets)
+        val walletSlots = PortfolioSlots.assign(maps[walletKey], walletRanking, PortfolioSlots.seed(PortfolioLens.WALLETS))
+        val key = PortfolioSlots.mapKey(model.scope, model.selectedWallet?.id, PortfolioLens.TOKENS)
+        val tokenSeed = PortfolioSlots.seed(PortfolioLens.TOKENS)
+        val ranked = model.fan.mapNotNull { it.key }
+        val slots = PortfolioSlots.assign(maps[key], ranked, tokenSeed)
+        val networkKey = PortfolioSlots.mapKey(model.scope, model.selectedWallet?.id, PortfolioLens.NETWORKS)
+        val networkSeed = PortfolioSlots.seed(PortfolioLens.NETWORKS)
+        val networkSlots = PortfolioSlots.assign(maps[networkKey], model.networkFan.mapNotNull { it.key }, networkSeed)
+        val updates = buildMap {
+            if (networkSlots.isNotEmpty() && networkSlots != (maps[networkKey] ?: networkSeed)) put(networkKey, networkSlots)
+            if (model.wallets.isNotEmpty() && walletSlots != maps[walletKey]) put(walletKey, walletSlots)
+            // An absent v1 token map already assigns the full seed on every reader.
+            if (slots.isNotEmpty() && slots != (maps[key] ?: tokenSeed)) put(key, slots)
+        }
+        val writable = stored?.takeIf {
+            !model.sample && !model.snapshot.saved && it.generation != null && it.generation == model.snapshot.accountGeneration
+        }
+        return Colored(model.copy(slots = slots, walletSlots = walletSlots, networkSlots = networkSlots), writable, updates)
+    }
+
+    private suspend fun persistColors(result: Colored, stored: PortfolioSlotState) {
+        while (true) {
+            try {
+                preferences.updateSlots(stored, result.slotUpdates)
+                return
+            } catch (error: IOException) {
+                onBackgroundError(error)
+                delay(RETRY_MAX_MS)
+            }
+            val shown = model.value ?: return
+            if (shown.snapshot !== result.model.snapshot || shown.scope != result.model.scope || slotMaps.value != stored) return
+        }
     }
 
     /** The host calls this from onStart / onStop: reads and ticks run only while visible. */
@@ -307,10 +458,12 @@ class PortfolioViewModel @Inject constructor(
 
     private suspend fun refreshDue(force: Boolean) {
         val current = source.value
-        val snap = snapshot.value ?: return
-        val scope = model.value?.scope ?: PortfolioScope.SELECTED
+        val snap = snapshot.value?.takeIf { it.source === current }?.snapshot ?: return
+        val scope = PortfolioCalculator.effectiveScope(scopeRequest.value?.orElse(null), snap.wallets.size)
         val wanted = if (scope == PortfolioScope.ALL || _sheet.value == PortfolioSheet.Wallets) {
-            snap.wallets.map { it.id }
+            // The selected wallet first: only a few wallets are read at once.
+            val selectedId = snap.selectedWallet?.id
+            snap.wallets.map { it.id }.sortedBy { it != selectedId }
         } else {
             listOfNotNull(snap.selectedWallet?.id)
         }
@@ -327,7 +480,7 @@ class PortfolioViewModel @Inject constructor(
         }
     }
 
-    // ── Scope, lens, legend, rows ─────────────────────────────────────────────────────────────
+    // ── Scope and legend ──────────────────────────────────────────────────────────────────────
 
     fun openSheet(sheet: PortfolioSheet) {
         _sheet.value = sheet
@@ -338,48 +491,55 @@ class PortfolioViewModel @Inject constructor(
     }
 
     fun selectAllWallets() {
-        scopeRequest.value = PortfolioScope.ALL
-        highlight.value = null
+        allWalletsRevision++
+        chooseScope(PortfolioScope.ALL)
+        interaction.update { it.copy(highlight = null) }
         closeSheet()
-        viewModelScope.launch { preferences.setScope(PortfolioScope.ALL) }
     }
 
     /** Picking one wallet shows it alone; a wallet that is not selected is switched to first. */
     fun selectWallet(walletId: String) {
+        val revision = allWalletsRevision
         viewModelScope.launch {
-            if (!ensureSelected(walletId)) return@launch
-            scopeRequest.value = PortfolioScope.SELECTED
-            highlight.value = null
+            // A completed account switch must respect an All wallets tap made while it was pending.
+            if (!ensureSelected(walletId) || revision != allWalletsRevision) return@launch
+            interaction.update { it.copy(highlight = null) }
             closeSheet()
-            preferences.setScope(PortfolioScope.SELECTED)
+            // With one wallet there is nothing to choose: a second wallet still opens All wallets.
+            if ((snapshot.value?.snapshot?.wallets?.size ?: 0) < 2) return@launch
+            chooseScope(PortfolioScope.SELECTED)
         }
     }
 
-    fun selectLens(lens: PortfolioLens) {
-        lensRequest.value = lens
-        highlight.value = null
-        viewModelScope.launch { preferences.setLens(lens) }
+    /** Publish the choice immediately. Finish the two storage writes in the same order. */
+    private fun chooseScope(scope: PortfolioScope) {
+        scopeChosen = true
+        scopeRequest.value = Optional.of(scope)
+        viewModelScope.launch {
+            scopeWrites.withLock {
+                if (scopeRequest.value?.orElse(null) != scope) return@withLock
+                preferences.setScope(scope)
+                liveSource.rememberScope(scope)
+            }
+        }
     }
 
-    /** First tap highlights a group; a second tap on a token group opens its "Where it lives". */
-    fun onLegendTap(key: String?) {
-        val current = model.value ?: return
-        if (key == null) {
-            highlight.value = null
+    /**
+     * The first tap picks a token, Other or a network on the rings or in their legend; a second one opens a token's
+     * "Where it lives" and lets go of anything else.
+     */
+    fun onLegendTap(key: String) {
+        if (interaction.value.highlight != key) {
+            interaction.update { it.copy(highlight = key) }
             return
         }
-        if (highlight.value == key) {
-            if (current.lens == PortfolioLens.TOKENS) {
-                _effects.trySend(PortfolioEffect.OpenWhereItLives(key))
-            }
-            highlight.value = null
-        } else {
-            highlight.value = key
-        }
+        interaction.update { it.copy(highlight = null) }
+        val isToken = key != OTHER_KEY && WalletNetworkId.entries.none { it.wireId == key }
+        if (isToken) _effects.trySend(PortfolioEffect.OpenWhereItLives(key))
     }
 
     fun toggleRow(key: String) {
-        expandedRows.update { if (key in it) it - key else it + key }
+        interaction.update { it.copy(expanded = if (key in it.expanded) it.expanded - key else it.expanded + key) }
     }
 
     fun refreshAll() {
@@ -405,7 +565,7 @@ class PortfolioViewModel @Inject constructor(
         if (current.scope == PortfolioScope.ALL) {
             openSheet(PortfolioSheet.PickWallet(WalletAction.SEND))
         } else {
-            assetsRouter.showContacts(AssetHolder.XOR_ASSET_ID)
+            assetsRouter.showSend(AssetHolder.XOR_ASSET_ID, anyNetwork = true)
         }
     }
 
@@ -422,33 +582,30 @@ class PortfolioViewModel @Inject constructor(
         viewModelScope.launch {
             if (!ensureSelected(walletId)) return@launch
             closeSheet()
-            when (action) {
-                WalletAction.SEND -> assetsRouter.showContacts(AssetHolder.XOR_ASSET_ID)
-                WalletAction.RECEIVE -> walletRouter.openQrCodeFlow()
-            }
+            _effects.send(PortfolioEffect.ContinueAction(action, walletId))
+        }
+    }
+
+    /** Send (which has the networks on top), or SORA2's own Receive, for the selected wallet. */
+    fun openSora2Action(action: WalletAction) {
+        when (action) {
+            WalletAction.SEND -> assetsRouter.showSend(AssetHolder.XOR_ASSET_ID, anyNetwork = true)
+            WalletAction.RECEIVE -> walletRouter.openQrCodeFlow()
         }
     }
 
     /** Move from the quick action starts with the largest holding that can move, if any. */
     fun onQuickMove() {
         val current = model.value ?: return
-        val snapshot = current.snapshot
-        val first = defaultHolding(current) { PortfolioReadiness.moveBlock(snapshot, it) == null }
+        val first = PortfolioHoldingPicker.move(current.snapshot, current.walletIds).preferred()
         openSheet(PortfolioSheet.Move(first?.key))
     }
 
     /** Swap from the quick action starts with the largest swap-ready holding, if any. */
     fun onQuickSwap() {
         val current = model.value ?: return
-        val first = defaultHolding(current) { PortfolioReadiness.swapBlock(it) == null }
+        val first = PortfolioHoldingPicker.swap(current.snapshot, current.walletIds).preferred()
         openSheet(PortfolioSheet.Swap(first?.key))
-    }
-
-    private fun defaultHolding(model: PortfolioModel, usable: (PortfolioHolding) -> Boolean): PortfolioHolding? {
-        val visible = PortfolioCalculator.sortHoldings(PortfolioCalculator.visibleHoldings(model.snapshot, model.walletIds))
-        val selectedId = model.selectedWallet?.id
-        val inSelected = visible.firstOrNull { it.walletId == selectedId && usable(it) }
-        return inSelected ?: visible.firstOrNull(usable)
     }
 
     // ── Hand-offs (never a transaction here) ─────────────────────────────────────────────────
@@ -456,10 +613,11 @@ class PortfolioViewModel @Inject constructor(
     fun openSwap(holdingKey: String, targetTokenId: String) {
         viewModelScope.launch {
             val holding = model.value?.holding(holdingKey) ?: return@launch
-            if (PortfolioReadiness.swapBlock(holding) != null) return@launch
-            if (!ensureSelected(holding.walletId)) return@launch
+            if (holding.hidden || PortfolioReadiness.swapBlock(holding) != null) return@launch
+            val (_, confirmed) = selectedHolding(holding) ?: return@launch
+            if (PortfolioReadiness.swapBlock(confirmed) != null) return@launch
             closeSheet()
-            polkaswapRouter.showSwap(tokenFromId = holding.token.id, tokenToId = targetTokenId)
+            polkaswapRouter.showSwap(tokenFromId = confirmed.token.id, tokenToId = targetTokenId)
         }
     }
 
@@ -480,25 +638,39 @@ class PortfolioViewModel @Inject constructor(
         viewModelScope.launch {
             val current = model.value ?: return@launch
             val holding = current.holding(holdingKey) ?: return@launch
-            if (PortfolioReadiness.moveBlock(current.snapshot, holding) != null) return@launch
-            if (amount != null && (amount.signum() <= 0 || amount > holding.transferable)) return@launch
-            val recipient = current.snapshot.addresses[destinationWalletId]?.get(holding.network)
-            if (recipient.isNullOrBlank() || destinationWalletId == holding.walletId) return@launch
+            val recipient = PortfolioReadiness.moveRecipient(current.snapshot, holding, destinationWalletId, amount) ?: return@launch
             if (current.sample) {
                 // Sample wallets have sample addresses: never hand those to a real Send flow.
                 _effects.send(PortfolioEffect.Message(R.string.portfolio_sample_handoff_off))
                 return@launch
             }
-            if (!ensureSelected(holding.walletId)) return@launch
+            val (latest, confirmed) = selectedHolding(holding) ?: return@launch
+            if (PortfolioReadiness.moveRecipient(latest, confirmed, destinationWalletId, amount) != recipient) return@launch
             closeSheet()
-            val amountText = amount?.takeIf { it.signum() > 0 }?.stripTrailingZeros()?.toPlainString()
-            when (holding.network) {
-                WalletNetworkId.SORA2 -> walletRouter.showValTransferAmount(recipient, holding.token.id, amountText)
+            val amountText = amount?.stripTrailingZeros()?.toPlainString()
+            when (confirmed.network) {
+                WalletNetworkId.SORA2 -> walletRouter.showValTransferAmount(recipient, confirmed.token.id, amountText)
                 WalletNetworkId.MINAMOTO, WalletNetworkId.TAIRA -> _effects.send(
-                    PortfolioEffect.OpenNexusSend(holding.walletId, holding.network, holding.address, recipient, amountText)
+                    PortfolioEffect.OpenNexusSend(confirmed.walletId, confirmed.network, confirmed.address, recipient, amountText)
                 )
             }
         }
+    }
+
+    /** The wallet switch can suspend while balances, visibility, and addresses change. */
+    private suspend fun selectedHolding(holding: PortfolioHolding): Pair<PortfolioSnapshot, PortfolioHolding>? {
+        if (holding.hidden) return null
+        val provider = source.value
+        if (!ensureSelected(holding.walletId)) return null
+        val current = snapshot.value ?: return null
+        val latest = current.snapshot
+        if (provider !== source.value || current.source !== provider) return null
+        if (latest.saved || latest.selectedWallet?.id != holding.walletId) return null
+        val confirmed = latest.holdingsForWallet(holding.walletId).firstOrNull {
+            it.network == holding.network && it.token.id == holding.token.id
+        } ?: return null
+        if (confirmed.hidden || confirmed.address != holding.address) return null
+        return latest to confirmed
     }
 
     /** Send within the holding's own network, through the app's existing Send or Nexus send. */
@@ -506,16 +678,17 @@ class PortfolioViewModel @Inject constructor(
         viewModelScope.launch {
             val current = model.value ?: return@launch
             val holding = current.holding(holdingKey) ?: return@launch
-            if (!holding.sendAvailable) return@launch
+            if (holding.hidden || !holding.sendAvailable) return@launch
             if (current.sample && holding.network != WalletNetworkId.SORA2) {
                 _effects.send(PortfolioEffect.Message(R.string.portfolio_sample_handoff_off))
                 return@launch
             }
-            if (!ensureSelected(holding.walletId)) return@launch
-            when (holding.network) {
-                WalletNetworkId.SORA2 -> assetsRouter.showContacts(holding.token.id)
+            val (_, confirmed) = selectedHolding(holding) ?: return@launch
+            if (!confirmed.sendAvailable) return@launch
+            when (confirmed.network) {
+                WalletNetworkId.SORA2 -> assetsRouter.showSend(confirmed.token.id, anyNetwork = false)
                 WalletNetworkId.MINAMOTO, WalletNetworkId.TAIRA -> _effects.send(
-                    PortfolioEffect.OpenNexusSend(holding.walletId, holding.network, holding.address, null, null)
+                    PortfolioEffect.OpenNexusSend(confirmed.walletId, confirmed.network, confirmed.address, null, null)
                 )
             }
         }
@@ -530,12 +703,19 @@ class PortfolioViewModel @Inject constructor(
         }
     }
 
+    /** The holding's full page: SORA2's asset page, or that network's XOR page. */
     fun openAssetDetails(holdingKey: String) {
         viewModelScope.launch {
-            val holding = model.value?.holding(holdingKey) ?: return@launch
-            if (holding.network != WalletNetworkId.SORA2) return@launch
-            if (!ensureSelected(holding.walletId)) return@launch
-            assetsRouter.showAssetDetails(holding.token.id)
+            val current = model.value ?: return@launch
+            if (current.sample) return@launch
+            val holding = current.holding(holdingKey) ?: return@launch
+            val (_, confirmed) = selectedHolding(holding) ?: return@launch
+            when (confirmed.network) {
+                WalletNetworkId.SORA2 -> assetsRouter.showAssetDetails(confirmed.token.id)
+                WalletNetworkId.MINAMOTO, WalletNetworkId.TAIRA -> _effects.send(
+                    PortfolioEffect.OpenNexusPage(confirmed.walletId, confirmed.network, confirmed.address)
+                )
+            }
         }
     }
 
@@ -544,15 +724,17 @@ class PortfolioViewModel @Inject constructor(
      * existing account switch. Returns false (and says why) when the switch did not happen.
      */
     private suspend fun ensureSelected(walletId: String): Boolean {
-        val current = snapshot.value ?: return false
-        if (current.selectedWallet?.id == walletId) return true
+        // The saved picture only shows: acting needs what the app says is selected now.
+        val provider = source.value
+        if (model.value?.sample != provider.isSample || _busy.value) return false
+        val current = awaitLiveSnapshot(provider) ?: return false
         if (_busy.value) return false
+        if (current.selectedWallet?.id == walletId) return true
+        if (current.wallet(walletId) == null) return false
         _busy.value = true
         return try {
-            source.value.select(walletId)
-            withTimeoutOrNull(SWITCH_TIMEOUT_MS) {
-                snapshot.first { it?.selectedWallet?.id == walletId }
-            } != null
+            provider.select(walletId)
+            awaitLiveSnapshot(provider, walletId) != null
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -561,6 +743,18 @@ class PortfolioViewModel @Inject constructor(
         } finally {
             _busy.value = false
         }
+    }
+
+    private suspend fun awaitLiveSnapshot(provider: PortfolioSource, selectedId: String? = null): PortfolioSnapshot? {
+        fun SourceSnapshot?.matches() = this != null && source === provider && !snapshot.saved &&
+            (selectedId == null || snapshot.selectedWallet?.id == selectedId)
+
+        if (source.value !== provider) return null
+        if (!snapshot.value.matches()) {
+            withTimeoutOrNull(SWITCH_TIMEOUT_MS) { snapshot.first { it.matches() } } ?: return null
+        }
+        // A different picture can arrive between the matching emission and resumption on Main.
+        return snapshot.value?.takeIf { it.matches() && source.value === provider }?.snapshot
     }
 
     companion object {

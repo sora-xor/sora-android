@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="send_paste">貼上</string>
+    <string name="send_amount">發送 %1$s</string>
+    <string name="send_other_network">%1$s 地址</string>
+    <string name="send_not_enough">%1$s 不足</string>
+    <string name="send_address_invalid">地址無效</string>
+    <string name="send_checking">正在檢查…</string>
+    <string name="send_total">合計</string>
+</resources>

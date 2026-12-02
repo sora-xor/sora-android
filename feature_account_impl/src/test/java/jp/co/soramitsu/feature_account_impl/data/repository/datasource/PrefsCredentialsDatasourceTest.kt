@@ -278,6 +278,7 @@ class PrefsCredentialsDatasourceTest {
             false,
             beforeHash,
             afterHash,
+            removedWalletIds = setOf(address),
         )
         verify(soraPreferences).walletDeletionPreferencesMatch(
             strings,

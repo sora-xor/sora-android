@@ -10,7 +10,6 @@ object NexusToriiRoutes {
     const val JSON_RESPONSE_MEDIA_TYPE = "application/json"
     const val HEALTH_RESPONSE_MEDIA_TYPE = "text/plain"
     const val NORITO_TRANSACTION_REQUEST_MEDIA_TYPE = "application/x-norito"
-    private val PAGE_CURSOR = Regex("^[A-Za-z0-9_-]{1,4096}$")
 
     fun health(network: NexusNetwork): String = "${base(network)}/health"
 
@@ -90,7 +89,16 @@ object NexusToriiRoutes {
         return "${account(network, accountId)}/assets?${query.joinToString("&")}"
     }
 
-    /** Torii serves account movements newest first, continuing until next_cursor is null. */
+    /**
+     * Torii serves account movements newest first, continuing until next_cursor is null.
+     *
+     * Taira scans an account's history in block ranges and answers most ranges with no rows and a
+     * cursor, and a tx_hash filter is applied after that scan: on 2026-11-08 a lookup of one
+     * faucet transfer walked all 28 ranges (72 s) although its row was on the fifth. With
+     * [committedBlockHeight], the block the pipeline status reported for that hash, Torii answers
+     * from that block alone on one page. The height can only remove rows, so a wrong height finds
+     * nothing and the send stays pending; it is accepted only together with a hash.
+     */
     fun accountHistory(
         network: NexusNetwork,
         accountId: String,
@@ -98,9 +106,13 @@ object NexusToriiRoutes {
         limit: Int = DEFAULT_PAGE_SIZE,
         cursor: String? = null,
         transactionHash: String? = null,
+        committedBlockHeight: Long? = null,
     ): String {
         requireTairaAsset(network, assetDefinitionId)
         require(limit in 1..100) { "NEXUS_INVALID_PAGE_SIZE" }
+        require(
+            committedBlockHeight == null || (committedBlockHeight > 0 && transactionHash != null)
+        ) { "NEXUS_INVALID_BLOCK_HEIGHT" }
         val filters = mutableListOf(
             "asset_definition_id = \"$assetDefinitionId\"",
             "source = \"transaction\"",
@@ -109,6 +121,7 @@ object NexusToriiRoutes {
             "result_ok = true",
         )
         transactionHash?.let { filters += "tx_hash = \"${canonicalHash(it)}\"" }
+        committedBlockHeight?.let { filters += "block_height = $it" }
         val query = mutableListOf(
             "filter=${queryValue(filters.joinToString(" and "))}",
             "limit=$limit",
@@ -134,17 +147,6 @@ object NexusToriiRoutes {
         )
         asset?.let { query += "asset=${queryValue(canonicalAssetSelector(it))}" }
         return "${account(network, accountId)}/assets?${query.joinToString("&")}"
-    }
-
-    fun assetDefinitions(
-        network: NexusNetwork,
-        limit: Int = DEFAULT_PAGE_SIZE,
-        offset: Long = 0,
-    ): String {
-        require(limit in 1..MAX_PAGE_SIZE) { "NEXUS_INVALID_PAGE_SIZE" }
-        require(offset >= 0) { "NEXUS_INVALID_OFFSET" }
-        return "${base(network)}/v1/assets/definitions" +
-            "?limit=$limit&offset=$offset&count_mode=bounded"
     }
 
     fun assetDefinition(network: NexusNetwork, selector: String): String =
@@ -182,7 +184,7 @@ object NexusToriiRoutes {
     }
 
     fun canonicalAccount(network: NexusNetwork, accountId: String): String =
-        IrohaAddressCodec.parse(accountId, network.chainDiscriminant).address
+        IrohaAddressCodec.requireCanonicalAddress(accountId, network.chainDiscriminant)
 
     /** Only canonical Taira responses may use the public lane-zero provenance contract. */
     fun isPublicTairaRoute(url: String): Boolean {
@@ -214,8 +216,13 @@ object NexusToriiRoutes {
         }
     }
 
+    internal fun isValidCursor(value: String): Boolean =
+        value.length in 1..4096 && value.all {
+            it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '_' || it == '-'
+        }
+
     private fun canonicalCursor(value: String): String = value.also {
-        require(PAGE_CURSOR.matches(it)) { "NEXUS_INVALID_CURSOR" }
+        require(isValidCursor(it)) { "NEXUS_INVALID_CURSOR" }
     }
 
     private fun canonicalAssetSelector(value: String): String {

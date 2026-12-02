@@ -430,8 +430,13 @@ class IrohaConnectProtocolTest {
     }
 
     @Test
-    fun `unsupported transaction and unreadable raw payload never invoke signer`() {
-        listOf(false, true).forEach { transaction ->
+    fun `unsupported transaction and unsafe raw payload never invoke signer`() {
+        listOf(
+            IrohaConnectEnvelopePayload.SignTransaction("opaque transaction".toByteArray()),
+            IrohaConnectEnvelopePayload.SignRaw(URANAI_SIGNING_DOMAIN, byteArrayOf(1, 2, 3)),
+            IrohaConnectEnvelopePayload.SignRaw(URANAI_SIGNING_DOMAIN, ByteArray(32) { 65 }),
+        ).forEach { payload ->
+            val transaction = payload is IrohaConnectEnvelopePayload.SignTransaction
             val fixture = launchFixture("iroha", "https://taira.sora.org")
             val launch = IrohaConnectUri.parse(fixture.uri)
             val session = IrohaConnectWalletSession(launch, startedAtMillis = 1_000)
@@ -451,8 +456,6 @@ class IrohaConnectProtocolTest {
                 val walletKey = (approval.control as IrohaConnectControl.Approve).walletPublicKey
                 val keys = IrohaConnectCrypto.deriveDirectionKeys(launch.sid, walletKey, fixture.appKeys.privateKey)
                 try {
-                    val payload = if (transaction) IrohaConnectEnvelopePayload.SignTransaction("opaque transaction".toByteArray())
-                        else IrohaConnectEnvelopePayload.SignRaw(URANAI_SIGNING_DOMAIN, byteArrayOf(1, 2, 3))
                     val ciphertext = IrohaConnectCrypto.encrypt(keys.appToWallet, 2,
                         IrohaConnectWire.associatedData(launch.sid, IrohaConnectDirection.APP_TO_WALLET, 2),
                         IrohaConnectEnvelopeWire.encode(2, payload))
@@ -676,6 +679,76 @@ class IrohaConnectProtocolTest {
             val keys = IrohaConnectCrypto.deriveDirectionKeys(launch.sid, (approval.control as IrohaConnectControl.Approve).walletPublicKey, fixture.appKeys.privateKey)
             try { block(ActivePeer(session, launch, keys, account)) } finally { keys.destroy() }
         } finally { session.close(); account.destroy(); fixture.appKeys.destroy() }
+    }
+
+    @Test
+    fun `padded numeric fields are refused and retained payloads own their storage`() {
+        val sid = ByteArray(32) { it.toByte() }
+        val sequence = IrohaConnectWire.u64(2)
+        fun pong(frameSequence: ByteArray, nonce: ByteArray) = IrohaConnectWire.struct(
+            sid, IrohaConnectWire.u32(0), frameSequence,
+            IrohaConnectWire.tagged(0, IrohaConnectWire.tagged(5, IrohaConnectWire.struct(nonce))),
+        )
+        assertThrows(IrohaConnectWireException::class.java) { IrohaConnectWire.decodeFrame(pong(sequence + 0, sequence)) }
+        assertThrows(IrohaConnectWireException::class.java) { IrohaConnectWire.decodeFrame(pong(sequence, sequence + 0)) }
+        val message = ByteArray(513) { it.toByte() }
+        val envelope = IrohaConnectEnvelopeWire.encode(2, IrohaConnectEnvelopePayload.SignRaw("domain", message))
+        val decoded = IrohaConnectEnvelopeWire.decode(envelope).payload as IrohaConnectEnvelopePayload.SignRaw
+        envelope.fill(0)
+        assertArrayEquals(message, decoded.message)
+        val frame = IrohaConnectWire.encodeCiphertext(sid, 2, message)
+        val ciphertext = IrohaConnectWire.decodeFrame(frame) as IrohaConnectFrame.Ciphertext
+        frame.fill(0)
+        assertArrayEquals(message, ciphertext.aead)
+        assertArrayEquals(sid, ciphertext.sid)
+    }
+
+    @Test
+    fun `fixed fields check base64url width and canonical unused bits`() {
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        for (size in listOf(1, 2, 3, 16, 32)) {
+            val prefix = IrohaConnectEncoding.base64Url(ByteArray(size)).dropLast(1)
+            for ((index, c) in alphabet.withIndex()) {
+                val text = prefix + c
+                val lowMask = when (size % 3) { 1 -> 15; 2 -> 3; else -> 0 }
+                if ((index and lowMask) == 0) {
+                    val bytes = IrohaConnectEncoding.base64UrlDecode(text, size)
+                    assertEquals(text, IrohaConnectEncoding.base64Url(bytes))
+                } else {
+                    assertThrows(IllegalArgumentException::class.java) { IrohaConnectEncoding.base64UrlDecode(text, size) }
+                }
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) { IrohaConnectEncoding.base64UrlDecode("A".repeat(8192), 32) }
+        val fixture = launchFixture("irohaconnect", "https://taira.sora.org/")
+        try {
+            val raw = fixture.uri + "&unknown=" + "a".repeat(8193)
+            assertEquals(IrohaConnectUriError.INVALID_URI, assertThrows(IrohaConnectUriException::class.java) {
+                IrohaConnectUri.parse(raw)
+            }.code)
+        } finally { fixture.appKeys.destroy() }
+    }
+
+    @Test
+    fun `ciphertext frame matches the reference layout through the maximum complete frame size`() {
+        val sid = ByteArray(32) { it.toByte() }
+        val maximum = IrohaConnectWire.MAX_FRAME_BYTES - 116
+        for (direction in IrohaConnectDirection.entries) {
+            for (size in listOf(0, 1, 16, 255, 4096, maximum)) {
+                val data = ByteArray(size) { (it * 37).toByte() }
+                val reference = with(IrohaConnectWire) {
+                    val body = struct(u32(direction.tag), byteVector(data))
+                    struct(sid, u32(direction.tag), u64(Long.MAX_VALUE), tagged(1, body))
+                }
+                val frame = IrohaConnectWire.encodeCiphertext(sid, Long.MAX_VALUE, data, direction)
+                assertArrayEquals(reference, frame)
+                val decoded = IrohaConnectWire.decodeFrame(frame) as IrohaConnectFrame.Ciphertext
+                assertArrayEquals(data, decoded.aead)
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            IrohaConnectWire.encodeCiphertext(sid, 1, ByteArray(maximum + 1))
+        }
     }
 
     private data class LaunchFixture(

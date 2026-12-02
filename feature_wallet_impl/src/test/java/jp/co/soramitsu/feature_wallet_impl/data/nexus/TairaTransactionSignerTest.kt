@@ -6,7 +6,13 @@ import jp.co.soramitsu.common.nexus.*
 import jp.co.soramitsu.core_db.model.NetworkAccountLocal
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsRepository
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserRepository
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -17,9 +23,11 @@ class TairaTransactionSignerTest {
     private val users = mockk<UserRepository>()
     private val wallet = mockk<SoraAccount>()
     private var now = 1_700_000_000_000L
-    private var requests = 0
+    @Volatile private var requests = 0
+    private var waiting: suspend () -> Unit = {}
     private val client = TairaSigningClient(transport = { request ->
         requests++
+        waiting()
         val body = Json.parseToJsonElement(checkNotNull(request.body).toString(Charsets.UTF_8)).jsonObject.getValue("payload").jsonObject
         assertFalse(request.body!!.toString(Charsets.UTF_8).contains(phrase))
         assertTrue(request.headers.getValue("X-Iroha-Account").startsWith("0x"))
@@ -54,8 +62,48 @@ class TairaTransactionSignerTest {
         val signed = signer.sign(request, quote)
         assertEquals(64, signed.transactionHash.length)
         assertTrue(signed.noritoBytes.size > 100)
+        // It lives 100 s from its draft, not from the quote that was signed.
+        assertEquals(now - 1_000 + 100_000, signed.expiresAtMillis)
         assertEquals(2, requests)
         assertTrue(runCatching { signer.sign(request, quote) }.isFailure)
+    }
+    @Test fun `signing never waits for another draft's quote`() = runBlocking {
+        val signer = signer(); val request = request(); val other = request.copy(amount = "2")
+        val quote = signer.quote(request)
+        val answer = CompletableDeferred<Unit>()
+        waiting = { answer.await() }
+        val asked = launch(Dispatchers.Default) { signer.quote(other) }
+        while (requests < 2) yield()
+        // The network has not answered for the other draft, and this one is signed all the same.
+        assertEquals(64, withTimeout(5_000) { signer.sign(request, quote) }.transactionHash.length)
+        answer.complete(Unit)
+        asked.join()
+    }
+    @Test fun `a quote that comes back after its draft was signed does not bring it back`() = runBlocking {
+        val signer = signer(); val request = request()
+        val quote = signer.quote(request)
+        val answer = CompletableDeferred<Unit>()
+        waiting = { answer.await() }
+        val late = async(Dispatchers.Default) { runCatching { signer.quote(request) } }
+        while (requests < 2) yield()
+        signer.sign(request, quote)
+        answer.complete(Unit)
+        assertEquals("TAIRA_QUOTE_MISSING", late.await().exceptionOrNull()?.message)
+        assertTrue(runCatching { signer.sign(request, quote) }.isFailure)
+    }
+    @Test fun `a draft that was never quoted is not kept and a quoted one is`() = runBlocking {
+        val signer = signer(); val request = request()
+        waiting = { error("TAIRA_HTTP_503") }
+        assertTrue(runCatching { signer.quote(request) }.isFailure)
+        waiting = {}
+        now += 30_000
+        val quote = signer.quote(request)
+        // A later quote that fails leaves the quoted draft as it is.
+        waiting = { error("TAIRA_HTTP_503") }
+        assertTrue(runCatching { signer.quote(request) }.isFailure)
+        val signed = signer.sign(request, quote)
+        // Its time began with the quote that worked.
+        assertEquals(now + 100_000, signed.expiresAtMillis)
     }
     @Test fun `changed amount expired quote and production cannot sign`() = runBlocking {
         val signer = signer(); val request = request(); val quote = signer.quote(request)

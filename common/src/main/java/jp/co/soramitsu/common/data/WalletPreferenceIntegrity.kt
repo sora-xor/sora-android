@@ -1,7 +1,5 @@
 package jp.co.soramitsu.common.data
 
-import java.security.MessageDigest
-
 /**
  * Canonical, privacy-preserving fingerprints for wallet-bearing preferences.
  *
@@ -24,50 +22,33 @@ object WalletPreferenceIntegrity {
         strings: Map<String, String>,
         booleans: Map<String, Boolean>,
     ): String {
-        check(strings.keys.intersect(booleans.keys).isEmpty()) {
+        check(booleans.keys.none(strings::containsKey)) {
             "WALLET_PREFERENCE_TYPE_COLLISION"
         }
-        check((strings.keys + booleans.keys).all(WalletPreferenceKeys::isWalletStateKey)) {
+        check(
+            strings.keys.all(WalletPreferenceKeys::isWalletStateKey) &&
+                booleans.keys.all(WalletPreferenceKeys::isWalletStateKey)
+        ) {
             "NON_WALLET_PREFERENCE_IN_FINGERPRINT"
         }
-        return CanonicalDigest().apply {
+        return WalletJournalDigest.hash {
             field("wallet-preference-snapshot-v1")
             field((strings.size + booleans.size).toString())
-            strings.toSortedMap().forEach { (key, value) ->
+            strings.keys.sorted().forEach { key ->
                 check(key.isNotBlank()) { "WALLET_PREFERENCE_KEY_INVALID" }
-                entry(key, "string", value)
+                entry(key, "string", strings.getValue(key))
             }
-            booleans.toSortedMap().forEach { (key, value) ->
+            booleans.keys.sorted().forEach { key ->
                 check(key.isNotBlank()) { "WALLET_PREFERENCE_KEY_INVALID" }
-                entry(key, "boolean", if (value) "1" else "0")
+                entry(key, "boolean", if (booleans.getValue(key)) "1" else "0")
             }
-        }.finish()
+        }
     }
 
-    private class CanonicalDigest {
-        private val digest = MessageDigest.getInstance("SHA-256")
-
-        fun entry(key: String, type: String, value: String) {
-            field("entry")
-            field(key)
-            field(type)
-            field(value)
-        }
-
-        fun field(value: String) {
-            val bytes = value.toByteArray(Charsets.UTF_8)
-            var length = bytes.size.toLong()
-            val lengthBytes = ByteArray(Long.SIZE_BYTES)
-            for (index in lengthBytes.indices.reversed()) {
-                lengthBytes[index] = (length and 0xff).toByte()
-                length = length ushr 8
-            }
-            digest.update(lengthBytes)
-            digest.update(bytes)
-        }
-
-        fun finish(): String = digest.digest().joinToString("") {
-            (it.toInt() and 0xff).toString(16).padStart(2, '0')
-        }
+    private fun WalletJournalDigest.entry(key: String, type: String, value: String) {
+        field("entry")
+        field(key)
+        field(type)
+        field(value)
     }
 }

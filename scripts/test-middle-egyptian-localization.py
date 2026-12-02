@@ -18,6 +18,10 @@ class FixtureVerifierTests(unittest.TestCase):
   r=self.run_check();self.assertNotEqual(r.returncode,0);self.assertIn(message,r.stderr)
  def test_real_fixture_passes(self):
   r=self.run_check();self.assertEqual(r.returncode,0,r.stderr);self.assertIn('explicitly declared English fallback',r.stdout)
+ def test_english_selector_keeps_its_reviewed_label(self):
+  for name in ['common/src/main/res/values/strings.xml','common/src/nonProduction/res/values-b+egy+Egyp/english_fallback.xml']:
+   self.change(name,'>Middle Egyptian (Hieroglyphs)</string>','>Wrong selector</string>')
+  self.rejected('stable English Middle Egyptian selector label is missing')
  def test_native_latin_rejected(self):
   p=self.root/'common/src/nonProduction/res/values-b+egy+Egyp/strings.xml';s=p.read_text();s=s.replace('</string>','broken</string>',1);p.write_text(s);self.rejected('untranslated Latin text')
  def test_native_number_change_rejected(self):

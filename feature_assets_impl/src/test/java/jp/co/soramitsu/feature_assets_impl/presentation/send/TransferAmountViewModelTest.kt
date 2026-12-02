@@ -45,12 +45,16 @@ import jp.co.soramitsu.common.domain.TransactionNodeRefusal
 import jp.co.soramitsu.common.domain.TransactionOutcome
 import jp.co.soramitsu.common.network.BoundedHttpTextException
 import jp.co.soramitsu.common.presentation.transaction.TransactionResultBadge
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendStatusStep
 import jp.co.soramitsu.common.util.NumbersFormatter
 import jp.co.soramitsu.feature_assets_api.domain.AssetsInteractor
+import jp.co.soramitsu.feature_assets_api.domain.QrCodeInteractor
 import jp.co.soramitsu.feature_assets_api.presentation.AssetsRouter
+import jp.co.soramitsu.feature_assets_api.presentation.OtherNetworkSends
 import jp.co.soramitsu.feature_assets_api.presentation.TransactionScreen
 import jp.co.soramitsu.feature_assets_impl.presentation.screens.send.Sora2TransferFeePreviewRequest
 import jp.co.soramitsu.feature_assets_impl.presentation.screens.send.TransferAmountViewModel
+import jp.co.soramitsu.feature_wallet_api.domain.interfaces.SendRecipientBook
 import jp.co.soramitsu.feature_wallet_api.launcher.WalletRouter
 import jp.co.soramitsu.test_data.PolkaswapTestData
 import jp.co.soramitsu.test_data.TestAssets
@@ -65,6 +69,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -106,6 +111,15 @@ class TransferAmountViewModelTest {
     @MockK
     private lateinit var clipboardManager: BasicClipboardManager
 
+    @MockK(relaxed = true)
+    private lateinit var recipientBook: SendRecipientBook
+
+    @MockK
+    private lateinit var qrCodeInteractor: QrCodeInteractor
+
+    @MockK
+    private lateinit var otherNetworks: OtherNetworkSends
+
     private val recipientId =
         "recipientIdrecipientIdrecipientIdrecipientIdrecipientIdrecipientIdrecipientId"
     private val recipientFullName = "recipientFull Name"
@@ -115,6 +129,7 @@ class TransferAmountViewModelTest {
     @Before
     fun setUp() = runTest {
         every { resourceManager.getString(R.string.error_transaction_fee_title) } returns "Not enough funds"
+        every { resourceManager.getString(R.string.amount_error_no_funds) } returns "Not enough of it"
         every { resourceManager.getString(R.string.send_locked_balance_note) } returns
             "%1\$s is locked"
         every { avatarGenerator.createAvatar(any(), any()) } returns drawable
@@ -137,6 +152,8 @@ class TransferAmountViewModelTest {
         )
         coEvery { assetsInteractor.getCurSoraAccount() } returns
             SoraAccount(WALLET_ID, "Primary")
+        every { otherNetworks.networks } returns flowOf(emptyList())
+        every { otherNetworks.current } returns flowOf(null)
     }
 
     @Test
@@ -164,6 +181,41 @@ class TransferAmountViewModelTest {
 
         assertEquals("3.5 XOR is locked", transferAmountViewModel.sendState.value.lockedNote)
         assertTrue(transferAmountViewModel.sendState.value.input?.balance?.startsWith("12") == true)
+    }
+
+    @Test
+    fun `a held token Polkaswap does not list can still be sent from its page`() = runTest {
+        // ETH stands for a blacklisted token: the pickers leave it out, its own page sends it.
+        val held = TestAssets.ethAsset(BigDecimal("5"))
+        initViewModel(
+            BigDecimal.ONE,
+            firstTokenId = held.token.id,
+            notListed = flowOf(listOf(held)),
+        )
+        advanceUntilIdle()
+
+        assertEquals(held.token, transferAmountViewModel.sendState.value.input?.token)
+        assertEquals("5", transferAmountViewModel.sendState.value.input?.balance)
+    }
+
+    @Test
+    fun `a token without a fiat price shows its balance without empty parentheses`() = runTest {
+        // The test tokens have no fiat price, as every token has while the price feed is down.
+        initViewModel(BigDecimal("12"))
+        advanceUntilIdle()
+
+        assertEquals("12", transferAmountViewModel.sendState.value.input?.balance)
+    }
+
+    @Test
+    fun `a token with a fiat price shows its balance and fiat value`() = runTest {
+        val priced = TestAssets.xorAsset(BigDecimal("12")).let {
+            it.copy(token = it.token.copy(fiatPrice = 2.0, fiatSymbol = "$"))
+        }
+        initViewModel(BigDecimal.ZERO, assets = flowOf(listOf(priced)))
+        advanceUntilIdle()
+
+        assertEquals("12 ($24)", transferAmountViewModel.sendState.value.input?.balance)
     }
 
     @Test
@@ -389,9 +441,14 @@ class TransferAmountViewModelTest {
             assetsInteractor.observeTransfer(any(), any(), any(), any(), WALLET_ID, any())
         }
         assertTrue(transferAmountViewModel.sendState.value.inProgress)
+        assertEquals(SendStatusStep.PROCESSING, transferAmountViewModel.sendState.value.status?.step)
+        transferAmountViewModel.closeSendStatus()
+        verify(exactly = 0) { assetsRouter.popBackStackFragment() }
         result.complete(TransactionOutcome.Confirmed("transaction-hash", "0xblock"))
         advanceUntilIdle()
         assertFalse(transferAmountViewModel.sendState.value.inProgress)
+        assertEquals(SendStatusStep.SUCCEEDED, transferAmountViewModel.sendState.value.status?.step)
+        transferAmountViewModel.openSendStatusDetails()
         verify(exactly = 1) { assetsRouter.showTxResult("transaction-hash", TransactionScreen.SEND) }
     }
 
@@ -419,7 +476,6 @@ class TransferAmountViewModelTest {
             R.string.common_error_general_title to R.string.common_error_general_message,
             transferAmountViewModel.errorFromResourceLiveData.value,
         )
-        verify(exactly = 0) { walletRouter.returnToHubFragment() }
         verify(exactly = 0) { assetsRouter.showTxResult(any(), any()) }
     }
 
@@ -456,18 +512,23 @@ class TransferAmountViewModelTest {
     }
 
     @Test
-    fun `a confirmed transfer says confirmed and opens its transaction page`() = runTest {
+    fun `a confirmed transfer shows its receipt until Details or Done is pressed`() = runTest {
+        every { assetsRouter.popBackStackFragment() } returns Unit
         readyToConfirm()
         transferAnswers(false) { TransactionOutcome.Confirmed(txHash, "0xblock") }
 
         transferAmountViewModel.onConfirmClick()
         advanceUntilIdle()
 
-        assertEquals(
-            TransactionResultBadge.CONFIRMED,
-            transferAmountViewModel.transactionSuccessEvent.value,
-        )
+        val status = checkNotNull(transferAmountViewModel.sendState.value.status)
+        assertEquals(SendStatusStep.SUCCEEDED, status.step)
+        assertEquals(recipientId, status.recipient)
+        assertNotNull(status.succeededAtMillis)
+        verify(exactly = 0) { assetsRouter.showTxResult(any(), any()) }
+        transferAmountViewModel.openSendStatusDetails()
         verify { assetsRouter.showTxResult(txHash, TransactionScreen.SEND) }
+        transferAmountViewModel.closeSendStatus()
+        verify(exactly = 1) { assetsRouter.popBackStackFragment() }
         assertFalse(transferAmountViewModel.sendState.value.inProgress)
     }
 
@@ -484,6 +545,7 @@ class TransferAmountViewModelTest {
                 TransactionResultBadge.SUBMITTED,
                 transferAmountViewModel.transactionSuccessEvent.value,
             )
+            assertEquals(SendStatusStep.UNKNOWN, transferAmountViewModel.sendState.value.status?.step)
             verify { assetsRouter.showTxResult(txHash, TransactionScreen.SEND) }
             assertNull(transferAmountViewModel.alertDialogLiveData.value)
         }
@@ -609,6 +671,7 @@ class TransferAmountViewModelTest {
             assertEquals(2, sentWithFee.size)
             assertEquals(0, sentWithFee[0].compareTo(networkFee))
             assertEquals(0, sentWithFee[1].compareTo(newFee))
+            transferAmountViewModel.openSendStatusDetails()
             verify { assetsRouter.showTxResult(txHash, TransactionScreen.SEND) }
         }
 
@@ -692,6 +755,7 @@ class TransferAmountViewModelTest {
         advanceUntilIdle()
 
         assertFalse(transferAmountViewModel.sendState.value.inProgress)
+        transferAmountViewModel.openSendStatusDetails()
         verify(exactly = 1) { assetsRouter.showTxResult(txHash, TransactionScreen.SEND) }
         assertEquals(1, started)
     }
@@ -722,6 +786,7 @@ class TransferAmountViewModelTest {
         advanceUntilIdle()
 
         assertEquals(2, attempts)
+        transferAmountViewModel.openSendStatusDetails()
         verify(exactly = 1) { assetsRouter.showTxResult(txHash, TransactionScreen.SEND) }
     }
 
@@ -829,7 +894,7 @@ class TransferAmountViewModelTest {
     // --- the result arrives while the screen is not in front -------------------------------
 
     @Test
-    fun `a result that arrives in the background opens its page on return and not before`() =
+    fun `a confirmed receipt stays available on return and opens details only on request`() =
         runTest {
             readyToConfirm()
             transferAnswers(false) {
@@ -845,13 +910,10 @@ class TransferAmountViewModelTest {
             // activity stopped that navigation is dropped, and with the PIN lock on top it
             // removes the PIN lock.
             verify(exactly = 0) { assetsRouter.showTxResult(any(), any()) }
-            // The toast is delivered by the screen when it is shown again.
-            assertEquals(
-                TransactionResultBadge.CONFIRMED,
-                transferAmountViewModel.transactionSuccessEvent.value,
-            )
-
+            assertEquals(SendStatusStep.SUCCEEDED, transferAmountViewModel.sendState.value.status?.step)
             transferAmountViewModel.onScreenResumed()
+            verify(exactly = 0) { assetsRouter.showTxResult(any(), any()) }
+            transferAmountViewModel.openSendStatusDetails()
 
             verify(exactly = 1) { assetsRouter.showTxResult(txHash, TransactionScreen.SEND) }
 
@@ -951,6 +1013,7 @@ class TransferAmountViewModelTest {
         )
         verify(exactly = 0) { assetsRouter.showTxResult(any(), any()) }
         // Nothing was sent, so Confirm is available again.
+        assertNull(transferAmountViewModel.sendState.value.status)
         assertTrue(transferAmountViewModel.sendState.value.reviewEnabled)
     }
 
@@ -985,8 +1048,10 @@ class TransferAmountViewModelTest {
                 TestAssets.pswapAsset(balance),
             )
         ),
+        notListed: Flow<List<Asset>> = flowOf(emptyList()),
     ) {
         every { assetsInteractor.subscribeAssetsActiveOfCurAccount() } returns assets
+        every { assetsInteractor.subscribeAssetsNotListedOfCurAccount() } returns notListed
         transferAmountViewModel = TransferAmountViewModel(
             interactor = assetsInteractor,
             walletRouter = walletRouter,
@@ -995,9 +1060,13 @@ class TransferAmountViewModelTest {
             clipboardManager = clipboardManager,
             resourceManager = resourceManager,
             avatarGenerator = avatarGenerator,
-            recipientId = recipientId,
+            recipientBook = recipientBook,
+            qrCodeInteractor = qrCodeInteractor,
+            otherNetworks = otherNetworks,
+            initialRecipientId = recipientId,
             assetId = firstTokenId ?: TestTokens.xorToken.id,
-            initialSendAmount = initialSendAmount
+            initialSendAmount = initialSendAmount,
+            anyNetwork = false,
         )
     }
 
@@ -1107,10 +1176,11 @@ class TransferAmountViewModelTest {
         }
 
     @Test
-    fun `fee preview request is bound to wallet token amount and revision`() {
+    fun `fee preview request is bound to wallet recipient token amount and revision`() {
         val request = Sora2TransferFeePreviewRequest(
             revision = 7L,
             walletId = WALLET_ID,
+            recipientId = recipientId,
             tokenId = TestTokens.xorToken.id,
             amount = BigDecimal("1.00"),
         )
@@ -1119,6 +1189,7 @@ class TransferAmountViewModelTest {
             request.matches(
                 currentRevision = 7L,
                 currentWalletId = WALLET_ID,
+                currentRecipientId = recipientId,
                 currentTokenId = TestTokens.xorToken.id,
                 currentAmount = BigDecimal.ONE,
             )
@@ -1127,6 +1198,7 @@ class TransferAmountViewModelTest {
             request.matches(
                 currentRevision = 8L,
                 currentWalletId = WALLET_ID,
+                currentRecipientId = recipientId,
                 currentTokenId = TestTokens.xorToken.id,
                 currentAmount = BigDecimal.ONE,
             )
@@ -1135,6 +1207,16 @@ class TransferAmountViewModelTest {
             request.matches(
                 currentRevision = 7L,
                 currentWalletId = "another-wallet",
+                currentRecipientId = recipientId,
+                currentTokenId = TestTokens.xorToken.id,
+                currentAmount = BigDecimal.ONE,
+            )
+        )
+        assertFalse(
+            request.matches(
+                currentRevision = 7L,
+                currentWalletId = WALLET_ID,
+                currentRecipientId = "another-recipient",
                 currentTokenId = TestTokens.xorToken.id,
                 currentAmount = BigDecimal.ONE,
             )

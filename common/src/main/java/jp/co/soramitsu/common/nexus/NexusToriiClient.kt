@@ -53,15 +53,39 @@ internal data class TairaAccountAssetPage(
     @SerialName("next_cursor") val nextCursor: String?,
 )
 
+/** Owns page snapshots in arrival order. Compare complete pages only when an item repeats. */
+private class DistinctPageItems<T>(
+    private val repeatedPageError: String,
+    private val duplicateItemError: String,
+) {
+    private val seen = HashSet<T>()
+    private val pages = ArrayList<List<T>>()
+
+    fun addSnapshot(items: List<T>) {
+        if (items.isEmpty()) return
+        for ((index, item) in items.withIndex()) {
+            if (!seen.add(item)) {
+                // Discard the prefix tentatively inserted from this rejected page.
+                for (prior in 0 until index) seen.remove(items[prior])
+                check(items !in pages) { repeatedPageError }
+                error(duplicateItemError)
+            }
+        }
+        pages.add(items)
+    }
+
+    fun copyItems(): List<T> = ArrayList<T>(seen.size).also { result ->
+        for (page in pages) result.addAll(page)
+    }
+}
+
 /** Exact-count validation for the canonical account-assets query. */
 internal class NexusExactAssetPageProof(
     private val pageSize: Int,
     private val maxPages: Int,
     private val maxItems: Int,
 ) {
-    private val storage = mutableListOf<NexusAssetBalance>()
-    private val seenItems = mutableSetOf<NexusAssetBalance>()
-    private val pageFingerprints = mutableSetOf<String>()
+    private val accepted = DistinctPageItems<NexusAssetBalance>("NEXUS_ASSET_REPEATED_PAGE", "NEXUS_ASSET_DUPLICATE_ITEM")
     private var expectedTotal: Long? = null
     private var pagesAccepted = 0
 
@@ -69,7 +93,7 @@ internal class NexusExactAssetPageProof(
         private set
 
     val items: List<NexusAssetBalance>
-        get() = storage.toList()
+        get() = accepted.copyItems()
 
     init {
         require(pageSize > 0)
@@ -91,18 +115,8 @@ internal class NexusExactAssetPageProof(
         expectedTotal = page.total
         pagesAccepted += 1
 
-        val fingerprint = page.items.joinToString(":") { it.hashCode().toString() }
-        if (page.items.isNotEmpty()) {
-            check(pageFingerprints.add(fingerprint)) {
-                "NEXUS_ASSET_REPEATED_PAGE"
-            }
-        }
-        page.items.forEach { item ->
-            check(seenItems.add(item)) { "NEXUS_ASSET_DUPLICATE_ITEM" }
-        }
-        storage += page.items
-        check(storage.size <= maxItems) { "NEXUS_RESULT_LIMIT_EXCEEDED" }
-
+        // The exact total and remaining count above bound the accumulated item count.
+        accepted.addSnapshot(page.items.toList())
         nextOffset += page.items.size.toLong()
         check(page.hasMore == (nextOffset < page.total)) {
             "NEXUS_ASSET_PAGE_TERMINATION_INVALID"
@@ -145,33 +159,54 @@ object NexusAssetDefinitionIdentity {
 
     private const val BASE58 =
         "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
-    private val base58Values = BASE58.withIndex().associate {
-        it.value to it.index
+    private val base58Values = IntArray(128) { -1 }.apply {
+        BASE58.forEachIndexed { digit, character -> this[character.code] = digit }
     }
+    private const val LIMB_BITS = 56
+    private const val LIMB_MASK = (1L shl LIMB_BITS) - 1
 
     /**
      * Validates the canonical wire shape before the reviewed native SDK performs the required
      * BLAKE3 checksum parse for quote construction and signing.
      */
-    fun hasCanonicalWireShape(value: String): Boolean {
-        if (value.length != 28 || value != value.trim()) return false
-        var decoded = BigInteger.ZERO
-        value.forEach { character ->
-            val digit = base58Values[character] ?: return false
-            decoded = decoded.multiply(BigInteger.valueOf(58))
-                .add(BigInteger.valueOf(digit.toLong()))
-        }
-        val payload = decoded.toByteArray().let { bytes ->
-            if (bytes.size == 22 && bytes.first() == 0.toByte()) {
-                bytes.copyOfRange(1, bytes.size)
-            } else {
-                bytes
+    fun hasCanonicalWireShape(value: String): Boolean = decodeBase58(value) { _, middle, _ ->
+        val version = (middle ushr 48).toInt()
+        val variant = (middle ushr 32).toInt()
+        (version and 0xf0) == 0x40 && (variant and 0xc0) == 0x80
+    }
+
+    /** Writes the tagged payload including its checksum. The signing codec verifies the checksum and UUID. */
+    internal fun decodeTaggedPayload(value: String, output: ByteArray): Boolean {
+        require(output.size == 21)
+        return decodeBase58(value) { high, middle, low ->
+            for (index in 0 until 7) {
+                val shift = 8 * (6 - index)
+                output[index] = (high ushr shift).toByte()
+                output[7 + index] = (middle ushr shift).toByte()
+                output[14 + index] = (low ushr shift).toByte()
             }
+            true
         }
-        return payload.size == 21 &&
-            payload[0] == 1.toByte() &&
-            (payload[7].toInt() and 0xf0) == 0x40 &&
-            (payload[9].toInt() and 0xc0) == 0x80
+    }
+
+    private inline fun decodeBase58(value: String, accept: (Long, Long, Long) -> Boolean): Boolean {
+        if (value.length != 28) return false
+        // 58^28 < 2^168. Three 7-byte limbs hold every input, and each multiply
+        // plus carry is smaller than 58 * 2^56, which fits in a signed Long.
+        var low = 0L
+        var middle = 0L
+        var high = 0L
+        for (character in value) {
+            if (character.code >= base58Values.size) return false
+            val digit = base58Values[character.code]
+            if (digit < 0) return false
+            val lowProduct = low * 58 + digit
+            val middleProduct = middle * 58 + (lowProduct ushr LIMB_BITS)
+            high = high * 58 + (middleProduct ushr LIMB_BITS)
+            low = lowProduct and LIMB_MASK
+            middle = middleProduct and LIMB_MASK
+        }
+        return high ushr 48 == 1L && accept(high, middle, low)
     }
 
     fun isQualifiedXorDefinition(
@@ -290,8 +325,10 @@ internal class NexusAccountTransactionProof(
 ) {
     private val account = NexusToriiRoutes.canonicalAccount(network, accountId)
     private val expectedHash = canonicalHash(transactionHash)
-    private val seenHashes = mutableSetOf<String>()
-    private val pageFingerprints = mutableSetOf<String>()
+    private val accepted = DistinctPageItems<String>(
+        "NEXUS_TRANSACTION_HISTORY_REPEATED_PAGE",
+        "NEXUS_TRANSACTION_HISTORY_DUPLICATE_HASH",
+    )
     private var expectedTotal: Long? = null
     private var pagesAccepted = 0
     private var matchedExpectedHash = false
@@ -321,16 +358,7 @@ internal class NexusAccountTransactionProof(
         pagesAccepted += 1
 
         val normalizedItems = page.items.map { canonicalHash(it.entrypointHash) }
-        if (normalizedItems.isNotEmpty()) {
-            check(pageFingerprints.add(normalizedItems.joinToString(":"))) {
-                "NEXUS_TRANSACTION_HISTORY_REPEATED_PAGE"
-            }
-        }
-        normalizedItems.forEach { normalized ->
-            check(seenHashes.add(normalized)) {
-                "NEXUS_TRANSACTION_HISTORY_DUPLICATE_HASH"
-            }
-        }
+        accepted.addSnapshot(normalizedItems)
 
         val matchIndex = normalizedItems.indexOf(expectedHash)
         if (matchIndex >= 0) {
@@ -893,11 +921,17 @@ interface NexusToriiReadClient {
         transactionHash: String,
     ): NexusTransactionStatus
 
+    /**
+     * [committedBlockHeight] is the block the pipeline status reported for [transactionHash]. On
+     * Taira it narrows the history lookup to that block (see [NexusToriiRoutes.accountHistory]);
+     * it can only remove evidence, never add it.
+     */
     suspend fun hasAuthoritativeCommittedTransaction(
         network: NexusNetwork,
         accountId: String,
         assetDefinitionId: String,
         transactionHash: String,
+        committedBlockHeight: Long? = null,
     ): Boolean
 
     suspend fun getAssetBalanceByDefinition(
@@ -906,12 +940,6 @@ interface NexusToriiReadClient {
         assetDefinitionId: String,
     ): NexusAssetBalance
 
-    suspend fun committedXorTransfers(
-        network: NexusNetwork,
-        accountId: String,
-        assetDefinitionId: String,
-    ): List<NexusTransferHistoryItem>
-
     suspend fun committedXorTransferPage(
         network: NexusNetwork,
         accountId: String,
@@ -919,11 +947,13 @@ interface NexusToriiReadClient {
         cursor: String?,
     ): NexusTransferHistorySlice
 
+    /** The transfers under one hash; [committedBlockHeight] as for the authoritative proof. */
     suspend fun committedXorTransfersForHash(
         network: NexusNetwork,
         accountId: String,
         assetDefinitionId: String,
         transactionHash: String,
+        committedBlockHeight: Long? = null,
     ): List<NexusTransferHistoryItem>
 }
 
@@ -959,6 +989,24 @@ class NexusToriiClient internal constructor(
             network = network,
             accountId = canonicalAccount,
             assetDefinitionId = xorDefinition.id,
+            expectedAssetName = NexusAssetDefinitionIdentity.XOR_NAME,
+            expectedAssetAlias = NexusToriiRoutes.XOR_ASSET_ALIAS,
+        )
+    }
+
+    /**
+     * Taira's XOR balance, checked as [getXorBalance] checks it, without asking for the definition
+     * first: on Taira that is pinned. Who needs the definition's own answer reads it beside this.
+     */
+    suspend fun getPinnedXorBalance(
+        network: NexusNetwork,
+        accountId: String,
+    ): NexusAssetBalance {
+        check(network == NexusNetworks.taira) { "TAIRA_CONTRACT_MISMATCH" }
+        return getAssetBalance(
+            network = network,
+            accountId = accountId,
+            assetDefinitionId = TairaTestnetContract.XOR_ASSET_DEFINITION_ID,
             expectedAssetName = NexusAssetDefinitionIdentity.XOR_NAME,
             expectedAssetAlias = NexusToriiRoutes.XOR_ASSET_ALIAS,
         )
@@ -1126,6 +1174,7 @@ class NexusToriiClient internal constructor(
         accountId: String,
         assetDefinitionId: String,
         transactionHash: String,
+        committedBlockHeight: Long?,
     ): Boolean {
         NexusNetworks.requireLive(network)
         val account = NexusToriiRoutes.canonicalAccount(network, accountId)
@@ -1133,8 +1182,12 @@ class NexusToriiClient internal constructor(
             "NEXUS_INVALID_ASSET_SELECTOR"
         }
         if (network.id == WalletNetworkId.TAIRA) {
-            return committedXorTransfersForHash(network, account, assetDefinitionId, transactionHash).isNotEmpty()
+            return committedXorTransfersForHash(
+                network, account, assetDefinitionId, transactionHash, committedBlockHeight,
+            ).isNotEmpty()
         }
+        // Other networks prove the hash from their exact-count transaction list, which has no
+        // height filter; the height is not needed there.
         val proof = NexusAccountTransactionProof(
             network = network,
             accountId = account,
@@ -1215,36 +1268,40 @@ class NexusToriiClient internal constructor(
         return response
     }
 
-    /** Compatibility entry point: the newest page, never an unbounded account-history scan. */
-    override suspend fun committedXorTransfers(network: NexusNetwork, accountId: String,
-        assetDefinitionId: String): List<NexusTransferHistoryItem> =
-        committedXorTransferPage(network, accountId, assetDefinitionId, null).items
-
     override suspend fun committedXorTransferPage(network: NexusNetwork, accountId: String,
         assetDefinitionId: String, cursor: String?): NexusTransferHistorySlice =
         readCommittedTransferPage(network, accountId, assetDefinitionId, cursor)
 
-    /** Exact-hash evidence is independent of the size of the account's lifetime history. */
+    /**
+     * Exact-hash evidence is independent of the size of the account's lifetime history. Without
+     * [committedBlockHeight] Taira walks every block range of the account's history before the
+     * cursor ends; with it Torii answers from that block alone, and a row from another block
+     * fails the whole lookup.
+     */
     override suspend fun committedXorTransfersForHash(network: NexusNetwork, accountId: String,
-        assetDefinitionId: String, transactionHash: String): List<NexusTransferHistoryItem> {
+        assetDefinitionId: String, transactionHash: String,
+        committedBlockHeight: Long?): List<NexusTransferHistoryItem> {
         val hash = requireNotNull(NexusTransactionHash.normalized(transactionHash)) { "NEXUS_INVALID_TRANSACTION_HASH" }
+        require(committedBlockHeight == null || committedBlockHeight > 0) { "NEXUS_INVALID_BLOCK_HEIGHT" }
         return NexusHistoryCursorCollector.collect { cursor ->
-            readCommittedTransferPage(network, accountId, assetDefinitionId, cursor, hash)
+            readCommittedTransferPage(network, accountId, assetDefinitionId, cursor, hash, committedBlockHeight)
         }
     }
 
     private suspend fun readCommittedTransferPage(network: NexusNetwork, accountId: String,
-        assetDefinitionId: String, cursor: String?, transactionHash: String? = null): NexusTransferHistorySlice {
+        assetDefinitionId: String, cursor: String?, transactionHash: String? = null,
+        committedBlockHeight: Long? = null): NexusTransferHistorySlice {
         NexusNetworks.requireLive(network)
         val account = NexusToriiRoutes.canonicalAccount(network, accountId)
         check(assetDefinitionId == TairaTestnetContract.XOR_ASSET_DEFINITION_ID) { "TAIRA_XOR_ASSET_DEFINITION_MISMATCH" }
         val body: JsonObject = decode(get(
             NexusToriiRoutes.accountHistory(network, account, assetDefinitionId,
-                limit = HISTORY_PAGE_SIZE, cursor = cursor, transactionHash = transactionHash),
+                limit = HISTORY_PAGE_SIZE, cursor = cursor, transactionHash = transactionHash,
+                committedBlockHeight = committedBlockHeight),
             requireFanout = true,
         ))
         return NexusAccountHistoryParser.pageBody(body, network, account, assetDefinitionId,
-            HISTORY_PAGE_SIZE, transactionHash)
+            HISTORY_PAGE_SIZE, transactionHash, committedBlockHeight)
     }
 
     private suspend fun getAllAccountAssets(
@@ -1276,7 +1333,7 @@ class NexusToriiClient internal constructor(
                     "NEXUS_ASSET_PAGE_INVALID"
                 }
                 cursor = current.nextCursor?.also {
-                    check(it.length in 1..4096 && it.matches(Regex("^[A-Za-z0-9_-]+$")) && cursors.add(it)) {
+                    check(NexusToriiRoutes.isValidCursor(it) && cursors.add(it)) {
                         "NEXUS_ASSET_REPEATED_PAGE"
                     }
                 }
@@ -1308,6 +1365,7 @@ class NexusToriiClient internal constructor(
         readTransport?.get(url, requireFanout)
             ?: requestBytes(method = "GET", url = url, requireFanout = requireFanout)
 
+    /** A read is given up with its caller; a submission is always waited for. */
     private suspend fun requestBytes(
         method: String,
         url: String,
@@ -1316,7 +1374,23 @@ class NexusToriiClient internal constructor(
         requestHeaders: Map<String, String> = emptyMap(),
         submission: Boolean = false,
         requireFanout: Boolean = false,
-    ): ByteArray = withContext(Dispatchers.IO) {
+    ): ByteArray {
+        val exchange = { opened: (HttpURLConnection) -> Unit ->
+            exchange(method, url, requestBody, requestContentType, requestHeaders, submission, requireFanout, opened)
+        }
+        return if (submission) withContext(Dispatchers.IO) { exchange {} } else abandonableRequest(exchange)
+    }
+
+    private fun exchange(
+        method: String,
+        url: String,
+        requestBody: ByteArray?,
+        requestContentType: String?,
+        requestHeaders: Map<String, String>,
+        submission: Boolean,
+        requireFanout: Boolean,
+        opened: (HttpURLConnection) -> Unit,
+    ): ByteArray = run {
         var bodyWriteStarted = false
         val expectedRequestContentType = NexusToriiRoutes.requestContentType(method, url)
         check(
@@ -1326,10 +1400,11 @@ class NexusToriiClient internal constructor(
         val connection = connectionFactory(URL(url)).apply {
             requestMethod = method
             connectTimeout = CONNECT_TIMEOUT_MILLIS
-            readTimeout = if (submission && url.endsWith("/v1/mcp")) {
-                SUBMIT_AND_WAIT_READ_TIMEOUT_MILLIS
-            } else {
-                READ_TIMEOUT_MILLIS
+            readTimeout = when {
+                submission && url.endsWith("/v1/mcp") -> SUBMIT_AND_WAIT_READ_TIMEOUT_MILLIS
+                // One that hangs (a connection the network dropped) holds back every read after it.
+                TRANSACTION_STATUS_PATH in url -> STATUS_READ_TIMEOUT_MILLIS
+                else -> READ_TIMEOUT_MILLIS
             }
             instanceFollowRedirects = false
             setRequestProperty("Accept", NexusToriiRoutes.responseAccept(url))
@@ -1346,6 +1421,7 @@ class NexusToriiClient internal constructor(
         }
 
         try {
+            opened(connection)
             if (requestBody != null) {
                 bodyWriteStarted = true
                 connection.outputStream.use { it.write(requestBody) }
@@ -1463,6 +1539,8 @@ class NexusToriiClient internal constructor(
         const val CONNECT_TIMEOUT_MILLIS = 15_000
         const val READ_TIMEOUT_MILLIS = 30_000
         const val SUBMIT_AND_WAIT_READ_TIMEOUT_MILLIS = 135_000
+        const val STATUS_READ_TIMEOUT_MILLIS = 5_000
+        const val TRANSACTION_STATUS_PATH = "/v1/pipeline/transactions/status"
         const val MAX_PAGES = 20
         const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
         const val MAX_ERROR_BYTES = 16 * 1024

@@ -230,6 +230,7 @@ class PrefsCredentialsDatasource constructor(
             clearAll = clearAll,
             expectedBeforeHash = expectedBeforeHash,
             expectedAfterHash = expectedAfterHash,
+            removedWalletIds = walletIds,
         )
         check(
             soraPreferences.walletDeletionPreferencesMatch(

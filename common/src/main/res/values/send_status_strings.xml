@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The words of a confirmed transfer's status, in the order it goes through them. -->
+    <string name="send_status_preparing">Preparing</string>
+    <string name="send_status_signing">Signing</string>
+    <string name="send_status_sending">Sending</string>
+    <string name="send_status_confirming">Confirming</string>
+    <string name="send_status_checking">Still checking</string>
+    <string name="send_status_expired">Expired</string>
+    <string name="send_status_details">Details</string>
+    <!-- How long the transfer took, with one decimal: "1.4 s". -->
+    <string name="send_status_seconds">%1$s s</string>
+</resources>

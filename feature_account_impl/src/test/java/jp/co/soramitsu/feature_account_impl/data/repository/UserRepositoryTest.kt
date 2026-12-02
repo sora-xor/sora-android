@@ -32,6 +32,7 @@ import io.mockk.mockkStatic
 import io.mockk.unmockkObject
 import io.mockk.slot
 import java.security.MessageDigest
+import java.util.UUID
 import jp.co.soramitsu.androidfoundation.coroutine.CoroutineManager
 import jp.co.soramitsu.androidfoundation.testing.MainCoroutineRule
 import jp.co.soramitsu.common.R
@@ -42,6 +43,7 @@ import jp.co.soramitsu.common.domain.CardHubType
 import jp.co.soramitsu.common.resourses.Language
 import jp.co.soramitsu.common.resourses.LanguagesHolder
 import jp.co.soramitsu.core_db.AppDatabase
+import jp.co.soramitsu.core_db.WalletDeletionIntegrity
 import jp.co.soramitsu.core_db.dao.AccountDao
 import jp.co.soramitsu.core_db.dao.CardsHubDao
 import jp.co.soramitsu.core_db.dao.GlobalCardsHubDao
@@ -49,6 +51,9 @@ import jp.co.soramitsu.core_db.dao.NodeDao
 import jp.co.soramitsu.core_db.dao.ReferralsDao
 import jp.co.soramitsu.core_db.dao.WalletIdentityDao
 import jp.co.soramitsu.core_db.model.SoraAccountLocal
+import jp.co.soramitsu.core_db.model.WalletDeletionContract
+import jp.co.soramitsu.core_db.model.WalletDeletionOperationLocal
+import jp.co.soramitsu.core_db.model.WalletDeletionTargetLocal
 import jp.co.soramitsu.core_db.model.WalletIdentityLocal
 import jp.co.soramitsu.feature_account_impl.domain.keys.FakeStoredKeyCrypto
 import jp.co.soramitsu.feature_account_impl.domain.keys.realSr25519Keypair
@@ -59,11 +64,15 @@ import jp.co.soramitsu.common.data.WalletPreferenceKeys
 import jp.co.soramitsu.core_db.WalletQuarantine
 import jp.co.soramitsu.core_db.WalletUpgradeBackup
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialField
+import jp.co.soramitsu.feature_account_api.domain.PhoneScreenLock
+import jp.co.soramitsu.feature_account_api.domain.ScreenLockConfirmationRequiredException
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsDatasource
 import jp.co.soramitsu.feature_account_api.domain.interfaces.StoredCredential
 import jp.co.soramitsu.feature_account_api.domain.model.RetainedWallet
 import jp.co.soramitsu.feature_account_api.domain.model.UnavailableWalletReason
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserDatasource
+import jp.co.soramitsu.feature_account_api.domain.interfaces.WalletRemovalListener
+import jp.co.soramitsu.feature_account_api.domain.interfaces.WalletBridgeTransfersInFlight
 import jp.co.soramitsu.feature_account_api.domain.model.OnboardingState
 import jp.co.soramitsu.feature_account_api.domain.model.WalletDeletionPreview
 import jp.co.soramitsu.feature_account_api.domain.model.WalletDeletionScope
@@ -74,6 +83,7 @@ import jp.co.soramitsu.xcrypto.seed.MnemonicCreator
 import jp.co.soramitsu.xsubstrate.encrypt.keypair.substrate.Sr25519Keypair
 import jp.co.soramitsu.xsubstrate.encrypt.seed.substrate.SubstrateSeedFactory
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
@@ -143,6 +153,7 @@ class UserRepositoryTest {
     lateinit var userRepositorySr25519Crypto: UserRepositorySr25519Crypto
 
     private lateinit var userRepository: UserRepositoryImpl
+    private var removalListeners = emptySet<WalletRemovalListener>()
 
     private val soraAccount = SoraAccount("a", "n")
 
@@ -231,8 +242,18 @@ class UserRepositoryTest {
             languagesHolder,
             runtimeManager,
             userRepositorySr25519Crypto,
+            phoneScreenLock,
+            { removalListeners },
         )
     }
+
+    /** The phone's screen lock as the repository sees it; off unless a test turns it on. */
+    private var phoneHasScreenLock = false
+    private var elapsedMillis = 1_000_000L
+    private val phoneScreenLock = PhoneScreenLock(
+        deviceSecure = { phoneHasScreenLock },
+        elapsedMillis = { elapsedMillis },
+    )
 
     @Test
     fun `get Selected Language`() = runTest {
@@ -272,6 +293,41 @@ class UserRepositoryTest {
         userRepository.setCurSoraAccount(soraAccount)
 
         coVerify { userDatasource.setCurAccountAddress(soraAccount.substrateAddress) }
+    }
+
+    @Test
+    fun `the claim entry follows the saved answer of the selected account`() = runTest {
+        val own = MutableStateFlow(false)
+        val other = MutableStateFlow(true)
+        every { userDatasource.flowNeedsMigration("accountAddress") } returns own
+        every { userDatasource.flowNeedsMigration(soraAccount.substrateAddress) } returns other
+        coEvery { userDatasource.setCurAccountAddress(any()) } returns Unit
+        coEvery { accountDao.getAccount(soraAccount.substrateAddress) } returns SoraAccountLocal(
+            soraAccount.substrateAddress,
+            soraAccount.accountName,
+        )
+        userRepository.getCurSoraAccount()
+        val seen = mutableListOf<Boolean>()
+        val job = launch(UnconfinedTestDispatcher(testScheduler)) {
+            userRepository.flowClaimPending().collect { seen += it }
+        }
+
+        assertEquals(listOf(false), seen)
+        // The check after the PIN found a claim for this account.
+        own.value = true
+        assertEquals(listOf(false, true), seen)
+        // The claim was completed.
+        own.value = false
+        assertEquals(listOf(false, true, false), seen)
+        // Another account is selected: its own saved answer counts from now on.
+        userRepository.setCurSoraAccount(soraAccount)
+        assertEquals(listOf(false, true, false, true), seen)
+        own.value = true
+        assertEquals(listOf(false, true, false, true), seen)
+
+        job.cancel()
+        // Watching the claim never runs the account stream's own side work.
+        coVerify(exactly = 0) { referralsDao.clearTable() }
     }
 
     @Test
@@ -684,6 +740,209 @@ class UserRepositoryTest {
     }
 
     @Test
+    fun `a new PIN over an unreadable one with accounts needs the phone's screen lock`() = runTest {
+        phoneHasScreenLock = true
+        coEvery { userDatasource.retrievePin() } throws WalletDecryptionException("PIN_UNREADABLE")
+        coEvery { userDatasource.savePin(any()) } returns Unit
+
+        assertTrue(userRepository.newPinNeedsScreenLock())
+        // Whatever the screen did: without the system prompt's confirmation nothing is saved.
+        val refused = runCatching { userRepository.savePin("123456") }.exceptionOrNull()
+
+        assertTrue(refused is ScreenLockConfirmationRequiredException)
+        coVerify(exactly = 0) { userDatasource.savePin(any()) }
+        coVerify(exactly = 0) { credentialsDatasource.markKeySetsNeedingPhrase(any()) }
+    }
+
+    @Test
+    fun `the screen lock just passed lets the owner set a new PIN over an unreadable one once`() = runTest {
+        phoneHasScreenLock = true
+        coEvery { userDatasource.retrievePin() } throws WalletDecryptionException("PIN_UNREADABLE")
+        coEvery { userDatasource.savePin(any()) } returns Unit
+        val confirmation = phoneScreenLock.confirmed()
+
+        userRepository.savePin("123456", confirmation)
+
+        coVerify(exactly = 1) { userDatasource.savePin("123456") }
+        // Damaged data, not a hand-over: the owner's accounts and key sets are not marked.
+        coVerify(exactly = 0) { credentialsDatasource.markKeySetsNeedingPhrase(any()) }
+        // The confirmation did its one job.
+        val again = runCatching { userRepository.savePin("654321", confirmation) }.exceptionOrNull()
+        assertTrue(again is ScreenLockConfirmationRequiredException)
+        coVerify(exactly = 0) { userDatasource.savePin("654321") }
+    }
+
+    @Test
+    fun `a screen lock confirmation that is old or not the latest saves no PIN`() = runTest {
+        phoneHasScreenLock = true
+        coEvery { userDatasource.retrievePin() } throws WalletDecryptionException("PIN_UNREADABLE")
+        coEvery { userDatasource.savePin(any()) } returns Unit
+
+        val old = phoneScreenLock.confirmed()
+        elapsedMillis += PhoneScreenLock.VALID_MILLIS + 1
+        assertTrue(
+            runCatching { userRepository.savePin("123456", old) }.exceptionOrNull()
+                is ScreenLockConfirmationRequiredException
+        )
+
+        val superseded = phoneScreenLock.confirmed()
+        val latest = phoneScreenLock.confirmed()
+        assertTrue(
+            runCatching { userRepository.savePin("123456", superseded) }.exceptionOrNull()
+                is ScreenLockConfirmationRequiredException
+        )
+        // One made by another phone-lock object (not this app's) is nothing either.
+        val foreign = PhoneScreenLock({ true }, { elapsedMillis }).confirmed()
+        assertTrue(
+            runCatching { userRepository.savePin("123456", foreign) }.exceptionOrNull()
+                is ScreenLockConfirmationRequiredException
+        )
+        coVerify(exactly = 0) { userDatasource.savePin(any()) }
+
+        userRepository.savePin("123456", latest)
+        coVerify(exactly = 1) { userDatasource.savePin("123456") }
+    }
+
+    // Codex re-review 4: the claim check at unlock (PinCodeInteractor.needsMigration) reads the
+    // network for a pending claim. If the claim is confirmed while that read is under way, its
+    // late "still pending" must not bring the Claim entry back.
+    @Test
+    fun `a claim confirmed while an older claim check reads the network stays done`() = runTest {
+        val account = SoraAccount("accountAddress", "accountName")
+        val needs = mutableMapOf<String, Boolean>()
+        val fetched = mutableMapOf<String, Boolean>()
+        coEvery { userDatasource.saveNeedsMigration(any(), any()) } answers { needs[secondArg()] = firstArg() }
+        coEvery { userDatasource.needsMigration(any()) } answers { needs[firstArg()] ?: false }
+        coEvery { userDatasource.saveIsMigrationFetched(any(), any()) } answers { fetched[secondArg()] = firstArg() }
+        coEvery { userDatasource.isMigrationStatusFetched(any()) } answers { fetched[firstArg()] ?: false }
+        // A claim this phone knows is pending.
+        needs[account.substrateAddress] = true
+        fetched[account.substrateAddress] = true
+        val network = kotlinx.coroutines.CompletableDeferred<Boolean>()
+
+        val olderCheck = launch(UnconfinedTestDispatcher(testScheduler)) {
+            // A pending claim counts as not fetched, so the check asks the network ...
+            assertFalse(userRepository.isMigrationFetched(account))
+            val stillPending = network.await()
+            userRepository.saveNeedsMigration(stillPending, account)
+            userRepository.saveIsMigrationFetched(true, account)
+        }
+        // ... the claim is confirmed meanwhile, and the network's older answer comes after.
+        userRepository.markClaimConfirmed(account)
+        network.complete(true)
+        olderCheck.join()
+
+        assertFalse(userRepository.needsMigration(account))
+        // Checked and done: a later check reads this answer instead of the network.
+        assertTrue(userRepository.isMigrationFetched(account))
+        // Another account's pending claim is still saved as it is found.
+        val other = SoraAccount("otherAddress", "other")
+        userRepository.saveNeedsMigration(true, other)
+        assertTrue(userRepository.needsMigration(other))
+    }
+
+    // Codex review 3: the confirmation is taken before anything is written, so a second save
+    // that brings it while the first one is still writing is refused, and only one PIN is set.
+    @Test
+    fun `one screen lock confirmation replaces the PIN once even while the first save is writing`() = runTest {
+        phoneHasScreenLock = true
+        coEvery { userDatasource.retrievePin() } throws WalletDecryptionException("PIN_UNREADABLE")
+        val writing = kotlinx.coroutines.CompletableDeferred<Unit>()
+        coEvery { userDatasource.savePin("123456") } coAnswers { writing.await() }
+        coEvery { userDatasource.savePin("654321") } returns Unit
+        val confirmation = phoneScreenLock.confirmed()
+
+        val first = launch(UnconfinedTestDispatcher(testScheduler)) {
+            userRepository.savePin("123456", confirmation)
+        }
+        // The first save is suspended inside its write.
+        coVerify(exactly = 1) { userDatasource.savePin("123456") }
+        val second = runCatching { userRepository.savePin("654321", confirmation) }.exceptionOrNull()
+
+        assertTrue(second is ScreenLockConfirmationRequiredException)
+        writing.complete(Unit)
+        first.join()
+        coVerify(exactly = 0) { userDatasource.savePin("654321") }
+        // Done: it does not count for a later save either.
+        assertTrue(
+            runCatching { userRepository.savePin("654321", confirmation) }.exceptionOrNull()
+                is ScreenLockConfirmationRequiredException
+        )
+        coVerify(exactly = 0) { userDatasource.savePin("654321") }
+    }
+
+    @Test
+    fun `a PIN save that fails keeps the screen lock confirmation for the next try`() = runTest {
+        phoneHasScreenLock = true
+        coEvery { userDatasource.retrievePin() } throws WalletDecryptionException("PIN_UNREADABLE")
+        coEvery { userDatasource.savePin("123456") } throws java.io.IOException("disk full") andThen Unit
+        val confirmation = phoneScreenLock.confirmed()
+
+        assertTrue(
+            runCatching { userRepository.savePin("123456", confirmation) }.exceptionOrNull()
+                is java.io.IOException
+        )
+        userRepository.savePin("123456", confirmation)
+
+        coVerify(exactly = 2) { userDatasource.savePin("123456") }
+    }
+
+    @Test
+    fun `without accounts an unreadable PIN guards nothing and a new one is saved`() = runTest {
+        phoneHasScreenLock = true
+        coEvery { accountDao.getAccounts() } returns emptyList()
+        coEvery { userDatasource.retrievePin() } throws WalletDecryptionException("PIN_UNREADABLE")
+        coEvery { userDatasource.savePin("123456") } returns Unit
+
+        assertFalse(userRepository.newPinNeedsScreenLock())
+        userRepository.savePin("123456")
+
+        coVerify(exactly = 1) { userDatasource.savePin("123456") }
+    }
+
+    @Test
+    fun `a phone without a screen lock sets a new PIN over an unreadable one as before`() = runTest {
+        phoneHasScreenLock = false
+        coEvery { userDatasource.retrievePin() } throws WalletDecryptionException("PIN_UNREADABLE")
+        coEvery { userDatasource.savePin("123456") } returns Unit
+
+        assertFalse(userRepository.newPinNeedsScreenLock())
+        userRepository.savePin("123456")
+
+        coVerify(exactly = 1) { userDatasource.savePin("123456") }
+    }
+
+    @Test
+    fun `a readable or missing PIN never asks for the screen lock`() = runTest {
+        phoneHasScreenLock = true
+        coEvery { userDatasource.savePin(any()) } returns Unit
+        coEvery { credentialsDatasource.getAddress() } returns ""
+        coEvery { credentialsDatasource.markKeySetsNeedingPhrase(any()) } returns Unit
+
+        coEvery { userDatasource.retrievePin() } returns "0000"
+        assertFalse(userRepository.newPinNeedsScreenLock())
+        userRepository.savePin("123456")
+
+        coEvery { userDatasource.retrievePin() } returns ""
+        assertFalse(userRepository.newPinNeedsScreenLock())
+        userRepository.savePin("654321")
+
+        coVerify(exactly = 1) { userDatasource.savePin("123456") }
+        coVerify(exactly = 1) { userDatasource.savePin("654321") }
+    }
+
+    @Test
+    fun `whether the screen lock is needed is not guessed while the PIN cannot be looked at`() = runTest {
+        phoneHasScreenLock = true
+        coEvery { userDatasource.retrievePin() } throws
+            KeyMaterialUnavailableException("KEYSTORE_UNAVAILABLE", transient = true)
+
+        val error = runCatching { userRepository.newPinNeedsScreenLock() }.exceptionOrNull()
+
+        assertTrue(error is KeyMaterialUnavailableException)
+    }
+
+    @Test
     fun `when the stored PIN cannot be looked at right now no PIN is saved`() = runTest {
         coEvery { userDatasource.retrievePin() } throws
             KeyMaterialUnavailableException("KEYSTORE_UNAVAILABLE", transient = true)
@@ -812,6 +1071,45 @@ class UserRepositoryTest {
     }
 
     @Test
+    fun `an account with a bridge transaction on its way is not removed`() = runTest {
+        val address = "accountAddress"
+        coEvery { accountDao.getAccounts() } returns listOf(
+            SoraAccountLocal(address, "Primary")
+        )
+        coEvery {
+            walletIdentityDao.countUnresolvedTransactionsForJournal(listOf(address))
+        } returns 0
+        // The wallet's own journal is clear; the bridge has a signed transaction out.
+        var inFlight = 1
+        val asked = mutableListOf<Set<String>>()
+        val repository = UserRepositoryImpl(
+            userDatasource,
+            credentialsDatasource,
+            db,
+            coroutineManager,
+            languagesHolder,
+            runtimeManager,
+            userRepositorySr25519Crypto,
+            phoneScreenLock,
+            bridgeTransfersInFlight = WalletBridgeTransfersInFlight { wallets ->
+                asked += wallets
+                inFlight.also { if (it < 0) throw IllegalStateException("HASHI_STORE_UNREADABLE") }
+            },
+        )
+
+        val blocked = runCatching { repository.createWalletDeletionPreview(listOf(address)) }
+        // The same refusal as an unresolved transaction: the removal screen says to wait.
+        assertEquals("WALLET_DELETION_PENDING_TRANSACTIONS", blocked.exceptionOrNull()?.message)
+        assertEquals(listOf(setOf(address)), asked)
+
+        // Bridge files that cannot be read may hold such a transaction: not removed either.
+        inFlight = -1
+        val unreadable = runCatching { repository.createWalletDeletionPreview(listOf(address)) }
+        assertEquals("WALLET_DELETION_BRIDGE_TRANSFERS_UNREADABLE", unreadable.exceptionOrNull()?.message)
+        coVerify(exactly = 0) { walletIdentityDao.beginDeletionOperation(any(), any()) }
+    }
+
+    @Test
     fun `deletion preview fails closed when installed wallet secret is missing`() = runTest {
         val address = "accountAddress"
         coEvery { accountDao.getAccounts() } returns listOf(
@@ -895,6 +1193,65 @@ class UserRepositoryTest {
                 any(),
             )
         }
+    }
+
+    // Codex re-review 3: a retained account whose backup is not judged yet (BACKUP_NOT_CHECKED)
+    // does not veto removing another account; its signing key is still proven live, and removing
+    // it itself stays refused until its backup is judged.
+    @Test
+    fun `an account whose backup is not checked yet does not block removing another`() = runTest {
+        val kept = "accountAddress"
+        val removed = "removedWallet"
+        val removedSeed = ByteArray(32) { 0x42 }
+        fun removedKeys() = testSr25519Keypair(removedSeed.copyOf())
+        val removedPublic = removedKeys().publicKey
+        coEvery { accountDao.getAccounts() } returns listOf(
+            SoraAccountLocal(kept, "Kept"),
+            SoraAccountLocal(removed, "Removed"),
+        )
+        coEvery { walletIdentityDao.getWallets() } returns listOf(
+            WalletIdentityLocal(
+                walletId = kept,
+                displayName = "Kept",
+                secretSource = "BACKUP_NOT_CHECKED",
+                migrationState = "VERIFIED",
+                derivationVersion = 1,
+            ),
+            WalletIdentityLocal(
+                walletId = removed,
+                displayName = "Removed",
+                secretSource = "LEGACY_SECRET",
+                migrationState = "VERIFIED",
+                derivationVersion = 1,
+            ),
+        )
+        coEvery { walletIdentityDao.getAllNetworkAccounts() } returns emptyList()
+        coEvery { walletIdentityDao.countUnresolvedTransactionsForJournal(any()) } returns 0
+        coEvery { credentialsDatasource.getAddress() } returns ""
+        coEvery { credentialsDatasource.retrieveKeys(kept) } answers { retainedFifteenWordKeyPair() }
+        coEvery { credentialsDatasource.retrieveKeys(removed) } answers { removedKeys() }
+        every { runtimeManager.soraPublicKeyOrNull(removed) } returns removedPublic
+        every { runtimeManager.toSoraAddressOrNull(any()) } answers {
+            if (firstArg<ByteArray>().contentEquals(removedPublic)) removed else kept
+        }
+
+        val preview = userRepository.createWalletDeletionPreview(listOf(removed))
+
+        assertEquals(WalletDeletionScope.SINGLE, preview.scope)
+        assertEquals(listOf(WalletDeletionTarget(removed, "Removed")), preview.targets)
+        assertEquals(kept, preview.selectedAfter)
+        // Removing the unchecked account itself waits until its backup is judged.
+        assertEquals(
+            "WALLET_DELETION_SECRET_SOURCE_UNSUPPORTED",
+            runCatching { userRepository.createWalletDeletionPreview(listOf(kept)) }.exceptionOrNull()?.message,
+        )
+        // The account that stays still has its signing key proven live.
+        coEvery { credentialsDatasource.retrieveKeys(kept) } returns null
+        assertEquals(
+            "WALLET_DELETION_SIGNING_KEY_MISSING",
+            runCatching { userRepository.createWalletDeletionPreview(listOf(removed)) }.exceptionOrNull()?.message,
+        )
+        coVerify(exactly = 0) { walletIdentityDao.beginDeletionOperation(any(), any()) }
     }
 
     @Test
@@ -1073,8 +1430,7 @@ class UserRepositoryTest {
         val languages = mutableListOf(
             Language("ru", R.string.common_russian, R.string.common_russian_native),
             Language("en", R.string.common_english, R.string.common_english_native),
-            Language("es", R.string.common_spanish, R.string.common_spanish_native),
-            Language("ba", R.string.common_bashkir, R.string.common_bashkir_native)
+            Language("es", R.string.common_spanish, R.string.common_spanish_native)
         )
         every { languagesHolder.getLanguages() } returns (languages to 1)
         assertEquals(languages to 1, userRepository.getAvailableLanguages())
@@ -1529,6 +1885,75 @@ class UserRepositoryTest {
         assertEquals(null, userRepository.walletDeletionFailureCode())
         userRepository.resumePendingWalletDeletion()
         coVerify(exactly = 0) { walletIdentityDao.upsertWallet(any()) }
+    }
+
+    @Test fun `deletion recovery notifies with all survivors before clearing the journal and replays after interruption`() = runTest {
+        verifyRemovalNotification(setOf("selected", "other"))
+    }
+
+    @Test fun `forgetting all wallets notifies with an empty roster`() = runTest {
+        verifyRemovalNotification(emptySet())
+    }
+
+    private suspend fun verifyRemovalNotification(survivors: Set<String>) {
+        val targets = setOf("forgotten")
+        val forgetAll = survivors.isEmpty()
+        val selectedAfter = survivors.firstOrNull().orEmpty()
+        val removed = targets.single()
+        val operation = WalletDeletionOperationLocal(
+            operationId = UUID.randomUUID().toString(),
+            activeSlot = WalletDeletionContract.ACTIVE_SLOT,
+            formatVersion = WalletDeletionContract.FORMAT_VERSION,
+            scope = if (forgetAll) WalletDeletionContract.SCOPE_ALL else WalletDeletionContract.SCOPE_SINGLE,
+            phase = WalletDeletionContract.PHASE_PREFERENCES_COMMITTED,
+            expectedWalletCount = targets.size + survivors.size,
+            targetCount = targets.size,
+            selectedBefore = removed,
+            selectedAfter = selectedAfter,
+            beforeSnapshotHash = "a".repeat(64),
+            afterSnapshotHash = "b".repeat(64),
+            beforePreferencesHash = "c".repeat(64),
+            afterPreferencesHash = "d".repeat(64),
+            requestDigest = "",
+            removeLegacyUnsuffixed = forgetAll,
+            requestedAt = 1L,
+            updatedAt = 2L,
+            failureCode = null,
+        )
+        var active: WalletDeletionOperationLocal? = operation.copy(
+            requestDigest = WalletDeletionIntegrity.requestDigest(operation, targets)
+        )
+        coEvery { walletIdentityDao.getActiveDeletionOperation() } answers { active }
+        coEvery { walletIdentityDao.getDeletionTargets(operation.operationId) } returns
+            listOf(WalletDeletionTargetLocal(operation.operationId, removed))
+        coEvery { accountDao.getAccounts() } returns survivors.map { SoraAccountLocal(it, it) }
+        var preferenceCommits = 0
+        val notifications = mutableListOf<Set<String>>()
+        coEvery {
+            credentialsDatasource.commitWalletDeletionPreferences(
+                targets, selectedAfter, forgetAll, forgetAll, operation.beforePreferencesHash, operation.afterPreferencesHash,
+            )
+        } answers {
+            preferenceCommits++
+            assertEquals(preferenceCommits, notifications.size)
+        }
+        removalListeners = setOf(WalletRemovalListener { remaining ->
+            assertEquals(notifications.size, preferenceCommits)
+            notifications += remaining
+        })
+        coEvery { walletIdentityDao.deleteDeletionOperation(operation.operationId) } answers {
+            assertEquals(survivors, notifications.last())
+            if (!forgetAll && notifications.size == 1) throw CancellationException("interrupted before journal removal")
+            active = null
+            1
+        }
+        if (!forgetAll) {
+            assertTrue(runCatching { userRepository.resumePendingWalletDeletion() }.exceptionOrNull() is CancellationException)
+            assertEquals(listOf(survivors), notifications)
+        }
+        userRepository.resumePendingWalletDeletion()
+        assertEquals(if (forgetAll) listOf(survivors) else listOf(survivors, survivors), notifications)
+        assertEquals(null, active)
     }
 
     private fun retainedFifteenWordKeyPair(): Sr25519Keypair {

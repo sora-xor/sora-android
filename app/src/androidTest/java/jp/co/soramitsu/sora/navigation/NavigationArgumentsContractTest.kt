@@ -7,10 +7,10 @@ import androidx.navigation.NavController
 import androidx.navigation.NavDestination
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.mockk.*
-import jp.co.soramitsu.common.domain.Token
 import jp.co.soramitsu.common.presentation.args.*
 import jp.co.soramitsu.common.presentation.compose.webview.title
 import jp.co.soramitsu.common.presentation.compose.webview.url
+import jp.co.soramitsu.feature_main_api.domain.model.PIN_CONFIRMED_ACTION_KEY
 import jp.co.soramitsu.feature_main_api.domain.model.PinCodeAction
 import jp.co.soramitsu.feature_main_impl.presentation.util.action
 import jp.co.soramitsu.feature_multiaccount_impl.presentation.export_account.protection.ExportProtectionViewModel
@@ -57,16 +57,20 @@ class NavigationArgumentsContractTest {
         subject.showAssetDetails("asset-id"); assertEquals("asset-id", args(R.id.assetDetailsFragment).getString("assetId"))
         subject.showTxList("asset-id"); assertEquals("asset-id", args(R.id.txListFragment).tokenId)
     }
-    @Test fun contactPickerPreservesTokenAndOptionalRecipient() {
-        subject.showContacts("asset-id"); assertEquals("asset-id", args(R.id.contactsFragment).tokenId)
-        subject.showContactsFilled("asset-id", "recipient"); assertEquals("recipient", args(R.id.contactsFragment).address)
-        assertEquals("asset-id", bundle.captured.tokenId)
+    @Test fun sendOpensItsFormWithTheTokenAndNobodyToSendTo() {
+        subject.showSend("asset-id", anyNetwork = false)
+        val args = args(R.id.transferAmountFragment)
+        assertEquals("asset-id", args.getString("arg_asset_id")); assertEquals("", args.getString("arg_recipient_id"))
+        assertFalse(args.containsKey("arg_initial_amount")); assertFalse(args.getBoolean("arg_any_network"))
+        subject.showSend("asset-id", anyNetwork = true)
+        assertTrue(bundle.captured.getBoolean("arg_any_network"))
     }
     @Test fun transferEntryKeepsRecipientAssetAndExactAmount() {
         subject.showValTransferAmount("recipient", "asset-id", "0.000000000000000001")
         val args = args(R.id.transferAmountFragment)
         assertEquals("recipient", args.getString("arg_recipient_id")); assertEquals("asset-id", args.getString("arg_asset_id"))
         assertEquals("0.000000000000000001", args.getString("arg_initial_amount"))
+        assertFalse("the caller fixed the network", args.getBoolean("arg_any_network"))
         subject.showValTransferAmount("recipient", "asset-id", null)
         assertFalse(bundle.captured.containsKey("arg_initial_amount"))
     }
@@ -119,7 +123,6 @@ class NavigationArgumentsContractTest {
     }
     @Test fun staticRoutesOpenTheirOwnDestinations() {
         val routes = listOf<Pair<() -> Unit, Int>>(
-            subject::showFlexibleUpdateScreen to R.id.updateFlexibleFragment,
             subject::showSelectLanguage to R.id.selectLanguageFragment,
             subject::showPoolSettings to R.id.fullPoolListFragment,
             subject::showFullPoolsSettings to R.id.fullPoolListSettingsFragment,
@@ -130,7 +133,6 @@ class NavigationArgumentsContractTest {
             subject::showLoginSecurity to R.id.loginSecurityFragment,
             subject::showPolkamarkt to R.id.polkamarktFragment,
             subject::showAppSettings to R.id.appSettingsFragment,
-            subject::showProfile to R.id.profile_nav_graph,
             subject::showReferrals to R.id.referral_nav_graph,
             subject::showSelectNode to R.id.select_node_nav_graph,
             subject::showAddCustomNode to R.id.nodeDetailsFragment,
@@ -155,13 +157,11 @@ class NavigationArgumentsContractTest {
         every { controller.previousBackStackEntry } returns null
         subject.leaveBackupJson(); verify(exactly = 1) { controller.popBackStack(R.id.accountListFragment, false) }
     }
-    @Test fun tokenSelectionReturnsParcelableTokensToPreviousScreen() {
+    @Test fun confirmedPinReturnsTheConfirmedActionToTheScreenBelow() {
         val handle = SavedStateHandle(); val previous = mockk<NavBackStackEntry>()
         every { previous.savedStateHandle } returns handle; every { controller.previousBackStackEntry } returns previous
-        val token = Token("xor", "XOR", "SORA", 18, false, null, 1.0, 0.0, "$")
-        subject.returnToAddLiquidity(token, null)
-        val result = handle.get<Bundle>(BUNDLE_KEY)!!
-        assertEquals(token, result.tokenFromNullable); assertNull(result.tokenToNullable)
+        subject.returnFromPinConfirmation(PinCodeAction.GOOGLE_BACKUP)
+        assertEquals(PinCodeAction.GOOGLE_BACKUP.name, handle.get<String>(PIN_CONFIRMED_ACTION_KEY))
         verify(exactly = 1) { controller.popBackStack() }
     }
     @Test fun completedPinCheckReturnsAnExplicitSuccessFlag() {
@@ -181,15 +181,32 @@ class NavigationArgumentsContractTest {
         for (id in listOf(R.id.backupFragment, R.id.backupJsonFragment, R.id.pincodeFragment, R.id.claimFragment, R.id.cardsHubFragment)) {
             every { destination.id } returns id
             assertEquals(id == R.id.backupFragment || id == R.id.backupJsonFragment, subject.currentDestinationIsPinCheckNeeded())
-            assertEquals(id == R.id.pincodeFragment, subject.currentDestinationIsPincode())
-            assertEquals(id == R.id.claimFragment, subject.currentDestinationIsClaimFragment())
         }
         every { controller.currentDestination } returns null
-        assertFalse(subject.currentDestinationIsPinCheckNeeded()); assertFalse(subject.currentDestinationIsPincode()); assertFalse(subject.currentDestinationIsClaimFragment())
+        assertFalse(subject.currentDestinationIsPinCheckNeeded())
+    }
+    private fun closeSecretScreensFrom(vararg screens: Int): List<Int> {
+        val stack = screens.toMutableList()
+        val destination = mockk<NavDestination>()
+        every { destination.id } answers { stack.last() }
+        every { controller.currentDestination } returns destination
+        every { controller.popBackStack() } answers { stack.removeAt(stack.lastIndex); stack.isNotEmpty() }
+        subject.closeSecretScreensLeftOpen()
+        return stack
+    }
+    @Test fun secretScreensCloseWithTheirWayInAndNothingElse() {
+        val details = R.id.accountDetailsFragment; val warning = R.id.exportProtectionFragment
+        assertEquals(listOf(details), closeSecretScreensFrom(details, warning, R.id.backupFragment))
+        assertEquals(listOf(details), closeSecretScreensFrom(details, warning, R.id.backupFragment, warning, R.id.backupJsonFragment))
+        // The JSON export of "Forget account" returns to that screen, which closes itself.
+        assertEquals(listOf(details, R.id.pincodeFragment), closeSecretScreensFrom(details, R.id.pincodeFragment, R.id.backupJsonFragment))
+        // Reading the warning, or anywhere else, stays where it is.
+        assertEquals(listOf(details, warning), closeSecretScreensFrom(details, warning))
+        assertEquals(listOf(R.id.cardsHubFragment), closeSecretScreensFrom(R.id.cardsHubFragment))
     }
     @Test fun explicitBackActionsTargetOnlyTheirNamedScreens() {
-        subject.returnToHubFragment(); subject.popBackStackToAccountDetails(); subject.popBackStack(); subject.popBackStackFragment(); subject.showAccountList()
-        verify { controller.popBackStack(R.id.cardsHubFragment, false) }; verify { controller.popBackStack(R.id.accountDetailsFragment, false) }
+        subject.popBackStackToAccountDetails(); subject.popBackStack(); subject.popBackStackFragment(); subject.showAccountList()
+        verify { controller.popBackStack(R.id.accountDetailsFragment, false) }
         verify(exactly = 2) { controller.popBackStack() }; verify { controller.navigate(R.id.accountListFragment, null) }
     }
 }

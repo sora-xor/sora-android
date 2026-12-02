@@ -5,10 +5,12 @@ import com.neovisionaries.ws.client.WebSocketAdapter
 import com.neovisionaries.ws.client.WebSocketException
 import com.neovisionaries.ws.client.WebSocketFactory
 import com.neovisionaries.ws.client.WebSocketFrame
+import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import jp.co.soramitsu.common.irohaconnect.IrohaConnectLaunch
 import jp.co.soramitsu.common.irohaconnect.IrohaConnectWire
+import kotlinx.coroutines.Job
 
 interface IrohaConnectTransport : AutoCloseable {
     fun send(bytes: ByteArray)
@@ -16,7 +18,8 @@ interface IrohaConnectTransport : AutoCloseable {
 
 interface IrohaConnectTransportListener {
     fun onConnected()
-    fun onBinaryMessage(bytes: ByteArray)
+    /** The listener owns the buffer until the returned job completes. */
+    fun onBinaryMessage(bytes: ByteArray): Job
     fun onClosed(reason: String)
     fun onFailure()
 }
@@ -33,7 +36,7 @@ private class NvIrohaConnectTransport(
     private val listener: IrohaConnectTransportListener,
 ) : IrohaConnectTransport {
     private val closed = AtomicBoolean(false)
-    private val failed = AtomicBoolean(false)
+    private val inboundWindow = Semaphore(INBOUND_WINDOW_UNITS)
     private val socket: WebSocket = WebSocketFactory()
         .setConnectionTimeout(CONNECTION_TIMEOUT_MILLIS)
         .createSocket(launch.webSocketUri)
@@ -46,6 +49,7 @@ private class NvIrohaConnectTransport(
                 websocket: WebSocket,
                 headers: Map<String, List<String>>,
             ) {
+                if (closed.get()) return
                 if (websocket.agreedProtocol != launch.tokenProtocol) {
                     fail(websocket)
                     return
@@ -54,8 +58,33 @@ private class NvIrohaConnectTransport(
             }
 
             override fun onBinaryMessage(websocket: WebSocket, binary: ByteArray) {
-                if (!closed.get() && !failed.get()) {
-                    listener.onBinaryMessage(binary.copyOf())
+                if (closed.get()) return
+                if (binary.isEmpty() || binary.size > IrohaConnectWire.MAX_FRAME_BYTES) {
+                    fail(websocket)
+                    return
+                }
+                // Only the WebSocket reader waits. The UI can finish or cancel jobs and close the session.
+                val units = 1 + (binary.size - 1) / INBOUND_UNIT_BYTES
+                try {
+                    inboundWindow.acquire(units)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    fail(websocket)
+                    return
+                }
+                if (closed.get()) {
+                    inboundWindow.release(units)
+                    return
+                }
+                var owned: ByteArray? = null
+                try {
+                    owned = binary.copyOf()
+                    listener.onBinaryMessage(owned).invokeOnCompletion { inboundWindow.release(units) }
+                } catch (error: Throwable) {
+                    owned?.fill(0)
+                    inboundWindow.release(units)
+                    fail(websocket)
+                    if (error !is Exception) throw error
                 }
             }
 
@@ -85,7 +114,7 @@ private class NvIrohaConnectTransport(
                 clientCloseFrame: WebSocketFrame?,
                 closedByServer: Boolean,
             ) {
-                if (closed.compareAndSet(false, true) && !failed.get()) {
+                if (stopReceiving()) {
                     listener.onClosed(
                         serverCloseFrame?.closeReason
                             ?.take(MAX_CLOSE_REASON_CHARACTERS)
@@ -104,7 +133,7 @@ private class NvIrohaConnectTransport(
     }
 
     override fun send(bytes: ByteArray) {
-        if (closed.get() || failed.get() || !socket.isOpen) {
+        if (closed.get() || !socket.isOpen) {
             throw IllegalStateException("IrohaConnect transport is not connected")
         }
         require(bytes.isNotEmpty() && bytes.size <= IrohaConnectWire.MAX_FRAME_BYTES)
@@ -112,7 +141,7 @@ private class NvIrohaConnectTransport(
     }
 
     override fun close() {
-        if (closed.compareAndSet(false, true)) {
+        if (stopReceiving()) {
             runCatching { socket.sendClose(NORMAL_CLOSE_CODE, "Wallet closed the session") }
             runCatching { socket.disconnect(NORMAL_CLOSE_CODE, "Wallet closed the session") }
             socket.clearListeners()
@@ -120,15 +149,23 @@ private class NvIrohaConnectTransport(
     }
 
     private fun fail(websocket: WebSocket) {
-        if (failed.compareAndSet(false, true)) {
-            closed.set(true)
+        if (stopReceiving()) {
             runCatching { websocket.disconnect(PROTOCOL_ERROR_CLOSE_CODE, "IrohaConnect protocol error") }
             websocket.clearListeners()
             listener.onFailure()
         }
     }
 
+    private fun stopReceiving(): Boolean {
+        if (!closed.compareAndSet(false, true)) return false
+        inboundWindow.release(INBOUND_WINDOW_UNITS)
+        return true
+    }
+
     private companion object {
+        // Charge by rounded-up size to bound both pending bytes (2 MiB) and pending jobs (32).
+        const val INBOUND_UNIT_BYTES = 64 * 1024
+        const val INBOUND_WINDOW_UNITS = 32
         const val CONNECTION_TIMEOUT_MILLIS = 15_000
         const val MAX_OUTGOING_FRAMES = 16
         const val MAX_CLOSE_REASON_CHARACTERS = 160

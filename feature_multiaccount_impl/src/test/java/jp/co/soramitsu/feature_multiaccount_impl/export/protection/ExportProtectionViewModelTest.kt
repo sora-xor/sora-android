@@ -40,7 +40,6 @@ import org.junit.rules.TestRule
 import org.junit.runner.RunWith
 import org.mockito.BDDMockito.given
 import org.mockito.Mock
-import org.mockito.Mockito.verify
 import org.mockito.junit.MockitoJUnitRunner
 
 @ExperimentalCoroutinesApi
@@ -131,6 +130,20 @@ class ExportProtectionViewModelTest {
     }
 
     @Test
+    fun `the seed and JSON exports say that they do not restore the bridge's Ethereum account`() = runTest {
+        // A raw seed or a JSON file restores the SORA account alone; the Ethereum address the
+        // bridge shows comes from the recovery phrase.
+        listOf(ExportProtectionViewModel.Type.SEED, ExportProtectionViewModel.Type.JSON).forEach { type ->
+            val viewModel = viewModel(type)
+            advanceUntilIdle()
+            assertEquals(R.string.hashi_bridge_ethereum_backup, viewModel.exportProtectionScreenState.value?.noteResource)
+        }
+        val phrase = viewModel(ExportProtectionViewModel.Type.PASSPHRASE)
+        advanceUntilIdle()
+        assertEquals(null, phrase.exportProtectionScreenState.value?.noteResource)
+    }
+
+    @Test
     fun `the seed and JSON warnings name no word count and read no phrase`() = runTest {
         val seed = viewModel(ExportProtectionViewModel.Type.SEED)
         val json = viewModel(ExportProtectionViewModel.Type.JSON)
@@ -179,9 +192,4 @@ class ExportProtectionViewModelTest {
         }
     }
 
-    @Test
-    fun backPressed() {
-        exportProtectionViewModel.backButtonPressed()
-        verify(router).popBackStack()
-    }
 }

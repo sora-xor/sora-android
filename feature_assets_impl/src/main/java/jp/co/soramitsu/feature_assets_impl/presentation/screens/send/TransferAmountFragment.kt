@@ -19,18 +19,24 @@ limitations under the License.
 
 package jp.co.soramitsu.feature_assets_impl.presentation.screens.send
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Bundle
+import android.view.Gravity
 import android.view.View
-import androidx.compose.animation.ExperimentalAnimationApi
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.FrameLayout
+import androidx.activity.result.ActivityResultLauncher
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.ComposeView
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraphBuilder
@@ -42,12 +48,21 @@ import jp.co.soramitsu.androidfoundation.fragment.CustomViewModelFactory
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.base.SoraBaseFragment
 import jp.co.soramitsu.common.domain.BottomBarController
+import jp.co.soramitsu.common.nexus.WalletNetworkId
 import jp.co.soramitsu.common.presentation.compose.components.PercentContainer
-import jp.co.soramitsu.common.presentation.view.ToastDialog
+import jp.co.soramitsu.common.presentation.compose.components.TransactionResultBadgeOverlay
+import jp.co.soramitsu.common.presentation.compose.theme.SoraAppTheme
+import jp.co.soramitsu.common.presentation.compose.theme.neon.LocalFx
+import jp.co.soramitsu.common.util.ext.runDelayed
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendConfirmScreen
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendNetworks
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendRecipientActions
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendStatusScreen
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendScreen
+import jp.co.soramitsu.feature_assets_api.presentation.OtherNetworkSends
+import jp.co.soramitsu.feature_assets_api.presentation.QrScanPurpose
+import jp.co.soramitsu.feature_assets_api.presentation.QrScannerContractFactory
 import jp.co.soramitsu.feature_assets_api.presentation.selectsearchtoken.SelectSearchTokenScreen
-import jp.co.soramitsu.feature_assets_impl.presentation.components.compose.send.SendConfirmScreen
-import jp.co.soramitsu.feature_assets_impl.presentation.components.compose.send.SendScreen
-import jp.co.soramitsu.ui_core.resources.Dimens
 
 @AndroidEntryPoint
 class TransferAmountFragment : SoraBaseFragment<TransferAmountViewModel>() {
@@ -66,30 +81,57 @@ class TransferAmountFragment : SoraBaseFragment<TransferAmountViewModel>() {
             vmf.create(
                 requireArguments().getString(ARG_RECIPIENT_ID, ""),
                 requireArguments().getString(ARG_TOKEN_ID, ""),
-                requireArguments().getString(ARG_INIT_AMOUNT, null)
+                requireArguments().getString(ARG_INIT_AMOUNT, null),
+                requireArguments().getBoolean(ARG_ANY_NETWORK, false),
             )
         }
     }
+
+    @Inject
+    lateinit var qrScannerFactory: QrScannerContractFactory
+
+    /** The other networks' sends, shown in this screen's place while their pill is on. */
+    @Inject
+    lateinit var otherNetworks: OtherNetworkSends
+
+    private lateinit var recipientScanner: ActivityResultLauncher<Unit>
 
     companion object {
         private const val ARG_TOKEN_ID = "arg_asset_id"
         private const val ARG_RECIPIENT_ID = "arg_recipient_id"
         private const val ARG_INIT_AMOUNT = "arg_initial_amount"
+        private const val ARG_ANY_NETWORK = "arg_any_network"
 
+        /** [anyNetwork]: the form offers the networks the wallet can send on; otherwise it sends on SORA2. */
         fun createBundle(
             recipientId: String,
             assetId: String,
-            initAmount: String?
+            initAmount: String?,
+            anyNetwork: Boolean = false,
         ): Bundle {
             return Bundle().apply {
                 putString(ARG_RECIPIENT_ID, recipientId)
                 putString(ARG_TOKEN_ID, assetId)
                 initAmount?.let { putString(ARG_INIT_AMOUNT, it) }
+                putBoolean(ARG_ANY_NETWORK, anyNetwork)
             }
         }
     }
 
-    @OptIn(ExperimentalAnimationApi::class)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        recipientScanner = registerForActivityResult(qrScannerFactory.create(QrScanPurpose.RECIPIENT)) { value ->
+            val cameraDenied = value == null && context?.let {
+                ContextCompat.checkSelfPermission(it, Manifest.permission.CAMERA)
+            } == PackageManager.PERMISSION_DENIED
+            viewModel.finishScan(value, cameraDenied)
+        }
+    }
+
+    private fun scanRecipient() {
+        if (viewModel.beginScan()) recipientScanner.launch(Unit)
+    }
+
     override fun NavGraphBuilder.content(
         scrollState: ScrollState,
         navController: NavHostController
@@ -99,25 +141,34 @@ class TransferAmountFragment : SoraBaseFragment<TransferAmountViewModel>() {
             viewModel.onTokenChange(it)
         }
         composable(SendRoutes.confirm) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = Dimens.x2)
-            ) {
-                val state = viewModel.sendState.collectAsStateWithLifecycle().value
-                SendConfirmScreen(
-                    address = state.address,
-                    icon = state.icon,
-                    onAddressClick = viewModel::copyAddress,
-                    onAddressLongClick = { },
-                    inputState = state.input,
-                    onConfirmClick = viewModel::onConfirmClick,
-                    inProgress = state.inProgress,
-                    feeFiat = state.feeFiat,
-                    feeAmount = state.fee,
-                    reviewEnabled = state.reviewEnabled,
+            val state = viewModel.sendState.collectAsStateWithLifecycle().value
+            state.status?.let { status ->
+                SendStatusScreen(
+                    model = status,
+                    onDone = viewModel::closeSendStatus,
+                    onDetails = viewModel::openSendStatusDetails,
+                    onClose = viewModel::closeSendStatus,
                 )
+                return@composable
             }
+            val recipient = viewModel.recipient.collectAsStateWithLifecycle().value.chosen
+            val network = viewModel.reviewNetwork.collectAsStateWithLifecycle().value
+            SendConfirmScreen(
+                address = state.address,
+                name = recipient?.name,
+                icon = recipient?.avatar,
+                onAddressClick = viewModel::copyAddress,
+                inputState = state.input,
+                amount = state.amountText,
+                onConfirmClick = viewModel::onConfirmClick,
+                inProgress = state.inProgress,
+                feeFiat = state.feeFiat,
+                feeAmount = state.fee,
+                total = state.total,
+                reviewEnabled = state.reviewEnabled,
+                scrollState = scrollState,
+                network = network,
+            )
         }
         composable(SendRoutes.selectToken) {
             val state = viewModel.sendState.collectAsStateWithLifecycle().value
@@ -130,56 +181,68 @@ class TransferAmountFragment : SoraBaseFragment<TransferAmountViewModel>() {
         composable(
             route = SendRoutes.start,
         ) {
-            val percentageVisibility = remember { mutableStateOf(false) }
-            val onFocus: (Boolean) -> Unit = {
-                percentageVisibility.value = it
-            }
-            val onReviewClick: () -> Unit = {
-                viewModel.onReviewClick()
-                navController.navigate(SendRoutes.confirm)
-            }
-            val onSelectTokenClick: () -> Unit = {
-                navController.navigate(SendRoutes.selectToken)
-            }
-            PercentContainer(
-                modifier = Modifier.fillMaxSize(),
-                onSelectPercent = viewModel::optionSelected,
-                barVisible = percentageVisibility.value,
-            ) {
-                val focusRequester = remember { FocusRequester() }
-                Column(
-                    modifier = Modifier
-                        .padding(horizontal = Dimens.x2)
-                        .padding(top = Dimens.x1)
-                        .fillMaxSize()
-                ) {
-                    val state = viewModel.sendState.collectAsStateWithLifecycle().value
-                    SendScreen(
-                        address = state.address,
-                        icon = state.icon,
-                        onAddressClick = viewModel::onBackPressed,
-                        onAddressLongClick = viewModel::copyAddress,
-                        inputState = state.input,
-                        onAmountChange = viewModel::amountChanged,
-                        onSelectToken = onSelectTokenClick,
-                        onFocusChange = onFocus,
-                        onReviewClick = onReviewClick,
-                        focusRequester = focusRequester,
-                        feeLoading = state.feeLoading,
-                        feeFiat = state.feeFiat,
-                        feeAmount = state.fee,
-                        reviewEnabled = state.reviewEnabled,
-                        shouldTransactionReminderInsufficientWarningBeShown = state.shouldTransactionReminderInsufficientWarningBeShown,
-                        feeUnavailable = state.feeUnavailable,
-                        onRetryFee = viewModel::onRetryFee,
-                        lockedNote = state.lockedNote,
+            val network = viewModel.network.collectAsStateWithLifecycle().value
+            val networks = viewModel.networks.collectAsStateWithLifecycle().value
+            val still = LocalFx.current.reduceMotion
+            // The pill swaps the form in place.
+            Crossfade(
+                targetState = network == WalletNetworkId.SORA2,
+                animationSpec = tween(if (still) 0 else FORM_SWAP_MILLIS),
+                label = "Send network",
+            ) { sora2 ->
+                if (sora2) {
+                    Sora2Form(scrollState, networks, navController)
+                } else {
+                    otherNetworks.Page(
+                        scrollState = scrollState,
+                        networks = networks,
+                        onNetwork = { viewModel.onNetwork(it) },
+                        onSwitchNetwork = { id, recipient -> viewModel.onNetwork(id, recipient) },
+                        onScan = ::scanRecipient,
                     )
                 }
+            }
+        }
+    }
 
-                LaunchedEffect(Unit) {
-                    focusRequester.requestFocus()
+    @Composable
+    private fun Sora2Form(scrollState: ScrollState, networks: SendNetworks?, navController: NavHostController) {
+        val percentageVisibility = remember { mutableStateOf(false) }
+        PercentContainer(
+            modifier = Modifier.fillMaxSize(),
+            onSelectPercent = viewModel::optionSelected,
+            barVisible = percentageVisibility.value,
+        ) {
+            val state = viewModel.sendState.collectAsStateWithLifecycle().value
+            val recipient = viewModel.recipient.collectAsStateWithLifecycle().value
+            val actions = remember(viewModel) {
+                object : SendRecipientActions by viewModel.recipientActions {
+                    override fun onScan() = scanRecipient()
                 }
             }
+            SendScreen(
+                recipient = recipient,
+                recipientActions = actions,
+                networks = networks,
+                onNetwork = { viewModel.onNetwork(it) },
+                scrollState = scrollState,
+                inputState = state.input,
+                onAmountChange = viewModel::amountChanged,
+                onSelectToken = { navController.navigate(SendRoutes.selectToken) },
+                onFocusChange = { percentageVisibility.value = it },
+                button = state.button,
+                onReviewClick = {
+                    viewModel.onReviewClick()
+                    navController.navigate(SendRoutes.confirm)
+                },
+                feeFiat = state.feeFiat,
+                feeAmount = state.fee,
+                enabled = !state.inProgress,
+                shouldTransactionReminderInsufficientWarningBeShown = state.shouldTransactionReminderInsufficientWarningBeShown,
+                feeUnavailable = state.feeUnavailable.takeIf { !state.feeLoading },
+                onRetryFee = viewModel::onRetryFee,
+                lockedNote = state.lockedNote,
+            )
         }
     }
 
@@ -187,15 +250,18 @@ class TransferAmountFragment : SoraBaseFragment<TransferAmountViewModel>() {
         super.onViewCreated(view, savedInstanceState)
         (activity as BottomBarController).hideBottomBar()
         viewModel.transactionSuccessEvent.observe { badge ->
-            activity?.let {
-                // "Transaction confirmed" or "Transaction submitted", as the outcome says.
-                ToastDialog(
-                    R.drawable.ic_green_pin,
-                    badge.text,
-                    1000,
-                    it
-                ).show()
+            val host = activity ?: return@observe
+            val content = host.findViewById<FrameLayout>(android.R.id.content)
+            // The result page opens immediately. Keep the one-second receipt on the activity
+            // so navigation can replace the send fragment without removing the announcement.
+            val dark = darkThemeManager.darkModeStatusFlow.value
+            val receipt = ComposeView(host).apply {
+                setContent { SoraAppTheme(darkTheme = dark) { TransactionResultBadgeOverlay(badge) } }
             }
+            content.addView(receipt, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+            host.runDelayed(1_000) { content.removeView(receipt) }
         }
     }
 }
+
+private const val FORM_SWAP_MILLIS = 220

@@ -23,9 +23,14 @@ fun walletIssue(code: String): WalletIssue = when {
 
 enum class WalletTransactionStatus { CONFIRMED, FAILED, PENDING, CHECKING }
 
+/**
+ * A transfer the network has applied is done: the proofs its journal row still waits for
+ * (COMMITTED_PENDING_RECONCILIATION) can never turn it into a failure.
+ */
 fun walletTransactionStatus(state: String, ambiguous: Boolean = false): WalletTransactionStatus = when {
     ambiguous -> WalletTransactionStatus.CHECKING
-    state.uppercase(Locale.ROOT) in setOf("COMMITTED", "FINALIZED", "CONFIRMED", "SUCCESS") ->
+    state.uppercase(Locale.ROOT) in
+        setOf("COMMITTED", "COMMITTED_PENDING_RECONCILIATION", "FINALIZED", "CONFIRMED", "SUCCESS") ->
         WalletTransactionStatus.CONFIRMED
     state.uppercase(Locale.ROOT) in setOf("REJECTED", "FAILED", "EXPIRED") -> WalletTransactionStatus.FAILED
     state.uppercase(Locale.ROOT) in setOf("PREPARED", "STAGED", "SUBMITTED", "PENDING", "QUEUED", "SUBMITTING") ->

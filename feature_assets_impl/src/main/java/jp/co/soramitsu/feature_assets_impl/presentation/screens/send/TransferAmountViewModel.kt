@@ -46,19 +46,38 @@ import jp.co.soramitsu.common.domain.lockedFree
 import jp.co.soramitsu.common.domain.payableAsFee
 import jp.co.soramitsu.common.domain.printFiat
 import jp.co.soramitsu.common.domain.subtractFee
-import jp.co.soramitsu.common.logger.FirebaseWrapper
+import jp.co.soramitsu.common.logger.WalletDiagnostics
+import jp.co.soramitsu.common.nexus.WalletNetworkChoice
+import jp.co.soramitsu.common.nexus.WalletNetworkId
+import jp.co.soramitsu.common.presentation.compose.components.initNoToolbar
 import jp.co.soramitsu.common.presentation.compose.components.initSmallTitle2
 import jp.co.soramitsu.common.presentation.transaction.TransactionOutcomeTexts
 import jp.co.soramitsu.common.presentation.transaction.TransactionResultBadge
 import jp.co.soramitsu.common.presentation.transaction.badge
 import jp.co.soramitsu.common.presentation.viewmodel.BaseViewModel
 import jp.co.soramitsu.common.util.NumbersFormatter
+import jp.co.soramitsu.common.util.ext.truncateUserAddress
+import jp.co.soramitsu.common.util.QrException
 import jp.co.soramitsu.common.view.ViewHelper
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendStatusModel
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendStatusStep
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendNetworkRules
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendNetworks
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendRecipientActions
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendRecipientModel
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendRecipientNotice
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendRecipientRules
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendReviewNetwork
+import jp.co.soramitsu.common_wallet.presentation.compose.util.AmountFormat
 import jp.co.soramitsu.common_wallet.presentation.compose.util.PolkaswapFormulas
 import jp.co.soramitsu.feature_assets_api.domain.AssetsInteractor
+import jp.co.soramitsu.feature_assets_api.domain.QrCodeInteractor
 import jp.co.soramitsu.feature_assets_api.presentation.AssetsRouter
+import jp.co.soramitsu.feature_assets_api.presentation.OtherNetworkSend
+import jp.co.soramitsu.feature_assets_api.presentation.OtherNetworkSends
 import jp.co.soramitsu.feature_assets_api.presentation.TransactionScreen
 import jp.co.soramitsu.feature_assets_impl.presentation.states.SendState
+import jp.co.soramitsu.feature_wallet_api.domain.interfaces.SendRecipientBook
 import jp.co.soramitsu.feature_wallet_api.launcher.WalletRouter
 import jp.co.soramitsu.sora.substrate.runtime.SubstrateOptionsProvider
 import kotlinx.coroutines.CancellationException
@@ -66,6 +85,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -73,17 +93,20 @@ import kotlinx.coroutines.launch
 internal data class Sora2TransferFeePreviewRequest(
     val revision: Long,
     val walletId: String,
+    val recipientId: String,
     val tokenId: String,
     val amount: BigDecimal,
 ) {
     fun matches(
         currentRevision: Long,
         currentWalletId: String?,
+        currentRecipientId: String,
         currentTokenId: String?,
         currentAmount: BigDecimal?,
     ): Boolean =
         revision == currentRevision &&
             walletId == currentWalletId &&
+            recipientId == currentRecipientId &&
             tokenId == currentTokenId &&
             currentAmount?.compareTo(amount) == 0
 }
@@ -96,9 +119,14 @@ class TransferAmountViewModel @AssistedInject constructor(
     private val clipboardManager: BasicClipboardManager,
     private val resourceManager: ResourceManager,
     avatarGenerator: AccountAvatarGenerator,
-    @Assisted("recipientId") private val recipientId: String,
+    private val recipientBook: SendRecipientBook,
+    private val qrCodeInteractor: QrCodeInteractor,
+    private val otherNetworks: OtherNetworkSends,
+    @Assisted("recipientId") initialRecipientId: String,
     @Assisted("assetId") private val assetId: String,
-    @Assisted("initAmount") private val initialSendAmount: String?
+    @Assisted("initAmount") initialSendAmount: String?,
+    /** Opened by the home's Send: the form offers every network the wallet can send on. */
+    @Assisted private val anyNetwork: Boolean,
 ) : BaseViewModel() {
 
     @AssistedFactory
@@ -106,13 +134,14 @@ class TransferAmountViewModel @AssistedInject constructor(
         fun create(
             @Assisted("recipientId") recipientId: String,
             @Assisted("assetId") assetId: String,
-            @Assisted("initAmount") initialSendAmount: String?
+            @Assisted("initAmount") initialSendAmount: String?,
+            anyNetwork: Boolean,
         ): TransferAmountViewModel
     }
 
     private val _transactionSuccessEvent = SingleLiveEvent<TransactionResultBadge>()
 
-    /** Confirmed or submitted (still waiting); never raised for a transfer that failed. */
+    /** A pending transfer opens its tracked transaction page with a submission receipt. */
     val transactionSuccessEvent: LiveData<TransactionResultBadge> = _transactionSuccessEvent
 
     // A repeated amount must still emit so it can refresh or retry its fee quote.
@@ -122,6 +151,19 @@ class TransferAmountViewModel @AssistedInject constructor(
     private var feeAsset: Asset? = null
     private var fee: BigDecimal? = null
     private var feeWalletId: String? = null
+
+    /** The recipient [fee] was read for: nothing is sent to anyone else. */
+    private var feeRecipientId: String? = null
+
+    /**
+     * What a transfer of this token costs, read before anyone is chosen. It is shown and it keeps
+     * the fee out of "100 %"; no check ever uses it.
+     */
+    private var feeEstimate: BigDecimal? = null
+    private var recipientId: String = ""
+
+    /** The amount to start with, until the token it is of has arrived. */
+    private var amountToStart: BigDecimal? = initialSendAmount?.toBigDecimalOrNull()
     private var currentWalletId: String? = null
     private var feeReviewRevision = 0L
     private val assetsList = mutableListOf<Asset>()
@@ -130,8 +172,8 @@ class TransferAmountViewModel @AssistedInject constructor(
 
     /**
      * The transfer of this screen that reached the network. From then on this screen sends
-     * nothing more: it is replaced by the transaction's page as soon as it is in front, and
-     * until then Confirm stays off. A second tap would otherwise sign a second transfer, and
+     * nothing more. Its receipt offers Details and a pending transfer opens its tracked page.
+     * Confirm stays off throughout. A second tap would otherwise sign a second transfer, and
      * the duplicate question only covers a transfer that is still waiting.
      */
     private var sentTxHash: String? = null
@@ -145,20 +187,46 @@ class TransferAmountViewModel @AssistedInject constructor(
      */
     private var confirmInFlight = false
 
-    private val _sendState = MutableStateFlow(
-        SendState(
-            address = recipientId,
-            icon = avatarGenerator.createAvatar(recipientId, 40),
-        )
-    )
+    private val _sendState = MutableStateFlow(SendState())
     internal val sendState = _sendState.asStateFlow()
+
+    private val recipientModel = SendRecipientModel(
+        avatar = { avatarGenerator.createAvatar(it, SendRecipientModel.AVATAR_SIZE_DP) },
+        onRecipient = ::onRecipient,
+        onRequest = ::onPaymentRequest,
+    )
+
+    /** The recipient part of the form: its field, the people under it, and who was chosen. */
+    val recipient = recipientModel.state
+
+    private val _network = MutableStateFlow(WalletNetworkId.SORA2)
+
+    /** Where the form sends: SORA2 here, any other network in that network's own send. */
+    val network = _network.asStateFlow()
+
+    private val _networks = MutableStateFlow<SendNetworks?>(null)
+
+    /** The form's pills; null where the caller fixed the network, or there is only one. */
+    val networks = _networks.asStateFlow()
+
+    private val _reviewNetwork = MutableStateFlow<SendReviewNetwork?>(null)
+
+    /** The review's network row; null while the wallet has only the one. */
+    val reviewNetwork = _reviewNetwork.asStateFlow()
+
+    private var choices = emptyList<WalletNetworkChoice>()
+    private var otherSend: OtherNetworkSend? = null
+    private var suggestedFor: String? = null
 
     override fun startScreen(): String = SendRoutes.start
 
     init {
         _toolbarState.value = initSmallTitle2(
-            title = R.string.common_enter_amount,
+            title = R.string.common_send,
         )
+        recipientModel.start(recipientRules())
+        if (initialRecipientId.isNotEmpty()) recipientModel.accept(initialRecipientId)
+        openStartNetwork()
         // Every collector below handles a failure of its own work: an exception that leaves
         // viewModelScope uncaught would end the app in the middle of a transfer.
         viewModelScope.launch {
@@ -167,21 +235,44 @@ class TransferAmountViewModel @AssistedInject constructor(
                 .collectLatest { account ->
                     if (currentWalletId != account.substrateAddress) {
                         currentWalletId = account.substrateAddress
+                        if (_sendState.value.status != null) {
+                            _sendState.value = _sendState.value.copy(status = null)
+                            updateToolbar()
+                        }
                         invalidateFeeReview()
                     }
+                    recipientModel.update(recipientRules())
+                    suggestRecipients(account.substrateAddress)
                 }
         }
         viewModelScope.launch {
-            interactor.subscribeAssetsActiveOfCurAccount()
+            otherNetworks.networks
+                .catch { onBackgroundError(it) }
+                .collectLatest { known ->
+                    choices = known
+                    showNetworks()
+                    recipientModel.update(recipientRules())
+                }
+        }
+        viewModelScope.launch {
+            otherNetworks.current.catch { onBackgroundError(it) }.collect(::followOtherSend)
+        }
+        viewModelScope.launch {
+            // A held token that Polkaswap does not list can still be sent from its page.
+            combine(
+                interactor.subscribeAssetsActiveOfCurAccount(),
+                interactor.subscribeAssetsNotListedOfCurAccount(),
+            ) { active, notListed -> active + notListed }
                 .catch { onError(it) }
                 .collectLatest { list ->
                     guarded {
                         assetsList.clear()
                         assetsList.addAll(list)
+                        _sendState.value = _sendState.value.copy(loaded = true)
                         updateCurAsset()
                         feeAsset = list.find { it.token.id == SubstrateOptionsProvider.feeAssetId }
                             ?.also { asset ->
-                                if (fee == null) {
+                                if (fee == null && !(recipientId.isEmpty() && feeEstimate != null)) {
                                     calcTransactionFee(
                                         asset,
                                         _sendState.value.input?.amount.orZero(),
@@ -225,9 +316,9 @@ class TransferAmountViewModel @AssistedInject constructor(
                     input = AssetAmountInputState(
                         token = asset.token,
                         balance = getAssetBalanceText(asset),
-                        amount = initialSendAmount?.toBigDecimalOrNull(),
+                        amount = amountToStart,
                         amountFiat = "",
-                        enabled = false,
+                        enabled = true,
                         error = false,
                         errorHint = ""
                     ),
@@ -250,9 +341,184 @@ class TransferAmountViewModel @AssistedInject constructor(
         if (curAsset == null) {
             invalidateFeeReview()
             _sendState.value = _sendState.value.copy(
-                input = null, lockedNote = null, feeLoading = false, fee = "", feeFiat = "",
+                input = null, lockedNote = null, feeLoading = false, fee = "", feeFiat = "", shortOf = null,
             )
         }
+        showFigures()
+    }
+
+    // ── Recipient ─────────────────────────────────────────────────────────────────────────────
+
+    private fun recipientRules() = SendRecipientRules(
+        network = WalletNetworkId.SORA2,
+        ownAddress = currentWalletId,
+        others = choices.filter { it.network.isLive && it.id != WalletNetworkId.SORA2 }.map { it.id },
+        isAddress = recipientBook::isAddress,
+    )
+
+    /** Someone was chosen, or ("") the choice was taken back. The fee is of this very transfer, so it is read anew. */
+    private fun onRecipient(address: String) {
+        if (address == recipientId) return
+        recipientId = address
+        _sendState.value = _sendState.value.copy(address = address)
+        val feeAsset = feeAsset
+        invalidateFeeReview()
+        if (feeAsset == null) return
+        viewModelScope.launch {
+            guarded {
+                val amount = _sendState.value.input?.amount.orZero()
+                calcTransactionFee(feeAsset, amount)
+                checkEnteredAmount(amount)
+            }
+        }
+    }
+
+    private suspend fun suggestRecipients(walletId: String) {
+        if (suggestedFor == walletId) return
+        suggestedFor = walletId
+        recipientModel.suggest(emptyList())
+        guarded { recipientModel.suggest(recipientBook.suggestions(WalletNetworkId.SORA2, walletId)) }
+    }
+
+    /** A SORA2 payment request, scanned or pasted: it also sets the token, and the amount when it has one. */
+    private fun onPaymentRequest(text: String) {
+        viewModelScope.launch {
+            try {
+                val (address, tokenId, amount) = qrCodeInteractor.processQrResult(text)
+                if (_network.value != WalletNetworkId.SORA2 || currentDestination != SendRoutes.start) return@launch
+                if (tokenId != curTokenId) onTokenChange(tokenId)
+                recipientModel.accept(address)
+                amount?.toBigDecimalOrNull()?.takeIf { it.signum() > 0 }?.let(::amountChanged)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: QrException) {
+                recipientModel.say(
+                    when (error.kind) {
+                        QrException.Kind.SENDING_TO_MYSELF -> SendRecipientNotice.OwnAddress
+                        QrException.Kind.USER_NOT_FOUND -> SendRecipientNotice.NotAnAddress
+                        QrException.Kind.DECODE_ERROR -> SendRecipientNotice.UnreadableRequest
+                    }
+                )
+            } catch (error: Exception) {
+                onError(error)
+            }
+        }
+    }
+
+    internal val recipientActions = object : SendRecipientActions {
+        override fun onEdit(text: String) = recipientModel.edit(text)
+        override fun onPaste(text: String) = recipientModel.paste(text)
+        override fun onScan() = Unit
+        override fun onLeave() = recipientModel.leave()
+        override fun onPick(address: String) = recipientModel.pick(address)
+        override fun onClear() = recipientModel.clear()
+        override fun onCopy(address: String) = copyAddress()
+        override fun onSwitchNetwork(network: WalletNetworkId, text: String) = onNetwork(network, text)
+    }
+
+    /** True when the scanner may open for the form in front. */
+    fun beginScan(): Boolean =
+        if (_network.value == WalletNetworkId.SORA2) recipientId.isEmpty() else otherNetworks.beginScan()
+
+    fun finishScan(value: String?, cameraPermissionDenied: Boolean) {
+        when {
+            _network.value != WalletNetworkId.SORA2 -> otherNetworks.finishScan(value, cameraPermissionDenied)
+            // Never under a review: what it shows is what it sends.
+            currentDestination != SendRoutes.start -> Unit
+            value != null -> recipientModel.paste(value)
+            cameraPermissionDenied -> recipientModel.say(SendRecipientNotice.CameraUnavailable)
+        }
+    }
+
+    // ── Networks ──────────────────────────────────────────────────────────────────────────────
+
+    private fun openStartNetwork() {
+        if (!anyNetwork) return
+        choices = otherNetworks.choices()
+        val start = SendNetworkRules.start(choices)
+        if (start != WalletNetworkId.SORA2 && otherNetworks.open(start)) _network.value = start
+        showNetworks()
+    }
+
+    private fun showNetworks() {
+        _networks.value = if (anyNetwork) SendNetworkRules.pills(choices, _network.value) else null
+        _reviewNetwork.value = SendNetworkRules.offered(choices)
+            .firstOrNull { it.id == WalletNetworkId.SORA2 }
+            ?.let { SendReviewNetwork(it.network.name, it.network.isTestnet) }
+    }
+
+    /**
+     * The form's pill, or the offer to send on the network a pasted address belongs to ([recipient]
+     * is then that text). The amount stays; the token, its balance and the recipient are the other
+     * network's. Never while a review or a send is running.
+     */
+    fun onNetwork(id: WalletNetworkId, recipient: String? = null) {
+        val from = _network.value
+        if (!anyNetwork || id == from || _sendState.value.inProgress || currentDestination != SendRoutes.start) return
+        val open = otherSend
+        if (from != WalletNetworkId.SORA2 && open != null && (open.busy || open.step != OtherNetworkSend.Step.FORM)) return
+        val amount = if (from == WalletNetworkId.SORA2) _sendState.value.input?.amount else open?.amount
+        if (id == WalletNetworkId.SORA2) {
+            _network.value = id
+            otherNetworks.close()
+            startAgain(amount)
+            recipient?.let(recipientModel::paste)
+        } else {
+            if (!otherNetworks.open(id, recipient, amount)) return
+            _network.value = id
+            recipientModel.clear()
+        }
+        showNetworks()
+        updateToolbar()
+    }
+
+    /** SORA2's form as it opens, with the amount that was entered on the other network. */
+    private fun startAgain(amount: BigDecimal?) {
+        recipientModel.clear()
+        if (curTokenId != assetId) onTokenChange(assetId)
+        amountChanged(amount.orZero())
+        _sendState.value = _sendState.value.copy(
+            input = _sendState.value.input?.let { it.copy(amount = it.amount?.nullZero()) },
+        )
+    }
+
+    private fun followOtherSend(send: OtherNetworkSend?) {
+        otherSend = send
+        if (_network.value == WalletNetworkId.SORA2) return
+        // Closed: it is done, or its wallet or network is gone. There is nothing left to show here.
+        if (send == null) _navigationPop.trigger() else updateToolbar()
+    }
+
+    override fun onBackPressed() {
+        when {
+            _sendState.value.status != null -> closeSendStatus()
+            otherSendInFront() -> otherNetworks.back()
+            else -> super.onBackPressed()
+        }
+    }
+
+    override fun onNavIcon() {
+        if (_sendState.value.status != null) closeSendStatus()
+        else if (otherSendInFront()) otherNetworks.back() else super.onNavIcon()
+    }
+
+    private fun otherSendInFront() =
+        _network.value != WalletNetworkId.SORA2 && otherSend != null && currentDestination == SendRoutes.start
+
+    override fun onCleared() {
+        if (_network.value != WalletNetworkId.SORA2) otherNetworks.leave()
+        super.onCleared()
+    }
+
+    /** What the review says is sent, exactly, and what it costs altogether. */
+    private fun showFigures() {
+        val asset = curAsset
+        val amount = _sendState.value.input?.amount.orZero()
+        val total = fee?.takeIf { asset?.token?.id == SubstrateOptionsProvider.feeAssetId }?.let { it + amount }
+        _sendState.value = _sendState.value.copy(
+            amountText = asset?.let { AmountFormat.exact(amount, it.token.symbol, numbersFormatter) }.orEmpty(),
+            total = asset?.let { total?.let { sum -> AmountFormat.exact(sum, asset.token.symbol, numbersFormatter) } },
+        )
     }
 
     private suspend fun updateTransactionReminderWarningVisibility() =
@@ -272,9 +538,10 @@ class TransferAmountViewModel @AssistedInject constructor(
 
     fun onTokenChange(tokenId: String) {
         invalidateFeeReview()
+        feeEstimate = null
         curTokenId = tokenId
         updateCurAsset()
-        _sendState.value.input?.amount?.let {
+        _sendState.value.input?.amount.orZero().let {
             checkEnteredAmount(it)
             viewModelScope.launch {
                 guarded {
@@ -303,48 +570,42 @@ class TransferAmountViewModel @AssistedInject constructor(
     }
 
     override fun onCurrentDestinationChanged(curDest: String) {
-        _toolbarState.value?.let { state ->
-            when (currentDestination) {
-                SendRoutes.start -> {
-                    _toolbarState.value = state.copy(
-                        basic = state.basic.copy(
-                            title = R.string.common_enter_amount,
-                            searchEnabled = false,
-                        )
-                    )
-                    _sendState.value = _sendState.value.copy(
-                        input = _sendState.value.input?.copy(
-                            readOnly = false,
-                            amount = _sendState.value.input?.amount?.nullZero()
-                        ),
-                    )
-                }
+        when (currentDestination) {
+            SendRoutes.start -> _sendState.value = _sendState.value.copy(
+                input = _sendState.value.input?.copy(
+                    readOnly = false,
+                    amount = _sendState.value.input?.amount?.nullZero()
+                ),
+            )
+            SendRoutes.selectToken -> Unit
+            else -> _sendState.value = _sendState.value.copy(
+                input = _sendState.value.input?.copy(
+                    readOnly = true,
+                ),
+            )
+        }
+        updateToolbar()
+    }
 
-                SendRoutes.selectToken -> {
-                    _toolbarState.value = state.copy(
-                        basic = state.basic.copy(
-                            title = R.string.choose_token,
-                            searchEnabled = true,
-                            searchPlaceholder = R.string.search_token_placeholder,
-                            searchValue = _sendState.value.searchFilter.filter,
-                        )
-                    )
-                }
-
-                else -> {
-                    _toolbarState.value = state.copy(
-                        basic = state.basic.copy(
-                            title = R.string.confirm_sending,
-                            searchEnabled = false,
-                        )
-                    )
-                    _sendState.value = _sendState.value.copy(
-                        input = _sendState.value.input?.copy(
-                            readOnly = true,
-                        ),
-                    )
-                }
-            }
+    private fun updateToolbar() {
+        val state = _toolbarState.value ?: return
+        val step = otherSend?.step.takeIf { otherSendInFront() }
+        _toolbarState.value = when {
+            // The result is a transaction page, which has its own Close, as on SORA2.
+            _sendState.value.status != null || step == OtherNetworkSend.Step.RESULT -> initNoToolbar()
+            step != null -> initSmallTitle2(
+                title = if (step == OtherNetworkSend.Step.REVIEW) R.string.confirm_sending else R.string.common_send,
+            )
+            currentDestination == SendRoutes.start -> initSmallTitle2(title = R.string.common_send)
+            currentDestination == SendRoutes.selectToken -> state.copy(
+                basic = state.basic.copy(
+                    title = R.string.choose_token,
+                    searchEnabled = true,
+                    searchPlaceholder = R.string.search_token_placeholder,
+                    searchValue = _sendState.value.searchFilter.filter,
+                )
+            )
+            else -> initSmallTitle2(title = R.string.confirm_sending)
         }
     }
 
@@ -360,17 +621,16 @@ class TransferAmountViewModel @AssistedInject constructor(
         )
     }
 
-    private fun getAssetBalanceText(asset: Asset) = "%s (%s)".format(
-        asset.printBalance(
-            numbersFormatter,
-            withSymbol = false,
-            precision = AssetHolder.ROUNDING
-        ),
-        asset.printFiat(numbersFormatter)
-    )
+    private fun getAssetBalanceText(asset: Asset) =
+        AmountFormat.getAssetBalanceText(asset, numbersFormatter, AssetHolder.ROUNDING)
 
     private suspend fun calcTransactionFee(feeAsset: Asset, amount: BigDecimal) {
         val token = curAsset?.token ?: return
+        if (recipientId.isEmpty() && feeEstimate != null) {
+            // The estimate stands until there is someone to send to: then the exact fee is read.
+            _sendState.value = _sendState.value.copy(feeLoading = false)
+            return
+        }
         val walletId = currentWalletId
             ?: interactor.getCurSoraAccount().substrateAddress.also {
                 currentWalletId = it
@@ -378,12 +638,15 @@ class TransferAmountViewModel @AssistedInject constructor(
         val request = Sora2TransferFeePreviewRequest(
             revision = invalidateFeeReview(),
             walletId = walletId,
+            recipientId = recipientId,
             tokenId = token.id,
             amount = amount,
         )
         val calculatedFee = try {
             interactor.calcTransactionFee(
-                recipientId,
+                // Nobody is chosen yet: the wallet itself stands in, for the estimate only. The
+                // fee of a transfer does not depend on whom it goes to.
+                request.recipientId.ifEmpty { walletId },
                 token,
                 amount,
                 expectedWalletId = walletId,
@@ -403,8 +666,12 @@ class TransferAmountViewModel @AssistedInject constructor(
             )
             return
         }
-        fee = calculatedFee
-        feeWalletId = walletId
+        feeEstimate = calculatedFee
+        if (request.recipientId.isNotEmpty()) {
+            fee = calculatedFee
+            feeWalletId = walletId
+            feeRecipientId = request.recipientId
+        }
         _sendState.value = _sendState.value.copy(
             feeLoading = false,
             fee = feeAsset.token.printBalance(
@@ -413,10 +680,8 @@ class TransferAmountViewModel @AssistedInject constructor(
                 AssetHolder.ROUNDING,
             ),
             feeFiat = feeAsset.token.printFiat(calculatedFee, numbersFormatter),
-            input = _sendState.value.input?.copy(
-                enabled = true,
-            ),
         )
+        showFigures()
     }
 
     /**
@@ -433,18 +698,21 @@ class TransferAmountViewModel @AssistedInject constructor(
         if (!request.matchesCurrent()) return
         fee = null
         feeWalletId = null
+        feeRecipientId = null
+        feeEstimate = null
         _sendState.value = _sendState.value.copy(
             feeLoading = false,
             fee = "",
             feeFiat = "",
             feeUnavailable = NetworkFeeUnavailable.from(error),
             reviewEnabled = false,
-            input = _sendState.value.input?.copy(enabled = true),
+            total = null,
         )
-        if (error is SoraException && error.kind == SoraException.Kind.BUSINESS) {
+        // An estimate nobody asked for is not worth a dialog; the form's own line says it.
+        if (request.recipientId.isNotEmpty() && error is SoraException && error.kind == SoraException.Kind.BUSINESS) {
             onError(error)
         } else {
-            FirebaseWrapper.recordException(error)
+            WalletDiagnostics.recordException(error)
         }
     }
 
@@ -463,28 +731,20 @@ class TransferAmountViewModel @AssistedInject constructor(
     private fun Sora2TransferFeePreviewRequest.matchesCurrent(): Boolean = matches(
         currentRevision = feeReviewRevision,
         currentWalletId = currentWalletId,
+        currentRecipientId = recipientId,
         currentTokenId = curAsset?.token?.id,
         currentAmount = _sendState.value.input?.amount.orZero(),
     )
 
     fun copyAddress() {
+        if (recipientId.isEmpty()) return
         clipboardManager.addToClipboard(recipientId)
         copiedToast.trigger()
     }
 
     fun onConfirmClick() = confirmTransfer(confirmedDuplicate = false)
 
-    /**
-     * Sends the reviewed transfer and shows exactly what is known afterwards. Confirmed and
-     * still-waiting transfers open the transaction page, which carries the status and follows
-     * it. A transfer that failed on chain, was refused by the node before broadcast, or could
-     * not be prepared is explained in a dialog and the screen stays; it is never announced as
-     * submitted.
-     *
-     * The result arrives after a wait of up to two minutes, so the app can be in the background
-     * or behind the PIN lock by then. The toast and the dialogs are delivered when the screen is
-     * shown again; the transaction page opens when it is in front (see [openTransactionPage]).
-     */
+    /** Keeps the confirmed form closed while the transfer runs and until its outcome is known. */
     private fun confirmTransfer(confirmedDuplicate: Boolean) {
         if (sentTxHash != null || confirmInFlight) return
         // Nothing is sent while a Confirm is still running or before the fee review allows it.
@@ -493,26 +753,41 @@ class TransferAmountViewModel @AssistedInject constructor(
         val amount = _sendState.value.input?.amount ?: return
         val fee = fee ?: return
         val expectedWalletId = feeWalletId ?: return
-        if (currentWalletId != expectedWalletId) {
+        // Whom the review showed and the fee was read for; never anyone else.
+        val recipient = recipientId
+        if (currentWalletId != expectedWalletId || recipient.isEmpty() || recipient != feeRecipientId) {
             invalidateFeeReview()
             return
         }
         confirmInFlight = true
-        // Shown at once, so the button reads as busy before the coroutine starts.
-        _sendState.value = _sendState.value.copy(inProgress = true)
+        val status = SendStatusModel(
+            amount = AmountFormat.exact(amount, curAsset.token.symbol, numbersFormatter),
+            symbol = curAsset.token.symbol,
+            tokenId = curAsset.token.id,
+            tokenIcon = curAsset.token.iconFile,
+            recipient = recipient,
+            recipientShort = recipient.truncateUserAddress(),
+            step = SendStatusStep.PROCESSING,
+            startedAtMillis = System.currentTimeMillis(),
+        )
+        _sendState.value = _sendState.value.copy(inProgress = true, status = status)
+        updateToolbar()
         viewModelScope.launch {
             try {
-                sendTransfer(curAsset, amount, fee, expectedWalletId, confirmedDuplicate)
+                sendTransfer(recipient, curAsset, amount, fee, expectedWalletId, confirmedDuplicate)
             } finally {
                 // The result was shown. A transfer that reached the network keeps Confirm off
                 // through sentTxHash; in every other case Confirm may be used again.
                 confirmInFlight = false
-                _sendState.value = _sendState.value.copy(inProgress = false)
+                val state = _sendState.value
+                _sendState.value = state.copy(inProgress = false, status = state.status.takeIf { sentTxHash != null })
+                updateToolbar()
             }
         }
     }
 
     private suspend fun sendTransfer(
+        recipientId: String,
         curAsset: Asset,
         amount: BigDecimal,
         fee: BigDecimal,
@@ -549,9 +824,25 @@ class TransferAmountViewModel @AssistedInject constructor(
             is TransactionOutcome.Confirmed,
             is TransactionOutcome.Waiting -> {
                 sentTxHash = outcome.txHash
-                _sendState.value = _sendState.value.copy(reviewEnabled = false)
-                _transactionSuccessEvent.value = outcome.badge()
-                openTransactionPage(outcome.txHash)
+                val state = _sendState.value
+                val status = state.status?.takeIf { currentWalletId == expectedWalletId }
+                val step = when {
+                    outcome is TransactionOutcome.Waiting && outcome.acceptedByNode -> SendStatusStep.CONFIRMING
+                    outcome is TransactionOutcome.Waiting -> SendStatusStep.UNKNOWN
+                    else -> SendStatusStep.SUCCEEDED
+                }
+                _sendState.value = state.copy(
+                    reviewEnabled = false,
+                    status = status?.copy(
+                        step = step,
+                        succeededAtMillis = if (step == SendStatusStep.SUCCEEDED) System.currentTimeMillis() else null,
+                    ),
+                )
+                // The journal continues to follow pending transfers in the transaction page.
+                if (outcome is TransactionOutcome.Waiting && status != null) {
+                    _transactionSuccessEvent.value = outcome.badge()
+                    openTransactionPage(outcome.txHash)
+                }
             }
             is TransactionOutcome.FailedOnChain -> {
                 val text = TransactionOutcomeTexts.describe(resourceManager, outcome)
@@ -570,13 +861,22 @@ class TransferAmountViewModel @AssistedInject constructor(
         }
     }
 
+    fun openSendStatusDetails() {
+        if (_sendState.value.status?.step?.isEnd == true) sentTxHash?.let(::openTransactionPage)
+    }
+
+    fun closeSendStatus() {
+        if (_sendState.value.status?.step?.hasLeft == true) assetsRouter.popBackStackFragment()
+    }
+
     /**
      * Opens the transaction's page in place of this screen, only while this screen is in front.
      * A result that arrives while the app is in the background, or while the PIN lock is on
      * top, is held and the page opens on the next resume; nothing is navigated before that.
      */
     private fun openTransactionPage(txHash: String) = showWhenInFront {
-        assetsRouter.showTxResult(txHash, TransactionScreen.SEND)
+        // A queued navigation can run after unlocking; a different wallet must not open it.
+        _sendState.value.status == null || assetsRouter.showTxResult(txHash, TransactionScreen.SEND)
     }
 
     /**
@@ -621,7 +921,7 @@ class TransferAmountViewModel @AssistedInject constructor(
             } catch (error: Throwable) {
                 // The dialog was shown. A balance that cannot be read now is read again by the
                 // app's own refresh; Confirm keeps checking against the network either way.
-                FirebaseWrapper.recordException(error)
+                WalletDiagnostics.recordException(error)
             }
         }
     }
@@ -645,84 +945,56 @@ class TransferAmountViewModel @AssistedInject constructor(
     }
 
     private fun checkEnteredAmount(amount: BigDecimal) {
-        val fee = fee ?: return
-        val feeAsset = feeAsset ?: return
         val curAsset = curAsset ?: return
+        val fee = fee
+        val feeAsset = feeAsset
+        if (fee == null || feeAsset == null) {
+            // More than there is can be said without knowing the fee; everything else waits for it.
+            showAmountProblem(
+                R.string.amount_error_no_funds.takeIf { curAsset.balance.transferable < amount },
+                curAsset.token.symbol,
+            )
+            return
+        }
         when {
-            amount.signum() <= 0 -> {
-                _sendState.value = _sendState.value.copy(
-                    input = _sendState.value.input?.copy(
-                        error = false,
-                        errorHint = "",
-                    ),
-                    reviewEnabled = false,
-                )
-            }
+            amount.signum() <= 0 -> showAmountProblem(null)
 
-            feeAsset.balance.transferable < fee -> {
-                _sendState.value = _sendState.value.copy(
-                    input = _sendState.value.input?.copy(
-                        error = true,
-                        errorHint = resourceManager.getString(R.string.error_transaction_fee_title),
-                    ),
-                    reviewEnabled = false,
-                )
-            }
+            feeAsset.balance.transferable < fee ->
+                showAmountProblem(R.string.error_transaction_fee_title, feeAsset.token.symbol)
 
             // The fee is taken before the transfer, and the network does not let it come out of
             // frozen XOR even where a transfer could. Without this the amount passed here and
             // the node refused the transaction.
-            feeAsset.balance.payableAsFee < fee -> {
-                _sendState.value = _sendState.value.copy(
-                    input = _sendState.value.input?.copy(
-                        error = true,
-                        errorHint = resourceManager.getString(R.string.send_fee_locked_hint),
-                    ),
-                    reviewEnabled = false,
-                )
-            }
+            feeAsset.balance.payableAsFee < fee ->
+                showAmountProblem(R.string.send_fee_locked_hint, feeAsset.token.symbol)
 
-            curAsset.balance.transferable < amount -> {
-                _sendState.value = _sendState.value.copy(
-                    input = _sendState.value.input?.copy(
-                        error = true,
-                        errorHint = resourceManager.getString(R.string.amount_error_no_funds),
-                    ),
-                    reviewEnabled = false,
-                )
-            }
+            curAsset.balance.transferable < amount ->
+                showAmountProblem(R.string.amount_error_no_funds, curAsset.token.symbol)
 
-            (curAsset.token.id == feeAsset.token.id) && (curAsset.balance.transferable < amount + fee) -> {
-                _sendState.value = _sendState.value.copy(
-                    input = _sendState.value.input?.copy(
-                        error = true,
-                        errorHint = resourceManager.getString(R.string.amount_error_no_funds),
-                    ),
-                    reviewEnabled = false,
-                )
-            }
+            (curAsset.token.id == feeAsset.token.id) && (curAsset.balance.transferable < amount + fee) ->
+                showAmountProblem(R.string.amount_error_no_funds, curAsset.token.symbol)
 
-            (curAsset.token.id == feeAsset.token.id) && (curAsset.balance.transferable - amount - fee < SubstrateOptionsProvider.existentialDeposit.toBigDecimal()) -> {
-                _sendState.value = _sendState.value.copy(
-                    input = _sendState.value.input?.copy(
-                        error = true,
-                        errorHint = resourceManager.getString(R.string.wallet_send_existential_warning_message),
-                    ),
-                    reviewEnabled = false,
-                )
-            }
+            (curAsset.token.id == feeAsset.token.id) && (curAsset.balance.transferable - amount - fee < SubstrateOptionsProvider.existentialDeposit.toBigDecimal()) ->
+                showAmountProblem(R.string.wallet_send_existential_warning_message)
 
             else -> {
-                _sendState.value = _sendState.value.copy(
-                    input = _sendState.value.input?.copy(
-                        error = false,
-                        errorHint = "",
-                    ),
-                    // A balance update after the transfer must not switch Confirm on again.
-                    reviewEnabled = sentTxHash == null,
-                )
+                showAmountProblem(null)
+                // A balance update after the transfer must not switch Confirm on again.
+                _sendState.value = _sendState.value.copy(reviewEnabled = sentTxHash == null)
             }
         }
+    }
+
+    /** The amount's own line says the [problem] (none: the balance is back), and Review stays off. */
+    private fun showAmountProblem(problem: Int?, shortOf: String? = null) {
+        _sendState.value = _sendState.value.copy(
+            input = _sendState.value.input?.copy(
+                error = problem != null,
+                errorHint = problem?.let(resourceManager::getString).orEmpty(),
+            ),
+            shortOf = shortOf.takeIf { problem != null },
+            reviewEnabled = false,
+        )
     }
 
     fun onReviewClick() {
@@ -731,10 +1003,12 @@ class TransferAmountViewModel @AssistedInject constructor(
                 amount = _sendState.value.input?.amount.orZero()
             )
         )
+        showFigures()
     }
 
     fun amountChanged(value: BigDecimal) {
         val revision = invalidateFeeReview()
+        if (_sendState.value.input == null) amountToStart = value.nullZero()
         _sendState.value = _sendState.value.copy(
             input = _sendState.value.input?.copy(
                 amount = value,
@@ -744,11 +1018,12 @@ class TransferAmountViewModel @AssistedInject constructor(
                 ).orEmpty()
             )
         )
+        showFigures()
         enteredFlow.value = revision to value
     }
 
     fun optionSelected(percent: Int) {
-        val fee = fee ?: return
+        val fee = fee ?: feeEstimate ?: return
         val curAsset = curAsset ?: return
         var amount = PolkaswapFormulas.calculateAmountByPercentage(
             curAsset.balance.transferable,
@@ -768,6 +1043,7 @@ class TransferAmountViewModel @AssistedInject constructor(
             )
         )
         val revision = invalidateFeeReview()
+        showFigures()
         enteredFlow.value = revision to amount
     }
 
@@ -775,10 +1051,12 @@ class TransferAmountViewModel @AssistedInject constructor(
         feeReviewRevision += 1L
         fee = null
         feeWalletId = null
+        feeRecipientId = null
         _sendState.value = _sendState.value.copy(
             feeLoading = true,
             feeUnavailable = null,
             reviewEnabled = false,
+            total = null,
         )
         return feeReviewRevision
     }

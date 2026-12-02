@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="send_paste">Tempel</string>
+    <string name="send_amount">Kirim %1$s</string>
+    <string name="send_other_network">Alamat %1$s</string>
+    <string name="send_not_enough">%1$s tidak cukup</string>
+    <string name="send_address_invalid">Alamat tidak valid</string>
+    <string name="send_checking">Memeriksa…</string>
+    <string name="send_total">Total</string>
+</resources>

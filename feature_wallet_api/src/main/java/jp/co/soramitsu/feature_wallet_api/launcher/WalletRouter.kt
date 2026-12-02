@@ -19,13 +19,10 @@ limitations under the License.
 
 package jp.co.soramitsu.feature_wallet_api.launcher
 
-import jp.co.soramitsu.common.domain.Token
 
 interface WalletRouter {
 
     fun showValTransferAmount(recipientId: String, assetId: String, initSendAmount: String? = null)
-
-    fun returnToHubFragment()
 
     fun popBackStackFragment()
 
@@ -35,11 +32,19 @@ interface WalletRouter {
      */
     fun closeClaimScreen()
 
-    fun showContactsFilled(tokenId: String, address: String)
-
-    fun returnToAddLiquidity(tokenFrom: Token? = null, tokenTo: Token? = null)
+    fun showAssetSettings()
 
     fun openQrCodeFlow(shouldNavigateToScannerDirectly: Boolean = false)
 
     fun openEditCardsHub()
+
+    /** The HASHI bridge screen, with [assetId] chosen, or with the token picker when null. */
+    fun openHashiBridge(assetId: String? = null)
+
+    /**
+     * Opens the progress page of one bridge transfer. [replacingForm]: it was just started from the bridge's
+     * form, which it replaces, so Back returns to where the bridge was opened and not to a form
+     * that would start the same transfer again.
+     */
+    fun openHashiBridgeTransfer(transferId: String, replacingForm: Boolean = false)
 }

@@ -12,15 +12,17 @@ import jp.co.soramitsu.androidfoundation.testing.MainCoroutineRule
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.account.*
 import jp.co.soramitsu.common.domain.*
-import jp.co.soramitsu.common.logger.FirebaseWrapper
+import jp.co.soramitsu.common.logger.WalletDiagnostics
 import jp.co.soramitsu.common.util.NumbersFormatter
 import jp.co.soramitsu.feature_assets_api.domain.AssetsInteractor
 import jp.co.soramitsu.feature_assets_api.presentation.AssetsRouter
+import jp.co.soramitsu.feature_assets_api.presentation.OtherNetworkSends
 import jp.co.soramitsu.feature_assets_impl.presentation.screens.send.*
 import jp.co.soramitsu.feature_wallet_api.launcher.WalletRouter
 import jp.co.soramitsu.test_data.TestAssets
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.*
 import org.junit.*
 import org.junit.Assert.*
@@ -38,18 +40,24 @@ class TransferPresentationFlowTest {
     private val walletRouter = mockk<WalletRouter>(relaxed = true)
     private val assetsRouter = mockk<AssetsRouter>(relaxed = true)
     private val avatar = mockk<AccountAvatarGenerator> { every { createAvatar(any(), any()) } returns mockk<PictureDrawable>() }
+    private val others = mockk<OtherNetworkSends> {
+        every { networks } returns flowOf(emptyList())
+        every { current } returns flowOf(null)
+    }
     private val store = ViewModelStore()
     @Before fun setup() {
-        mockkObject(FirebaseWrapper); every { FirebaseWrapper.recordException(any()) } just Runs
+        mockkObject(WalletDiagnostics); every { WalletDiagnostics.recordException(any()) } just Runs
         every { interactor.subscribeAssetsActiveOfCurAccount() } returns assets
+        every { interactor.subscribeAssetsNotListedOfCurAccount() } returns flowOf(emptyList())
         every { interactor.flowCurSoraAccount() } returns account
         coEvery { interactor.getCurSoraAccount() } answers { account.value }
         coEvery { interactor.calcTransactionFee(any(), any(), any(), any()) } returns BigDecimal("0.07")
         coEvery { interactor.isNotEnoughXorLeftAfterTransaction(any(), any()) } returns false
     }
-    @After fun cleanup() { store.clear(); unmockkObject(FirebaseWrapper) }
+    @After fun cleanup() { store.clear(); unmockkObject(WalletDiagnostics) }
     private fun vm(amount: String? = "1", asset: String = assets.value.first().token.id) = TransferAmountViewModel(
-        interactor, walletRouter, assetsRouter, NumbersFormatter(), clipboard, resources, avatar, "public-recipient", asset, amount
+        interactor, walletRouter, assetsRouter, NumbersFormatter(), clipboard, resources, avatar,
+        mockk(relaxed = true), mockk(), others, "public-recipient", asset, amount, false,
     ).also { store.put("vm", it) }
     @Test fun selectedDestinationRestoresSearchQuery() = runTest {
         val vm = vm(); advanceUntilIdle(); vm.onToolbarSearch("VAL"); vm.setCurDestination(SendRoutes.selectToken)
@@ -64,7 +72,7 @@ class TransferPresentationFlowTest {
     @Test fun returningToAmountEntryRestoresEditingAndClearsZero() = runTest {
         val vm = vm("0"); advanceUntilIdle(); vm.setCurDestination(SendRoutes.confirm); vm.setCurDestination(SendRoutes.start)
         assertFalse(vm.sendState.value.input!!.readOnly); assertNull(vm.sendState.value.input!!.amount)
-        assertEquals(R.string.common_enter_amount, vm.toolbarState.value!!.basic.title)
+        assertEquals(R.string.common_send, vm.toolbarState.value!!.basic.title)
     }
     @Test fun copyingRecipientProducesCopyEventOnly() = runTest {
         val vm = vm(); advanceUntilIdle(); vm.copyAddress()

@@ -1,0 +1,10 @@
+<resources>
+    <string name="pin_delete_last_digit">Letzte Ziffer löschen</string>
+    <string name="common_egyptian">Mittelägyptisch (Hieroglyphen)</string>
+    <plurals name="backup_selected_count">
+        <item quantity="one">%1$d ausgewählt</item>
+        <item quantity="other">%1$d ausgewählt</item>
+    </plurals>
+    <string name="portfolio_positive_amount">Betrag über null eingeben.</string>
+    <string name="portfolio_continue_wallet">Weiter mit %1$s</string>
+</resources>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="send_paste">Paste</string>
+    <string name="send_amount">Send %1$s</string>
+    <string name="send_other_network">%1$s address</string>
+    <string name="send_not_enough">Not enough %1$s</string>
+    <string name="send_address_invalid">Not a valid address</string>
+    <string name="send_checking">Checking…</string>
+    <string name="send_total">Total</string>
+</resources>

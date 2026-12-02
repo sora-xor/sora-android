@@ -12,6 +12,40 @@ import org.junit.Test
 class NexusBalanceValidatorTest {
 
     @Test
+    fun `distinct pages use exact row equality and retain an owned snapshot`() {
+        val first = NexusAssetBalance(asset = XOR_DEFINITION, assetName = "Aa", quantity = "1")
+        val second = first.copy(assetName = "BB")
+        assertEquals(first.hashCode(), second.hashCode())
+        val proof = NexusExactAssetPageProof(1, 2, 2)
+        val rows = mutableListOf(first)
+        assertFalse(proof.accept(NexusAssetBalancePage(rows, true, "exact", 2)))
+        rows[0] = second
+        assertTrue(proof.accept(NexusAssetBalancePage(rows, false, "exact", 2)))
+        assertEquals(listOf(first, second), proof.items)
+    }
+
+    @Test
+    fun `asset proof distinguishes a repeated page from partial or reordered overlap`() {
+        val a = NexusAssetBalance(asset = XOR_DEFINITION, quantity = "1")
+        val b = a.copy(quantity = "2")
+        val c = a.copy(quantity = "3")
+        for ((rows, code) in listOf(
+            listOf(a, b) to "NEXUS_ASSET_REPEATED_PAGE",
+            listOf(b, a) to "NEXUS_ASSET_DUPLICATE_ITEM",
+            listOf(c, a) to "NEXUS_ASSET_DUPLICATE_ITEM",
+            listOf(c, c) to "NEXUS_ASSET_DUPLICATE_ITEM",
+        )) {
+            val proof = NexusExactAssetPageProof(2, 2, 4)
+            assertFalse(proof.accept(NexusAssetBalancePage(listOf(a, b), true, "exact", 4)))
+            val error = assertThrows(IllegalStateException::class.java) {
+                proof.accept(NexusAssetBalancePage(rows, false, "exact", 4))
+            }
+            assertEquals(code, error.message)
+            assertEquals(listOf(a, b), proof.items)
+        }
+    }
+
+    @Test
     fun `balance is bound to exact account asset and global scope`() {
         val balance = NexusAssetBalance(
             accountId = MINAMOTO_ADDRESS,
