@@ -40,6 +40,7 @@ import jp.co.soramitsu.common.domain.OptionsProvider
 import jp.co.soramitsu.common.interfaces.WithProgress
 import jp.co.soramitsu.common.nexus.WalletNetworkAction
 import jp.co.soramitsu.common.nexus.WalletNetworkId
+import jp.co.soramitsu.common.presentation.SendSound
 import jp.co.soramitsu.common.util.NumbersFormatter
 import jp.co.soramitsu.common_wallet.presentation.compose.states.FavoriteAssetsCardState
 import jp.co.soramitsu.common_wallet.presentation.compose.states.FavoritePoolsCardState
@@ -153,6 +154,9 @@ class CardsHubViewModelTest {
     @MockK(relaxed = true)
     private lateinit var nexusPresentation: NexusAssetPresentation
 
+    @MockK(relaxed = true)
+    private lateinit var sendSound: SendSound
+
     /** Every "test-…" text is a Taira address and every "cn…" one SORA2's; whom it was asked to suggest, and for whom. */
     private val suggested = mutableListOf<Triple<WalletNetworkId, String, List<String>>>()
     private var suggestions = listOf(SendRecipientRow("test-savings", "Savings"), SendRecipientRow("test-friend"))
@@ -261,6 +265,7 @@ class CardsHubViewModelTest {
             nexusPortfolioRepository,
             nexusTransactionCoordinator,
             nexusPresentation,
+            sendSound,
         )
     }
 
@@ -617,7 +622,7 @@ class CardsHubViewModelTest {
         val viewModel = CardsHubViewModel(
             assetsInteractor, poolsInteractor, cardsHubInteractorImpl, demeterFarmingInteractor, numbersFormatter,
             router, mainRouter, assetsRouter, referralRouter, polkaswapRouter, coroutineManager,
-            nexusPortfolioRepository, nexusTransactionCoordinator, nexusPresentation,
+            nexusPortfolioRepository, nexusTransactionCoordinator, nexusPresentation, sendSound,
         )
         advanceUntilIdle()
         assertFalse(viewModel.state.value.loading)
@@ -685,7 +690,7 @@ class CardsHubViewModelTest {
         val viewModel = CardsHubViewModel(
             assetsInteractor, poolsInteractor, cardsHubInteractorImpl, demeterFarmingInteractor, numbersFormatter,
             router, mainRouter, assetsRouter, referralRouter, polkaswapRouter, coroutineManager,
-            nexusPortfolioRepository, nexusTransactionCoordinator, nexusPresentation,
+            nexusPortfolioRepository, nexusTransactionCoordinator, nexusPresentation, sendSound,
         )
         advanceUntilIdle()
         assertEquals(account.substrateAddress, viewModel.sora2Portfolio.value?.address)
@@ -950,6 +955,7 @@ class CardsHubViewModelTest {
         sent.tell(NexusSendStage.SENDING); runCurrent()
         assertEquals(NexusSendStage.RECEIVED, cardsHubViewModel.nexusSend.value.stage)
         sent.tell(NexusSendStage.SUCCEEDED, "COMMITTED_PENDING_RECONCILIATION"); runCurrent()
+        verify(exactly = 1) { sendSound.play() }
         val done = cardsHubViewModel.nexusSend.value
         assertEquals(NexusSendStep.STATUS, done.step())
         assertNotNull(done.succeededAtMillis)
@@ -957,6 +963,7 @@ class CardsHubViewModelTest {
         sent.tell(NexusSendStage.SUCCEEDED, "FINALIZED"); sent.over(); advanceUntilIdle()
         assertEquals("FINALIZED", cardsHubViewModel.nexusSend.value.result?.state)
         assertEquals(done.succeededAtMillis, cardsHubViewModel.nexusSend.value.succeededAtMillis)
+        verify(exactly = 1) { sendSound.play() }
         cardsHubViewModel.confirmNexusSend()
         verify(exactly = 1) { nexusTransactionCoordinator.send(any()) }
         cardsHubViewModel.showNexusSendDetails()
@@ -976,7 +983,9 @@ class CardsHubViewModelTest {
         assertTrue(cardsHubViewModel.nexusSend.value.submissionNeedsCheck)
         cardsHubViewModel.editNexusSend(); cardsHubViewModel.prepareNexusSend(); cardsHubViewModel.confirmNexusSend()
         assertEquals(NexusSendStep.STATUS, cardsHubViewModel.nexusSend.value.step())
+        verify(exactly = 0) { sendSound.play() }
         sent.tell(NexusSendStage.SUCCEEDED, "FINALIZED"); runCurrent()
+        verify(exactly = 1) { sendSound.play() }
         assertFalse(cardsHubViewModel.nexusSend.value.submissionNeedsCheck)
         assertEquals(NexusSendStage.SUCCEEDED, cardsHubViewModel.nexusSend.value.stage)
         verify(exactly = 1) { nexusTransactionCoordinator.send(any()) }

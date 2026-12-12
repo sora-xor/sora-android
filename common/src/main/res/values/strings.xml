@@ -400,6 +400,8 @@
   <string name="settings_accounts">Accounts</string>
   <string name="settings_crypto_accounts">Accounts</string>
   <string name="settings_header_app">App settings</string>
+  <string name="settings_sounds">Sounds</string>
+  <string name="settings_send_sound">Send sound</string>
   <string name="settings_information_title">About</string>
   <string name="settings_invite_title">Invite friends</string>
   <string name="settings_login_title">Login &amp; Security</string>

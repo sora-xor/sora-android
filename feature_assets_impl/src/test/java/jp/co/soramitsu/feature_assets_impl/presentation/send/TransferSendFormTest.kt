@@ -107,7 +107,7 @@ class TransferSendFormTest {
 
     private fun vm(recipient: String = "", amount: String? = null, anyNetwork: Boolean = false, asset: String = xor) = TransferAmountViewModel(
         interactor, mockk<WalletRouter>(relaxed = true), mockk<AssetsRouter>(relaxed = true), NumbersFormatter(), clipboard, resources, avatar,
-        book, qr, others, recipient, asset, amount, anyNetwork,
+        book, qr, others, mockk(relaxed = true), recipient, asset, amount, anyNetwork,
     ).also { store.put("vm${store.keys().size}", it) }
     private val TransferAmountViewModel.actions get() = recipientActions
     private val TransferAmountViewModel.state get() = sendState.value

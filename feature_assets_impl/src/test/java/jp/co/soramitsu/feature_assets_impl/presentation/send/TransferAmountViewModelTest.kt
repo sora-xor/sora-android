@@ -44,6 +44,7 @@ import jp.co.soramitsu.common.domain.TransactionChainFailure
 import jp.co.soramitsu.common.domain.TransactionNodeRefusal
 import jp.co.soramitsu.common.domain.TransactionOutcome
 import jp.co.soramitsu.common.network.BoundedHttpTextException
+import jp.co.soramitsu.common.presentation.SendSound
 import jp.co.soramitsu.common.presentation.transaction.TransactionResultBadge
 import jp.co.soramitsu.common_wallet.presentation.compose.send.SendStatusStep
 import jp.co.soramitsu.common.util.NumbersFormatter
@@ -89,6 +90,9 @@ class TransferAmountViewModelTest {
 
     @get:Rule
     val mockkRule = MockKRule(this)
+
+    @MockK(relaxed = true)
+    private lateinit var sendSound: SendSound
 
     @MockK
     private lateinit var assetsInteractor: AssetsInteractor
@@ -444,12 +448,14 @@ class TransferAmountViewModelTest {
         assertEquals(SendStatusStep.PROCESSING, transferAmountViewModel.sendState.value.status?.step)
         transferAmountViewModel.closeSendStatus()
         verify(exactly = 0) { assetsRouter.popBackStackFragment() }
+        verify(exactly = 0) { sendSound.play() }
         result.complete(TransactionOutcome.Confirmed("transaction-hash", "0xblock"))
         advanceUntilIdle()
         assertFalse(transferAmountViewModel.sendState.value.inProgress)
         assertEquals(SendStatusStep.SUCCEEDED, transferAmountViewModel.sendState.value.status?.step)
         transferAmountViewModel.openSendStatusDetails()
         verify(exactly = 1) { assetsRouter.showTxResult("transaction-hash", TransactionScreen.SEND) }
+        verify(exactly = 1) { sendSound.play() }
     }
 
     @Test
@@ -546,6 +552,7 @@ class TransferAmountViewModelTest {
                 transferAmountViewModel.transactionSuccessEvent.value,
             )
             assertEquals(SendStatusStep.UNKNOWN, transferAmountViewModel.sendState.value.status?.step)
+            verify(exactly = 0) { sendSound.play() }
             verify { assetsRouter.showTxResult(txHash, TransactionScreen.SEND) }
             assertNull(transferAmountViewModel.alertDialogLiveData.value)
         }
@@ -565,6 +572,7 @@ class TransferAmountViewModelTest {
         transferAmountViewModel.onConfirmClick()
         advanceUntilIdle()
 
+        verify(exactly = 0) { sendSound.play() }
         // Before the fix: the green "Transaction submitted" toast and the transaction page.
         assertNull(transferAmountViewModel.transactionSuccessEvent.value)
         verify(exactly = 0) { assetsRouter.showTxResult(any(), any()) }
@@ -592,6 +600,7 @@ class TransferAmountViewModelTest {
         advanceUntilIdle()
 
         assertNull(transferAmountViewModel.transactionSuccessEvent.value)
+        verify(exactly = 0) { sendSound.play() }
         assertEquals(
             "text-${R.string.tx_outcome_failed_title}" to
                 "text-${R.string.tx_outcome_note_failed_on_chain}\n\n" +
@@ -1063,6 +1072,7 @@ class TransferAmountViewModelTest {
             recipientBook = recipientBook,
             qrCodeInteractor = qrCodeInteractor,
             otherNetworks = otherNetworks,
+            sendSound = sendSound,
             initialRecipientId = recipientId,
             assetId = firstTokenId ?: TestTokens.xorToken.id,
             initialSendAmount = initialSendAmount,

@@ -264,7 +264,7 @@ class NeonProductionScreensTest {
                     if (!settings) TutorialScreen(TutorialScreenState(isGoogleBackupAvailable = true),
                         { actions += "create" }, { actions += "import" }, { actions += "drive" }, {})
                     else AppSettingsScreen(system, dark, false, false,
-                        { system = it; dark = false }, { dark = it; system = false }, {})
+                        { system = it; dark = false }, { dark = it; system = false }, {}, true, {})
                     }
                 }
                 }

@@ -399,6 +399,8 @@
     <string name="send_status_sending">Sending</string>
     <string name="send_status_signing">Signing</string>
     <string name="send_total">Total</string>
+    <string name="settings_sounds">Sounds</string>
+    <string name="settings_send_sound">Send sound</string>
     <string name="hashi_bridge_title">HASHI bridge</string>
     <string name="hashi_bridge_more_subtitle">SORA ⇄ Ethereum</string>
     <string name="hashi_bridge_action">Bridge</string>

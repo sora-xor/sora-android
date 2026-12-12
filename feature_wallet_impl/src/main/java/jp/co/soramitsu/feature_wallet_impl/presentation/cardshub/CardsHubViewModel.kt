@@ -42,6 +42,7 @@ import jp.co.soramitsu.common.nexus.WalletNetworkAction
 import jp.co.soramitsu.common.nexus.WalletNetworkChoice
 import jp.co.soramitsu.common.nexus.WalletNetworkChoices
 import jp.co.soramitsu.common.nexus.WalletNetworkId
+import jp.co.soramitsu.common.presentation.SendSound
 import jp.co.soramitsu.common.presentation.WalletIssue
 import jp.co.soramitsu.common.presentation.compose.components.initNoToolbar
 import jp.co.soramitsu.common.presentation.compose.components.initSmallTitle2
@@ -252,6 +253,7 @@ class CardsHubViewModel @Inject constructor(
     private val nexusPortfolioRepository: NexusPortfolioRepository,
     private val nexusTransactionCoordinator: NexusTransactionCoordinator,
     private val nexusPresentation: NexusAssetPresentation,
+    private val sendSound: SendSound,
 ) : BaseViewModel() {
 
     private val _state = MutableStateFlow(
@@ -727,7 +729,11 @@ class CardsHubViewModel @Inject constructor(
             try {
                 nexusTransactionCoordinator.send(prepared).collect { progress ->
                     if (!nexusSendIsShown(generation, network, progress.stage)) return@collect
-                    _nexusSend.value = _nexusSend.value.afterProgress(progress, SystemClock.elapsedRealtime())
+                    val before = _nexusSend.value
+                    val after = before.afterProgress(progress, SystemClock.elapsedRealtime())
+                    _nexusSend.value = after
+                    // Reconciliation can update the result after the transfer already succeeded.
+                    if (after.stage == NexusSendStage.SUCCEEDED && before.stage != after.stage) sendSound.play()
                 }
             } catch (error: CancellationException) {
                 throw error

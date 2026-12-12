@@ -100,15 +100,23 @@ class SettingsAndAccountsInteractionTest {
             "youtube", "instagram", "medium", "wiki", "telegram", "announcements", "email"), events) }
     }
     @Test fun appearanceForwardsSystemDarkAndLightChoices() {
-        show { AppSettingsScreen(true, false, false, false, { events += "system:$it" }, { events += "dark:$it" }, {}) }
+        show { AppSettingsScreen(true, false, false, false, { events += "system:$it" }, { events += "dark:$it" }, {}, true, {}) }
         node(R.string.neon_theme_dark).performClick()
         node(R.string.neon_theme_light).performClick()
         node(R.string.neon_theme_system).performClick()
         node(R.string.test_networks).assertDoesNotExist()
         compose.runOnIdle { assertEquals(listOf("dark:true", "dark:false", "system:true"), events) }
     }
+    @Test fun sendSoundCanBeSwitchedOffAndOnWithoutTestNetworks() {
+        val enabled = mutableStateOf(true)
+        show { AppSettingsScreen(true, false, false, false, {}, {}, {}, enabled.value, { enabled.value = it }) }
+        val sound = compose.onNodeWithContentDescription(compose.activity.getString(R.string.settings_send_sound))
+        sound.assertIsOn().performClick()
+        sound.assertIsOff().performClick()
+        sound.assertIsOn()
+    }
     @Test fun appearanceTogglesTestNetworks() {
-        show { AppSettingsScreen(false, true, true, false, {}, {}, { events += "test:$it" }) }
+        show { AppSettingsScreen(false, true, true, false, {}, {}, { events += "test:$it" }, true, {}) }
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.test_networks)).assertIsOff().performClick()
         compose.runOnIdle { assertEquals(listOf("test:true"), events) }
     }

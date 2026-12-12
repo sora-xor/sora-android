@@ -57,7 +57,7 @@ class TransferPresentationFlowTest {
     @After fun cleanup() { store.clear(); unmockkObject(WalletDiagnostics) }
     private fun vm(amount: String? = "1", asset: String = assets.value.first().token.id) = TransferAmountViewModel(
         interactor, walletRouter, assetsRouter, NumbersFormatter(), clipboard, resources, avatar,
-        mockk(relaxed = true), mockk(), others, "public-recipient", asset, amount, false,
+        mockk(relaxed = true), mockk(), others, mockk(relaxed = true), "public-recipient", asset, amount, false,
     ).also { store.put("vm", it) }
     @Test fun selectedDestinationRestoresSearchQuery() = runTest {
         val vm = vm(); advanceUntilIdle(); vm.onToolbarSearch("VAL"); vm.setCurDestination(SendRoutes.selectToken)

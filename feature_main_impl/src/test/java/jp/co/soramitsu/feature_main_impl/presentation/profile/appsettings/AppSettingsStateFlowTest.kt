@@ -7,6 +7,7 @@ import jp.co.soramitsu.androidfoundation.testing.MainCoroutineRule
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.domain.DarkThemeManager
 import jp.co.soramitsu.common.logger.WalletDiagnostics
+import jp.co.soramitsu.common.presentation.SendSound
 import jp.co.soramitsu.feature_blockexplorer_api.data.*
 import jp.co.soramitsu.feature_main_api.launcher.MainRouter
 import kotlinx.coroutines.*
@@ -27,18 +28,38 @@ class AppSettingsStateFlowTest {
     private val router = mockk<MainRouter>(relaxed = true)
     private val darkManager = mockk<DarkThemeManager>()
     private val featureManager = mockk<ProductionFeatureManager>()
+    private val soundEnabled = MutableStateFlow(true)
+    private val sound = mockk<SendSound>()
     private val store = ViewModelStore()
     @Before fun setup() {
         mockkObject(WalletDiagnostics); every { WalletDiagnostics.recordException(any()) } just Runs
         every { darkManager.mutableDarkThemeSharedFlow } returns theme
         coEvery { darkManager.setDarkThemeEnabled(any()) } coAnswers { theme.emit(DarkThemeManager.DarkModeSettings(false, firstArg())) }
         coEvery { darkManager.setSystemDrivenUiEnabled(any()) } coAnswers { theme.emit(DarkThemeManager.DarkModeSettings(firstArg(), false)) }
+        every { sound.enabled } returns soundEnabled
+        coEvery { sound.setEnabled(any()) } answers { soundEnabled.value = firstArg() }
         every { featureManager.observeState() } returns features
         coEvery { featureManager.getState() } answers { features.value }
         coEvery { featureManager.setTairaVisible(any()) } answers { features.value = features.value.copy(tairaVisible = firstArg()) }
     }
     @After fun cleanup() { store.clear(); unmockkObject(WalletDiagnostics) }
-    private fun vm() = AppSettingsViewModel(router, darkManager, featureManager).also { store.put("vm", it) }
+    private fun vm() = AppSettingsViewModel(router, darkManager, featureManager, sound).also { store.put("vm", it) }
+    @Test fun sendSoundTracksTheSavedPreferenceAcrossSettingsVisits() = runTest {
+        val first = vm(); runCurrent()
+        assertTrue(first.state.sendSoundChecked)
+        first.toggleSendSound(false); runCurrent()
+        assertFalse(first.state.sendSoundChecked)
+        val reopened = vm(); runCurrent()
+        assertFalse(reopened.state.sendSoundChecked)
+        reopened.toggleSendSound(true); runCurrent()
+        assertTrue(reopened.state.sendSoundChecked)
+    }
+    @Test fun failedSoundWriteLeavesTheSavedSettingAlone() = runTest {
+        soundEnabled.value = false
+        coEvery { sound.setEnabled(any()) } throws IllegalStateException("write failed")
+        val vm = vm(); runCurrent(); vm.toggleSendSound(true); runCurrent()
+        assertFalse(vm.state.sendSoundChecked)
+    }
     @Test fun initialStateUsesSavedThemeAndFeatureSnapshot() = runTest {
         val vm = vm(); runCurrent(); assertTrue(vm.state.darkModeChecked); assertFalse(vm.state.systemAppearanceChecked)
         assertTrue(vm.state.testNetworksAvailable); assertFalse(vm.state.testNetworksChecked)

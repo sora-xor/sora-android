@@ -97,6 +97,8 @@ class AppSettingsFragment : SoraBaseFragment<AppSettingsViewModel>() {
                         viewModel.toggleDarkMode(it)
                     },
                     onTestNetworksToggle = viewModel::toggleTestNetworks,
+                    checkedSendSound = state.sendSoundChecked,
+                    onSendSoundToggle = viewModel::toggleSendSound,
                 )
             }
         }

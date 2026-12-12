@@ -49,6 +49,7 @@ import jp.co.soramitsu.common.domain.subtractFee
 import jp.co.soramitsu.common.logger.WalletDiagnostics
 import jp.co.soramitsu.common.nexus.WalletNetworkChoice
 import jp.co.soramitsu.common.nexus.WalletNetworkId
+import jp.co.soramitsu.common.presentation.SendSound
 import jp.co.soramitsu.common.presentation.compose.components.initNoToolbar
 import jp.co.soramitsu.common.presentation.compose.components.initSmallTitle2
 import jp.co.soramitsu.common.presentation.transaction.TransactionOutcomeTexts
@@ -122,6 +123,7 @@ class TransferAmountViewModel @AssistedInject constructor(
     private val recipientBook: SendRecipientBook,
     private val qrCodeInteractor: QrCodeInteractor,
     private val otherNetworks: OtherNetworkSends,
+    private val sendSound: SendSound,
     @Assisted("recipientId") initialRecipientId: String,
     @Assisted("assetId") private val assetId: String,
     @Assisted("initAmount") initialSendAmount: String?,
@@ -838,6 +840,7 @@ class TransferAmountViewModel @AssistedInject constructor(
                         succeededAtMillis = if (step == SendStatusStep.SUCCEEDED) System.currentTimeMillis() else null,
                     ),
                 )
+                if (status != null && step == SendStatusStep.SUCCEEDED) sendSound.play()
                 // The journal continues to follow pending transfers in the transaction page.
                 if (outcome is TransactionOutcome.Waiting && status != null) {
                     _transactionSuccessEvent.value = outcome.badge()

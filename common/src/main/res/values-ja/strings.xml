@@ -401,6 +401,8 @@
   <string name="settings_accounts">アカウント</string>
   <string name="settings_crypto_accounts">アカウント</string>
   <string name="settings_header_app">アプリ設定</string>
+  <string name="settings_sounds">サウンド</string>
+  <string name="settings_send_sound">送金音</string>
   <string name="settings_information_title">アプリ情報</string>
   <string name="settings_invite_title">友達を招待</string>
   <string name="settings_login_title">ログインとセキュリティ</string>

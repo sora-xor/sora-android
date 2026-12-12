@@ -27,6 +27,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.domain.DarkThemeManager
+import jp.co.soramitsu.common.presentation.SendSound
 import jp.co.soramitsu.common.presentation.compose.components.initSmallTitle2
 import jp.co.soramitsu.common.presentation.viewmodel.BaseViewModel
 import jp.co.soramitsu.feature_main_api.launcher.MainRouter
@@ -39,12 +40,14 @@ class AppSettingsViewModel @Inject constructor(
     private val mainRouter: MainRouter,
     private val darkThemeManager: DarkThemeManager,
     private val productionFeatureManager: ProductionFeatureManager,
+    private val sendSound: SendSound,
 ) : BaseViewModel() {
 
     internal var state by mutableStateOf(
         AppSettingsState(
             systemAppearanceChecked = false,
             darkModeChecked = false,
+            sendSoundChecked = true,
             testNetworksAvailable = false,
             testNetworksChecked = false,
         )
@@ -63,6 +66,11 @@ class AppSettingsViewModel @Inject constructor(
                         darkModeChecked = it.isDarkModeEnabled,
                         systemAppearanceChecked = it.isSystemDrivenUiEnabled
                     )
+            }
+        }
+        viewModelScope.launch {
+            guarded {
+                sendSound.enabled.collect { state = state.copy(sendSoundChecked = it) }
             }
         }
         viewModelScope.launch {
@@ -94,6 +102,12 @@ class AppSettingsViewModel @Inject constructor(
     fun toggleDarkMode(checked: Boolean) {
         viewModelScope.launch {
             guarded { darkThemeManager.setDarkThemeEnabled(checked) }
+        }
+    }
+
+    fun toggleSendSound(checked: Boolean) {
+        viewModelScope.launch {
+            guarded { sendSound.setEnabled(checked) }
         }
     }
 
