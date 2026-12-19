@@ -473,6 +473,10 @@ class LiquidityAddViewModel @AssistedInject constructor(
         }
 
         val state = _addState.value
+        // Every trade in the pool asks for a new estimate. Confirm waits for it, rather than
+        // answering a tap in that second with "Not sent".
+        val estimating = !estimateReady() && state.estimateUnavailable == null &&
+            reservesReady && validDeposits()
         _addState.value = state.copy(
             btnState = state.btnState.copy(
                 text = text,
@@ -480,12 +484,18 @@ class LiquidityAddViewModel @AssistedInject constructor(
             ),
             // A balance update may arrive while the review is open. Keep its own loading
             // state during submission and its existing retry path after an estimate error.
-            confirm = if (confirmLocked || !estimateReady()) state.confirm else state.confirm.copy(
-                btnState = state.confirm.btnState.copy(
-                    text = if (enabled) resourceManager.getString(R.string.common_confirm) else text,
-                    enabled = enabled,
-                ),
-            ),
+            confirm = when {
+                confirmLocked -> state.confirm
+                estimating -> state.confirm.copy(btnState = state.confirm.btnState.copy(loading = true))
+                !estimateReady() -> state.confirm.copy(btnState = state.confirm.btnState.copy(loading = false))
+                else -> state.confirm.copy(
+                    btnState = state.confirm.btnState.copy(
+                        text = if (enabled) resourceManager.getString(R.string.common_confirm) else text,
+                        enabled = enabled,
+                        loading = false,
+                    ),
+                )
+            },
         )
     }
 

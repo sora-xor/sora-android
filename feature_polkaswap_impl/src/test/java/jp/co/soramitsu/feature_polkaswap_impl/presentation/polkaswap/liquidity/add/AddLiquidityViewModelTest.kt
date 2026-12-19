@@ -862,6 +862,45 @@ class AddLiquidityViewModelTest {
     }
 
     @Test
+    fun `a trade in the pool makes Confirm wait for the new estimate instead of saying not sent`() = runTest {
+        stubEstimateTexts()
+        readyToConfirm()
+        viewModel.onReviewClick()
+        assertTrue(confirmButton().enabled)
+        assertFalse(confirmButton().loading)
+        val estimate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        given(
+            poolsInteractor.calcLiquidityDetails(
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+            )
+        ).willSuspendableAnswer {
+            estimate.await()
+            LIQUIDITY_DETAILS
+        }
+
+        // The pool's reserves changed on the confirm screen: the amounts are checked again.
+        viewModel.slippageChanged(viewModel.stateSlippage.value)
+        advanceTimeBy(1_000)
+        runCurrent()
+
+        // Before: Confirm stayed on, and a tap in that second showed "Not sent".
+        assertTrue(confirmButton().loading)
+        confirm()
+        runCurrent()
+        verifyNothingSigned()
+        assertEquals(null, viewModel.alertDialogLiveData.value)
+
+        estimate.complete(Unit)
+        advanceUntilIdle()
+        assertFalse(confirmButton().loading)
+        assertTrue(confirmButton().enabled)
+        answers(false) { TransactionOutcome.Confirmed(txHash, "0xblock") }
+        confirm()
+        advanceUntilIdle()
+        kVerify(assetsRouter).showTxResult(txHash, TransactionScreen.ADD_LIQUIDITY)
+    }
+
+    @Test
     fun `an estimate made for another pair does not carry over`() = runTest {
         given(poolsInteractor.isPairEnabled(any(), any())).willReturn(flowOf(true))
         given(poolsInteractor.isPairPresentedInNetwork(any(), any())).willReturn(flowOf(true))
