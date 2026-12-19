@@ -75,10 +75,12 @@ internal object HashiJsonRpc {
             throw IllegalArgumentException("HASHI_RPC_RESPONSE_INVALID", error)
         }
         require(response is JsonObject) { "HASHI_RPC_RESPONSE_INVALID" }
-        require((response["jsonrpc"] as? JsonPrimitive)?.content == "2.0") { "HASHI_RPC_RESPONSE_INVALID" }
-        require((response["id"] as? JsonPrimitive)?.longOrNull == id) { "HASHI_RPC_RESPONSE_ID_MISMATCH" }
+        require(response["jsonrpc"] == JsonPrimitive("2.0")) { "HASHI_RPC_RESPONSE_INVALID" }
+        val responseId = response["id"] as? JsonPrimitive
+        require(responseId != null && !responseId.isString && responseId.longOrNull == id) { "HASHI_RPC_RESPONSE_ID_MISMATCH" }
         val error = response["error"]
-        if (error != null && error !is JsonNull) {
+        if (error != null) {
+            require(!response.containsKey("result")) { "HASHI_RPC_RESPONSE_INVALID" }
             val errorObject = error as? JsonObject ?: throw IllegalArgumentException("HASHI_RPC_RESPONSE_INVALID")
             val code = (errorObject["code"] as? JsonPrimitive)?.intOrNull
             val message = (errorObject["message"] as? JsonPrimitive)?.content ?: "HASHI_RPC_ERROR"

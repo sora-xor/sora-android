@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="common_akkadian">Qədim akkad dili</string>
-    <string name="wallet_transaction_status_unknown">Göndərilmə vəziyyəti məlum deyil</string>
+    <string name="wallet_transaction_status_unknown">Təsdiqlənməyib</string>
     <string name="networks_title">Şəbəkələr</string>
     <string name="network_history_counterparty">Ünvan · %1$s</string>
     <string name="network_history_transaction_hash">Əməliyyat · %1$s</string>
@@ -40,7 +40,7 @@
     <string name="wallet_technical_details">Texniki təfərrüatlar</string>
     <string name="wallet_hide_details">Texniki təfərrüatları gizlət</string>
     <string name="wallet_receive_notice">Bu ünvana yalnız %1$s şəbəkəsindəki aktivləri göndərin.</string>
-    <string name="wallet_submission_uncertain">Şəbəkə nəticəni təsdiqləməyib. İkiqat köçürmənin qarşısını almaq üçün yenidən göndərməzdən əvvəl fəaliyyət tarixçəsini yoxlayın.</string>
+    <string name="wallet_submission_uncertain">Fəaliyyət bölməsini yoxlayın və köçürməni təkrarlamayın.</string>
     <string name="wallet_pending_notice">Köçürməniz göndərilib. Vəziyyəti fəaliyyət tarixçəsində yenilənəcək. Təsdiq gözlənilərkən yenidən göndərməyin.</string>
     <string name="wallet_submission_failed">Köçürmə tamamlanmadı. Yenidən cəhd etməzdən əvvəl fəaliyyət tarixçəsini yoxlayın.</string>
     <string name="wallet_google_explanation">Google Drive-dan şifrələnmiş ehtiyat nüsxəni bərpa edin və ya parolla qorunan Google Drive ehtiyat nüsxəli pul kisəsi yaradın.</string>

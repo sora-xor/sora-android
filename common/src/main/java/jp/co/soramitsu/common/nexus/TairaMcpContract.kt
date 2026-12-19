@@ -13,6 +13,8 @@ import kotlinx.serialization.json.longOrNull
 
 /** Current curated Torii MCP contract used exclusively by the public Taira testnet. */
 internal object TairaMcpContract {
+    const val PARAMETERS_TOOL = "iroha.parameters.get"
+    const val CAPABILITIES_TOOL = "iroha.node.capabilities"
     const val HEALTH_TOOL = "iroha.health"
     const val ACCOUNT_ASSETS_TOOL = "iroha.accounts.assets"
     const val ASSET_DEFINITION_TOOL = "iroha.assets.definitions.get"
@@ -31,6 +33,8 @@ internal object TairaMcpContract {
 
     /** Every property this client may emit, including routed names absent from the old schema. */
     private val requestPropertyTypes = mapOf(
+        PARAMETERS_TOOL to emptyMap(),
+        CAPABILITIES_TOOL to emptyMap(),
         HEALTH_TOOL to emptyMap(),
         ACCOUNT_ASSETS_TOOL to mapOf(
             "path" to SchemaType.OBJECT, "filter" to SchemaType.FILTER,

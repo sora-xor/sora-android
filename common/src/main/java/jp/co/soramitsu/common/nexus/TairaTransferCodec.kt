@@ -1,15 +1,28 @@
 package jp.co.soramitsu.common.nexus
 
+import java.math.BigInteger
+import java.security.MessageDigest
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Base64
+import jp.co.soramitsu.common.ethereum.Secp256k1
+import jp.co.soramitsu.common.nexus.IrohaAddressCodec.validPublicKey
 import jp.co.soramitsu.common.util.Crc64Xz
+import org.bouncycastle.crypto.digests.SHA256Digest
+import org.bouncycastle.crypto.params.ECPrivateKeyParameters
+import org.bouncycastle.crypto.params.ECPublicKeyParameters
+import org.bouncycastle.crypto.signers.ECDSASigner
+import org.bouncycastle.crypto.signers.HMacDSAKCalculator
+import org.bouncycastle.util.BigIntegers
 import kotlinx.serialization.json.JsonPrimitive
 import org.bouncycastle.crypto.digests.Blake2bDigest
 import org.bouncycastle.crypto.digests.Blake3Digest
 import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
 import org.bouncycastle.crypto.params.Ed25519PublicKeyParameters
+import org.bouncycastle.crypto.params.MLDSAPublicKeyParameters
+import org.bouncycastle.crypto.params.ParametersWithRandom
 import org.bouncycastle.crypto.signers.Ed25519Signer
+import org.bouncycastle.crypto.signers.MLDSASigner
 
 /** Narrow fixed-V1 Norito writer; parity with upstream nexus_connect_transfer_v1 is tested. */
 object TairaTransferCodec {
@@ -69,8 +82,44 @@ object TairaTransferCodec {
         }
     }
 
+    /** Fee quote authentication and transfer signatures always use the selected account's key. */
+    fun sign(account: IrohaKeyDerivation.DerivedAccount, message: ByteArray): ByteArray =
+        when (account.algorithm) {
+            NexusKeyAlgorithm.ED25519 -> sign(account.privateKeySeed, message)
+            NexusKeyAlgorithm.SECP256K1 -> {
+                // Iroha's secp256k1 signs SHA-256(message) with compact low-S r || s.
+                val signer = ECDSASigner(HMacDSAKCalculator(SHA256Digest()))
+                signer.init(true, ECPrivateKeyParameters(BigInteger(1, account.privateKeySeed), Secp256k1.domain))
+                val (r, s) = signer.generateSignature(MessageDigest.getInstance("SHA-256").digest(message))
+                BigIntegers.asUnsignedByteArray(32, r) + BigIntegers.asUnsignedByteArray(32, Secp256k1.normalizeS(s))
+            }
+            else -> account.algorithm.withMlDsaKey(account.privateKeySeed) { key ->
+                MLDSASigner().run {
+                    init(true, ParametersWithRandom(key))
+                    update(message, 0, message.size)
+                    generateSignature()
+                }
+            }
+        }
+
     fun verify(publicKey: ByteArray, message: ByteArray, signature: ByteArray): Boolean {
-        if (publicKey.size != 32 || signature.size != 64) return false
+        val algorithm = NexusKeyAlgorithm.forKeyLength(publicKey.size) ?: return false
+        if (signature.size != algorithm.signatureBytes || !algorithm.validPublicKey(publicKey)) return false
+        if (algorithm == NexusKeyAlgorithm.SECP256K1) {
+            val r = BigInteger(1, signature.copyOfRange(0, 32))
+            val s = BigInteger(1, signature.copyOfRange(32, 64))
+            if (!Secp256k1.isLowS(s)) return false
+            val verifier = ECDSASigner()
+            verifier.init(false, ECPublicKeyParameters(Secp256k1.decodePoint(publicKey), Secp256k1.domain))
+            return verifier.verifySignature(MessageDigest.getInstance("SHA-256").digest(message), r, s)
+        }
+        if (algorithm.isPostQuantum) {
+            return MLDSASigner().run {
+                init(false, MLDSAPublicKeyParameters(algorithm.parameters, publicKey))
+                update(message, 0, message.size)
+                verifySignature(signature)
+            }
+        }
         return Ed25519Signer().run {
             init(false, Ed25519PublicKeyParameters(publicKey, 0)); update(message, 0, message.size); verifySignature(signature)
         }
@@ -108,8 +157,10 @@ object TairaTransferCodec {
     }
 
     private fun account(key: ByteArray): ByteArray {
-        require(key.size == 32 && key.any { it != 0.toByte() })
-        return fields(u64(33) + byteFields(absent + key), prefix = u32(0))
+        val algorithm = requireNotNull(NexusKeyAlgorithm.forKeyLength(key.size))
+        require(algorithm.validPublicKey(key) && key.any { it != 0.toByte() })
+        val tagged = byteArrayOf(algorithm.wireTag) + key
+        return fields(u64(tagged.size.toLong()) + byteFields(tagged), prefix = u32(0))
     }
 
     private fun asset(literal: String): ByteArray =

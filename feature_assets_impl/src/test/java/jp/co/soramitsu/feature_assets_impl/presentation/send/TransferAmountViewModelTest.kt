@@ -212,6 +212,35 @@ class TransferAmountViewModelTest {
     }
 
     @Test
+    fun sendFiatDistinguishesTinyValuesZeroAndAnUnavailablePrice() = runTest {
+        val priced = TestAssets.xorAsset(BigDecimal.TEN).let {
+            it.copy(token = it.token.copy(fiatPrice = 0.0001, fiatSymbol = "$"))
+        }
+        val assets = MutableStateFlow(listOf(priced))
+        initViewModel(BigDecimal.TEN, initialSendAmount = "1.25", assets = assets)
+        advanceUntilIdle()
+        val state = transferAmountViewModel.sendState
+        assertEquals("10 (<$0.01)", state.value.input?.balance)
+        assertEquals("<$0.01", state.value.input?.amountFiat)
+        assertEquals("<$0.01", state.value.feeFiat)
+        assertEquals("0.07 XOR", state.value.fee)
+        assertTrue(transferAmountViewModel.onReviewClick())
+
+        assets.value = listOf(priced.copy(token = priced.token.copy(fiatPrice = null)))
+        advanceUntilIdle()
+        assertEquals("10", state.value.input?.balance)
+        assertEquals("", state.value.input?.amountFiat)
+        assertEquals("", state.value.feeFiat)
+        assertEquals("1.25 XOR", state.value.amountText)
+
+        assets.value = listOf(priced)
+        transferAmountViewModel.amountChanged(BigDecimal.ZERO)
+        advanceUntilIdle()
+        assertEquals("$0", state.value.input?.amountFiat)
+        assertEquals("<$0.01", state.value.feeFiat)
+    }
+
+    @Test
     fun `a token with a fiat price shows its balance and fiat value`() = runTest {
         val priced = TestAssets.xorAsset(BigDecimal("12")).let {
             it.copy(token = it.token.copy(fiatPrice = 2.0, fiatSymbol = "$"))
@@ -376,6 +405,21 @@ class TransferAmountViewModelTest {
         assertNull(state.feeUnavailable)
         assertFalse(state.feeLoading)
         assertTrue(state.fee.isNotEmpty())
+        assertTrue(state.reviewEnabled)
+    }
+
+    @Test
+    fun `send preview and review keep the network fee and total at full precision`() = runTest {
+        val fee = BigDecimal("0.012345678901234567")
+        coEvery { assetsInteractor.calcTransactionFee(recipientId, any(), any(), any()) } returns fee
+        initViewModel(BigDecimal.TEN)
+        advanceUntilIdle()
+        transferAmountViewModel.amountChanged(BigDecimal.ONE)
+        advanceUntilIdle()
+
+        val state = transferAmountViewModel.sendState.value
+        assertEquals("0.012345678901234567 XOR", state.fee)
+        assertEquals("1.012345678901234567 XOR", state.total)
         assertTrue(state.reviewEnabled)
     }
 
@@ -1046,6 +1090,259 @@ class TransferAmountViewModelTest {
         assertTrue(state.value.input?.amount?.equalTo(BigDecimal.valueOf(0.000075)) == true)
     }
 
+    @Test
+    fun precisionRefreshExpiresTheReviewUntilAnExplicitNewQuote() = runTest {
+        val xor = TestAssets.xorAsset(BigDecimal.TEN)
+        val old = TestAssets.valAsset(BigDecimal.TEN).copy(token = TestTokens.valToken.copy(precision = 2))
+        val fresh = old.copy(token = old.token.copy(precision = 3))
+        val assets = MutableStateFlow(listOf(xor, old))
+        initViewModel(BigDecimal.TEN, old.token.id, "1.250", assets)
+        advanceUntilIdle()
+        val vm = transferAmountViewModel
+        assertTrue(vm.onReviewClick())
+        assets.value = listOf(xor, fresh)
+        advanceUntilIdle()
+        assertFalse(vm.sendState.value.reviewEnabled)
+        assertTrue(vm.sendState.value.fee.isEmpty())
+        assertFalse(vm.sendState.value.feeLoading)
+        assertFalse(vm.onReviewClick())
+        vm.onConfirmClick()
+        advanceUntilIdle()
+        coVerify(exactly = 0) { assetsInteractor.observeTransfer(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { assetsInteractor.calcTransactionFee(recipientId, fresh.token, any(), WALLET_ID) }
+
+        vm.onRetryFee()
+        advanceUntilIdle()
+        assertTrue(vm.onReviewClick())
+        val shown = checkNotNull(vm.sendState.value.input?.amount)
+        assertEquals(0, shown.compareTo(BigDecimal("1.25")))
+        transferAnswers(false) { TransactionOutcome.Confirmed("txhash", "0xblock") }
+        vm.onConfirmClick()
+        advanceUntilIdle()
+        coVerify(exactly = 1) { assetsInteractor.calcTransactionFee(recipientId, fresh.token, shown, WALLET_ID) }
+        coVerify(exactly = 1) {
+            assetsInteractor.observeTransfer(recipientId, fresh.token, shown, networkFee, WALLET_ID, false)
+        }
+    }
+
+    @Test
+    fun aLateQuoteCannotAuthorizeANewPrecision() = runTest {
+        completeOldQuoteAfterPrecisionChange(restorePrecision = false)
+    }
+
+    @Test
+    fun aLateQuoteCannotReviveWhenTheOriginalPrecisionReturns() = runTest {
+        completeOldQuoteAfterPrecisionChange(restorePrecision = true)
+    }
+
+    private suspend fun kotlinx.coroutines.test.TestScope.completeOldQuoteAfterPrecisionChange(
+        restorePrecision: Boolean,
+    ) {
+        val xor = TestAssets.xorAsset(BigDecimal.TEN)
+        val old = TestAssets.valAsset(BigDecimal.TEN).copy(token = TestTokens.valToken.copy(precision = 2))
+        val fresh = old.copy(token = old.token.copy(precision = 3))
+        val assets = MutableStateFlow(listOf(xor, old))
+        initViewModel(BigDecimal.TEN, old.token.id, "1", assets)
+        advanceUntilIdle()
+        val vm = transferAmountViewModel
+        val amount = BigDecimal("1.25")
+        val late = CompletableDeferred<BigDecimal>()
+        // An edit starts a quote independently of the balance collector.
+        coEvery { assetsInteractor.calcTransactionFee(recipientId, old.token, amount, WALLET_ID) } coAnswers {
+            late.await()
+        }
+        vm.amountChanged(amount)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { assetsInteractor.calcTransactionFee(recipientId, old.token, amount, WALLET_ID) }
+        assertTrue(vm.sendState.value.feeLoading)
+
+        assets.value = listOf(xor, fresh)
+        advanceUntilIdle()
+        assertEquals(3, vm.sendState.value.input?.token?.precision)
+        if (restorePrecision) {
+            assets.value = listOf(xor, old)
+            advanceUntilIdle()
+            assertEquals(2, vm.sendState.value.input?.token?.precision)
+        }
+        late.complete(BigDecimal("0.09"))
+        advanceUntilIdle()
+        assertEquals(amount, vm.sendState.value.input?.amount)
+        assertEquals(NetworkFeeUnavailable.OTHER, vm.sendState.value.feeUnavailable)
+        assertFalse(vm.sendState.value.feeLoading)
+        assertTrue(vm.sendState.value.fee.isEmpty())
+        assertFalse(vm.onReviewClick())
+        vm.onConfirmClick()
+        advanceUntilIdle()
+        coVerify(exactly = 0) { assetsInteractor.observeTransfer(any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun aDuplicatePromptCannotAuthorizeTheSameAmountAtANewPrecision() = runTest {
+        every { resourceManager.getString(any()) } answers { "text-${firstArg<Int>()}" }
+        val xor = TestAssets.xorAsset(BigDecimal.TEN)
+        val old = TestAssets.valAsset(BigDecimal.TEN).copy(token = TestTokens.valToken.copy(precision = 2))
+        val fresh = old.copy(token = old.token.copy(precision = 3))
+        val assets = MutableStateFlow(listOf(xor, old))
+        initViewModel(BigDecimal.TEN, old.token.id, "1.25", assets)
+        advanceUntilIdle()
+        val vm = transferAmountViewModel
+        transferAnswers(false) { throw DuplicateWaitingTransactionException(txHash, 1L) }
+        transferAnswers(true) { TransactionOutcome.Confirmed(txHash, "0xblock") }
+        assertTrue(vm.onReviewClick())
+        vm.onConfirmClick()
+        advanceUntilIdle()
+        val oldPrompt = checkNotNull(vm.confirmDialogLiveData.value)
+
+        assets.value = listOf(xor, fresh)
+        advanceUntilIdle()
+        assertFalse(vm.onReviewClick())
+        vm.onRetryFee()
+        advanceUntilIdle()
+        assertTrue(vm.onReviewClick())
+        oldPrompt.onConfirm()
+        advanceUntilIdle()
+        coVerify(exactly = 0) { assetsInteractor.observeTransfer(any(), any(), any(), any(), any(), true) }
+
+        vm.onConfirmClick()
+        advanceUntilIdle()
+        val freshPrompt = checkNotNull(vm.confirmDialogLiveData.value)
+        assertTrue(freshPrompt !== oldPrompt)
+        freshPrompt.onConfirm()
+        advanceUntilIdle()
+        coVerify(exactly = 1) {
+            assetsInteractor.observeTransfer(recipientId, fresh.token, BigDecimal("1.25"), networkFee, WALLET_ID, true)
+        }
+    }
+
+    @Test
+    fun aMissingTokenCannotHideAPrecisionChangeWhenItReturns() = runTest {
+        val xor = TestAssets.xorAsset(BigDecimal.TEN)
+        val old = TestAssets.valAsset(BigDecimal.TEN).copy(token = TestTokens.valToken.copy(precision = 3))
+        val assets = MutableStateFlow(listOf(xor, old))
+        initViewModel(BigDecimal.TEN, old.token.id, "1.250", assets)
+        advanceUntilIdle()
+        val vm = transferAmountViewModel
+        assertTrue(vm.onReviewClick())
+        assets.value = listOf(xor)
+        advanceUntilIdle()
+        assertNull(vm.sendState.value.input)
+        assets.value = listOf(xor, old.copy(token = old.token.copy(precision = 2)))
+        advanceUntilIdle()
+        assertFalse(vm.sendState.value.reviewEnabled)
+        assertEquals(NetworkFeeUnavailable.OTHER, vm.sendState.value.feeUnavailable)
+        assertEquals(BigDecimal("1.25"), vm.sendState.value.input?.amount)
+        vm.amountChanged(BigDecimal("1.20"))
+        advanceUntilIdle()
+        assertTrue(vm.onReviewClick())
+    }
+
+    @Test
+    fun balanceRefreshAfterPrecisionChangeKeepsThePendingEditedAmount() = runTest {
+        val xor = TestAssets.xorAsset(BigDecimal.TEN)
+        val old = TestAssets.valAsset(BigDecimal.TEN).copy(token = TestTokens.valToken.copy(precision = 2))
+        val fresh = old.copy(token = old.token.copy(precision = 3))
+        val assets = MutableStateFlow(listOf(xor, old))
+        initViewModel(BigDecimal.TEN, old.token.id, "1.25", assets)
+        advanceUntilIdle()
+        val vm = transferAmountViewModel
+        assets.value = listOf(xor, fresh)
+        advanceUntilIdle()
+        assertFalse(vm.onReviewClick())
+
+        val edited = BigDecimal("1.251")
+        vm.amountChanged(edited)
+        runCurrent()
+        // The balance changes before the debounced fee request starts.
+        assets.value = listOf(xor, TestAssets.valAsset(BigDecimal("7")).copy(token = fresh.token))
+        advanceUntilIdle()
+        assertTrue(vm.onReviewClick())
+        assertEquals(edited, vm.sendState.value.input?.amount)
+        coVerify(exactly = 1) { assetsInteractor.calcTransactionFee(recipientId, fresh.token, edited, WALLET_ID) }
+    }
+
+    @Test
+    fun aBalanceChangeAtTheSamePrecisionKeepsTheOriginalReview() = runTest {
+        val xor = TestAssets.xorAsset(BigDecimal.TEN)
+        val selected = TestAssets.valAsset(BigDecimal.TEN).copy(token = TestTokens.valToken.copy(precision = 2))
+        val assets = MutableStateFlow(listOf(xor, selected))
+        initViewModel(BigDecimal.TEN, selected.token.id, "1.25", assets)
+        advanceUntilIdle()
+        val vm = transferAmountViewModel
+        assertTrue(vm.onReviewClick())
+        assets.value = listOf(xor, TestAssets.valAsset(BigDecimal("7")).copy(token = selected.token))
+        advanceUntilIdle()
+        assertTrue(vm.onReviewClick())
+        coVerify(exactly = 1) { assetsInteractor.calcTransactionFee(recipientId, selected.token, any(), WALLET_ID) }
+    }
+
+    @Test
+    fun switchingTokensRejectsExcessPrecisionUntilCorrected() = runTest {
+        every { resourceManager.getString(R.string.hashi_bridge_error_decimals) } returns "Use up to %d decimals"
+        val selected = TestAssets.valAsset(BigDecimal.TEN).copy(token = TestTokens.valToken.copy(precision = 2))
+        val assets = MutableStateFlow(listOf(TestAssets.xorAsset(BigDecimal.TEN), selected))
+        initViewModel(BigDecimal.TEN, assets = assets)
+        advanceUntilIdle()
+        val vm = transferAmountViewModel
+        val draft = BigDecimal("1.234567890123456789")
+        vm.amountChanged(draft)
+        // The previous token's debounced fee request has not started yet.
+        vm.onTokenChange(selected.token.id)
+        advanceUntilIdle()
+        assets.value = listOf(TestAssets.xorAsset(BigDecimal.ONE), selected)
+        advanceUntilIdle()
+        val invalid = vm.sendState.value
+        assertFalse(invalid.reviewEnabled)
+        assertFalse(invalid.feeLoading)
+        assertNull(invalid.input?.amount)
+        assertEquals("Use up to 2 decimals", invalid.input?.errorHint)
+        vm.onReviewClick()
+        vm.onConfirmClick()
+        advanceUntilIdle()
+        coVerify(exactly = 0) { assetsInteractor.calcTransactionFee(recipientId, selected.token, draft, WALLET_ID) }
+        coVerify(exactly = 0) { assetsInteractor.observeTransfer(any(), any(), any(), any(), any(), any()) }
+
+        vm.amountChanged(BigDecimal("1.23"))
+        advanceUntilIdle()
+        assertTrue(vm.sendState.value.reviewEnabled)
+        assertFalse(vm.sendState.value.input!!.error)
+        assertEquals(BigDecimal("1.23"), vm.sendState.value.input?.amount)
+    }
+
+    @Test
+    fun switchingTokensOnlyDropsTrailingZeroesAndSendsTheExactReviewedAmount() = runTest {
+        val selected = TestAssets.valAsset(BigDecimal.TEN).copy(token = TestTokens.valToken.copy(precision = 2))
+        initViewModel(
+            BigDecimal.TEN,
+            initialSendAmount = "1.230000000000000000",
+            assets = flowOf(listOf(TestAssets.xorAsset(BigDecimal.TEN), selected)),
+        )
+        advanceUntilIdle()
+        val vm = transferAmountViewModel
+        vm.onTokenChange(selected.token.id)
+        advanceUntilIdle()
+        assertTrue(vm.sendState.value.reviewEnabled)
+        vm.onReviewClick()
+        assertEquals(BigDecimal("1.23"), vm.sendState.value.input?.amount)
+        assertEquals("1.23 VAL", vm.sendState.value.amountText.replace(',', '.'))
+        transferAnswers(false) { TransactionOutcome.Confirmed("txhash", "0xblock") }
+        vm.onConfirmClick()
+        advanceUntilIdle()
+        coVerify(exactly = 1) {
+            assetsInteractor.observeTransfer(recipientId, selected.token, BigDecimal("1.23"), networkFee, WALLET_ID, false)
+        }
+    }
+
+    @Test
+    fun prefilledAmountsCannotBypassTokenPrecision() = runTest {
+        every { resourceManager.getString(R.string.hashi_bridge_error_decimals) } returns "Use up to %d decimals"
+        initViewModel(BigDecimal.TEN, initialSendAmount = "1.0000000000000000001")
+        advanceUntilIdle()
+        val state = transferAmountViewModel.sendState.value
+        assertFalse(state.reviewEnabled)
+        assertEquals("Use up to 18 decimals", state.input?.errorHint)
+        assertNull(state.input?.amount)
+    }
+
     private fun initViewModel(
         balance: BigDecimal,
         firstTokenId: String? = null,
@@ -1081,66 +1378,72 @@ class TransferAmountViewModelTest {
     }
 
     @Test
-    fun `WHEN user enters amount starting with XOR EXPECT transaction reminder is checked`() =
-        runTest {
-            initViewModel(
-                BigDecimal.ZERO,
-                firstTokenId = PolkaswapTestData.XOR_ASSET.token.id
-            )
-            advanceUntilIdle()
-            transferAmountViewModel.amountChanged(BigDecimal.ONE)
-            advanceUntilIdle()
-            coVerify {
-                assetsInteractor.calcTransactionFee(
-                    recipientId,
-                    TestTokens.xorToken,
-                    BigDecimal.ONE,
-                    WALLET_ID,
-                )
-            }
-            coVerify(atMost = 1) {
-                assetsInteractor.isNotEnoughXorLeftAfterTransaction(
-                    xorChange = BigDecimal.ONE,
-                    networkFeeInXor = networkFee,
-                )
-            }
-            transferAmountViewModel.onTokenChange(PolkaswapTestData.VAL_ASSET.token.id)
-            advanceUntilIdle()
-            transferAmountViewModel.amountChanged(BigDecimal.TEN)
-            advanceUntilIdle()
-            coVerify(atMost = 1) {
-                assetsInteractor.isNotEnoughXorLeftAfterTransaction(
-                    networkFeeInXor = networkFee,
-                )
-            }
-        }
+    fun selectingTheCurrentTokenKeepsTheDraftAndFee() = runTest {
+        initViewModel(BigDecimal("20"), firstTokenId = TestTokens.xorToken.id)
+        advanceUntilIdle()
+        transferAmountViewModel.amountChanged(BigDecimal.ONE)
+        advanceUntilIdle()
+        val draft = transferAmountViewModel.sendState.value
+        assertTrue(draft.reviewEnabled)
+        transferAmountViewModel.onTokenChange(TestTokens.xorToken.id)
+        advanceUntilIdle()
+        assertEquals(draft, transferAmountViewModel.sendState.value)
+        coVerify(exactly = 1) { assetsInteractor.calcTransactionFee(recipientId, TestTokens.xorToken, BigDecimal.ONE, WALLET_ID) }
+    }
 
     @Test
-    fun `WHEN user enters amount starting without XOR EXPECT transaction reminder is checked`() =
-        runTest {
-            initViewModel(
-                BigDecimal.ZERO,
-                firstTokenId = TestAssets.pswapAsset().token.id
-            )
+    fun switchingFromXorRechecksTheReminderForTheFeeAlone() = runTest {
+        initViewModel(BigDecimal("20"), firstTokenId = TestTokens.xorToken.id)
+        advanceUntilIdle()
+        transferAmountViewModel.amountChanged(BigDecimal.ONE)
+        advanceUntilIdle()
+        assertTrue(transferAmountViewModel.sendState.value.reviewEnabled)
+        coVerify { assetsInteractor.calcTransactionFee(recipientId, TestTokens.xorToken, BigDecimal.ONE, WALLET_ID) }
+        coVerify(exactly = 1) { assetsInteractor.isNotEnoughXorLeftAfterTransaction(networkFee, BigDecimal.ONE) }
+
+        transferAmountViewModel.onTokenChange(TestTokens.valToken.id)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { assetsInteractor.isNotEnoughXorLeftAfterTransaction(networkFee, null) }
+        transferAmountViewModel.amountChanged(BigDecimal.TEN)
+        advanceUntilIdle()
+        assertTrue(transferAmountViewModel.sendState.value.reviewEnabled)
+        coVerify(exactly = 2) { assetsInteractor.isNotEnoughXorLeftAfterTransaction(networkFee, null) }
+    }
+
+    @Test
+    fun switchingToXorRechecksTheReminderForTheAmountAndFee() = runTest {
+        initViewModel(BigDecimal("20"), firstTokenId = TestAssets.pswapAsset().token.id)
+        advanceUntilIdle()
+        transferAmountViewModel.amountChanged(BigDecimal.ONE)
+        advanceUntilIdle()
+        assertTrue(transferAmountViewModel.sendState.value.reviewEnabled)
+        coVerify(exactly = 1) { assetsInteractor.isNotEnoughXorLeftAfterTransaction(networkFee, null) }
+
+        transferAmountViewModel.onTokenChange(TestTokens.xorToken.id)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { assetsInteractor.isNotEnoughXorLeftAfterTransaction(networkFee, BigDecimal.ONE) }
+        transferAmountViewModel.amountChanged(BigDecimal.TEN)
+        advanceUntilIdle()
+        assertTrue(transferAmountViewModel.sendState.value.reviewEnabled)
+        coVerify(exactly = 1) { assetsInteractor.isNotEnoughXorLeftAfterTransaction(networkFee, BigDecimal.TEN) }
+    }
+
+    @Test
+    fun anUnfundedTransferShowsTheBlockingErrorWithoutANextFeeReminder() = runTest {
+        initViewModel(BigDecimal.ZERO)
+        advanceUntilIdle()
+        transferAmountViewModel.amountChanged(BigDecimal.ONE)
+        advanceUntilIdle()
+        for (token in listOf(TestTokens.xorToken, TestTokens.valToken)) {
+            transferAmountViewModel.onTokenChange(token.id)
             advanceUntilIdle()
-            transferAmountViewModel.amountChanged(BigDecimal.ONE)
-            advanceUntilIdle()
-            coVerify(atMost = 1) {
-                assetsInteractor.isNotEnoughXorLeftAfterTransaction(
-                    networkFeeInXor = any(),
-                )
-            }
-            transferAmountViewModel.onTokenChange(PolkaswapTestData.XOR_ASSET.token.id)
-            advanceUntilIdle()
-            transferAmountViewModel.amountChanged(BigDecimal.TEN)
-            advanceUntilIdle()
-            coVerify(atMost = 1) {
-                assetsInteractor.isNotEnoughXorLeftAfterTransaction(
-                    xorChange = BigDecimal.TEN,
-                    networkFeeInXor = networkFee,
-                )
-            }
+            val state = transferAmountViewModel.sendState.value
+            assertTrue(state.input!!.error)
+            assertFalse(state.reviewEnabled)
+            assertFalse(state.shouldTransactionReminderInsufficientWarningBeShown)
         }
+        coVerify(exactly = 0) { assetsInteractor.isNotEnoughXorLeftAfterTransaction(any(), any()) }
+    }
 
     // --- audit A5: nothing on the Send screen may leave viewModelScope uncaught ---------------
 
@@ -1186,12 +1489,13 @@ class TransferAmountViewModelTest {
         }
 
     @Test
-    fun `fee preview request is bound to wallet recipient token amount and revision`() {
+    fun `fee preview request is bound to wallet recipient token precision amount and revision`() {
         val request = Sora2TransferFeePreviewRequest(
             revision = 7L,
             walletId = WALLET_ID,
             recipientId = recipientId,
             tokenId = TestTokens.xorToken.id,
+            precision = 2,
             amount = BigDecimal("1.00"),
         )
 
@@ -1201,6 +1505,17 @@ class TransferAmountViewModelTest {
                 currentWalletId = WALLET_ID,
                 currentRecipientId = recipientId,
                 currentTokenId = TestTokens.xorToken.id,
+                currentPrecision = 2,
+                currentAmount = BigDecimal.ONE,
+            )
+        )
+        assertFalse(
+            request.matches(
+                currentRevision = 7L,
+                currentWalletId = WALLET_ID,
+                currentRecipientId = recipientId,
+                currentTokenId = TestTokens.xorToken.id,
+                currentPrecision = 3,
                 currentAmount = BigDecimal.ONE,
             )
         )
@@ -1210,6 +1525,7 @@ class TransferAmountViewModelTest {
                 currentWalletId = WALLET_ID,
                 currentRecipientId = recipientId,
                 currentTokenId = TestTokens.xorToken.id,
+                currentPrecision = 2,
                 currentAmount = BigDecimal.ONE,
             )
         )
@@ -1219,6 +1535,7 @@ class TransferAmountViewModelTest {
                 currentWalletId = "another-wallet",
                 currentRecipientId = recipientId,
                 currentTokenId = TestTokens.xorToken.id,
+                currentPrecision = 2,
                 currentAmount = BigDecimal.ONE,
             )
         )
@@ -1228,6 +1545,7 @@ class TransferAmountViewModelTest {
                 currentWalletId = WALLET_ID,
                 currentRecipientId = "another-recipient",
                 currentTokenId = TestTokens.xorToken.id,
+                currentPrecision = 2,
                 currentAmount = BigDecimal.ONE,
             )
         )

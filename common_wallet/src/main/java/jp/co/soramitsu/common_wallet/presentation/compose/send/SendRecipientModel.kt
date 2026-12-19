@@ -47,6 +47,7 @@ class SendRecipientModel(
     private val avatar: (String) -> Drawable?,
     private val onRecipient: (String) -> Unit,
     private val onRequest: (String) -> Unit = {},
+    private val canEdit: () -> Boolean = { true },
 ) {
     private val _state = MutableStateFlow(SendRecipientState())
     val state = _state.asStateFlow()
@@ -81,7 +82,8 @@ class SendRecipientModel(
         when {
             current.chosen?.address == rules.ownAddress && current.chosen != null ->
                 take(current.chosen.address, judged = true)
-            current.notice == SendRecipientNotice.NotAnAddress -> take(current.text, judged = true)
+            current.notice == SendRecipientNotice.NotAnAddress || current.notice is SendRecipientNotice.OtherNetwork ->
+                take(current.text, judged = true)
             current.chosen == null -> _state.value = current.copy(rows = rowsFor(current.text))
         }
     }
@@ -90,8 +92,10 @@ class SendRecipientModel(
     fun suggest(rows: List<SendRecipientRow>) {
         known = rows.distinctBy { it.address }
         val current = _state.value
+        val matches = if (current.chosen == null) rowsFor(current.text) else emptyList()
         _state.value = current.copy(
-            rows = if (current.chosen == null) rowsFor(current.text) else emptyList(),
+            rows = matches,
+            notice = current.notice.takeUnless { it == SendRecipientNotice.NotAnAddress && matches.isNotEmpty() },
             chosen = current.chosen?.let { item(it.address) },
         )
     }
@@ -108,34 +112,43 @@ class SendRecipientModel(
     /** Pasted or scanned: judged at once, in place of whatever was in the field. */
     fun paste(text: String) = take(text.trim(), judged = true)
 
-    /** Editing ended: what stands in the field is not an address. */
+    /** Only an unmatched search needs an error. A request was already submitted when entered. */
     fun leave() {
+        if (!canEdit()) return
         val current = _state.value
-        if (current.chosen == null && current.text.isNotBlank()) take(current.text, judged = true)
+        if (current.chosen != null || current.text.isBlank() || current.rows.isNotEmpty() || current.notice != null) return
+        if (rules?.check(current.text) == SendRecipientCheck.NotAnAddress) {
+            _state.value = current.copy(notice = SendRecipientNotice.NotAnAddress)
+        }
     }
 
     fun pick(address: String) {
-        if (known.any { it.address == address }) accept(address)
+        // A tap from a previous search or wallet may arrive after the offered rows changed.
+        if (_state.value.rows.any { it.address == address }) accept(address)
     }
 
     /** [address] is the recipient: chosen on another screen, or read out of a payment request. */
     fun accept(address: String) {
+        if (!canEdit()) return
         _state.value = SendRecipientState(chosen = item(address))
         onRecipient(address)
     }
 
     fun clear() {
+        if (!canEdit()) return
         _state.value = SendRecipientState(rows = rowsFor(""))
         onRecipient("")
     }
 
     /** Something outside the field (a payment request, the camera) has to say why there is no recipient. */
     fun say(notice: SendRecipientNotice) {
+        if (!canEdit()) return
         val current = _state.value
         if (current.chosen == null) _state.value = current.copy(notice = notice)
     }
 
     private fun take(text: String, judged: Boolean) {
+        if (!canEdit()) return
         val wasChosen = _state.value.chosen != null
         fun show(notice: SendRecipientNotice?) {
             _state.value = SendRecipientState(text = text, rows = rowsFor(text), notice = notice)

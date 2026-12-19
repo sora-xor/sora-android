@@ -19,9 +19,9 @@ import jp.co.soramitsu.common.account.RecoveryPhrase
  * - BIP-32 secp256k1 path `m/44'/60'/0'/0/0`.
  * - Address: last 20 bytes of keccak256 of the uncompressed public key without its 0x04 prefix.
  *
- * Every byte array of secret material made here is wiped before it is dropped; the caller wipes
- * the private key it receives ([DerivedEthereumKey.destroy]). `BigInteger` copies made by the curve
- * arithmetic cannot be wiped on the JVM; they are short-lived and never stored.
+ * The caller wipes the returned private key ([DerivedEthereumKey.destroy]). Temporary child
+ * inputs, tweaks, digests and chain codes are cleared here, including on provider failures.
+ * JVM arithmetic and cryptographic providers may make their own copies.
  */
 object EthereumKeyDerivation {
 
@@ -76,25 +76,22 @@ object EthereumKeyDerivation {
 
     fun deriveFromSeed(seed: ByteArray, path: String = DEFAULT_PATH): DerivedEthereumKey {
         require(seed.size in 16..64) { "BIP32_SEED_INVALID" }
+        var key = ByteArray(32)
+        val chainCode = ByteArray(32)
         var digest = hmacSha512(BIP32_MASTER_KEY, seed)
-        var key = digest.copyOfRange(0, 32)
-        var chainCode = digest.copyOfRange(32, 64)
-        digest.fill(0)
         try {
+            digest.copyInto(key, endIndex = 32)
+            digest.copyInto(chainCode, startIndex = 32, endIndex = 64)
+            digest.fill(0)
             require(Secp256k1.isValidPrivateKey(key)) { "BIP32_MASTER_KEY_INVALID" }
             parsePath(path).forEach { index ->
-                val data = if (index >= HARDENED) {
-                    ByteArray(1) + key
-                } else {
-                    Secp256k1.publicKeyCompressed(key)
-                }
-                val input = data + ByteBuffer.allocate(4).putInt(index.toInt()).array()
-                digest = hmacSha512(chainCode, input)
-                data.fill(0)
-                input.fill(0)
+                digest = childDigest(key, chainCode, index)
                 val tweak = digest.copyOfRange(0, 32)
-                val tweakValue = BigInteger(1, tweak)
-                tweak.fill(0)
+                val tweakValue = try {
+                    BigInteger(1, tweak)
+                } finally {
+                    tweak.fill(0)
+                }
                 // BIP-32: such an index is invalid and the next one is meant; it happens with a
                 // probability below 2^-127, so the derivation refuses instead of skipping.
                 require(tweakValue < Secp256k1.order) { "BIP32_CHILD_KEY_INVALID" }
@@ -103,7 +100,7 @@ object EthereumKeyDerivation {
                 key.fill(0)
                 chainCode.fill(0)
                 key = EthHex.toFixed(child, 32)
-                chainCode = digest.copyOfRange(32, 64)
+                digest.copyInto(chainCode, startIndex = 32, endIndex = 64)
                 digest.fill(0)
             }
             val publicKey = Secp256k1.publicKeyUncompressed(key)
@@ -118,6 +115,23 @@ object EthereumKeyDerivation {
         } finally {
             chainCode.fill(0)
             digest.fill(0)
+        }
+    }
+
+    private fun childDigest(key: ByteArray, chainCode: ByteArray, index: Long): ByteArray {
+        // Build the BIP-32 message in a single owned array. Hardened steps
+        // include the parent private key, so clear it even when the MAC throws.
+        val input = ByteArray(37)
+        try {
+            if (index >= HARDENED) {
+                key.copyInto(input, destinationOffset = 1)
+            } else {
+                Secp256k1.publicKeyCompressed(key).copyInto(input)
+            }
+            ByteBuffer.wrap(input).putInt(33, index.toInt())
+            return hmacSha512(chainCode, input)
+        } finally {
+            input.fill(0)
         }
     }
 

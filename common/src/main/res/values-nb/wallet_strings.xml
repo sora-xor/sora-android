@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="common_akkadian">Gammelakkadisk</string>
-    <string name="wallet_transaction_status_unknown">Ukjent innsendingsstatus</string>
+    <string name="wallet_transaction_status_unknown">Ikke bekreftet</string>
     <string name="networks_title">Nettverk</string>
     <string name="network_history_counterparty">Adresse · %1$s</string>
     <string name="network_history_transaction_hash">Transaksjon · %1$s</string>
@@ -42,7 +42,7 @@
     <string name="wallet_technical_details">Tekniske detaljer</string>
     <string name="wallet_hide_details">Skjul tekniske detaljer</string>
     <string name="wallet_receive_notice">Send bare eiendeler på %1$s til denne adressen.</string>
-    <string name="wallet_submission_uncertain">Nettverket har ikke bekreftet utfallet. Se Aktivitet før du sender igjen for å unngå en dobbel overføring.</string>
+    <string name="wallet_submission_uncertain">Sjekk Activity og ikke send på nytt.</string>
     <string name="wallet_pending_notice">Overføringen er sendt inn. Statusen oppdateres i Aktivitet. Ikke send den på nytt mens du venter på bekreftelse.</string>
     <string name="wallet_submission_failed">Overføringen ble ikke fullført. Se Aktivitet før du prøver igjen.</string>
     <string name="wallet_google_explanation">Gjenopprett en kryptert sikkerhetskopi fra Google Drive, eller opprett en lommebok med en passordbeskyttet sikkerhetskopi i Google Drive.</string>

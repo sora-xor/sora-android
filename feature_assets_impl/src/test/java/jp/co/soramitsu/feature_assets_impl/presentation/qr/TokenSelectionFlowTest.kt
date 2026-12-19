@@ -78,4 +78,21 @@ class TokenSelectionFlowTest {
         val vm = vm(); runCurrent(); val previous = vm.state.value; store.clear(); assets.value = emptyList(); runCurrent()
         assertSame(previous, vm.state.value)
     }
+
+    @Test fun pastedIdentifierKeepsBothPrecisionAndDuplicateTickerWarning() = runTest {
+        val exact = BigDecimal("12.000000000000000001")
+        val other = xor.copy(token = xor.token.copy(id = "other-id", symbol = "xor"))
+        assets.value = listOf(xor.copy(balance = xor.balance.copy(transferable = exact)), other)
+        val vm = vm()
+        runCurrent()
+        val query = SearchTokenFilter("  XOR-ID\n", emptyList())
+        vm.onFilterChange(query)
+        assertEquals(query, vm.state.value.appliedFilter)
+        assertEquals(listOf("xor-id"), ids(vm))
+        assertEquals("12.000000000000000001 XOR", vm.state.value.list.single().assetAmount)
+        assertEquals(setOf("XOR"), vm.state.value.ambiguousSymbols)
+        assets.value = listOf(xor)
+        runCurrent()
+        assertTrue(vm.state.value.ambiguousSymbols.isEmpty())
+    }
 }

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="common_akkadian">Староаккадский</string>
-    <string name="wallet_transaction_status_unknown">Статус отправки неизвестен</string>
+    <string name="wallet_transaction_status_unknown">Не подтверждено</string>
     <string name="networks_title">Сети</string>
     <string name="network_history_counterparty">Адрес · %1$s</string>
     <string name="network_history_transaction_hash">Транзакция · %1$s</string>
@@ -38,7 +38,7 @@
     <string name="wallet_technical_details">Технические сведения</string>
     <string name="wallet_hide_details">Скрыть технические сведения</string>
     <string name="wallet_receive_notice">Отправляйте на этот адрес только активы сети %1$s.</string>
-    <string name="wallet_submission_uncertain">Сеть ещё не подтвердила результат. Перед повторной отправкой проверьте историю, чтобы избежать двойного перевода.</string>
+    <string name="wallet_submission_uncertain">Проверьте раздел «Активность» и не отправляйте перевод повторно.</string>
     <string name="wallet_pending_notice">Ваш перевод отправлен. Его статус будет обновляться в истории. Не отправляйте его повторно, пока ожидается подтверждение.</string>
     <string name="wallet_submission_failed">Перевод не завершён. Перед повторной попыткой проверьте историю.</string>
     <string name="wallet_google_explanation">Восстановите зашифрованную копию с Google Диска или создайте кошелёк с защищённой паролем копией на Google Диске.</string>

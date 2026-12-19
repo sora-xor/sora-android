@@ -36,7 +36,7 @@ import jp.co.soramitsu.androidfoundation.intent.ShareUtil
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.base.SoraBaseFragment
 import jp.co.soramitsu.common.domain.BottomBarController
-import jp.co.soramitsu.feature_assets_api.presentation.selectsearchtoken.SelectSearchTokenScreen
+import jp.co.soramitsu.feature_assets_api.presentation.selectsearchtoken.TransactionTokenPicker
 import jp.co.soramitsu.feature_assets_impl.presentation.components.compose.receiverequest.QrCodeMainScreen
 import jp.co.soramitsu.feature_assets_impl.presentation.components.compose.receiverequest.RequestTokenConfirmScreen
 import jp.co.soramitsu.feature_assets_impl.presentation.screens.scan.QRCodeScannerActivity
@@ -44,6 +44,7 @@ import jp.co.soramitsu.feature_assets_impl.presentation.screens.scan.ScanTextCon
 
 @AndroidEntryPoint
 class QRCodeFlowFragment : SoraBaseFragment<QRCodeFlowViewModel>() {
+    override val plainBackground: Boolean = true
 
     override val viewModel: QRCodeFlowViewModel by viewModels()
 
@@ -108,7 +109,7 @@ class QRCodeFlowFragment : SoraBaseFragment<QRCodeFlowViewModel>() {
                 },
                 receiveToken_onShareCodeClick = viewModel::onShareQrCodeInReceiveScreen,
                 receiveToken_onTryAgainClick = viewModel::onLoadReceiveScreenDataAgainClick,
-                requestToken_onUserAddressClick = viewModel::onUserAddressClickInReceiveScreen,
+                requestToken_onUserAddressClick = viewModel::onUserAddressClickInRequestScreen,
                 requestToken_onAmountChanged = viewModel::onRequestAmountChange,
                 requestToken_onTokenSelect = {
                     navController.navigate(QRCodeFlowRoute.SelectToken.route)
@@ -123,8 +124,8 @@ class QRCodeFlowFragment : SoraBaseFragment<QRCodeFlowViewModel>() {
 
         composable(route = QRCodeFlowRoute.SelectToken.route) {
             val filter = viewModel.selectTokenScreenState.collectAsStateWithLifecycle()
-            SelectSearchTokenScreen(
-                scrollState = scrollState,
+            TransactionTokenPicker(
+                selectedTokenId = viewModel.requestTokenScreenState.collectAsStateWithLifecycle().value.assetAmountInputState?.token?.id,
                 onAssetSelect = {
                     viewModel.onSelectToken(it)
                     navController.popBackStack()

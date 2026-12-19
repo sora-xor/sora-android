@@ -1,0 +1,25 @@
+<resources>
+    <string name="nexus_key_title">Signing key</string>
+    <string name="nexus_key_compare">Compare keys</string>
+    <string name="nexus_key_active">In use</string>
+    <string name="nexus_key_unavailable">Unavailable</string>
+    <string name="nexus_key_checking">Checking which ML-DSA keys Taira accepts…</string>
+    <string name="nexus_key_admission">Some ML-DSA keys are unavailable. Both Taira and its node must accept the key before you can use it.</string>
+    <string name="nexus_key_denied">Taira or its node does not accept this key. Choose a supported key before sending or receiving.</string>
+    <string name="nexus_key_policy_failed">Couldn’t verify which ML-DSA keys Taira accepts. Check your connection and try again.</string>
+    <string name="nexus_key_use">Use %1$s</string>
+    <string name="nexus_key_scope">Each key has its own address on %1$s. Switching leaves funds and history at the old address. Switch back to see them again.</string>
+    <string name="nexus_key_restore">When restoring this wallet, use the same recovery phrase and select the same key type on this network.</string>
+    <string name="nexus_key_ed">Default for everyday use. Compact signatures, QR codes and IrohaConnect. No post-quantum protection.</string>
+    <string name="nexus_key_secp">Compact ECDSA signatures for apps that require this curve. Supports QR codes. No IrohaConnect or post-quantum protection.</string>
+    <string name="nexus_key_ml65">Post-quantum signatures with less data than ML-DSA-87. Long addresses limit app support.</string>
+    <string name="nexus_key_ml87">Higher post-quantum security category than ML-DSA-65. The largest signatures and longest addresses.</string>
+    <string name="nexus_key_sizes">%1$,d-byte public key · %2$,d-byte signature</string>
+    <string name="nexus_key_text_only">This address is too long for a single QR code. Copy it as text. IrohaConnect requires Ed25519.</string>
+    <string name="nexus_key_show_full">Show full address</string>
+    <string name="nexus_key_hide_full">Shorten address</string>
+    <string name="nexus_key_pending">Wait for pending transfers on this network to finish before switching keys.</string>
+    <string name="nexus_key_legacy">This wallet cannot recreate the current address from the standard recovery phrase. To keep access, the key must stay the same.</string>
+    <string name="nexus_key_error">Couldn’t verify the new address. Check the selected wallet and try again.</string>
+    <string name="nexus_key_connect">IrohaConnect requires Ed25519. Open this network in your wallet and switch its signing key to Ed25519 to connect.</string>
+</resources>

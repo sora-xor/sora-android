@@ -157,6 +157,72 @@ class AssetsRepositoryTest {
     }
 
     @Test
+    fun reviewedFeeMustBeAnExactPositiveXorUnitCount() = runTest {
+        val key = Sr25519Keypair(byteArrayOf(1, 2), byteArrayOf(3, 4), byteArrayOf(5, 6))
+        for (value in listOf("0.0000000000000000079", "-1", "0", "1E+1000000000", "1E-1000000000")) {
+            val error = runCatching {
+                assetsRepository.observeTransfer(
+                    key, "from", "to", TestTokens.xorToken, BigDecimal.ONE, BigDecimal(value),
+                    validateSelectedWallet = {},
+                )
+            }.exceptionOrNull()
+            Assert.assertEquals(value, "SORA2_TRANSFER_REVIEWED_FEE_INVALID", error?.message)
+        }
+        Mockito.verifyNoInteractions(extrinsicManager)
+    }
+
+    @Test
+    fun transferRejectsOutOfRangeUnitsBeforeSigning() = runTest {
+        val key = Sr25519Keypair(byteArrayOf(1, 2), byteArrayOf(3, 4), byteArrayOf(5, 6))
+        val token = TestTokens.valToken.copy(precision = 2)
+        val overflow = BigDecimal("3402823669209384634633746074317682114.56")
+        val error = runCatching {
+            assetsRepository.observeTransfer(
+                key, "from", "to", token, overflow, BigDecimal.ONE, validateSelectedWallet = {},
+            )
+        }.exceptionOrNull()
+        Assert.assertEquals("SORA2_TRANSFER_AMOUNT_INVALID", error?.message)
+        for (amount in listOf(BigDecimal("1.239"), BigDecimal.ZERO, -BigDecimal.ONE, overflow)) {
+            val result = assetsRepository.transfer(key, "from", "to", token, amount)
+            Assert.assertEquals("SORA2_TRANSFER_AMOUNT_INVALID", result.exceptionOrNull()?.message)
+        }
+        Mockito.verifyNoInteractions(extrinsicManager)
+    }
+
+    @Test
+    fun reviewedTransferAcceptsTheLargestU128AndAWholeFeeWithTrailingZeros() = runTest {
+        val amount = BigDecimal(BigInteger.ONE.shiftLeft(128).subtract(BigInteger.ONE), 2)
+        val key = Sr25519Keypair(byteArrayOf(1, 2), byteArrayOf(3, 4), byteArrayOf(5, 6))
+        BDDMockito.given(
+            extrinsicManager.submitFeeQualifiedAndWatchExtrinsic(
+                BDDMockito.anyString(), any(), any(), BDDMockito.anyBoolean(), any(), any(), any(), any()
+            )
+        ).willReturn(ExtrinsicSubmitStatus(true, "txhash", "blockhash"))
+        val submitted = assetsRepository.observeTransfer(
+            key, "from", "to", TestTokens.valToken.copy(precision = 2),
+            amount.setScale(4), BigDecimal("0.000000000000000007000"), validateSelectedWallet = {},
+        )
+        Assert.assertTrue(submitted.success)
+    }
+
+    @Test
+    fun transferRejectsAnAmountThatWouldBeTruncatedOnChain() = runTest {
+        val key = Sr25519Keypair(byteArrayOf(1, 2), byteArrayOf(3, 4), byteArrayOf(5, 6))
+        val error = runCatching {
+            assetsRepository.observeTransfer(
+                key,
+                "from",
+                "to",
+                TestTokens.xorToken.copy(precision = 2),
+                BigDecimal("1.239"),
+                BigDecimal.ONE,
+                validateSelectedWallet = {},
+            )
+        }.exceptionOrNull()
+        Assert.assertEquals("SORA2_TRANSFER_AMOUNT_INVALID", error?.message)
+    }
+
+    @Test
     fun `observe transfer`() = runTest {
         val key = Sr25519Keypair(byteArrayOf(1, 2), byteArrayOf(3, 4), byteArrayOf(5, 6))
         BDDMockito.given(

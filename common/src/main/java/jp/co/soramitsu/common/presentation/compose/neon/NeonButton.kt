@@ -80,8 +80,8 @@ import jp.co.soramitsu.ui_core.component.button.properties.Order
 import jp.co.soramitsu.ui_core.resources.Dimens
 import jp.co.soramitsu.ui_core.theme.customTypography
 
-/** Button roles (design spec 7.1). One Primary, Swap or Safe button per screen. */
-enum class NeonVariant { Primary, Secondary, Tertiary, Swap, Safe, Destructive }
+/** Button roles (design spec 7.1). One primary action per screen. */
+enum class NeonVariant { Primary, Secondary, Tertiary, Swap, Safe, Destructive, Transaction }
 
 /**
  * The default shape: a slab with small corners. `CircleShape` means "round icon button" (minimum width = height),
@@ -105,7 +105,7 @@ private fun styleFor(variant: NeonVariant, n: NeonTokens, enabled: Boolean): Neo
         NeonButtonStyle(SolidColor(n.ctaDisabled), null, n.textDisabled, null)
     }
     return when (variant) {
-        NeonVariant.Primary -> filled(n.ctaPrimary)
+        NeonVariant.Primary, NeonVariant.Transaction -> filled(n.ctaPrimary)
         NeonVariant.Swap -> filled(n.ctaSwap)
         NeonVariant.Safe -> filled(n.ctaSafe)
         // A soft raised pad stands behind it; pressed, the pad is let into the surface.
@@ -131,7 +131,7 @@ private fun styleFor(variant: NeonVariant, n: NeonTokens, enabled: Boolean): Neo
 }
 
 /**
- * The app's button (design spec 7.1). Heights: [jp.co.soramitsu.ui_core.component.button.properties.Size]
+ * Transaction uses a flat primary fill with press feedback. Heights: [jp.co.soramitsu.ui_core.component.button.properties.Size]
  * Large 56, Small 40, ExtraSmall 32. Primary, Swap and Safe are slabs of cut glass, set down on the surface when
  * pressed; Secondary and Destructive are soft raised pads; Tertiary is its label alone. Disabled buttons need a
  * reason (in the label or in a line below).
@@ -163,6 +163,10 @@ fun NeonButton(
     val glass = (style.fill as? SolidColor)?.value?.takeIf { enabled }
     val padded = variant == NeonVariant.Secondary || variant == NeonVariant.Destructive
     val material = when {
+        variant == NeonVariant.Transaction && style.fill != null -> Modifier
+            .litPress(pressed, scale = .985f, motion = !fx.reduceMotion)
+            .background(style.fill, shape)
+            .then(if (pressed) Modifier.background(Color.Black.copy(alpha = .10f), shape) else Modifier)
         glass != null -> Modifier.litPress(pressed, scale = .985f, motion = !fx.reduceMotion).litCutGlass(glass, pressed, radius)
         padded && enabled -> Modifier.litPress(pressed, motion = !fx.reduceMotion).litPad(radius, elevation = 8.dp, pressed = pressed)
         style.fill != null -> Modifier.background(style.fill, shape)

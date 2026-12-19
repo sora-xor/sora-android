@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="common_akkadian">Староакадски</string>
-    <string name="wallet_transaction_status_unknown">Статус слања није познат</string>
+    <string name="wallet_transaction_status_unknown">Непотврђено</string>
     <string name="networks_title">Мреже</string>
     <string name="network_history_counterparty">Адреса · %1$s</string>
     <string name="network_history_transaction_hash">Трансакција · %1$s</string>
@@ -40,7 +40,7 @@
     <string name="wallet_technical_details">Технички детаљи</string>
     <string name="wallet_hide_details">Сакриј техничке детаље</string>
     <string name="wallet_receive_notice">На ову адресу шаљите само средства са мреже %1$s.</string>
-    <string name="wallet_submission_uncertain">Мрежа није потврдила исход. Пре поновног слања проверите активност да бисте избегли двоструки пренос.</string>
+    <string name="wallet_submission_uncertain">Проверите одељак Aktivnost и не шаљите поново.</string>
     <string name="wallet_pending_notice">Пренос је послат. Његов статус ће се ажурирати у активности. Не шаљите га поново док се чека потврда.</string>
     <string name="wallet_submission_failed">Пренос није завршен. Проверите активност пре поновног покушаја.</string>
     <string name="wallet_google_explanation">Вратите шифровану резервну копију са Google Drive-а или направите новчаник са резервном копијом заштићеном лозинком на Google Drive-у.</string>

@@ -253,7 +253,7 @@ class MigrationManagerProductionPathQualificationTest {
             keys.privateKey.fill(0)
             keys.nonce.fill(0)
         }
-        assertTrue(ciphertext.values.all { it.isNotEmpty() && !it.startsWith("v2:") })
+        assertTrue(ciphertext.values.all { it.isNotEmpty() && ':' !in it })
         val oldPreferences = context.getSharedPreferences(SORA_PREFERENCES, Context.MODE_PRIVATE)
         assertTrue(oldPreferences.edit().apply {
             putString(WalletPreferenceKeys.REGISTRATION_STATE, "REGISTRATION_FINISHED")
@@ -1336,7 +1336,7 @@ class MigrationManagerProductionPathQualificationTest {
         const val KEYSTORE_PROVIDER = "AndroidKeyStore"
         const val KEY_ALIAS = "key_alias"
         const val WRAPPED_AES_KEY = "secret_key"
-        const val AUTHENTICATED_ENVELOPE_PREFIX = "v2:"
+        const val AUTHENTICATED_ENVELOPE_PREFIX = "v3:"
         const val DERIVATION_VERSION = 1
         val RETAINED_SORA_MNEMONIC_WORD_COUNTS = setOf(15, 18, 21)
         const val REPOSITORY_INITIALIZATION_TIMEOUT_MILLIS = 30_000L

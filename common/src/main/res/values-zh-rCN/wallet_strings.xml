@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="common_akkadian">古阿卡德语</string>
-    <string name="wallet_transaction_status_unknown">提交状态未知</string>
+    <string name="wallet_transaction_status_unknown">未确认</string>
     <string name="networks_title">网络</string>
     <string name="network_history_counterparty">地址 · %1$s</string>
     <string name="network_history_transaction_hash">交易 · %1$s</string>
@@ -39,7 +39,7 @@
     <string name="wallet_technical_details">技术详情</string>
     <string name="wallet_hide_details">隐藏技术详情</string>
     <string name="wallet_receive_notice">请仅将%1$s上的资产发送到此地址。</string>
-    <string name="wallet_submission_uncertain">网络尚未确认结果。为避免重复转账，请在再次发送前检查活动记录。</string>
+    <string name="wallet_submission_uncertain">请查看「活动」，切勿重复发送。</string>
     <string name="wallet_pending_notice">您的转账已提交。状态将在活动记录中更新。等待确认期间请勿再次发送。</string>
     <string name="wallet_submission_failed">转账未完成。请在重试前检查活动记录。</string>
     <string name="wallet_google_explanation">从Google Drive恢复加密备份，或创建钱包并在Google Drive中保存受密码保护的备份。</string>

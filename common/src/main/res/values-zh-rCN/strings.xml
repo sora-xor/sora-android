@@ -78,6 +78,9 @@
   <string name="common_connecting">正在连接…</string>
   <string name="common_continue">继续</string>
   <string name="common_copied">复制到剪贴板</string>
+  <string name="receive_request_title">SORA2 请求</string>
+  <string name="receive_copy_address">复制地址</string>
+  <string name="receive_address_copied">已复制</string>
   <string name="common_create_qr_request">创建QR请求</string>
   <string name="common_currencies">货币</string>
   <string name="common_delete">删除</string>
@@ -427,7 +430,7 @@
   <string name="wallet_connect_account">账户</string>
   <string name="wallet_connect_done">已完成</string>
   <string name="wallet_market_refresh">刷新</string>
-  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">扫描此 QR 给我发送%s 。我的%s网络账户 ID： \n %s</string>
+  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">请通过 %2$s 网络发送 %1$s\n%3$s</string>
   <string name="wallet_receive_xor">收到XOR</string>
   <string name="wallet_redeemable">可赎回</string>
   <string name="wallet_scan_qr">扫描二维码</string>

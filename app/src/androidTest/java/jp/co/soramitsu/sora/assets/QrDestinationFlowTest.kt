@@ -54,37 +54,63 @@ class QrDestinationFlowTest {
     private fun node(id: Int) = compose.onNodeWithText(compose.activity.getString(id))
     private fun requestPage() { node(R.string.common_request).performClick(); compose.waitForIdle() }
     @Test fun receiveShareUsesReceiveHandlerOnly() {
-        show(); node(R.string.common_share).performScrollTo().performClick()
+        show(); node(R.string.common_share).assertIsDisplayed().performClick()
         compose.runOnIdle { verify(exactly = 1) { vm.onShareQrCodeInReceiveScreen() }; verify(exactly = 0) { vm.onShareQrCodeInRequestConfirmScreen() } }
     }
     @Test fun receiveAddressCopiesThroughTheReceiveHandler() {
         show(); compose.onNodeWithText(address).performScrollTo().performClick()
-        compose.runOnIdle { verify(exactly = 1) { vm.onUserAddressClickInReceiveScreen() } }
+        compose.runOnIdle { verify(exactly = 1) { vm.onUserAddressClickInReceiveScreen(address) } }
+    }
+    @Test fun requestAddressCopiesThroughTheRequestHandlerOnly() {
+        request.value = request.value.copy(untransformedUserAddress = "request-address")
+        show()
+        requestPage()
+        compose.onNodeWithText("request-address").performScrollTo().performClick()
+        compose.runOnIdle {
+            verify(exactly = 1) { vm.onUserAddressClickInRequestScreen("request-address") }
+            verify(exactly = 0) { vm.onUserAddressClickInReceiveScreen(any()) }
+        }
     }
     @Test fun incompleteReceiveCannotShare() {
-        receive.value = receive.value.copy(untransformedQrBitmap = null); show(); node(R.string.common_share).performScrollTo().assertIsNotEnabled().performClick()
+        receive.value = receive.value.copy(untransformedQrBitmap = null); show(); node(R.string.common_share).assertIsDisplayed().assertIsNotEnabled().performClick()
         compose.runOnIdle { verify(exactly = 0) { vm.onShareQrCodeInReceiveScreen() } }
     }
     @Test fun requestAmountIsPassedWithoutFloatingPointRounding() {
         show(); requestPage(); compose.onNode(hasSetTextAction()).performScrollTo().performTextReplacement("0.000000000000000001")
         compose.runOnIdle { verify(exactly = 1) { vm.onRequestAmountChange(match { it.compareTo(BigDecimal("0.000000000000000001")) == 0 }) } }
     }
+    @Test fun requestEditorUsesTheCurrentTokensPrecisionAfterSwitching() {
+        val sixDecimals = amount.copy(token = amount.token.copy(id = "six", precision = 6))
+        request.value = request.value.copy(assetAmountInputState = sixDecimals)
+        show()
+        requestPage()
+        fun enterFraction() {
+            compose.onNode(hasSetTextAction()).performScrollTo().performTextReplacement("0.0000001")
+            compose.waitForIdle()
+        }
+        enterFraction()
+        verify(exactly = 0) { vm.onRequestAmountChange(BigDecimal("0.0000001")) }
+        compose.runOnIdle { request.value = request.value.copy(assetAmountInputState = amount) }
+        compose.waitForIdle()
+        enterFraction()
+        verify(exactly = 1) { vm.onRequestAmountChange(BigDecimal("0.0000001")) }
+    }
     @Test fun creatingRequestLoadsConfirmationBeforeNavigating() {
-        show(); requestPage(); node(R.string.common_create_qr_request).performScrollTo().performClick()
+        show(); requestPage(); node(R.string.common_create_qr_request).assertIsDisplayed().performClick()
         compose.runOnIdle { verify(exactly = 1) { vm.onLoadRequestConfirmScreenDataAgainClick() }; assertEquals(QRCodeFlowRoute.ConfirmRequestByQRCode.route, nav.currentDestination?.route) }
     }
     @Test fun missingRequestAddressDisablesCreation() {
         request.value = request.value.copy(untransformedUserAddress = null); show(); requestPage()
-        node(R.string.common_create_qr_request).performScrollTo().assertIsNotEnabled().performClick()
+        node(R.string.common_create_qr_request).assertIsDisplayed().assertIsNotEnabled().performClick()
         compose.runOnIdle { verify(exactly = 0) { vm.onLoadRequestConfirmScreenDataAgainClick() }; assertEquals(QRCodeFlowRoute.MainScreen.route, nav.currentDestination?.route) }
     }
     @Test fun confirmationSharesThroughTheConfirmationHandlerOnly() {
-        show(QRCodeFlowRoute.ConfirmRequestByQRCode.route); node(R.string.common_share).performScrollTo().performClick()
+        show(QRCodeFlowRoute.ConfirmRequestByQRCode.route); node(R.string.common_share).assertIsDisplayed().performClick()
         compose.runOnIdle { verify(exactly = 1) { vm.onShareQrCodeInRequestConfirmScreen() }; verify(exactly = 0) { vm.onShareQrCodeInReceiveScreen() } }
     }
     @Test fun confirmationCopiesTheDisplayedRecipientThroughItsOwnHandler() {
         show(QRCodeFlowRoute.ConfirmRequestByQRCode.route); compose.onNodeWithText(address).performScrollTo().performClick()
-        compose.runOnIdle { verify(exactly = 1) { vm.onUserAddressClickInRequestConfirmScreen() }; verify(exactly = 0) { vm.onUserAddressClickInReceiveScreen() } }
+        compose.runOnIdle { verify(exactly = 1) { vm.onUserAddressClickInRequestConfirmScreen(address) }; verify(exactly = 0) { vm.onUserAddressClickInReceiveScreen(any()) } }
     }
     @Test fun confirmationAmountIsReadOnly() {
         show(QRCodeFlowRoute.ConfirmRequestByQRCode.route); compose.onNodeWithText("1.25").assertExists()
@@ -92,7 +118,7 @@ class QrDestinationFlowTest {
     }
     @Test fun clearingConfirmationBitmapDisablesStaleShare() {
         show(QRCodeFlowRoute.ConfirmRequestByQRCode.route); compose.runOnIdle { confirmation.value = confirmation.value.copy(untransformedQrBitmap = null) }
-        node(R.string.common_share).performScrollTo().assertIsNotEnabled().performClick()
+        node(R.string.common_share).assertIsDisplayed().assertIsNotEnabled().performClick()
         compose.runOnIdle { verify(exactly = 0) { vm.onShareQrCodeInRequestConfirmScreen() } }
     }
 }

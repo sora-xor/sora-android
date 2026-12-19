@@ -51,21 +51,33 @@ import jp.co.soramitsu.common.R
 
 /** Uses the immutable asset ID for the bundled XOR logo; other assets keep their catalogue artwork. */
 @Composable
-fun TokenBadge(assetId: String, symbol: String, uri: String?, size: Dp, modifier: Modifier = Modifier) {
+fun TokenBadge(
+    assetId: String,
+    symbol: String,
+    uri: String?,
+    size: Dp,
+    modifier: Modifier = Modifier,
+    besideSymbol: Boolean = false,
+) {
     Box(modifier.size(size).clip(CircleShape), contentAlignment = Alignment.Center) {
         if (assetId == AssetHolder.XOR_ASSET_ID || assetId == TairaTestnetContract.XOR_ASSET_DEFINITION_ID) {
             Image(painterResource(R.drawable.ic_0x0200000000000000000000000000000000000000000000000000000000000000),
                 contentDescription = null, modifier = Modifier.fillMaxSize())
         } else {
             val characters = if (size >= 36.dp) 6 else 4
-            val mark = if (symbol.length <= characters) symbol else symbol.take(characters - 2) + "…" + symbol.last()
+            val mark = when {
+                besideSymbol -> symbol.take(1)
+                symbol.length <= characters -> symbol
+                else -> symbol.take(characters - 2) + "…" + symbol.last()
+            }
             val markSize = with(LocalDensity.current) {
                 (size * minOf(.42f, 1.28f / mark.length.coerceAtLeast(1))).toSp()
             }
             val monogram: @Composable () -> Unit = {
-                Box(Modifier.fillMaxSize().background(MaterialTheme.neon.glassSolid), contentAlignment = Alignment.Center) {
+                val fill = if (besideSymbol) MaterialTheme.neon.redText.copy(alpha = .10f) else MaterialTheme.neon.glassSolid
+                Box(Modifier.fillMaxSize().background(fill), contentAlignment = Alignment.Center) {
                     Text(mark, modifier = Modifier.clearAndSetSemantics { }, color = MaterialTheme.neon.cyan, fontSize = markSize,
-                        fontWeight = FontWeight.Bold, maxLines = 1)
+                        fontWeight = FontWeight.Bold, lineHeight = markSize, maxLines = 1)
                 }
             }
             if (uri.isNullOrBlank() || uri == DEFAULT_ICON_URI) {

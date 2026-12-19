@@ -20,6 +20,8 @@ limitations under the License.
 package jp.co.soramitsu.feature_account_api.domain.interfaces
 
 import jp.co.soramitsu.common.account.SoraAccount
+import jp.co.soramitsu.common.nexus.NexusKeyAlgorithm
+import jp.co.soramitsu.common.nexus.WalletNetworkId
 import jp.co.soramitsu.common.resourses.Language
 import jp.co.soramitsu.feature_account_api.domain.model.OnboardingState
 import jp.co.soramitsu.common.account.SelectedAccountSigning
@@ -54,6 +56,23 @@ interface UserRepository {
     ): T
 
     suspend fun setCurSoraAccount(soraAccount: SoraAccount)
+
+    /** Derive a public address locally, without recording a choice or contacting a network. */
+    suspend fun previewNexusKey(
+        walletId: String,
+        networkId: WalletNetworkId,
+        expectedAddress: String,
+        algorithm: NexusKeyAlgorithm,
+    ): String
+
+    /** Switch one selected wallet's child account only if both addresses match its preview. */
+    suspend fun selectNexusKey(
+        walletId: String,
+        networkId: WalletNetworkId,
+        expectedAddress: String,
+        algorithm: NexusKeyAlgorithm,
+        previewAddress: String,
+    )
 
     fun flowCurSoraAccount(): Flow<SoraAccount>
 

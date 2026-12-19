@@ -37,6 +37,9 @@ class NexusSendFormTest {
     @Test fun `the button checks first, then names what is missing, then reviews`() {
         assertEquals(SendButton.Checking, on { copy(sendAvailable = false, sendChecking = true) }.copy(recipient = "", amount = "").button())
         assertEquals(SendButton.Checking, ready.copy(preparing = true).button())
+        val missing = on { copy(sendAvailable = false, xorQuantity = null, errorCode = "NEXUS_BALANCE_UNAVAILABLE") }
+        assertEquals(SendButton.BalanceUnavailable, missing.copy(recipient = "", amount = "").button())
+        assertEquals(SendButton.Checking, missing.copy(rechecking = true).button())
         assertEquals(SendButton.EnterRecipient, ready.copy(recipient = "", amount = "").button())
         assertEquals(SendButton.EnterAmount, ready.copy(amount = "").button())
         assertEquals(SendButton.EnterAmount, ready.copy(amount = "0").button())

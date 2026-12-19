@@ -316,7 +316,7 @@
   <string name="pooled_assets">𓅓𓈙 𓇋𓐍𓏏</string>
   <string name="profile_biometry_title">𓐍𓄿𓇋𓈖𓄡𓏏 𓋴𓅓𓈖𓂋𓈖</string>
   <string name="qr_code">QR 𓐍𓏏𓅓</string>
-  <string name="receive_tokens">𓈙𓋴𓊪 𓇋𓐍𓏏</string>
+  <string name="receive_tokens">SORA2 · 𓈙𓋴𓊪 𓇋𓐍𓏏</string>
   <string name="received_from_adar">𓈙𓋴𓊪 𓅓 ADAR</string>
   <string name="recipient_address">𓈙𓋴𓊪𓅱 𓋴𓏏𓈖𓎛𓋴𓃀</string>
   <string name="recovery_enter_passphrase_title">𓂋𓂧𓇋𓅓𓄡𓈖𓅱 𓈖𓎡 𓋴𓈙𓏏𓄿 𓅓𓂧𓅱𓋴𓐍𓄿</string>
@@ -408,7 +408,7 @@
   <string name="wallet_balance_locked">𓐍𓏏𓅓</string>
   <string name="wallet_balance_reserved">𓋴𓄿𓅱</string>
   <string name="wallet_bonded">𓍿𓋴</string>
-  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">𓈙𓂧𓏏𓇋𓏏 𓊪𓈖 QR 𓂋 𓉔𓄿𓃀 𓈖𓇋 %s. 𓈖𓇋 %s 𓇋𓄿𓂧𓏏𓈖𓏏𓅱𓄿𓅱𓏏 𓎛𓋴𓃀 𓂋𓈖:\n%s</string>
+  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">𓈙𓂧𓏏𓇋𓏏 𓊪𓈖 QR 𓂋 𓉔𓄿𓃀 𓈖𓇋 %1$s. 𓈖𓇋 %2$s 𓇋𓄿𓂧𓏏𓈖𓏏𓅱𓄿𓅱𓏏 𓎛𓋴𓃀 𓂋𓈖:\n%3$s</string>
   <string name="wallet_redeemable">𓈖𓎛𓅓</string>
   <string name="wallet_send_existential_warning_message">𓈖𓎡 𓉔𓄿𓃀𓐍𓏏 𓂋 𓂧𓂋 𓎛𓋴𓃀 𓅓 𓊪𓂋𓈖𓆓𓃀𓅱𓏏 𓈖𓈖𓏏𓏏 𓋴𓏏 𓂋 𓇋𓂋 𓂧𓅓𓆓 𓎛𓋴𓃀𓐍𓏏 𓐍𓂋𓇋 𓂋 𓈖𓅱𓈖𓈖 𓂋𓂧𓇋𓏏.</string>
   <string name="wallet_title">𓊪𓂋𓎛𓆓</string>

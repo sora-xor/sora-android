@@ -55,12 +55,11 @@ interface PolkaswapSubscriptionRepository {
     suspend fun getAvailableSources(tokenId1: String, tokenId2: String, dexId: Int): List<Market>
 
     suspend fun getSwapQuote(
-        tokenId1: String,
-        tokenId2: String,
+        tokenFrom: Token,
+        tokenTo: Token,
         amount: BigDecimal,
         swapVariant: WithDesired,
         markets: List<Market>,
-        feeToken: Token,
         dexId: Int,
     ): SwapQuote?
 

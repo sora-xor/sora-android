@@ -39,8 +39,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.Icon
 import androidx.compose.material.IconButton
@@ -73,18 +71,19 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
-import androidx.compose.ui.unit.sp
 import java.text.NumberFormat
 import java.util.Locale
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.domain.AssetHolder
 import jp.co.soramitsu.common.presentation.compose.TokenBadge
-import jp.co.soramitsu.common.presentation.compose.neon.FilledButton
+import jp.co.soramitsu.common.presentation.compose.neon.NeonButton
+import jp.co.soramitsu.common.presentation.compose.neon.NeonVariant
 import jp.co.soramitsu.common.presentation.compose.neon.TextButton
 import jp.co.soramitsu.common.presentation.compose.theme.neon.LocalFx
 import jp.co.soramitsu.common.util.testTagAsId
 import jp.co.soramitsu.ui_core.component.button.properties.Order
 import jp.co.soramitsu.ui_core.component.button.properties.Size
+import jp.co.soramitsu.ui_core.component.text.FittedText
 import jp.co.soramitsu.ui_core.lit.LocalLitPalette
 import jp.co.soramitsu.ui_core.sacred.SendScene
 import jp.co.soramitsu.ui_core.sacred.SendSceneView
@@ -120,7 +119,7 @@ enum class SendStatusStep(@StringRes val word: Int) {
     SUCCEEDED(R.string.common_sent),
     ;
 
-    /** The transfer is through, or nothing more is known of it: Done and Details are shown. */
+    /** The transfer has ended, or the network has no answer yet. The receipt actions are available. */
     val isEnd: Boolean get() = this >= UNKNOWN
 
     /** Whether the transfer has left the phone. */
@@ -199,7 +198,8 @@ fun SendStatusScreen(
     BoxWithConstraints(modifier.fillMaxSize().testTagAsId("send.status")) {
         // 331 dp is a token of 46 dp radius; a small phone takes what there is, and large text needs its room.
         val largeText = (LocalDensity.current.fontScale - 1f).coerceAtLeast(0f)
-        val side = min(min(SCENE_SIDE, maxWidth), maxHeight * (SCENE_SHARE / (1f + 0.4f * largeText)))
+        val compact = maxHeight < 560.dp || largeText >= 0.5f
+        val side = min(min(SCENE_SIDE, maxWidth), maxHeight * (SCENE_SHARE / (1f + 0.8f * largeText)))
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             Column(
                 modifier = Modifier
@@ -207,7 +207,7 @@ fun SendStatusScreen(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp)
-                    .padding(top = 48.dp, bottom = 12.dp),
+                    .padding(top = if (compact) 16.dp else 48.dp, bottom = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 SendSceneView(
@@ -217,7 +217,16 @@ fun SendStatusScreen(
                     modifier = Modifier.size(side),
                 ) { diameter -> TokenBadge(model.tokenId, model.symbol, model.tokenIcon, diameter) }
                 Spacer(Modifier.height(16.dp))
-                SendStatusText(model, motion)
+                // A pending or failed transfer needs its explanation before a long receipt amount.
+                if (model.message != null || compact) {
+                    SendStatusText(model, motion)
+                    Spacer(Modifier.height(16.dp))
+                    SendReceipt(model)
+                } else {
+                    SendReceipt(model)
+                    Spacer(Modifier.height(22.dp))
+                    SendStatusText(model, motion)
+                }
             }
             // Its place is kept from the start, so nothing moves when the send comes to its end.
             Box(
@@ -226,7 +235,7 @@ fun SendStatusScreen(
                     .heightIn(min = if (onDetails != null) BUTTONS_HEIGHT else BUTTON_HEIGHT)
                     .padding(start = 24.dp, top = 8.dp, end = 24.dp, bottom = 16.dp),
                 contentAlignment = Alignment.BottomCenter,
-            ) { if (step.isEnd) SendStatusButtons(motion, onDone, onDetails) }
+            ) { if (step.isEnd) SendStatusButtons(step, motion, onDone, onDetails) }
         }
         if (step.hasLeft && !step.isEnd) {
             IconButton(onClick = onClose, modifier = Modifier.align(Alignment.TopEnd).testTagAsId("send.status.close")) {
@@ -241,16 +250,16 @@ fun SendStatusScreen(
 }
 
 @Composable
-private fun SendStatusText(model: SendStatusModel, motion: Boolean) {
+private fun SendReceipt(model: SendStatusModel) {
     val ink = LocalLitPalette.current
     val typography = MaterialTheme.customTypography
-    val step = model.step
-    BasicText(
-        text = model.amount,
+    FittedText(
+        text = AnnotatedString(model.amount),
         modifier = Modifier.testTagAsId("send.status.amount"),
         style = typography.displayL.copy(color = ink.ink, textAlign = TextAlign.Center),
-        maxLines = 1,
-        autoSize = TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = typography.displayL.fontSize),
+        maxLines = Int.MAX_VALUE,
+        steps = 18,
+        smallest = typography.textM.fontSize,
     )
     val recipient = stringResource(R.string.common_recipient) + ", " + model.recipient
     Text(
@@ -265,7 +274,13 @@ private fun SendStatusText(model: SendStatusModel, motion: Boolean) {
         maxLines = 1,
         overflow = TextOverflow.MiddleEllipsis,
     )
-    Spacer(Modifier.height(22.dp))
+}
+
+@Composable
+private fun SendStatusText(model: SendStatusModel, motion: Boolean) {
+    val ink = LocalLitPalette.current
+    val typography = MaterialTheme.customTypography
+    val step = model.step
     val word = stringResource(step.word)
     Box(
         modifier = Modifier
@@ -291,16 +306,13 @@ private fun SendStatusText(model: SendStatusModel, motion: Boolean) {
     val elapsed = model.succeededAtMillis
         ?.takeIf { step == SendStatusStep.SUCCEEDED }
         ?.let { SendStatusFormat.elapsed(model.startedAtMillis, it, locale) }
-    // Its line is kept, so the word stands still when it comes.
-    Box(Modifier.padding(top = 2.dp).heightIn(min = 18.dp), contentAlignment = Alignment.Center) {
-        if (elapsed != null) {
-            Text(
-                text = stringResource(R.string.send_status_seconds, elapsed),
-                modifier = Modifier.testTagAsId("send.status.elapsed"),
-                style = typography.textXS,
-                color = ink.inkTertiary,
-            )
-        }
+    if (elapsed != null) {
+        Text(
+            text = stringResource(R.string.send_status_seconds, elapsed),
+            modifier = Modifier.padding(top = 2.dp).testTagAsId("send.status.elapsed"),
+            style = typography.textXS,
+            color = ink.inkTertiary,
+        )
     }
     model.message?.let { message ->
         Text(
@@ -337,7 +349,12 @@ private fun currentLocale(): Locale = LocalConfiguration.current.locales[0]
  * thinned over white would be pink.
  */
 @Composable
-private fun SendStatusButtons(motion: Boolean, onDone: () -> Unit, onDetails: (() -> Unit)?) {
+private fun SendStatusButtons(
+    step: SendStatusStep,
+    motion: Boolean,
+    onDone: () -> Unit,
+    onDetails: (() -> Unit)?,
+) {
     val place = remember { Animatable(if (motion) 0f else 1f) }
     LaunchedEffect(Unit) { place.animateTo(1f, tween(BUTTONS_MILLIS)) }
     Column(
@@ -346,11 +363,12 @@ private fun SendStatusButtons(motion: Boolean, onDone: () -> Unit, onDetails: ((
             .graphicsLayer { translationY = (1f - place.value) * BUTTONS_SLIDE.toPx() },
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        FilledButton(
+        NeonButton(
             modifier = Modifier.fillMaxWidth().testTagAsId("send.status.done"),
             size = Size.Large,
-            order = Order.PRIMARY,
-            text = stringResource(R.string.common_done),
+            variant = NeonVariant.Transaction,
+            maxLines = Int.MAX_VALUE,
+            text = stringResource(if (step == SendStatusStep.UNKNOWN) R.string.common_close else R.string.common_done),
             onClick = onDone,
         )
         if (onDetails != null) {
@@ -359,6 +377,7 @@ private fun SendStatusButtons(motion: Boolean, onDone: () -> Unit, onDetails: ((
                 size = Size.Large,
                 order = Order.SECONDARY,
                 text = stringResource(R.string.send_status_details),
+                maxLines = Int.MAX_VALUE,
                 onClick = onDetails,
             )
         }

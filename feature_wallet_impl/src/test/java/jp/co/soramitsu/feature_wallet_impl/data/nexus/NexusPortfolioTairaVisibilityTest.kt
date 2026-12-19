@@ -7,11 +7,13 @@ import io.mockk.mockk
 import jp.co.soramitsu.common.account.SoraAccount
 import jp.co.soramitsu.common.nexus.IrohaAddressCodec
 import jp.co.soramitsu.common.nexus.NexusAssetBalance
+import jp.co.soramitsu.common.nexus.NexusKeyAlgorithm
 import jp.co.soramitsu.common.nexus.NexusNetworks
 import jp.co.soramitsu.common.nexus.NexusToriiException
 import jp.co.soramitsu.common.nexus.NexusToriiReadClient
 import jp.co.soramitsu.common.nexus.NexusTransferHistoryItem
 import jp.co.soramitsu.common.nexus.NexusTransferHistorySlice
+import jp.co.soramitsu.common.nexus.TairaSigningPolicy
 import jp.co.soramitsu.common.nexus.TairaTestnetContract
 import jp.co.soramitsu.common.nexus.WalletNetworkId
 import jp.co.soramitsu.core_db.AppDatabase
@@ -34,6 +36,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -64,6 +67,57 @@ class NexusPortfolioTairaVisibilityTest {
         coEvery { torii.committedXorTransferPage(any(), any(), any(), any()) } returns
             NexusTransferHistorySlice(emptyList(), null)
         every { sendQualification.capabilitiesFor(any()) } returns NexusSendCapabilities.unavailable()
+    }
+
+    @Test
+    fun `restored ML account retains balance and history while admission changes on refresh`() = runTest {
+        val key = NexusKeyAlgorithm.ML_DSA_87
+        val network = NexusNetworks.taira
+        val account = taira.copy(
+            publicKey = "01".repeat(key.publicKeyBytes),
+            address = IrohaAddressCodec.encode(ByteArray(key.publicKeyBytes) { 1 }, network.chainDiscriminant),
+            derivationPath = key.path(network.derivationProfile),
+        )
+        fixture(listOf(account))
+        every { sendQualification.capabilitiesFor(any()) } returns QUALIFIED
+        coEvery { torii.getXorBalance(network, account.address) } returns
+            NexusAssetBalance(asset = TairaTestnetContract.XOR_ASSET_DEFINITION_ID, quantity = "2")
+        coEvery { torii.tairaSigningPolicy() } returns TairaSigningPolicy(true, false)
+        var rows = emptyList<NexusPortfolioBalance>()
+        backgroundScope.launch { repository.observeCurrentWallet().collect { rows = it } }
+        runCurrent()
+        assertEquals("2", rows.single().xorQuantity)
+        assertEquals(key, rows.single().keyAlgorithm)
+        assertEquals(TairaSigningPolicy.DENIED, rows.single().keyAccessError)
+        assertFalse(rows.single().sendAvailable)
+        coVerify { torii.committedXorTransferPage(network, account.address, any(), null) }
+
+        coEvery { torii.tairaSigningPolicy() } returns TairaSigningPolicy(true, true)
+        repository.refresh()
+        runCurrent()
+        assertNull(rows.single().keyAccessError)
+        assertTrue(rows.single().sendAvailable)
+
+        coEvery { torii.tairaSigningPolicy() } throws NexusToriiException("HTTP_503")
+        repository.refresh()
+        runCurrent()
+        assertEquals("2", rows.single().xorQuantity)
+        assertEquals(TairaSigningPolicy.UNAVAILABLE, rows.single().keyAccessError)
+        assertFalse(rows.single().sendAvailable)
+    }
+
+    @Test
+    fun `long Taira recipients remain reconcilable in the pending journal`() = runTest {
+        fixture()
+        val longAddress = IrohaAddressCodec.encode(
+            ByteArray(NexusKeyAlgorithm.ML_DSA_87.publicKeyBytes) { 2 }, NexusNetworks.taira.chainDiscriminant,
+        )
+        val send = pendingSend().copy(recipient = longAddress)
+        every { dao.observePortfolioPendingTransactions("wallet") } returns flowOf(listOf(send))
+        var rows = emptyList<NexusPortfolioBalance>()
+        backgroundScope.launch { repository.observeCurrentWallet().collect { rows = it } }
+        runCurrent()
+        assertEquals(listOf(send.localId), rows.single().pendingTransactions.map { it.localId })
     }
 
     @Test
@@ -812,6 +866,62 @@ class NexusPortfolioTairaVisibilityTest {
         assertEquals(listOf(fresh), rows.single().confirmedTransfers)
         assertFalse(rows.single().historyHasMore)
         assertFalse(rows.single().historyLoading)
+    }
+
+    @Test
+    fun `a failed history refresh keeps validated activity until a successful retry replaces it`() = runTest {
+        fixture()
+        val sent = NexusTransferHistoryItem("a".repeat(64), 1, "1", taira.address, taira.address)
+        var calls = 0
+        coEvery { torii.committedXorTransferPage(any(), any(), any(), null) } coAnswers {
+            when (calls++) {
+                0 -> NexusTransferHistorySlice(listOf(sent), null, setOf("sent"))
+                1 -> throw NexusToriiException("NEXUS_HISTORY_UNAVAILABLE")
+                else -> NexusTransferHistorySlice(emptyList(), null)
+            }
+        }
+        var rows = emptyList<NexusPortfolioBalance>()
+        backgroundScope.launch { repository.observeCurrentWallet().collect { rows = it } }
+        runCurrent()
+        assertEquals(listOf(sent), rows.single().confirmedTransfers)
+
+        repository.refresh()
+        runCurrent()
+        assertEquals("NEXUS_HISTORY_UNAVAILABLE", rows.single().historyErrorCode)
+        assertFalse(rows.single().historyLoading)
+        assertEquals(listOf(sent), rows.single().confirmedTransfers)
+        assertFalse(rows.single().historyHasMore)
+
+        repository.refresh()
+        runCurrent()
+        assertNull(rows.single().historyErrorCode)
+        assertTrue(rows.single().confirmedTransfers.isEmpty())
+        assertFalse(rows.single().historyHasMore)
+    }
+
+    @Test
+    fun `a failed read after an address change never restores the previous address's transfers`() = runTest {
+        fixture()
+        val accounts = MutableStateFlow(listOf(taira))
+        every { dao.observeEnabledNetworkAccounts("wallet") } returns accounts
+        val other = taira.copy(publicKey = "02".repeat(32), address = pendingSend().recipient)
+        val sent = NexusTransferHistoryItem("a".repeat(64), 1, "1", taira.address, taira.address)
+        coEvery { torii.committedXorTransferPage(any(), taira.address, any(), null) } returns
+            NexusTransferHistorySlice(listOf(sent), null)
+        coEvery { torii.getXorBalance(any(), other.address) } returns
+            NexusAssetBalance(asset = TairaTestnetContract.XOR_ASSET_DEFINITION_ID, quantity = "2")
+        coEvery { torii.committedXorTransferPage(any(), other.address, any(), null) } throws
+            NexusToriiException("NEXUS_HISTORY_UNAVAILABLE")
+        var rows = emptyList<NexusPortfolioBalance>()
+        backgroundScope.launch { repository.observeCurrentWallet().collect { rows = it } }
+        runCurrent()
+        assertEquals(listOf(sent), rows.single().confirmedTransfers)
+
+        accounts.value = listOf(other)
+        runCurrent()
+        assertEquals(other.address, rows.single().address)
+        assertEquals("NEXUS_HISTORY_UNAVAILABLE", rows.single().historyErrorCode)
+        assertTrue(rows.single().confirmedTransfers.isEmpty())
     }
 
     @Test

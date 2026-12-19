@@ -10,12 +10,15 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import jp.co.soramitsu.common.nexus.IrohaAddressCodec
 import jp.co.soramitsu.common.nexus.NexusNetwork
+import jp.co.soramitsu.common.nexus.NexusKeyAlgorithm
 import jp.co.soramitsu.common.nexus.NexusNetworks
 import jp.co.soramitsu.common.nexus.NexusQuantityContract
 import jp.co.soramitsu.common.nexus.NexusToriiException
 import jp.co.soramitsu.common.nexus.NexusToriiReadClient
 import jp.co.soramitsu.common.nexus.NexusTransferHistoryItem
 import jp.co.soramitsu.common.nexus.WalletNetworkId
+import jp.co.soramitsu.common.nexus.TairaSigningPolicy
+import jp.co.soramitsu.common.nexus.requireTairaSigning
 import jp.co.soramitsu.core_db.AppDatabase
 import jp.co.soramitsu.core_db.dao.WalletIdentityDao
 import jp.co.soramitsu.core_db.model.NetworkAccountLocal
@@ -69,6 +72,8 @@ data class NexusPortfolioBalance(
     val historyLoading: Boolean = false,
     /** Send is not offered yet only because the capability switches have not been read for this row. */
     val sendChecking: Boolean = false,
+    val keyAlgorithm: NexusKeyAlgorithm = NexusKeyAlgorithm.ED25519,
+    val keyAccessError: String? = null,
 )
 
 data class NexusPendingTransaction(
@@ -99,6 +104,14 @@ class NexusPortfolioRepository @Inject constructor(
      */
     private val capabilityReads = AtomicLong()
     private val capabilityRead = Mutex()
+
+    suspend fun tairaSigningPolicy() = torii.tairaSigningPolicy()
+
+    suspend fun previewKey(balance: NexusPortfolioBalance, algorithm: NexusKeyAlgorithm) =
+        userRepository.previewNexusKey(balance.walletId, balance.networkId, balance.address, algorithm)
+
+    suspend fun selectKey(balance: NexusPortfolioBalance, algorithm: NexusKeyAlgorithm, previewAddress: String) =
+        userRepository.selectNexusKey(balance.walletId, balance.networkId, balance.address, algorithm, previewAddress)
 
     fun refresh() {
         requests.update { PortfolioRequest(refreshGeneration = it.refreshGeneration + 1) }
@@ -214,6 +227,17 @@ class NexusPortfolioRepository @Inject constructor(
                 val scopedCache = readCache
                 val scopedBaseline = pageCountBaseline
                 val shownBefore = published.get()
+                // A new signing key owns another address. Show it immediately, even offline.
+                // No balance, history, send capability or pending overlay follows an old key.
+                if (inputs.accounts.any { account ->
+                        shownBefore.any { it.networkId.wireId == account.networkId && it.address != account.address }
+                    }) {
+                    val replacing = inputs.accounts.mapNotNull { account ->
+                        val row = shownBefore.singleOrNull { it.networkId.wireId == account.networkId } ?: return@mapNotNull null
+                        if (row.address == account.address) row else account.emptyBalance(NexusNetworks.require(row.networkId))
+                    }
+                    emit(RowsRead(inputs.refreshGeneration, stamp, replacing))
+                }
                 val reads = coroutineScope {
                     inputs.accounts.map { account ->
                         async {
@@ -359,6 +383,39 @@ class NexusPortfolioRepository @Inject constructor(
     private fun NexusPortfolioBalance.untilSendIsRead() =
         if (sendAvailable) copy(sendAvailable = false, sendChecking = true) else this
 
+    private fun NetworkAccountLocal.requireAlgorithm(network: NexusNetwork): NexusKeyAlgorithm {
+        val parsed = IrohaAddressCodec.parseAccount(address, network)
+        check(parsed.publicKeyHex == publicKey.lowercase() && derivationPath == parsed.algorithm.path(network.derivationProfile)) {
+            "NEXUS_NETWORK_ACCOUNT_IDENTITY_MISMATCH"
+        }
+        return parsed.algorithm
+    }
+
+    private fun NetworkAccountLocal.emptyBalance(network: NexusNetwork): NexusPortfolioBalance {
+        val algorithm = requireAlgorithm(network)
+        return NexusPortfolioBalance(
+            walletId = walletId,
+            networkId = network.id,
+            networkName = network.displayName,
+            isTestnet = network.isTestnet,
+            address = address,
+            keyAlgorithm = algorithm,
+            keyAccessError = TairaSigningPolicy.UNAVAILABLE.takeIf {
+                network.id == WalletNetworkId.TAIRA && algorithm.isPostQuantum
+            },
+            xorQuantity = null,
+            assetDefinitionId = null,
+            explorerBaseUrl = network.explorerBaseUrl,
+            sendAvailable = false,
+            pendingTransactions = emptyList(),
+            confirmedTransfers = emptyList(),
+            historyErrorCode = null,
+            errorCode = null,
+            networkLive = NexusNetworks.isLive(network),
+            sendChecking = NexusNetworks.isLive(network),
+        )
+    }
+
     /**
      * A network's row as soon as its balance is read: Send is decided exactly as before, from the
      * journal as stored, the network's feature switch, the send capabilities and a verified XOR
@@ -375,36 +432,21 @@ class NexusPortfolioRepository @Inject constructor(
     ): AccountRead {
         val id = checkNotNull(WalletNetworkId.fromWireId(account.networkId))
         val network = NexusNetworks.require(id)
-        val parsedAccount = IrohaAddressCodec.parse(
-            account.address,
-            network.chainDiscriminant,
-        )
-        check(
-            PUBLIC_KEY.matches(account.publicKey) &&
-                parsedAccount.publicKeyHex == account.publicKey.lowercase()
-        ) { "NEXUS_NETWORK_ACCOUNT_IDENTITY_MISMATCH" }
         if (!NexusNetworks.isLive(network)) {
-            return AccountRead(
-                account = account,
-                network = network,
-                row = NexusPortfolioBalance(
-                    walletId = walletId,
-                    networkId = id,
-                    networkName = network.displayName,
-                    isTestnet = network.isTestnet,
-                    address = account.address,
-                    xorQuantity = null,
-                    assetDefinitionId = null,
-                    explorerBaseUrl = network.explorerBaseUrl,
-                    sendAvailable = false,
-                    pendingTransactions = emptyList(),
-                    confirmedTransfers = emptyList(),
-                    historyErrorCode = null,
-                    errorCode = null,
-                    networkLive = false,
-                ),
-            )
+            return AccountRead(account = account, network = network, row = account.emptyBalance(network))
         }
+        val algorithm = account.requireAlgorithm(network)
+        // A revoked key still owns its history. Preserve that view, but never offer to fund
+        // an address whose signatures the current node and chain cannot both accept.
+        val keyAccessError = if (id == WalletNetworkId.TAIRA && algorithm.isPostQuantum) {
+            try {
+                torii.requireTairaSigning(algorithm)
+                null
+            } catch (error: IllegalStateException) {
+                if (error is CancellationException) throw error
+                error.message ?: TairaSigningPolicy.UNAVAILABLE
+            }
+        } else null
         val projection =
             NexusPendingOverlayValidator.projectForPortfolio(
                 transactions = inputs.pending.filter {
@@ -468,7 +510,7 @@ class NexusPortfolioRepository @Inject constructor(
                 cached.pages == 0 && it.assetDefinitionId == canonicalAssetDefinitionId
             }
             val sendCapabilities = sendQualification.capabilitiesFor(network)
-            val sendAvailable = portfolioAccess.allowsSends &&
+            val sendAvailable = keyAccessError == null && portfolioAccess.allowsSends &&
                 inputs.featureState.sendsEnabledFor(network.id) &&
                 sendCapabilities.supportsSend
             AccountRead(
@@ -480,6 +522,8 @@ class NexusPortfolioRepository @Inject constructor(
                     networkName = network.displayName,
                     isTestnet = network.isTestnet,
                     address = account.address,
+                    keyAlgorithm = algorithm,
+                    keyAccessError = keyAccessError,
                     xorQuantity = canonicalBalance,
                     assetDefinitionId = canonicalAssetDefinitionId,
                     explorerBaseUrl = network.explorerBaseUrl,
@@ -526,6 +570,8 @@ class NexusPortfolioRepository @Inject constructor(
                     networkName = network.displayName,
                     isTestnet = network.isTestnet,
                     address = account.address,
+                    keyAlgorithm = algorithm,
+                    keyAccessError = keyAccessError,
                     xorQuantity = null,
                     assetDefinitionId = null,
                     explorerBaseUrl = network.explorerBaseUrl,
@@ -593,10 +639,13 @@ class NexusPortfolioRepository @Inject constructor(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {
+            // Before the first fresh page, readBalance carries only this account's and asset's
+            // previously shown history. A failed refresh must not turn it into an empty page.
+            val previous = read.row.takeIf { cached.pages == 0 && it.confirmedTransfers.isNotEmpty() }
             HistoryResult(
-                items = cached.items,
+                items = previous?.confirmedTransfers ?: cached.items,
                 errorCode = error.diagnosticCode("NEXUS_HISTORY_UNAVAILABLE"),
-                hasMore = cached.hasMore,
+                hasMore = previous?.historyHasMore ?: cached.hasMore,
             )
         }
         return read.row.copy(
@@ -674,7 +723,6 @@ class NexusPortfolioRepository @Inject constructor(
     private companion object {
         /** Taira history requests one page of Recent activity may take; matches iOS. */
         const val MAX_HISTORY_REQUESTS_PER_PAGE = 12
-        val PUBLIC_KEY = Regex("^[0-9a-fA-F]{64}$")
         /** Below every refresh generation: no capability read has returned yet. */
         const val NO_CAPABILITY_READ = Long.MIN_VALUE
     }

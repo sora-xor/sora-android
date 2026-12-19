@@ -222,8 +222,7 @@ class LiquidityAddFragment : SoraBaseFragment<LiquidityAddViewModel>() {
                     )
                 }
                 val onReview: () -> Unit = {
-                    viewModel.onReviewClick()
-                    navController.navigate(LiquidityAddRoutes.confirm)
+                    if (viewModel.onReviewClick()) navController.navigate(LiquidityAddRoutes.confirm)
                 }
                 LiquidityAddScreen(
                     state = state.value,

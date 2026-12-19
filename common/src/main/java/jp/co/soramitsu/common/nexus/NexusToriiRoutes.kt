@@ -69,6 +69,9 @@ object NexusToriiRoutes {
     fun account(network: NexusNetwork, accountId: String): String =
         "${base(network)}/v1/accounts/${pathSegment(canonicalAccount(network, accountId))}"
 
+    internal fun accountAssetFilter(assetDefinitionId: String): String =
+        "asset = \"$assetDefinitionId\" and scope = \"global\""
+
     /** Current Torii collection query with an exact count and an opaque continuation cursor. */
     fun accountAssetPage(
         network: NexusNetwork,
@@ -79,7 +82,7 @@ object NexusToriiRoutes {
     ): String {
         requireTairaAsset(network, assetDefinitionId)
         require(limit in 1..MAX_PAGE_SIZE) { "NEXUS_INVALID_PAGE_SIZE" }
-        val filter = "asset = \"$assetDefinitionId\" and scope = \"global\""
+        val filter = accountAssetFilter(assetDefinitionId)
         val query = mutableListOf(
             "filter=${queryValue(filter)}",
             "limit=$limit",
@@ -87,6 +90,26 @@ object NexusToriiRoutes {
         )
         cursor?.let { query += "cursor=${queryValue(canonicalCursor(it))}" }
         return "${account(network, accountId)}/assets?${query.joinToString("&")}"
+    }
+
+    internal fun accountHistoryFilter(
+        assetDefinitionId: String,
+        transactionHash: String?,
+        committedBlockHeight: Long?,
+    ): String {
+        require(
+            committedBlockHeight == null || (committedBlockHeight > 0 && transactionHash != null)
+        ) { "NEXUS_INVALID_BLOCK_HEIGHT" }
+        val filters = mutableListOf(
+            "asset_definition_id = \"$assetDefinitionId\"",
+            "source = \"transaction\"",
+            "type = \"TRANSFER\"",
+            "status = \"SUCCESS\"",
+            "result_ok = true",
+        )
+        transactionHash?.let { filters += "tx_hash = \"${canonicalHash(it)}\"" }
+        committedBlockHeight?.let { filters += "block_height = $it" }
+        return filters.joinToString(" and ")
     }
 
     /**
@@ -110,20 +133,9 @@ object NexusToriiRoutes {
     ): String {
         requireTairaAsset(network, assetDefinitionId)
         require(limit in 1..100) { "NEXUS_INVALID_PAGE_SIZE" }
-        require(
-            committedBlockHeight == null || (committedBlockHeight > 0 && transactionHash != null)
-        ) { "NEXUS_INVALID_BLOCK_HEIGHT" }
-        val filters = mutableListOf(
-            "asset_definition_id = \"$assetDefinitionId\"",
-            "source = \"transaction\"",
-            "type = \"TRANSFER\"",
-            "status = \"SUCCESS\"",
-            "result_ok = true",
-        )
-        transactionHash?.let { filters += "tx_hash = \"${canonicalHash(it)}\"" }
-        committedBlockHeight?.let { filters += "block_height = $it" }
+        val filter = accountHistoryFilter(assetDefinitionId, transactionHash, committedBlockHeight)
         val query = mutableListOf(
-            "filter=${queryValue(filters.joinToString(" and "))}",
+            "filter=${queryValue(filter)}",
             "limit=$limit",
         )
         cursor?.let { query += "cursor=${queryValue(canonicalCursor(it))}" }

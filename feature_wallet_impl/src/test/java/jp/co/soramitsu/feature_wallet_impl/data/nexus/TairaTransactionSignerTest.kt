@@ -39,20 +39,64 @@ class TairaTransactionSignerTest {
             putJsonObject("decision") { put("status", "accepted"); putJsonObject("value") { put("program_revision", JsonNull); putJsonObject("debit_source") { put("kind", "account"); put("value", authority) } } }
         }.toString().toByteArray()
     }, now = { now })
-    private fun request(): NexusTransferSigningRequest {
-        val derived = IrohaKeyDerivation.derive(phrase, NexusNetworks.taira)
+    private fun request(algorithm: NexusKeyAlgorithm = NexusKeyAlgorithm.ED25519): NexusTransferSigningRequest {
+        val derived = IrohaKeyDerivation.derive(phrase, NexusNetworks.taira, algorithm = algorithm)
         return try {
             NexusTransferSigningRequest(NexusNetworks.taira, NetworkAccountLocal("wallet", "taira", TairaTransferCodec.hex(derived.publicKey),
-                derived.address, NexusNetworks.taira.derivationPath, 1, true), derived.address, TairaTestnetContract.XOR_ASSET_DEFINITION_ID, "1")
+                derived.address, derived.derivationPath, 1, true), derived.address, TairaTestnetContract.XOR_ASSET_DEFINITION_ID, "1")
         } finally { derived.destroy() }
     }
+    private var policy = TairaSigningPolicy(false, false)
     private fun signer(): TairaTransactionSigner {
         every { wallet.substrateAddress } returns "wallet"
         coEvery { users.getSoraAccount("wallet") } returns wallet
         coEvery { credentials.retrieveMnemonic(wallet) } returns phrase
         coEvery { credentials.isExplicitWatchOnly(wallet) } returns false
-        return TairaTransactionSigner(credentials, users, client) { now }
+        return TairaTransactionSigner(credentials, users, client, TairaSigningPolicySource { policy }) { now }
     }
+    @Test fun `secp256k1 account can quote and sign to either admitted key`() = runBlocking {
+        val signer = signer()
+        val secp = request(NexusKeyAlgorithm.SECP256K1)
+        for (request in listOf(secp, secp.copy(recipient = request().recipient), request().copy(recipient = secp.recipient))) {
+            val quote = signer.quote(request)
+            val signed = signer.sign(request, quote)
+            assertEquals(64, signed.transactionHash.length)
+        }
+        assertEquals(3, requests)
+    }
+
+    @Test fun `denied signing algorithms and mismatched paths cannot authenticate fee requests`() = runBlocking {
+        val signer = signer()
+        val secp = request(NexusKeyAlgorithm.SECP256K1)
+        val denied = request(NexusKeyAlgorithm.ML_DSA_65)
+        for (invalid in listOf(denied, secp.copy(recipient = denied.recipient),
+            secp.copy(account = secp.account.copy(derivationPath = NexusNetworks.taira.derivationPath)))) {
+            assertTrue(runCatching { signer.quote(invalid) }.isFailure)
+        }
+        assertEquals(0, requests)
+    }
+    @Test fun `admitted ML-DSA keys sign and authenticate mixed transfers and policy changes invalidate review`() = runBlocking {
+        val signer = signer()
+        val ed = request()
+        policy = TairaSigningPolicy(true, true)
+        for (key in listOf(NexusKeyAlgorithm.ML_DSA_65, NexusKeyAlgorithm.ML_DSA_87)) {
+            val ml = request(key)
+            for (transfer in listOf(ml, ed.copy(recipient = ml.recipient), ml.copy(recipient = ed.recipient))) {
+                val quote = signer.quote(transfer)
+                val signed = signer.sign(transfer, quote)
+                assertEquals(64, signed.transactionHash.length)
+                assertTrue(signed.noritoBytes.size > key.publicKeyBytes)
+            }
+        }
+        assertEquals(6, requests)
+        val ml = request(NexusKeyAlgorithm.ML_DSA_87)
+        val outstanding = signer.quote(ml)
+        policy = TairaSigningPolicy(true, false)
+        assertEquals(TairaSigningPolicy.DENIED, runCatching { signer.quote(ml) }.exceptionOrNull()?.message)
+        assertTrue(runCatching { signer.sign(ml, outstanding) }.isFailure)
+        assertEquals(7, requests)
+    }
+
     @Test fun `requoted draft is stable and can be signed only once`() = runBlocking {
         val signer = signer(); val request = request()
         val quote = signer.quote(request)

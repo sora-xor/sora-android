@@ -35,8 +35,14 @@ object SignWrapper {
                             "Sr25519Keypair is needed to sign with SR25519"
                         }
 
-                        val signature = Sr25519JNI.sign(keypair.publicKey, keypair.privateKey + keypair.nonce, message)
-                        SignatureWrapper.Sr25519(signature = signature)
+                        val packed = keypair.privateKey + keypair.nonce
+                        try {
+                            val signature = Sr25519JNI.sign(keypair.publicKey, packed, message)
+                            check(signature !== packed) { "Unexpected signing output alias" }
+                            SignatureWrapper.Sr25519(signature = signature)
+                        } finally {
+                            packed.fill(0)
+                        }
                     }
 
                     EncryptionType.ED25519 -> {

@@ -19,47 +19,42 @@ limitations under the License.
 
 package jp.co.soramitsu.feature_polkaswap_impl.presentation.components.compose
 
-import jp.co.soramitsu.common.presentation.compose.neon.safemode.LocalSelectedAccountReadOnly
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Divider
-import androidx.compose.material.Icon
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import jp.co.soramitsu.common.R
+import jp.co.soramitsu.common.domain.AssetAmountInputState
 import jp.co.soramitsu.common.domain.Market
-import jp.co.soramitsu.common.presentation.compose.components.DetailsItem
-import jp.co.soramitsu.common.presentation.compose.components.DetailsItemNetworkFee
+import jp.co.soramitsu.common.presentation.compose.TokenBadge
 import jp.co.soramitsu.common.presentation.compose.components.TransactionResultBadgeOverlay
 import jp.co.soramitsu.common.presentation.compose.components.previewAssetAmountInputState
+import jp.co.soramitsu.common.presentation.compose.components.transactionSurface
+import jp.co.soramitsu.common.presentation.compose.neon.NeonButton
+import jp.co.soramitsu.common.presentation.compose.neon.NeonVariant
+import jp.co.soramitsu.common.presentation.compose.neon.safemode.LocalSelectedAccountReadOnly
 import jp.co.soramitsu.common.presentation.compose.states.ButtonState
+import jp.co.soramitsu.common.presentation.compose.theme.neon.neon
 import jp.co.soramitsu.feature_polkaswap_impl.presentation.states.SwapMainState
 import jp.co.soramitsu.feature_polkaswap_impl.presentation.states.defaultSwapDetailsState
-import jp.co.soramitsu.common.presentation.compose.neon.FilledPolkaswapButton as FilledButton
 import jp.co.soramitsu.ui_core.component.button.LoaderWrapper
-import jp.co.soramitsu.ui_core.component.button.properties.Order
 import jp.co.soramitsu.ui_core.component.button.properties.Size
-import jp.co.soramitsu.common.presentation.compose.neon.OpaqueContentCard as ContentCard
+import jp.co.soramitsu.ui_core.component.text.FittedText
 import jp.co.soramitsu.ui_core.resources.Dimens
 import jp.co.soramitsu.ui_core.theme.customColors
 import jp.co.soramitsu.ui_core.theme.customTypography
@@ -69,128 +64,87 @@ internal fun SwapConfirmScreen(
     state: SwapMainState,
     onConfirmClick: () -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = Dimens.x2)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .wrapContentHeight(),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .wrapContentHeight()
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .wrapContentHeight(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .wrapContentHeight()
-                    ) {
-                        SwapAmountSquare(
-                            modifier = Modifier.weight(1f),
-                            state = state.tokenFromState,
-                        )
-                        Divider(color = Color.Transparent, modifier = Modifier.width(Dimens.x1))
-                        SwapAmountSquare(
-                            modifier = Modifier.weight(1f),
-                            state = state.tokenToState,
-                        )
-                    }
-                    Icon(
-                        modifier = Modifier
-                            .size(size = Dimens.x3)
-                            .rotate(-90f),
-                        painter = painterResource(id = R.drawable.ic_neu_chevron_down_fill),
-                        tint = MaterialTheme.customColors.fgSecondary,
-                        contentDescription = null
-                    )
-                }
-                Divider(color = Color.Transparent, modifier = Modifier.height(Dimens.x3))
-                Text(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .wrapContentHeight(),
-                    textAlign = TextAlign.Center,
-                    text = state.confirmText,
-                    color = MaterialTheme.customColors.fgPrimary,
-                    style = MaterialTheme.customTypography.paragraphS,
-                )
-                Divider(color = Color.Transparent, modifier = Modifier.height(Dimens.x2))
-                ContentCard(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .wrapContentHeight(),
-                    innerPadding = PaddingValues(Dimens.x3),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .wrapContentHeight()
-                    ) {
-                        DetailsItem(
-                            text = stringResource(id = state.details.minmaxTitle),
-                            hint = stringResource(id = state.details.minmaxHint),
-                            value1 = state.details.minmaxValue,
-                            value2 = state.details.minmaxValueFiat,
-                        )
-                        Spacer(modifier = Modifier.size(Dimens.x2))
-                        DetailsItemNetworkFee(
-                            fee = state.details.transactionFee,
-                            feeFiat = state.details.transactionFeeFiat,
-                        )
-                        if (state.details.priceFromToTitle.isNotEmpty()) {
-                            Spacer(modifier = Modifier.size(Dimens.x2))
-                            DetailsItem(
-                                text = state.details.priceFromToTitle,
-                                value1 = state.details.priceFromTo,
-                            )
-                        }
-                        if (state.details.priceToFromTitle.isNotEmpty()) {
-                            Spacer(modifier = Modifier.size(Dimens.x2))
-                            DetailsItem(
-                                text = state.details.priceToFromTitle,
-                                value1 = state.details.priceToFrom,
-                            )
-                        }
-                    }
-                }
-                Divider(color = Color.Transparent, modifier = Modifier.height(Dimens.x2))
-                SwapMarketSlippageSelector(
-                    market = stringResource(id = state.market.titleResource),
-                    slippage = "${state.slippage}%",
-                    isMarketSelectorEnabled = false,
-                    isSlippageSelectorEnabled = false,
-                    onMarketClick = {},
-                    onSlippageClick = {},
-                )
-                Divider(color = Color.Transparent, modifier = Modifier.height(Dimens.x3))
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        SwapPage(
+            action = {
                 LoaderWrapper(
                     modifier = Modifier.fillMaxWidth(),
                     loading = state.confirmButtonState.loading,
                     loaderSize = Size.Large,
-                ) { modifier, elevation ->
-                    FilledButton(
+                ) { modifier, _ ->
+                    NeonButton(
                         modifier = modifier,
                         enabled = state.confirmButtonState.enabled && !LocalSelectedAccountReadOnly.current,
                         size = Size.Large,
-                        order = Order.PRIMARY,
+                        variant = NeonVariant.Transaction,
+                        maxLines = Int.MAX_VALUE,
                         text = state.confirmButtonState.text,
                         onClick = onConfirmClick,
                     )
                 }
+            },
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.transactionSurface, RoundedCornerShape(Dimens.x2))
+                    .padding(horizontal = Dimens.x2),
+            ) {
+                SwapReviewAmount(
+                    label = stringResource(R.string.swap_pay_label),
+                    state = state.tokenFromState,
+                    estimated = state.details.minmaxValue.isNotBlank() && state.details.minmaxTitle == R.string.polkaswap_maximum_sold,
+                )
+                Divider(color = MaterialTheme.neon.hairline)
+                SwapReviewAmount(
+                    label = stringResource(R.string.swap_receive_label),
+                    state = state.tokenToState,
+                    estimated = state.details.minmaxValue.isNotBlank() && state.details.minmaxTitle == R.string.polkaswap_minimum_received,
+                )
             }
-            state.confirmResult?.let { badge ->
-                TransactionResultBadgeOverlay(badge)
+            SwapMarketSlippageSelector(
+                market = stringResource(id = state.market.titleResource),
+                slippage = "${state.slippage}%",
+                isMarketSelectorEnabled = false,
+                isSlippageSelectorEnabled = false,
+                onMarketClick = {},
+                onSlippageClick = {},
+            )
+            SwapQuote(state.details, limitExplanation = state.confirmText.text)
+        }
+        state.confirmResult?.let { badge -> TransactionResultBadgeOverlay(badge) }
+    }
+}
+
+/** Each side gets a full line so the exact decimal and symbol can wrap together on small phones. */
+@Composable
+private fun SwapReviewAmount(label: String, state: AssetAmountInputState?, estimated: Boolean) {
+    if (state == null) return
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = Dimens.x2),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TokenBadge(state.token.id, state.token.symbol, state.token.iconFile, Dimens.x5, besideSymbol = true)
+        Column(Modifier.weight(1f).padding(start = Dimens.x1_5)) {
+            Text(
+                label,
+                style = MaterialTheme.customTypography.textXSBold,
+                color = MaterialTheme.customColors.fgSecondary,
+            )
+            val amount = "${state.amount?.toPlainString() ?: "—"} ${state.token.symbol}"
+            FittedText(
+                text = AnnotatedString(if (estimated) "≈ $amount" else amount),
+                style = MaterialTheme.customTypography.displayM.copy(color = MaterialTheme.customColors.fgPrimary),
+                maxLines = Int.MAX_VALUE,
+                steps = 10,
+                smallest = MaterialTheme.customTypography.textS.fontSize,
+            )
+            if (state.amountFiat.isNotBlank()) {
+                Text(
+                    state.amountFiat,
+                    style = MaterialTheme.customTypography.textS,
+                    color = MaterialTheme.customColors.fgSecondary,
+                )
             }
         }
     }

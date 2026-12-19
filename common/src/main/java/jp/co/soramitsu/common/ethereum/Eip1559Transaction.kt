@@ -76,14 +76,15 @@ class Eip1559Transaction(
          * was signed for, and its hash. Throws [IllegalArgumentException] when [raw] is not one.
          */
         fun readSigned(raw: ByteArray): SavedEthTransaction {
-            require(raw.size > 1 && raw[0] == TYPE) { "ETH_TX_INVALID" }
-            val items = Rlp.readList(raw, 1)
+            val encoded = raw.copyOf()
+            require(encoded.size > 1 && encoded[0] == TYPE) { "ETH_TX_INVALID" }
+            val items = Rlp.readList(encoded, 1)
             require(items.size == 12 && items[8] == null && items.withIndex().all { (index, item) -> index == 8 || item != null }) {
                 "ETH_TX_INVALID"
             }
             fun scalar(index: Int): BigInteger = BigInteger(1, checkNotNull(items[index]))
             val chainId = scalar(0)
-            require(chainId.bitLength() < 63 && checkNotNull(items[10]).size <= 32 && checkNotNull(items[11]).size <= 32) { "ETH_TX_INVALID" }
+            require(chainId.bitLength() <= 63 && checkNotNull(items[10]).size <= 32 && checkNotNull(items[11]).size <= 32) { "ETH_TX_INVALID" }
             val transaction = Eip1559Transaction(
                 chainId = chainId.toLong(),
                 nonce = scalar(1),
@@ -96,11 +97,16 @@ class Eip1559Transaction(
             )
             val parity = scalar(9)
             require(parity <= BigInteger.ONE) { "ETH_TX_INVALID" }
-            val signature = EthSignature(EthHex.toFixed(scalar(10), 32), EthHex.toFixed(scalar(11), 32), parity.toInt())
+            val r = scalar(10)
+            val s = scalar(11)
+            val signature = EthSignature(EthHex.toFixed(r, 32), EthHex.toFixed(s, 32), parity.toInt())
             // Exactly the bytes the wallet writes for these fields: canonical lengths and scalars,
             // an empty access list, nothing else.
-            require(transaction.signedSerialized(signature).contentEquals(raw)) { "ETH_TX_INVALID" }
+            require(transaction.signedSerialized(signature).contentEquals(encoded)) { "ETH_TX_INVALID" }
+            val publicKey = EthereumSigner.recoverPublicKey(transaction.signingHash(), signature)
+                ?: throw IllegalArgumentException("ETH_TX_INVALID")
             return SavedEthTransaction(
+                from = EthAddress.fromPublicKey(publicKey),
                 chainId = chainId,
                 nonce = transaction.nonce,
                 maxPriorityFeePerGas = transaction.maxPriorityFeePerGas,
@@ -109,7 +115,7 @@ class Eip1559Transaction(
                 to = transaction.to,
                 value = transaction.value,
                 data = transaction.data,
-                hash = raw.keccak256(),
+                hash = encoded.keccak256(),
             )
         }
     }
@@ -117,6 +123,7 @@ class Eip1559Transaction(
 
 /** The fields of a saved signed transaction that say what it does (see [Eip1559Transaction.readSigned]). */
 class SavedEthTransaction(
+    val from: ByteArray,
     val chainId: BigInteger,
     val nonce: BigInteger,
     val maxPriorityFeePerGas: BigInteger,

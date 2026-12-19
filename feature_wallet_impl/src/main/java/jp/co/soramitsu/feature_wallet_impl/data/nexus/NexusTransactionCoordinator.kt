@@ -20,6 +20,7 @@ import jp.co.soramitsu.common.nexus.NexusToriiException
 import jp.co.soramitsu.common.nexus.NexusToriiFailureCategory
 import jp.co.soramitsu.common.nexus.NexusTransactionHash
 import jp.co.soramitsu.common.nexus.TairaTestnetContract
+import jp.co.soramitsu.common.nexus.requireTairaSigning
 import jp.co.soramitsu.common.nexus.WalletNetworkId
 import jp.co.soramitsu.core_db.AppDatabase
 import jp.co.soramitsu.core_db.dao.WalletIdentityDao
@@ -190,7 +191,7 @@ class NexusTransactionCoordinator internal constructor(
         check(!isSending(request.walletId, request.networkId)) { NEXUS_SEND_UNDER_WAY }
         val account = requireActiveAccount(request.walletId, request.networkId)
         val canonicalRecipient =
-            IrohaAddressCodec.parse(request.recipient, network.chainDiscriminant).address
+            IrohaAddressCodec.parseAccount(request.recipient, network).address
         val canonicalAmount = canonicalPositiveQuantity(request.amount)
         requireNetworkXorQuantity(network, canonicalAmount)
 
@@ -322,10 +323,7 @@ class NexusTransactionCoordinator internal constructor(
             "NEXUS_ACCOUNT_CHANGED"
         }
         check(
-            IrohaAddressCodec.parse(
-                prepared.canonicalRecipient,
-                network.chainDiscriminant,
-            ).address == prepared.signingRequest.recipient
+            IrohaAddressCodec.parseAccount(prepared.canonicalRecipient, network).address == prepared.signingRequest.recipient
         ) { "NEXUS_RECIPIENT_CHANGED" }
         check(prepared.canonicalAmount == prepared.signingRequest.amount) {
             "NEXUS_AMOUNT_CHANGED"
@@ -426,6 +424,12 @@ class NexusTransactionCoordinator internal constructor(
         onHandedOver: (NexusHandOver) -> Unit,
     ) {
         val request = prepared.request
+        if (network.id == WalletNetworkId.TAIRA) {
+            torii.requireTairaSigning(
+                IrohaAddressCodec.parseAccount(prepared.signingRequest.account.address, network).algorithm,
+                IrohaAddressCodec.parseAccount(prepared.canonicalRecipient, network).algorithm,
+            )
+        }
         WalletMutationCoordinator.withLock {
             val transportState = featureManager.getStateForNetwork(request.networkId)
             requireSendEnabled(transportState, request.networkId)
@@ -674,19 +678,14 @@ class NexusTransactionCoordinator internal constructor(
             "NEXUS_NETWORK_ACCOUNT_IDENTITY_MISMATCH"
         }
         val network = requireNetwork(networkId)
+        val parsedAddress = IrohaAddressCodec.parseAccount(account.address, network)
         check(
-            account.derivationPath == network.derivationPath &&
+            account.derivationPath == parsedAddress.algorithm.path(network.derivationProfile) &&
                 account.derivationVersion == identity.derivationVersion &&
                 account.derivationVersion == SUPPORTED_DERIVATION_VERSION
         ) { "NEXUS_NETWORK_ACCOUNT_DERIVATION_MISMATCH" }
-        val parsedAddress = IrohaAddressCodec.parse(
-            account.address,
-            network.chainDiscriminant,
-        )
         check(
-            account.publicKey == account.publicKey.lowercase() &&
-                ACCOUNT_PUBLIC_KEY.matches(account.publicKey) &&
-                parsedAddress.publicKeyHex == account.publicKey
+            parsedAddress.publicKeyHex == account.publicKey
         ) { "NEXUS_NETWORK_ACCOUNT_KEY_MISMATCH" }
         return account
     }
@@ -871,7 +870,6 @@ class NexusTransactionCoordinator internal constructor(
     )
 
     private companion object {
-        val ACCOUNT_PUBLIC_KEY = Regex("^[0-9a-f]{64}$")
         val TERMINAL_STATES = setOf("FINALIZED", "REJECTED")
         val NEXUS_PENDING_STATES = setOf(
             "SUBMITTED",

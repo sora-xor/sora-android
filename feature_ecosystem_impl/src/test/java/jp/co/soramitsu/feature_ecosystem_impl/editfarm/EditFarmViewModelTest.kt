@@ -20,6 +20,7 @@ import jp.co.soramitsu.common.util.NumbersFormatter
 import jp.co.soramitsu.common.util.StringPair
 import jp.co.soramitsu.demeter.domain.DemeterFarmingBasicPool
 import jp.co.soramitsu.demeter.domain.DemeterFarmingInteractor
+import jp.co.soramitsu.demeter.domain.DemeterFarmingPool
 import jp.co.soramitsu.feature_assets_api.domain.AssetsInteractor
 import jp.co.soramitsu.feature_assets_api.presentation.AssetsRouter
 import jp.co.soramitsu.feature_assets_api.presentation.TransactionScreen
@@ -77,10 +78,17 @@ class EditFarmViewModelTest {
     private var feeOffline = false
     private var feeNeedsAppUpdate = false
 
-    private fun TestScope.screen(): EditFarmViewModel {
+    private fun TestScope.screen(
+        owned: BigDecimal = BigDecimal.TEN,
+        staked: BigDecimal? = null,
+        withdrawFee: BigDecimal = BigDecimal("0.0009"),
+        feePercent: Double = 1.0,
+    ): EditFarmViewModel {
         coEvery {
             poolsInteractor.getPoolOfCurAccount(StringPair(ids.first, ids.second))
-        } returns PolkaswapTestData.POOL_DATA
+        } returns PolkaswapTestData.POOL_DATA.copy(
+            user = PolkaswapTestData.USER_POOL_DATA.copy(poolProvidersBalance = owned),
+        )
         coEvery {
             assetsInteractor.getAssetOrThrow(SubstrateOptionsProvider.feeAssetId)
         } returns TestAssets.xorAsset(BigDecimal.TEN)
@@ -90,9 +98,18 @@ class EditFarmViewModelTest {
             tokenReward = TestTokens.pswapToken,
             apr = 1.0,
             tvl = BigDecimal.TEN,
-            fee = 1.0,
+            fee = feePercent,
         )
-        coEvery { demeter.getFarmedPool(ids) } returns null
+        coEvery { demeter.getFarmedPool(ids) } returns staked?.let {
+            DemeterFarmingPool(
+                tokenBase = TestTokens.xorToken,
+                tokenTarget = TestTokens.valToken,
+                tokenReward = TestTokens.pswapToken,
+                apr = 1.0,
+                amount = it,
+                amountReward = BigDecimal.ZERO,
+            )
+        }
         coEvery { demeter.calcDepositDemeterNetworkFee(ids) } coAnswers {
             if (feeOffline) throw IOException("BOUNDED_HTTP_IO")
             if (feeNeedsAppUpdate) {
@@ -103,7 +120,7 @@ class EditFarmViewModelTest {
             }
             BigDecimal("0.0007")
         }
-        coEvery { demeter.calcWithdrawDemeterNetworkFee(ids) } returns BigDecimal("0.0007")
+        coEvery { demeter.calcWithdrawDemeterNetworkFee(ids) } returns withdrawFee
         val viewModel = EditFarmViewModel(
             poolsInteractor,
             walletInteractor,
@@ -135,6 +152,144 @@ class EditFarmViewModelTest {
         coEvery {
             demeter.depositDemeterFarming(ids, any(), any(), confirmedDuplicate)
         } answers { answer() }
+    }
+
+    @Test
+    fun `a lower LP target withdraws despite a prior share rounded down`() = runTest {
+        val viewModel = screen(BigDecimal("100"), BigDecimal("14.9"))
+        coEvery {
+            demeter.withdrawDemeterFarming(ids, any(), any(), false)
+        } returns TransactionOutcome.Confirmed(txHash, "0xblock")
+
+        viewModel.onSliderChange(0.125)
+        val state = viewModel.state.value
+        viewModel.onConfirm()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) {
+            demeter.withdrawDemeterFarming(
+                ids, match { it.compareTo(BigDecimal("2.4")) == 0 }, BigDecimal("0.0009"), false,
+            )
+        }
+        coVerify(exactly = 0) { demeter.depositDemeterFarming(any(), any(), any(), any()) }
+        assertEquals("14.9%", state.poolShareStaked)
+        assertEquals("12.5%", state.poolShareStakedWillBe)
+        assertEquals("0%", state.fee)
+        assertEquals("0.0009 XOR", state.networkFee)
+        assertTrue(state.isButtonActive)
+    }
+
+    @Test
+    fun `a higher LP target deposits despite a prior share rounded up`() = runTest {
+        val viewModel = screen(BigDecimal("100"), BigDecimal("15.1"), feePercent = 0.5)
+        stakeAnswers(false) { TransactionOutcome.Confirmed(txHash, "0xblock") }
+
+        viewModel.onSliderChange(0.1875)
+        val state = viewModel.state.value
+        viewModel.onConfirm()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) {
+            demeter.depositDemeterFarming(
+                ids, match { it.compareTo(BigDecimal("3.65")) == 0 }, BigDecimal("0.0007"), false,
+            )
+        }
+        coVerify(exactly = 0) { demeter.withdrawDemeterFarming(any(), any(), any(), any()) }
+        assertEquals("15.1%", state.poolShareStaked)
+        // The formatter rounds the net share (18.735169...%) down to two places.
+        assertEquals("18.73%", state.poolShareStakedWillBe)
+        assertEquals("0.5%", state.fee)
+        assertEquals("0.0007 XOR", state.networkFee)
+        assertTrue(state.isButtonActive)
+    }
+
+    @Test
+    fun `opening and changes no larger than the threshold do not quote or submit`() = runTest {
+        val viewModel = screen(BigDecimal("100"), BigDecimal("14.9"))
+        assertEquals("0%", viewModel.state.value.fee)
+        assertEquals("0 XOR", viewModel.state.value.networkFee)
+        viewModel.onConfirm()
+        advanceUntilIdle()
+
+        for (selection in listOf(0.149, 0.14901, 0.14899)) {
+            viewModel.onSliderChange(selection)
+            assertFalse(viewModel.state.value.isButtonActive)
+            viewModel.onConfirm()
+            advanceUntilIdle()
+        }
+        coVerify(exactly = 0) { demeter.depositDemeterFarming(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { demeter.withdrawDemeterFarming(any(), any(), any(), any()) }
+        viewModel.onSliderChange(0.14902)
+        assertTrue(viewModel.state.value.isButtonActive)
+    }
+
+    @Test
+    fun `a disabled withdrawal cannot bypass the higher network fee by calling Confirm`() = runTest {
+        val viewModel = screen(BigDecimal("100"), BigDecimal("14.9"), withdrawFee = BigDecimal("11"))
+
+        viewModel.onSliderChange(0.125)
+        assertFalse(viewModel.state.value.isButtonActive)
+        viewModel.onConfirm()
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { demeter.depositDemeterFarming(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { demeter.withdrawDemeterFarming(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `half an atomic LP unit cannot be sent and one full unit can`() = runTest {
+        val unit = BigDecimal("1e-18")
+        val viewModel = screen(owned = unit)
+        stakeAnswers(false) { TransactionOutcome.Confirmed(txHash, "0xblock") }
+
+        viewModel.onSliderChange(0.5)
+        assertFalse(viewModel.state.value.isButtonActive)
+        viewModel.onConfirm()
+        advanceUntilIdle()
+        coVerify(exactly = 0) { demeter.depositDemeterFarming(any(), any(), any(), any()) }
+
+        viewModel.onSliderChange(1.0)
+        assertTrue(viewModel.state.value.isButtonActive)
+        viewModel.onConfirm()
+        advanceUntilIdle()
+        coVerify(exactly = 1) {
+            demeter.depositDemeterFarming(ids, match { it.compareTo(unit) == 0 }, any(), false)
+        }
+    }
+
+    @Test
+    fun `Confirm binds the call to the chosen edit before launching`() = runTest {
+        val viewModel = screen(BigDecimal("100"), BigDecimal("15.1"))
+        stakeAnswers(false) { TransactionOutcome.Confirmed(txHash, "0xblock") }
+
+        viewModel.onSliderChange(0.1875)
+        viewModel.onConfirm()
+        viewModel.onSliderChange(0.125)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) {
+            demeter.depositDemeterFarming(
+                ids, match { it.compareTo(BigDecimal("3.65")) == 0 }, BigDecimal("0.0007"), false,
+            )
+        }
+        coVerify(exactly = 0) { demeter.withdrawDemeterFarming(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `a duplicate confirmation cannot approve a different slider selection`() = runTest {
+        val viewModel = readyToStake()
+        stakeAnswers(false) { throw DuplicateWaitingTransactionException(txHash, 1L) }
+        viewModel.onConfirm()
+        advanceUntilIdle()
+        val question = checkNotNull(viewModel.confirmDialogLiveData.value)
+
+        viewModel.onSliderChange(0.75)
+        assertTrue(viewModel.state.value.isButtonActive)
+        question.onConfirm()
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { demeter.depositDemeterFarming(any(), any(), any(), true) }
+        coVerify(exactly = 0) { demeter.withdrawDemeterFarming(any(), any(), any(), true) }
     }
 
     @Test

@@ -121,7 +121,7 @@ class NeonProductionScreensTest {
                     Box(Modifier.size(width = 320.dp, height = 520.dp)) {
                         NeonBackground()
                         jp.co.soramitsu.common_wallet.presentation.compose.receive.ReceiveTokenByQrScreen(
-                            rememberScrollState(), state, {}, { shared++ }, { scanned++ }, {},
+                            rememberScrollState(), state, { false }, { shared++ }, { scanned++ }, {},
                         )
                     }
                 }
@@ -132,12 +132,13 @@ class NeonProductionScreensTest {
         for (theme in listOf(true, false)) for (scale in listOf(1f, 2f)) {
             rule.runOnIdle { dark = theme; fontScale = scale }
             rule.onNodeWithText(address).performScrollTo().assertIsDisplayed()
-            rule.onNodeWithText(share).performScrollTo().assertIsDisplayed().performClick()
-            rule.onNodeWithText(scan).performScrollTo().assertIsDisplayed()
+            rule.onNodeWithText(share).assertIsDisplayed().performClick()
+            rule.onNodeWithContentDescription(scan).assertIsDisplayed()
             val shareBounds = rule.onNodeWithText(share).fetchSemanticsNode().boundsInRoot
-            val scanBounds = rule.onNodeWithText(scan).fetchSemanticsNode().boundsInRoot
-            assertTrue("Share and Scan must not overlap", shareBounds.bottom <= scanBounds.top)
-            rule.onNodeWithText(scan).performClick()
+            val scanBounds = rule.onNodeWithContentDescription(scan).fetchSemanticsNode().boundsInRoot
+            assertTrue("Share and Scan must not overlap", shareBounds.right <= scanBounds.left || scanBounds.right <= shareBounds.left)
+            assertTrue("Share and Scan align", kotlin.math.abs(shareBounds.center.y - scanBounds.center.y) <= 1f)
+            rule.onNodeWithContentDescription(scan).performClick()
             capture("receive-actions-${if (theme) "dark" else "light"}-$scale")
         }
         rule.runOnIdle { assertEquals(4, shared); assertEquals(4, scanned) }

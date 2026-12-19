@@ -24,15 +24,19 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import java.math.BigDecimal
 import java.net.URLEncoder
+import java.security.MessageDigest
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.domain.AssetAmountInputState
 import jp.co.soramitsu.common.domain.AssetHolder
 import jp.co.soramitsu.common.domain.DEFAULT_ICON_URI
 import jp.co.soramitsu.common.domain.Token
+import jp.co.soramitsu.common.nexus.NexusTransferHistoryItem
 import jp.co.soramitsu.common.nexus.TairaTestnetContract
 import jp.co.soramitsu.common.nexus.WalletNetworkDirectory
 import jp.co.soramitsu.common.nexus.WalletNetworkId
+import jp.co.soramitsu.common.presentation.WalletIssue
 import jp.co.soramitsu.common.presentation.WalletTransactionStatus
+import jp.co.soramitsu.common.presentation.walletIssue
 import jp.co.soramitsu.common.presentation.compose.components.WalletErrorMessage
 import jp.co.soramitsu.common.presentation.walletTransactionDescription
 import jp.co.soramitsu.common.presentation.walletTransactionStatus
@@ -63,6 +67,7 @@ import jp.co.soramitsu.feature_blockexplorer_api.presentation.txdetails.BasicTxD
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txdetails.TxDetailsReferralOrTransferScreen
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.EventUiModel
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.TransactionStatus
+import jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusPendingTransaction
 import jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusPortfolioBalance
 import jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusSendStage
 import jp.co.soramitsu.ui_core.resources.Dimens
@@ -130,11 +135,28 @@ internal fun nexusTransactionStatus(state: String, ambiguous: Boolean = false): 
         WalletTransactionStatus.PENDING, WalletTransactionStatus.CHECKING -> TransactionStatus.PENDING
     }
 
-/** Transfers of this wallet nobody can say anything final about yet; one the network applied is done. */
-internal val NexusPortfolioBalance.unsettledTransfers: Int
-    get() = pendingTransactions.count {
-        nexusTransactionStatus(it.state, it.submissionIsAmbiguous) != TransactionStatus.COMMITTED
+/** The journal may lag a confirmed history read. Count and show the same outstanding rows. */
+private val NexusPortfolioBalance.pendingOutsideHistory: List<NexusPendingTransaction>
+    get() {
+        if (pendingTransactions.isEmpty() || confirmedTransfers.isEmpty()) return pendingTransactions
+        val confirmedHashes = confirmedTransfers.mapTo(HashSet()) { it.transactionHash }
+        return pendingTransactions.filterNot { it.transactionHash != null && it.transactionHash in confirmedHashes }
     }
+
+internal val NexusPortfolioBalance.unsettledTransfers: Int
+    get() = pendingOutsideHistory.count {
+        nexusTransactionStatus(it.state, it.submissionIsAmbiguous) == TransactionStatus.PENDING
+    }
+
+/**
+ * The shared row passes its hash to navigation. For a batch, identify the movement too,
+ * without putting addresses or amounts in the route or relying on the list order.
+ */
+private fun NexusTransferHistoryItem.batchKey(): String {
+    val movement = "$timestampMillis\n$amount\n$sender\n$receiver"
+    val digest = MessageDigest.getInstance("SHA-256").digest(movement.toByteArray())
+    return "$transactionHash:${digest.toHexString()}"
+}
 
 /**
  * The rows of Recent activity, as SORA2 lists transfers: transfers that are still being checked
@@ -145,9 +167,7 @@ internal fun nexusActivityEvents(
     tokenIcon: String,
     formatXor: (String) -> String,
 ): List<EventUiModel> {
-    val confirmedHashes = balance.confirmedTransfers.mapTo(HashSet()) { it.transactionHash }
-    val pending = balance.pendingTransactions
-        .filterNot { it.transactionHash != null && it.transactionHash in confirmedHashes }
+    val pending = balance.pendingOutsideHistory
         .map { transfer ->
             EventUiModel.EventTxUiModel.EventTransferOutUiModel(
                 hash = transfer.transactionHash ?: transfer.localId,
@@ -160,10 +180,12 @@ internal fun nexusActivityEvents(
                 status = nexusTransactionStatus(transfer.state, transfer.submissionIsAmbiguous),
             )
         }
+    val counts = balance.confirmedTransfers.groupingBy { it.transactionHash }.eachCount()
     val confirmed = balance.confirmedTransfers.map { transfer ->
+        val key = if (counts[transfer.transactionHash] == 1) transfer.transactionHash else transfer.batchKey()
         if (transfer.sender == balance.address) {
             EventUiModel.EventTxUiModel.EventTransferOutUiModel(
-                hash = transfer.transactionHash,
+                hash = key,
                 tokenIcon = tokenIcon,
                 peerAddress = transfer.receiver,
                 dateTime = "",
@@ -174,7 +196,7 @@ internal fun nexusActivityEvents(
             )
         } else {
             EventUiModel.EventTxUiModel.EventTransferInUiModel(
-                hash = transfer.transactionHash,
+                hash = key,
                 timestamp = transfer.timestampMillis,
                 status = TransactionStatus.COMMITTED,
                 tokenIcon = tokenIcon,
@@ -188,7 +210,7 @@ internal fun nexusActivityEvents(
     return pending + confirmed
 }
 
-/** What a transfer's page shows; [key] is the hash of its Recent activity row. */
+/** The transfer page always displays and copies the actual transaction hash. */
 internal data class NexusTransferDetails(
     val hash: String,
     val incoming: Boolean,
@@ -201,7 +223,12 @@ internal data class NexusTransferDetails(
 )
 
 internal fun nexusTransferDetails(balance: NexusPortfolioBalance, key: String): NexusTransferDetails? {
-    balance.confirmedTransfers.firstOrNull { it.transactionHash == key }?.let { transfer ->
+    val hash = key.substringBefore(':')
+    val matches = balance.confirmedTransfers.filter { it.transactionHash == hash }
+    if (matches.isNotEmpty()) {
+        // A refresh can reorder the batch or leave only one movement on the loaded page.
+        val transfer = if (hash == key) matches.singleOrNull() else matches.firstOrNull { it.batchKey() == key }
+        if (transfer == null) return null
         return NexusTransferDetails(
             hash = transfer.transactionHash,
             incoming = transfer.sender != balance.address,
@@ -269,6 +296,7 @@ internal fun NexusAssetScreen(
     onAddressClick: () -> Unit,
     onOpenExplorer: () -> Unit,
     onRecovery: () -> Unit,
+    keySettings: @Composable () -> Unit = {},
 ) {
     var refreshing by remember { mutableStateOf(false) }
     LaunchedEffect(refreshing) {
@@ -322,6 +350,7 @@ internal fun NexusAssetScreen(
                 ),
                 notes = { NexusBalanceNotes(balance, onRefresh = onRefresh, onRecovery = onRecovery) },
             )
+            keySettings()
             val events = nexusActivityEvents(balance, bundledXorIconUri(), numbers::nexusXor)
             if (balance.networkLive &&
                 (events.isNotEmpty() || balance.historyErrorCode != null || balance.historyHasMore)
@@ -345,8 +374,8 @@ internal fun NexusAssetScreen(
                 )
             }
             Spacer(modifier = Modifier.size(Dimens.x2))
-            AssetIdCard(
-                id = balance.address,
+            if (balance.keyAccessError == null) AssetIdCard(
+                id = balance.address.shortKeyAddress(),
                 onClick = onAddressClick,
                 title = stringResource(
                     if (balance.networkLive) R.string.account_address else R.string.nexus_production_address
@@ -372,7 +401,10 @@ private fun ColumnScope.NexusBalanceNotes(
         AssetDetailsBalanceNote(text = stringResource(R.string.nexus_production_address_notice))
         return
     }
-    if (!balance.sendAvailable && balance.errorCode == null) {
+    balance.keyAccessError?.let { code ->
+        WalletErrorMessage(code = code, modifier = issueModifier, onRetry = onRefresh, textStyle = issueStyle)
+    }
+    if (!balance.sendAvailable && balance.errorCode == null && balance.keyAccessError == null) {
         AssetDetailsBalanceNote(text = stringResource(R.string.nexus_send_not_available))
     }
     balance.errorCode?.let { code ->
@@ -382,6 +414,7 @@ private fun ColumnScope.NexusBalanceNotes(
             onRetry = onRefresh,
             onRecovery = onRecovery,
             textStyle = issueStyle,
+            balanceUnavailableShown = balance.xorQuantity == null,
         )
     }
     if (balance.unsettledTransfers > 0) {
@@ -403,10 +436,18 @@ internal fun NexusReceiveScreen(
     balance: NexusPortfolioBalance,
     state: ReceiveTokenByQrScreenState,
     scrollState: ScrollState,
-    onCopy: () -> Unit,
+    onCopy: (String) -> Boolean,
     onShare: () -> Unit,
     onRetry: () -> Unit,
 ) {
+    balance.keyAccessError?.let { code ->
+        WalletErrorMessage(code = code, modifier = Modifier.padding(Dimens.x3), onRetry = onRetry)
+        return
+    }
+    if (balance.keyAlgorithm.isPostQuantum) {
+        NexusLongAddressScreen(balance, scrollState, onCopy)
+        return
+    }
     ReceiveTokenByQrScreen(
         scrollState = scrollState,
         state = state,
@@ -547,6 +588,9 @@ internal fun NexusSendScreen(
 /** What this form's button says: the checks first, then what is missing, then Review. */
 internal fun NexusSendUiState.button(): SendButton {
     val checks = checks()
+    if (checks == NexusSendChecks.FAILED && network?.errorCode?.let(::walletIssue) == WalletIssue.BALANCE_UNAVAILABLE) {
+        return SendButton.BalanceUnavailable
+    }
     val aboveBalance = isAboveBalance(amount, network?.xorQuantity)
     return SendButton.of(
         checking = checks == NexusSendChecks.CHECKING || preparing,
@@ -617,6 +661,7 @@ private fun NexusSendForm(
                     modifier = Modifier.padding(top = Dimens.x2, start = Dimens.x1, end = Dimens.x1),
                     onRetry = onRetryChecks,
                     onRecovery = onRecovery,
+                    balanceUnavailableShown = true,
                 )
                 checks == NexusSendChecks.UNAVAILABLE ->
                     SendScreenNote(text = stringResource(R.string.nexus_send_not_available))

@@ -74,8 +74,11 @@ class WalletFeatureModule {
 
     @Provides
     @Singleton
-    fun provideNexusTransactionSigner(credentials: CredentialsRepository, users: UserRepository): NexusTransactionSigner =
-        TairaTransactionSigner(credentials, users)
+    fun provideNexusTransactionSigner(
+        credentials: CredentialsRepository,
+        users: UserRepository,
+        torii: NexusToriiClient,
+    ): NexusTransactionSigner = TairaTransactionSigner(credentials, users, policy = torii)
 
     @Provides
     @Singleton

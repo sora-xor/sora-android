@@ -78,6 +78,9 @@
   <string name="common_connecting">Connexion en cours…</string>
   <string name="common_continue">Continuer</string>
   <string name="common_copied">Copié dans le presse-papier</string>
+  <string name="receive_request_title">Demande SORA2</string>
+  <string name="receive_copy_address">Copier l\'adresse</string>
+  <string name="receive_address_copied">Copiée</string>
   <string name="common_create_qr_request">Créer une demande QR</string>
   <string name="common_currencies">Devises</string>
   <string name="common_delete">Supprimer</string>
@@ -430,7 +433,7 @@
   <string name="wallet_connect_account">Compte</string>
   <string name="wallet_connect_done">Terminé</string>
   <string name="wallet_market_refresh">Rafraîchir</string>
-  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">Scanner ce QR pour m\'envoyer %s. Mon %s ID de compte de réseau:\n%s</string>
+  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">Merci d’envoyer %1$s sur %2$s\n%3$s</string>
   <string name="wallet_receive_xor">Recevoir des XOR</string>
   <string name="wallet_redeemable">Montant disponible</string>
   <string name="wallet_scan_qr">Scanner un code QR</string>

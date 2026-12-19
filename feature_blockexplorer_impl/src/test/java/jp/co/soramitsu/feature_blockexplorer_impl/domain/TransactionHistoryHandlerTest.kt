@@ -402,9 +402,10 @@ class TransactionHistoryHandlerTest {
         n: Int,
         status: TransactionStatus = TransactionStatus.COMMITTED,
         timestamp: Long = 2_679_918_013L - n,
+        hash: String = "0x" + n.toString(16).padStart(64, '0'),
     ) = Transaction.Transfer(
         TransactionBase(
-            "0x" + n.toString(16).padStart(64, '0'),
+            hash,
             "blockHash",
             BigDecimal.ONE,
             status,
@@ -485,6 +486,32 @@ class TransactionHistoryHandlerTest {
     }
 
     @Test
+    fun `a bare hash and its prefixed form update one row across pages`() = runTest {
+        val hash = "ab".repeat(32)
+        val handler = historyHandlerFor { page ->
+            val transfer = if (page == 1L) transfer(1, TransactionStatus.PENDING, hash = hash.uppercase())
+                else transfer(1, hash = "0x$hash")
+            TransactionsInfo(listOf(transfer), page == 2L)
+        }
+        handler.refreshHistoryEvents()
+        handler.onMoreHistoryEventsRequested()
+        assertEquals(listOf("0x$hash"), handler.hashes())
+        val events = (handler.historyState.value as HistoryState.History).events
+        assertEquals(TransactionStatus.COMMITTED, events.filterIsInstance<EventUiModel.EventTxUiModel>().single().status)
+    }
+
+    @Test
+    fun `synthetic event identifiers remain case sensitive`() = runTest {
+        val first = "0x" + "ab".repeat(32) + "-mint"
+        val second = first.uppercase()
+        val handler = historyHandlerFor {
+            TransactionsInfo(listOf(transfer(1, hash = first), transfer(2, hash = second)), true)
+        }
+        handler.refreshHistoryEvents()
+        assertEquals(listOf(first, second), handler.hashes())
+    }
+
+    @Test
     fun `a page with no new rows reads the next page instead of stalling`() = runTest {
         advanceUntilIdle()
         stubHistoryPage(1L, TransactionsInfo(listOf(transfer(1), transfer(2)), false))
@@ -544,6 +571,116 @@ class TransactionHistoryHandlerTest {
     private fun TransactionHistoryHandler.hashes(): List<String> =
         (historyState.value as HistoryState.History).events
             .filterIsInstance<EventUiModel.EventTxUiModel>().map { it.txHash }
+
+    @Test
+    fun `an empty token filtered first page cannot hide a match on page two`() = runTest {
+        val pages = mutableListOf<Long>()
+        val handler = historyHandlerFor { page ->
+            pages += page
+            if (page == 1L) TransactionsInfo(emptyList(), false)
+            else TransactionsInfo(listOf(transfer(2)), true)
+        }
+        handler.refreshHistoryEvents(TestTokens.valToken.id)
+        assertEquals(listOf(1L, 2L), pages)
+        assertEquals(listOf(transfer(2).base.txHash), handler.hashes())
+    }
+
+    @Test
+    fun `an empty batch keeps pagination available without reading unbounded history`() = runTest {
+        val pages = mutableListOf<Long>()
+        val handler = historyHandlerFor { page ->
+            pages += page
+            if (page < 4L) TransactionsInfo(emptyList(), false)
+            else TransactionsInfo(listOf(transfer(4)), true)
+        }
+        handler.refreshHistoryEvents(TestTokens.valToken.id)
+        assertEquals(listOf(1L, 2L, 3L), pages)
+        val partial = handler.historyState.value as HistoryState.History
+        assertTrue(partial.events.isEmpty())
+        assertFalse(partial.endReached)
+        handler.onMoreHistoryEventsRequested()
+        assertEquals(listOf(transfer(4).base.txHash), handler.hashes())
+    }
+
+    @Test
+    fun `pagination starts at the first page when the wallet changes`() = runTest {
+        val pages = mutableListOf<Long>()
+        val handler = historyHandlerFor { page ->
+            pages += page
+            TransactionsInfo(listOf(transfer(pages.size)), false)
+        }
+        handler.refreshHistoryEvents()
+        whenever(userRepository.getCurSoraAccount()).thenReturn(TestAccounts.soraAccount2)
+        handler.onMoreHistoryEventsRequested()
+        assertEquals(listOf(1L, 1L), pages)
+        assertEquals(listOf(transfer(2).base.txHash), handler.hashes())
+    }
+
+    @Test
+    fun `exhausting one wallet does not prevent reading another`() = runTest {
+        var calls = 0
+        val handler = historyHandlerFor { TransactionsInfo(listOf(transfer(++calls)), true) }
+        handler.refreshHistoryEvents()
+        whenever(userRepository.getCurSoraAccount()).thenReturn(TestAccounts.soraAccount2)
+        handler.onMoreHistoryEventsRequested()
+        assertEquals(listOf(transfer(2).base.txHash), handler.hashes())
+    }
+
+    @Test
+    fun `an account change hides previous rows while refreshing`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        var calls = 0
+        val handler = historyHandlerFor {
+            if (++calls == 2) gate.await()
+            TransactionsInfo(listOf(transfer(calls)), true)
+        }
+        handler.refreshHistoryEvents()
+        whenever(userRepository.getCurSoraAccount()).thenReturn(TestAccounts.soraAccount2)
+        val refresh = launch { handler.refreshHistoryEvents() }
+        runCurrent()
+        try {
+            assertEquals(HistoryState.Loading, handler.historyState.value)
+        } finally {
+            gate.complete(Unit)
+            refresh.join()
+        }
+        assertEquals(listOf(transfer(2).base.txHash), handler.hashes())
+    }
+
+    @Test
+    fun `a different token filter hides previous rows until its own page arrives`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        var calls = 0
+        val handler = historyHandlerFor {
+            if (++calls == 2) gate.await()
+            TransactionsInfo(listOf(transfer(calls)), true)
+        }
+        handler.refreshHistoryEvents()
+        val refresh = launch { handler.refreshHistoryEvents(TestTokens.valToken.id) }
+        runCurrent()
+        try {
+            assertEquals(HistoryState.Loading, handler.historyState.value)
+        } finally {
+            gate.complete(Unit)
+            refresh.join()
+        }
+    }
+
+    @Test
+    fun `a page finishing after a wallet switch never publishes the previous account`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val handler = historyHandlerFor { page ->
+            if (page == 2L) gate.await()
+            TransactionsInfo(listOf(transfer(page.toInt())), page == 2L)
+        }
+        handler.refreshHistoryEvents()
+        val load = launch { handler.onMoreHistoryEventsRequested() }
+        runCurrent()
+        whenever(userRepository.getCurSoraAccount()).thenReturn(TestAccounts.soraAccount2)
+        gate.complete(Unit)
+        load.join()
+        assertEquals(HistoryState.Loading, handler.historyState.value)
+    }
 
     @Test
     fun `thrown load more failure preserves rows and retries the failed page`() = runTest {

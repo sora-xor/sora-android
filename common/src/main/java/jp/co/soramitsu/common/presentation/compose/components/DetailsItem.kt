@@ -20,14 +20,17 @@ limitations under the License.
 package jp.co.soramitsu.common.presentation.compose.components
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.AlertDialog
 import androidx.compose.material.Icon
@@ -46,18 +49,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.Role
-import jp.co.soramitsu.common.presentation.compose.theme.neon.neon
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.domain.DEFAULT_ICON_URI
 import jp.co.soramitsu.common.presentation.compose.TokenIcon
+import jp.co.soramitsu.common.presentation.compose.theme.neon.neon
+import jp.co.soramitsu.ui_core.lit.NameAndFigures
 import jp.co.soramitsu.ui_core.resources.Dimens
 import jp.co.soramitsu.ui_core.theme.customColors
 import jp.co.soramitsu.ui_core.theme.customTypography
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DetailsItem(
     modifier: Modifier = Modifier,
@@ -69,52 +75,45 @@ fun DetailsItem(
     value1Percent: Float? = null,
     hint: String? = null,
     valueColor: Color = MaterialTheme.customColors.fgPrimary,
+    transaction: Boolean = false,
+    compactFigures: Boolean = false,
 ) {
     var hintVisible by remember { mutableStateOf(false) }
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .wrapContentHeight(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (hintVisible && hint != null) {
-            AlertDialog(
-                backgroundColor = MaterialTheme.customColors.bgPage,
-                title = {
+    if (hintVisible && hint != null) {
+        AlertDialog(
+            backgroundColor = MaterialTheme.customColors.bgPage,
+            title = {
+                Text(
+                    text = text,
+                    color = MaterialTheme.customColors.fgPrimary,
+                    style = MaterialTheme.customTypography.textSBold
+                )
+            },
+            text = {
+                Text(
+                    text = hint,
+                    color = MaterialTheme.customColors.fgPrimary,
+                    style = MaterialTheme.customTypography.paragraphSBold
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { hintVisible = false }
+                ) {
                     Text(
-                        text = text,
-                        color = MaterialTheme.customColors.fgPrimary,
-                        style = MaterialTheme.customTypography.textSBold
+                        text = stringResource(id = R.string.common_ok),
+                        color = MaterialTheme.neon.redText,
                     )
-                },
-                text = {
-                    Text(
-                        text = hint,
-                        color = MaterialTheme.customColors.fgPrimary,
-                        style = MaterialTheme.customTypography.paragraphSBold
-                    )
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = { hintVisible = false }
-                    ) {
-                        Text(
-                            text = stringResource(id = R.string.common_ok),
-                            color = MaterialTheme.neon.redText,
-                        )
-                    }
-                },
-                onDismissRequest = {
-                    hintVisible = false
-                },
-            )
-        }
+                }
+            },
+            onDismissRequest = {
+                hintVisible = false
+            },
+        )
+    }
+    val label: @Composable (Modifier) -> Unit = { labelModifier ->
         Row(
-            modifier = Modifier
-                .weight(1f)
-                .then(if (hint == null) Modifier else Modifier
-                    .clickable(role = Role.Button) { hintVisible = true }
-                    .heightIn(min = 48.dp)),
+            modifier = labelModifier,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -132,26 +131,39 @@ fun DetailsItem(
                 )
             }
         }
+    }
+    val figures: @Composable (Modifier) -> Unit = { figuresModifier ->
         Column(
-            modifier = Modifier.weight(1.2f).padding(start = Dimens.x1),
+            modifier = figuresModifier,
             horizontalAlignment = Alignment.End,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (value1Uri != null) TokenIcon(uri = value1Uri, size = Dimens.x2)
-                Text(
-                    text = value1,
-                    textAlign = TextAlign.End,
-                    style = if (value1Bold) MaterialTheme.customTypography.textSBold else MaterialTheme.customTypography.textS,
-                    color = valueColor,
-                )
+            val amounts: @Composable () -> Unit = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (value1Uri != null) TokenIcon(uri = value1Uri, size = Dimens.x2)
+                    Text(
+                        text = value1,
+                        textAlign = TextAlign.End,
+                        style = if (value1Bold) MaterialTheme.customTypography.textSBold else MaterialTheme.customTypography.textS,
+                        color = valueColor,
+                    )
+                }
+                if (!value2.isNullOrBlank()) {
+                    Text(
+                        text = value2,
+                        textAlign = TextAlign.End,
+                        style = MaterialTheme.customTypography.textXSBold,
+                        color = MaterialTheme.customColors.fgSecondary,
+                    )
+                }
             }
-            if (!value2.isNullOrBlank()) {
-                Text(
-                    text = value2,
-                    textAlign = TextAlign.End,
-                    style = MaterialTheme.customTypography.textXSBold,
-                    color = MaterialTheme.customColors.fgSecondary,
-                )
+            if (compactFigures && !value2.isNullOrBlank()) {
+                // Keep both figures legible at their normal sizes. A long value takes its own line.
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(Dimens.x1, Alignment.End),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) { amounts() }
+            } else {
+                amounts()
             }
             if (value1Percent != null) {
                 LinearProgressIndicator(
@@ -161,6 +173,29 @@ fun DetailsItem(
                     backgroundColor = MaterialTheme.customColors.bgSurfaceVariant,
                 )
             }
+        }
+    }
+    val info = if (hint == null) Modifier else Modifier
+        .clickable(role = Role.Button) { hintVisible = true }
+        .heightIn(min = 48.dp)
+    if (transaction) {
+        // Keep an exact fee, limit or total together. Let it take the whole line when needed.
+        // The explanation applies to the entire row, including the amount.
+        NameAndFigures(
+            modifier = modifier
+                .fillMaxWidth()
+                .then(if (hint == null) Modifier.semantics(mergeDescendants = true) {} else info)
+                .padding(vertical = Dimens.x1_2),
+            name = { label(Modifier) },
+            figures = { figures(Modifier) },
+        )
+    } else {
+        Row(
+            modifier = modifier.fillMaxWidth().wrapContentHeight(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            label(Modifier.weight(1f).then(info))
+            figures(Modifier.weight(1.2f).padding(start = Dimens.x1))
         }
     }
 }

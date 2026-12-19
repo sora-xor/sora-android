@@ -732,6 +732,61 @@ class LivePortfolioSourceTest {
     }
 
     @Test
+    fun `a failed network subscription keeps the latest amount read only until recovery`() = runTest {
+        setUp()
+        val fail = CompletableDeferred<Unit>()
+        var attempts = 0
+        every { nexus.observeWallet("cnMain", history = false) } returns flow {
+            attempts++
+            if (attempts == 1) {
+                emit(listOf(nexusRow("cnMain", WalletNetworkId.TAIRA, "7")))
+                fail.await()
+                error("network subscription interrupted")
+            }
+            emit(listOf(nexusRow("cnMain", WalletNetworkId.TAIRA, "4")))
+        }
+        val balances = newSource()
+        val seen = mutableListOf<PortfolioSnapshot>()
+        val observer = backgroundScope.launch { balances.observe().collect { seen += it } }
+        runCurrent()
+        assertTrue(seen.last().holding("cnMain", WalletNetworkId.TAIRA, xorToken.id)!!.sendAvailable)
+        fail.complete(Unit)
+        runCurrent()
+        val last = seen.last().holding("cnMain", WalletNetworkId.TAIRA, xorToken.id)
+        assertEquals(BigDecimal("7"), last?.total)
+        assertFalse(last!!.sendAvailable)
+        assertTrue(WalletNetworkId.TAIRA in seen.last().sync.getValue("cnMain").unreachable)
+        advanceTimeBy(PortfolioFreshness.REFRESH_INTERVAL_MS + 1)
+        runCurrent()
+        val recovered = seen.last().holding("cnMain", WalletNetworkId.TAIRA, xorToken.id)
+        assertEquals(BigDecimal("4"), recovered?.total)
+        assertTrue(recovered!!.sendAvailable)
+        observer.cancel()
+    }
+
+    @Test
+    fun `manual refresh reconnects a failed network observation without waiting for the timer`() = runTest {
+        setUp()
+        tokens.value = listOf(xorToken)
+        coEvery { assetsRepository.getXORBalance("cnMain", any()) } returns xorBalance("10")
+        var attempts = 0
+        every { nexus.observeWallet("cnMain", history = false) } returns flow {
+            if (++attempts == 1) error("first observation failed")
+            emit(listOf(nexusRow("cnMain", WalletNetworkId.TAIRA, "8")))
+        }
+        val balances = newSource()
+        val seen = mutableListOf<PortfolioSnapshot>()
+        val observer = backgroundScope.launch { balances.observe().collect { seen += it } }
+        runCurrent()
+        assertEquals(1, attempts)
+        balances.refresh(listOf("cnMain"))
+        runCurrent()
+        assertEquals(2, attempts)
+        assertEquals(BigDecimal("8"), seen.last().holding("cnMain", WalletNetworkId.TAIRA, xorToken.id)?.total)
+        observer.cancel()
+    }
+
+    @Test
     fun `a network that answered and no longer lists the wallet shows nothing saved`() = runTest {
         setUp()
         coEvery { store.load() } returns SavedPortfolio(
@@ -1290,6 +1345,109 @@ class LivePortfolioSourceTest {
         val back = source.observe().first { it.connected && it.sync["cnMain"]!!.live }
         assertTrue(back.nodeUp)
         assertEquals(FreshnessKind.LIVE, PortfolioFreshness.of(back.sync["cnMain"], back.connected, now, back.nodeUp).kind)
+    }
+
+    @Test
+    fun `switching away from a wallet never read cannot mark it as empty and fresh`() = runTest {
+        setUp()
+        mainAssets.value = emptyList()
+        mainNexus.value = emptyList()
+        val balances = newSource()
+        val seen = mutableListOf<PortfolioSnapshot>()
+        val observer = backgroundScope.launch { balances.observe().collect { seen += it } }
+        runCurrent()
+        assertTrue(seen.last().sync.getValue("cnMain").unread)
+        current.value = savings
+        runCurrent()
+        val switched = seen.last()
+        assertEquals("cnSavings", switched.selectedWallet?.id)
+        assertTrue(switched.sync.getValue("cnMain").unread)
+        assertNull(switched.sync.getValue("cnMain").refreshedAtMillis)
+        observer.cancel()
+    }
+
+    @Test
+    fun `switching away while imported rows are still zero keeps the last actual read`() = runTest {
+        setUp()
+        mainAssets.value = listOf(asset(xorToken, "0"))
+        tokens.value = listOf(xorToken)
+        coEvery { assetsRepository.getXORBalance("cnMain", any()) } returns xorBalance("11")
+        val balances = newSource()
+        balances.refresh(listOf("cnMain"))
+        val seen = mutableListOf<PortfolioSnapshot>()
+        val observer = backgroundScope.launch { balances.observe().collect { seen += it } }
+        runCurrent()
+        assertEquals(BigDecimal("11"), seen.last().holding("cnMain", WalletNetworkId.SORA2, xorToken.id)?.total)
+        now = 12_000L
+        current.value = savings
+        runCurrent()
+        assertEquals(BigDecimal("11"), seen.last().holding("cnMain", WalletNetworkId.SORA2, xorToken.id)?.total)
+        assertEquals(1_000L, seen.last().sync.getValue("cnMain").refreshedAtMillis)
+        observer.cancel()
+    }
+
+    @Test
+    fun `a delayed portfolio read cannot restore funds spent before a newer refresh`() = runTest {
+        setUp()
+        tokens.value = listOf(xorToken)
+        val balances = newSource()
+        val slow = CompletableDeferred<XorAssetBalance>()
+        coEvery { assetsRepository.getXORBalance("cnSavings", any()) } coAnswers { slow.await() }
+        val old = launch { balances.refresh(listOf("cnSavings")) }
+        runCurrent()
+        coEvery { assetsRepository.getXORBalance("cnSavings", any()) } returns xorBalance("0")
+        now = 2_000L
+        balances.refresh(listOf("cnSavings"))
+        now = 3_000L
+        slow.complete(xorBalance("12"))
+        old.join()
+        val snapshot = balances.observe().first { it.sync["cnSavings"]?.refreshedAtMillis != null }
+        assertNull(snapshot.holding("cnSavings", WalletNetworkId.SORA2, xorToken.id))
+        assertEquals(2_000L, balances.lastReads.value["cnSavings"])
+    }
+
+    @Test
+    fun `a balance requested before switching away cannot replace the last live zero`() = runTest {
+        setUp()
+        tokens.value = listOf(xorToken)
+        val balances = newSource()
+        val seen = mutableListOf<PortfolioSnapshot>()
+        val observer = backgroundScope.launch { balances.observe().collect { seen += it } }
+        runCurrent()
+        val slow = CompletableDeferred<XorAssetBalance>()
+        coEvery { assetsRepository.getXORBalance("cnMain", any()) } coAnswers { slow.await() }
+        val refresh = launch { balances.refresh(listOf("cnMain")) }
+        runCurrent()
+        mainAssets.value = listOf(asset(xorToken, "0"))
+        runCurrent()
+        now = 7_000L
+        current.value = savings
+        runCurrent()
+        now = 8_000L
+        slow.complete(xorBalance("10"))
+        refresh.join()
+        runCurrent()
+        assertNull(seen.last().holding("cnMain", WalletNetworkId.SORA2, xorToken.id))
+        assertEquals(7_000L, seen.last().sync.getValue("cnMain").refreshedAtMillis)
+        observer.cancel()
+    }
+
+    @Test
+    fun `an empty token catalog cannot turn an existing token holding into a successful zero`() = runTest {
+        setUp()
+        tokens.value = listOf(xorToken, valToken)
+        coEvery { assetsRepository.fetchBalance("cnSavings", listOf(valToken.id)) } returns listOf(BigInteger.TEN)
+        coEvery { assetsRepository.getXORBalance("cnSavings", any()) } returns xorBalance("0")
+        val balances = newSource()
+        balances.refresh(listOf("cnSavings"))
+        tokens.value = emptyList()
+        coEvery { assetsRepository.tokensList() } returns emptyList()
+        now = 2_000L
+        balances.refresh(listOf("cnSavings"))
+        val snapshot = balances.observe().first { it.sync["cnSavings"]?.refreshedAtMillis != null }
+        val holding = checkNotNull(snapshot.holding("cnSavings", WalletNetworkId.SORA2, valToken.id))
+        assertEquals(0, BigDecimal(BigInteger.TEN, valToken.precision).compareTo(holding.total))
+        assertEquals(1_000L, snapshot.sync.getValue("cnSavings").refreshedAtMillis)
     }
 
     @Test

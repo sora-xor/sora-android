@@ -3,6 +3,8 @@ package jp.co.soramitsu.sora.settings
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.espresso.Espresso.onView
@@ -32,6 +34,7 @@ class WalletDialogBehaviorTest {
         for (badge in TransactionResultBadge.entries) {
             compose.runOnIdle { current.value = badge }
             compose.onNodeWithText(compose.activity.getString(badge.text)).assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         }
         assertTrue(TransactionResultBadge.SUBMITTED.positive)
         assertFalse(TransactionResultBadge.NOT_SENT.positive)

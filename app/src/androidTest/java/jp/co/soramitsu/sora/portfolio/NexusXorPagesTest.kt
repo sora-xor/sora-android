@@ -152,7 +152,8 @@ class NexusXorPagesTest {
         showAsset(current)
         node(R.string.balance_unavailable).assertExists()
         // The wallet's own wording for each code, as everywhere else it reports one.
-        node(R.string.wallet_issue_balance).assertExists()
+        node(R.string.wallet_issue_balance).assertDoesNotExist()
+        node(R.string.wallet_issue_connection).assertDoesNotExist()
         node(R.string.wallet_issue_unavailable).performScrollTo().assertExists()
         compose.onAllNodesWithText(text(R.string.wallet_check_again)).assertCountEquals(2)
         compose.onAllNodesWithText(text(R.string.wallet_check_again)).onFirst().performScrollTo().performClick()
@@ -204,15 +205,15 @@ class NexusXorPagesTest {
         val network = mutableStateOf(taira())
         show {
             NexusReceiveScreen(network.value, state.value, rememberScrollState(),
-                { events += "copy" }, { events += "share" }, { events += "retry" })
+                { events += "copy"; it == owner }, { events += "share" }, { events += "retry" })
         }
         node(R.string.common_share).assertIsNotEnabled()
         compose.runOnIdle { state.value = ReceiveTokenByQrScreenState(ScreenStatus.READY_TO_RENDER, bitmap, "Orbit", avatar, owner) }
         compose.onNodeWithText("Orbit").assertExists()
         compose.onNodeWithText(text(R.string.wallet_receive_notice, "Taira Testnet")).assertExists()
-        node(R.string.commom_scan_qr).assertDoesNotExist()
+        compose.onNodeWithContentDescription(text(R.string.commom_scan_qr)).assertDoesNotExist()
         compose.onNodeWithText(owner).performClick()
-        node(R.string.common_share).performScrollTo().performClick()
+        node(R.string.common_share).assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(listOf("copy", "share"), events) }
         compose.runOnIdle { network.value = production() }
         node(R.string.nexus_production_address_notice).assertExists()
@@ -299,12 +300,13 @@ class NexusXorPagesTest {
         val state = mutableStateOf(NexusSendUiState(visible = true, network = taira().copy(xorQuantity = null, sendAvailable = false, errorCode = "NEXUS_BALANCE_UNAVAILABLE"),
             recipient = peer, amount = "1"))
         recipient.value = chosen(); showSend(state)
-        node(R.string.wallet_issue_balance).performScrollTo().assertExists()
+        node(R.string.wallet_issue_balance).assertDoesNotExist()
+        node(R.string.wallet_issue_connection).assertDoesNotExist()
         node(R.string.balance_unavailable).assertExists()
         compose.onNodeWithTag(review, useUnmergedTree = true).assertIsNotEnabled()
         node(R.string.wallet_check_again).performScrollTo().performClick()
         compose.runOnIdle { assertEquals(listOf("retry-checks"), events); state.value = state.value.copy(rechecking = true) }
-        node(R.string.wallet_issue_balance).assertDoesNotExist()
+        node(R.string.balance_unavailable).assertDoesNotExist()
         node(R.string.send_checking).assertExists()
         // Sending that is off is said as that, without a Retry that could not help.
         compose.runOnIdle { state.value = NexusSendUiState(visible = true, network = taira().copy(sendAvailable = false), recipient = peer, amount = "1") }
@@ -433,6 +435,7 @@ class NexusXorPagesTest {
             status("word").assertTextEquals(text(shown.first))
             status("note").assertTextEquals(text(shown.second))
             status("done").assertExists()
+            node(if (stage == NexusSendStage.UNKNOWN) R.string.common_close else R.string.common_done).assertExists()
             status("details").assertExists()
             status("elapsed").assertDoesNotExist()
         }

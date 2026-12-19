@@ -346,8 +346,8 @@ class WalletUpgradeScenarioTest {
             listOf(first, broken, third).forEach { finishedAccount(it) }
             select(broken)
             registrationFinished()
-            // Ciphertext that no longer decrypts (wrong padding under the stored AES key).
-            prefs.putString("prefs_priv_key${broken.address}", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+            // A truncated legacy value fails before the platform cipher is called.
+            prefs.putString("prefs_priv_key${broken.address}", UNDECRYPTABLE)
         }
         room(73, first to "First", broken to "Broken", third to "Third")
 
@@ -695,7 +695,7 @@ class WalletUpgradeScenarioTest {
             finishedAccount(broken)
             select(first)
             registrationFinished()
-            prefs.putString("prefs_priv_key${broken.address}", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+            prefs.putString("prefs_priv_key${broken.address}", UNDECRYPTABLE)
         }
         room(73, first to "First", broken to "Broken")
 
@@ -784,7 +784,7 @@ class WalletUpgradeScenarioTest {
             finishedAccount(broken)
             select(first)
             registrationFinished()
-            prefs.putString("prefs_priv_key${broken.address}", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+            prefs.putString("prefs_priv_key${broken.address}", UNDECRYPTABLE)
         }
         room(73, first to "First", broken to "Broken")
 
@@ -3842,7 +3842,7 @@ class WalletUpgradeScenarioTest {
                 "\"publicKey\":[{\"id\":\"did:sora:a0a1a2a3a4a5a6a7a8a9#keys-1\"," +
                 "\"type\":\"Ed25519Sha3VerificationKey\"}]}"
 
-        /** Valid Base64 of the right shape that no key decrypts (an authentication failure). */
-        const val UNDECRYPTABLE = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        // Only a 16-byte IV. A complete CBC block can pass padding checks by chance.
+        const val UNDECRYPTABLE = "AAAAAAAAAAAAAAAAAAAAAA=="
     }
 }

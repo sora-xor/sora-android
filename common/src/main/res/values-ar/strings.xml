@@ -78,6 +78,9 @@
   <string name="common_connecting">توصيل…</string>
   <string name="common_continue">استمر</string>
   <string name="common_copied">نسخ إلى ذاكرة لوحة المفاتيح</string>
+  <string name="receive_request_title">طلب SORA2</string>
+  <string name="receive_copy_address">نسخ العنوان</string>
+  <string name="receive_address_copied">تم النسخ</string>
   <string name="common_create_qr_request">Create QR-request</string>
   <string name="common_currencies">Currencies</string>
   <string name="common_delete">Delete</string>
@@ -433,7 +436,7 @@
   <string name="wallet_connect_account">حساب</string>
   <string name="wallet_connect_done">تم</string>
   <string name="wallet_market_refresh">تحديث</string>
-  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">قم بمسح هذا الرمز الضوئي لإرسال %s إلي. رمز هويتي في %s هو: %s</string>
+  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">يرجى إرسال %1$s عبر شبكة %2$s\n%3$s</string>
   <string name="wallet_receive_xor">استلام XOR</string>
   <string name="wallet_redeemable">قابل للسحب</string>
   <string name="wallet_send_existential_warning_message">ستؤدي عملية التحويل الخاصة بك إلى إزالة الحساب من blockstore لأنها ستجعل الرصيد الإجمالي أقل من الإيداع الموجود.</string>

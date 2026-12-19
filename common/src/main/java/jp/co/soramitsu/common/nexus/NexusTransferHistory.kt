@@ -43,6 +43,7 @@ internal object NexusHistoryCursorCollector {
 
 /** Current public account movement projection; no private keys or Norito decoder are needed. */
 internal object NexusAccountHistoryParser {
+    private const val MAX_ITEM_ID_LENGTH = 2048 + IrohaAddressCodec.MAX_ADDRESS_CHARACTERS
     fun page(result: JsonObject, network: NexusNetwork, account: String, assetDefinitionId: String,
              maximum: Int, expectedHash: String? = null,
              expectedBlockHeight: Long? = null): NexusTransferHistorySlice {
@@ -73,7 +74,8 @@ internal object NexusAccountHistoryParser {
             fun positive(key: String) = (row[key] as? JsonPrimitive)?.takeIf { !it.isString }
                 ?.longOrNull?.takeIf { it > 0 } ?: invalid()
             val id = text("id")
-            if (id.length > 2048 || id.isBlank() || !ids.add(id)) invalid()
+            // A movement identifier can contain an I105 account literal.
+            if (id.length > MAX_ITEM_ID_LENGTH || id.isBlank() || !ids.add(id)) invalid()
             if (text("source") != "transaction" || text("type") != "TRANSFER" ||
                 text("status") != "SUCCESS" ||
                 (row["result_ok"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull != true ||

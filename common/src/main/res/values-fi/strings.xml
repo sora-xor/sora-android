@@ -78,6 +78,9 @@
   <string name="common_connecting">Yhdistetään…</string>
   <string name="common_continue">Jatkaa</string>
   <string name="common_copied">Kopioitiin leikepöydälle</string>
+  <string name="receive_request_title">SORA2-pyyntö</string>
+  <string name="receive_copy_address">Kopioi osoite</string>
+  <string name="receive_address_copied">Kopioitu</string>
   <string name="common_create_qr_request">Create QR-request</string>
   <string name="common_currencies">Currencies</string>
   <string name="common_delete">Delete</string>
@@ -423,7 +426,7 @@
   <string name="wallet_balance_reserved">Varattu</string>
   <string name="wallet_bonded">Bonded</string>
   <string name="wallet_connect_done">Tehty</string>
-  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">Scan this QR to send me %s. My %s Network Account ID:\n%s</string>
+  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">Lähetä %1$s verkossa %2$s\n%3$s</string>
   <string name="wallet_receive_xor">Vastaanota XOR</string>
   <string name="wallet_redeemable">Lunastettavissa</string>
   <string name="wallet_send_existential_warning_message">Siirtosi poistaa tilin blockstore-kaupasta, koska se tekee kokonaissaldon pienemmäksi kuin olemassa oleva talletus</string>

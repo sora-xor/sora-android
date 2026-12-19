@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="common_akkadian">אכדית עתיקה</string>
-    <string name="wallet_transaction_status_unknown">מצב השליחה אינו ידוע</string>
+    <string name="wallet_transaction_status_unknown">טרם אושר</string>
     <string name="networks_title">רשתות</string>
     <string name="network_history_counterparty">כתובת · %1$s</string>
     <string name="network_history_transaction_hash">עסקה · %1$s</string>
@@ -38,7 +38,7 @@
     <string name="wallet_technical_details">פרטים טכניים</string>
     <string name="wallet_hide_details">הסתרת פרטים טכניים</string>
     <string name="wallet_receive_notice">יש לשלוח לכתובת זו רק נכסים ברשת %1$s.</string>
-    <string name="wallet_submission_uncertain">הרשת טרם אישרה את התוצאה. יש לבדוק את הפעילות לפני שליחה חוזרת כדי למנוע העברה כפולה.</string>
+    <string name="wallet_submission_uncertain">יש לבדוק את הפעילות ולא לשלוח שוב.</string>
     <string name="wallet_pending_notice">ההעברה נשלחה. מצבה יתעדכן בפעילות. אין לשלוח אותה שוב בזמן ההמתנה לאישור.</string>
     <string name="wallet_submission_failed">ההעברה לא הושלמה. יש לבדוק את הפעילות לפני ניסיון נוסף.</string>
     <string name="wallet_google_explanation">שחזור גיבוי מוצפן מ-Google Drive, או יצירת ארנק עם גיבוי מוגן בסיסמה ב-Google Drive.</string>

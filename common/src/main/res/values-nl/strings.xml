@@ -78,6 +78,9 @@
   <string name="common_connecting">Verbinding maken…</string>
   <string name="common_continue">Doorgaan</string>
   <string name="common_copied">Gekopieerd naar het klembord</string>
+  <string name="receive_request_title">SORA2-verzoek</string>
+  <string name="receive_copy_address">Adres kopiëren</string>
+  <string name="receive_address_copied">Gekopieerd</string>
   <string name="common_create_qr_request">Create QR-request</string>
   <string name="common_currencies">Currencies</string>
   <string name="common_delete">Delete</string>
@@ -425,7 +428,7 @@
   <string name="wallet_balance_reserved">Gereserveerd</string>
   <string name="wallet_bonded">Gebonden</string>
   <string name="wallet_connect_done">Gedaan</string>
-  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">Scan this QR to send me %s. My %s Network Account ID:\n%s</string>
+  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">Stuur alsjeblieft %1$s via %2$s\n%3$s</string>
   <string name="wallet_receive_xor">Ontvang XOR</string>
   <string name="wallet_redeemable">Inwisselbaar</string>
   <string name="wallet_send_existential_warning_message">Uw overschrijving zal het account verwijderen uit de blockstore omdat het totale saldo lager zal zijn dan de bestaande storting.</string>

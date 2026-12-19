@@ -59,7 +59,7 @@ class NexusAssetPresentation @Inject constructor(
         quality = 100,
     )
 
-    /** "Scan this QR to send me XOR. My Taira Network Account ID: …", as SORA2 shares. */
+    /** Share the token and the selected network, with the address on its own line. */
     fun shareMessage(networkName: String, address: String): String =
         resourceManager.getString(R.string.wallet_qr_share_message_empty_template_v2)
             .format(XOR, networkName, address)

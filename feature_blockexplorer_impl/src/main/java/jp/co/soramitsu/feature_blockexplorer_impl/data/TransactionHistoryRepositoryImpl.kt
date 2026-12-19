@@ -57,6 +57,8 @@ import jp.co.soramitsu.sora.substrate.substrate.canonicalExtrinsicHash
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.debounce
@@ -117,35 +119,42 @@ class TransactionHistoryRepositoryImpl @Inject constructor(
         synchronized(localPendingTransactionsLock) {
             localPendingTransactions.clear()
         }
-        recentPeers = null
+        synchronized(contactSessionLock) { contactSession = null }
+    }
+
+    private class ContactSession(val account: String) {
+        val read = Mutex()
+        var recentPeers: RecentPeers? = null
     }
 
     private class RecentPeers(
-        val account: String,
         val loadedAtNanos: Long,
         val peers: List<String>,
     )
 
-    private val recentPeersMutex = Mutex()
-
-    @Volatile
-    private var recentPeers: RecentPeers? = null
+    private val contactSessionLock = Any()
+    private var contactSession: ContactSession? = null
 
     /**
      * The contact screen searches on every keystroke. The account's recent counterparties are
      * read once (one indexer page) and filtered on the device for a short while.
      */
     override suspend fun getContacts(account: String, query: String): Set<String> {
+        // Share in-flight reads only within this wallet. Detaching the session on switch
+        // lets the next search start immediately, even if the old indexer call returns late.
+        val session = synchronized(contactSessionLock) {
+            contactSession?.takeIf { it.account == account }
+                ?: ContactSession(account).also { contactSession = it }
+        }
         val peers = runCatching {
-            recentPeersMutex.withLock {
+            session.read.withLock {
                 val now = System.nanoTime()
-                recentPeers
-                    ?.takeIf {
-                        it.account == account && now - it.loadedAtNanos < RECENT_PEERS_TTL_NANOS
-                    }
+                session.recentPeers
+                    ?.takeIf { now - it.loadedAtNanos < RECENT_PEERS_TTL_NANOS }
                     ?.peers
                     ?: polkaswapIndexerClient.getRecentTransactionPeers(account).also {
-                        recentPeers = RecentPeers(account, now, it)
+                        currentCoroutineContext().ensureActive()
+                        session.recentPeers = RecentPeers(now, it)
                     }
             }
         }.getOrElse {
@@ -223,7 +232,7 @@ class TransactionHistoryRepositoryImpl @Inject constructor(
         val tx = runCatching {
             getTransactionValidated(
                 address = soraAccount.substrateAddress,
-                txHash = txHash,
+                txHash = requestedHash,
             )
         }.getOrElse {
             if (it is CancellationException) throw it
@@ -429,10 +438,20 @@ class TransactionHistoryRepositoryImpl @Inject constructor(
         localSnapshot.forEach { (rawHash, transaction) ->
             val hash = requireCanonicalLocalPendingHash(rawHash)
             if (hash in indexedHashes) return@forEach
-            rowsByHash[hash]?.let { row ->
-                transaction.base.applyJournal(row, detailsByHash[hash])
+            val row = rowsByHash[hash]
+            val snapshot = synchronized(localPendingTransactionsLock) {
+                // Retain final evidence for when the journal prunes it.
+                if (row?.isAuthoritativelyTerminal == true) {
+                    transaction.base.applyJournal(row, detailsByHash[hash])
+                }
+                transaction.snapshot()
             }
-            localOverlay[hash] = transaction
+            // Local rows start pending. A watcher or newer journal read can already have
+            // finalized this one while we waited for its description.
+            if (row != null && snapshot.base.status == TransactionStatus.PENDING) {
+                snapshot.base.applyJournal(row, detailsByHash[hash])
+            }
+            localOverlay[hash] = snapshot
         }
         journalRows.forEach { row ->
             if (
@@ -462,14 +481,28 @@ class TransactionHistoryRepositoryImpl @Inject constructor(
             )
     }
 
+    /** Only the base is mutable. Copy it under the watcher lock before publishing any local row. */
+    private fun Transaction.snapshot(): Transaction {
+        val copy = TransactionBase(base.txHash, base.blockHash, base.fee, base.status, base.timestamp, base.statusDetail)
+        return when (this) {
+            is Transaction.Sora2Submission -> Transaction.Sora2Submission(copy, networkId, submissionIsAmbiguous, terminalBlockNumber)
+            is Transaction.AdarIncome -> Transaction.AdarIncome(copy, amount, peer, token)
+            is Transaction.DemeterFarming -> Transaction.DemeterFarming(copy, type, amount, baseToken, targetToken, rewardToken)
+            is Transaction.ReferralBond -> Transaction.ReferralBond(copy, amount, token)
+            is Transaction.ReferralUnbond -> Transaction.ReferralUnbond(copy, amount, token)
+            is Transaction.ReferralSetReferrer -> Transaction.ReferralSetReferrer(copy, who, myReferrer, token)
+            is Transaction.Transfer -> Transaction.Transfer(copy, amount, peer, transferType, token)
+            is Transaction.EthTransfer -> Transaction.EthTransfer(copy, amount, token, ethToken, requestHash, sidechainAddress)
+            is Transaction.Swap -> Transaction.Swap(copy, tokenFrom, tokenTo, amountFrom, amountTo, market)
+            is Transaction.Liquidity -> Transaction.Liquidity(copy, token1, token2, amount1, amount2, type)
+        }
+    }
+
     private fun canonicalIndexerHashes(
         elements: List<IndexerHistoryElement>,
     ): Set<String> = elements.mapNotNullTo(linkedSetOf()) { element ->
         canonicalTransactionHashOrNull(element.id)
     }
-
-    private fun canonicalTransactionHashOrNull(value: String): String? =
-        value.takeIf(SORA2_TRANSACTION_HASH::matches)?.lowercase()
 
     /**
      * The rich in-memory overlay is fed only by locally produced extrinsic hashes. Require the exact
@@ -721,10 +754,6 @@ class TransactionHistoryRepositoryImpl @Inject constructor(
         const val RECENT_PEERS_TTL_NANOS = 60_000_000_000L
         const val ORPHAN_DETAILS_GRACE_MILLIS = 60L * 60L * 1000L
         val CANONICAL_LOCAL_SORA2_TRANSACTION_HASH = Regex("^0x[0-9a-f]{64}$")
-        val SORA2_TRANSACTION_HASH = Regex(
-            "^0x[0-9a-f]{64}$",
-            RegexOption.IGNORE_CASE,
-        )
     }
 
     private suspend fun getLastTransactionsValidated(

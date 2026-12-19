@@ -3,9 +3,18 @@ package jp.co.soramitsu.sora.assets
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.math.BigDecimal
 import jp.co.soramitsu.common.R
@@ -33,6 +42,9 @@ class SendFormInteractionTest {
     private val networks = mutableStateOf<SendNetworks?>(null)
     private val enabled = mutableStateOf(true)
     private val fee = mutableStateOf("")
+    private val feeFiat = mutableStateOf("")
+    private val availableHeight = mutableStateOf(Dp.Unspecified)
+    private val narrow = mutableStateOf(false)
     private val actions = object : SendRecipientActions {
         override fun onEdit(text: String) { events += "edit:$text" }
         override fun onPaste(text: String) { events += "paste:$text" }
@@ -50,13 +62,19 @@ class SendFormInteractionTest {
     @Before fun show() {
         WalletRecoveryCapabilityGate.enterNormal()
         compose.setContent {
-            SoraAppTheme {
-                SendScreen(
-                    recipient = recipient.value, recipientActions = actions, inputState = amount.value,
-                    onAmountChange = { events += "amount:${it.toPlainString()}" }, onSelectToken = { events += "token" }, onFocusChange = {},
-                    button = button.value, onReviewClick = { events += "review" }, feeAmount = fee.value, feeFiat = "",
-                    networks = networks.value, onNetwork = { events += "network:${it.wireId}" }, enabled = enabled.value,
-                )
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides if (narrow.value) Density(density.density, fontScale = 2f) else density) {
+                SoraAppTheme {
+                    SendScreen(
+                        modifier = (if (narrow.value) Modifier.width(280.dp) else Modifier)
+                            .heightIn(max = availableHeight.value),
+                        recipient = recipient.value, recipientActions = actions, inputState = amount.value,
+                        onAmountChange = { events += "amount:${it.toPlainString()}" }, onSelectToken = { events += "token" }, onFocusChange = {},
+                        button = button.value, onReviewClick = { events += "review" }, feeAmount = fee.value, feeFiat = feeFiat.value,
+                        networks = networks.value, onNetwork = { events += "network:${it.wireId}" }, enabled = enabled.value,
+                        onMaxClick = { events += "max" },
+                    )
+                }
             }
         }
     }
@@ -67,6 +85,17 @@ class SendFormInteractionTest {
         tag("SendRecipientRow1").performClick()
         assertEquals(listOf("pick:$addressB"), seen())
         tag("SendRecipientRow2").assertDoesNotExist()
+    }
+    @Test fun recentRecipientsExpandAndTypingImmediatelyShowsAllMatches() {
+        val rows = recipient.value.rows + SendRecipientItem("third")
+        compose.runOnIdle { recipient.value = SendRecipientState(rows = rows) }
+        tag("SendRecipientRow2").assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.show_more)).performClick()
+        tag("SendRecipientRow2").performClick()
+        assertEquals(listOf("pick:third"), seen())
+        compose.runOnIdle { recipient.value = SendRecipientState(text = "t", rows = rows) }
+        compose.onNodeWithText(text(R.string.show_more)).assertDoesNotExist()
+        tag("SendRecipientRow2").assertExists()
     }
     @Test fun typingIsForwardedAsItIsWithoutLineEnds() {
         tag("SendRecipientInput").performTextReplacement("Ali\nce")
@@ -80,6 +109,19 @@ class SendFormInteractionTest {
         compose.runOnUiThread { clipboard.setPrimaryClip(ClipData.newPlainText("address", " ")) }
         tag("SendPaste").performClick()
         assertEquals(1, seen().size)
+    }
+    @Test fun largeTextKeepsPasteAndScanBelowTheEditorWhenSpaceRunsOut() {
+        compose.runOnIdle { narrow.value = true }
+        val input = tag("SendRecipientInput").assertWidthIsAtLeast(180.dp)
+        for (name in listOf("SendPaste", "SendScan")) {
+            val button = tag(name).assertIsDisplayed().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+            assertTrue(input.getUnclippedBoundsInRoot().bottom <= button.getUnclippedBoundsInRoot().top)
+        }
+        tag("SendScan").performClick()
+        input.performClick().performTextInput("cn")
+        input.assertIsFocused()
+        tag("SendFieldClear").assertIsDisplayed()
+        assertTrue("scan" in seen() && "edit:cn" in seen())
     }
     @Test fun scanAndClearStandWhereTheyAreNeeded() {
         tag("SendScan").performClick()
@@ -123,11 +165,78 @@ class SendFormInteractionTest {
         tag("SendRecipientClear").performClick()
         assertTrue("clear" in seen())
     }
-    @Test fun holdingTheRecipientCopiesTheWholeAddressAndATapDoesNothing() {
+    @Test fun theRecipientCanBeInspectedWithoutCopyingOrChangingTheDraft() {
         compose.runOnIdle { recipient.value = SendRecipientState(chosen = SendRecipientItem(addressA)) }
-        tag("AccountWithIcon").performTouchInput { click(centerLeft) }
-        tag("AccountWithIcon").performTouchInput { longClick(centerLeft) }
-        assertEquals(listOf("copy:$addressA"), seen().filter { it != "leave" })
+        val chosen = tag("AccountWithIcon")
+        chosen.assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithText(addressA).assertIsDisplayed()
+        compose.onNodeWithText(shortAddress(addressA)).assertDoesNotExist()
+        compose.onNode(hasSetTextAction()).assertIsNotFocused()
+        assertTrue(seen().isEmpty())
+        tag("SendRecipientCopy").assertHeightIsAtLeast(48.dp).performClick()
+        chosen.performClick()
+        tag("SendRecipientCopy").assertDoesNotExist()
+        compose.onNodeWithText(shortAddress(addressA)).assertIsDisplayed()
+        chosen.performTouchInput { longClick(centerLeft) }
+        assertEquals(listOf("copy:$addressA", "copy:$addressA"), seen())
+    }
+
+    @Test fun anExpandedRecipientNeverExposesTheLastWalletAfterAChange() {
+        compose.runOnIdle { recipient.value = SendRecipientState(chosen = SendRecipientItem(addressA)) }
+        tag("AccountWithIcon").performClick()
+        tag("SendRecipientCopy").assertIsDisplayed()
+        compose.runOnIdle { recipient.value = SendRecipientState(chosen = SendRecipientItem(addressB)) }
+        tag("SendRecipientCopy").assertDoesNotExist()
+        compose.onNodeWithText(addressA).assertDoesNotExist()
+        tag("AccountWithIcon").performClick()
+        tag("SendRecipientCopy").performClick()
+        tag("SendRecipientClear").performClick()
+        assertEquals(listOf("copy:$addressB", "clear"), seen())
+    }
+
+    @Test fun indistinguishableRecentAbbreviationsRevealBothAddressesEvenBeforeShowMore() {
+        val other = addressA.replaceRange(10, 14, "bbbb")
+        assertEquals(shortAddress(addressA), shortAddress(other))
+        compose.runOnIdle {
+            recipient.value = SendRecipientState(rows = recipient.value.rows + SendRecipientItem(other, "Savings"))
+        }
+        compose.onNodeWithText(addressA).assertIsDisplayed()
+        compose.onNodeWithText(shortAddress(addressA)).assertDoesNotExist()
+        compose.onNodeWithText(shortAddress(addressB)).assertExists()
+        compose.onNodeWithText(text(R.string.show_more)).performScrollTo().performClick()
+        compose.onNodeWithText(other).performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(listOf("pick:$other"), seen())
+    }
+
+    @Test fun expandedNameAndFullAddressWrapOnANarrowScreenAtDoubleTextSize() {
+        val name = "Emergency savings"
+        compose.runOnIdle {
+            narrow.value = true
+            amount.value = amount.value.copy(amount = BigDecimal("2"))
+            recipient.value = SendRecipientState(chosen = SendRecipientItem(addressA, name))
+        }
+        tag("AccountWithIcon").performClick()
+        for (value in listOf(name, addressA)) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(value, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val layout = layouts.single()
+            assertFalse(layout.hasVisualOverflow)
+            assertEquals(value.length, layout.getLineEnd(layout.lineCount - 1, visibleEnd = true))
+        }
+        tag("SendRecipientCopy").performScrollTo().performClick()
+        assertEquals(listOf("copy:$addressA"), seen())
+    }
+
+    @Test fun theAlternateNetworkOfferIsDisabledWithTheRestOfTheForm() {
+        compose.runOnIdle {
+            networks.value = pills()
+            enabled.value = false
+            recipient.value = SendRecipientState(text = "test-address", notice =
+                SendRecipientNotice.OtherNetwork(WalletNetworkId.TAIRA, "test-address"))
+        }
+        tag("SendSwitchNetwork").assertIsNotEnabled().performClick()
+        assertTrue(seen().isEmpty())
     }
     @Test fun choosingSomeoneMovesOnToTheAmountUnlessThereAlreadyIsOne() {
         compose.runOnIdle { recipient.value = SendRecipientState(chosen = SendRecipientItem(addressA)); button.value = SendButton.EnterAmount }
@@ -189,11 +298,72 @@ class SendFormInteractionTest {
         tag("SendRecipientInput").assertIsNotEnabled()
         assertTrue(seen().isEmpty())
     }
+    @Test fun maxIsOfferedOnlyWhenTheTransferFeeIsKnownAndTheFormIsEditable() {
+        tag("TransactionMax").assertDoesNotExist()
+        compose.runOnIdle { fee.value = "0.007 XOR" }
+        tag("TransactionMax").performScrollTo().performClick()
+        assertEquals(listOf("max"), seen())
+        compose.runOnIdle { enabled.value = false }
+        tag("TransactionMax").assertDoesNotExist()
+    }
+
     @Test fun theFeeLineIsThereOnceTheFeeIsKnown() {
         compose.onNodeWithText(text(R.string.network_fee), substring = true).assertDoesNotExist()
         compose.runOnIdle { fee.value = "0.007 XOR" }
         compose.onNodeWithText("0.007 XOR").assertExists()
     }
+    private fun readyWithFee() = compose.runOnIdle {
+        narrow.value = true
+        availableHeight.value = 560.dp
+        networks.value = pills()
+        recipient.value = SendRecipientState(chosen = SendRecipientItem(addressA, "Savings"))
+        amount.value = amount.value.copy(amount = BigDecimal("2"))
+        fee.value = "0.0007 XOR"
+        feeFiat.value = "<$0.01"
+        button.value = SendButton.Review(true)
+    }
+
+    @Test fun aScrollableDraftKeepsOneExactFeeAndItsExplanationAboveReview() {
+        readyWithFee()
+        val price = compose.onNodeWithText("<$0.01")
+        val initial = price.assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(initial.bottom <= tag("ReviewButton").getUnclippedBoundsInRoot().top)
+        val token = compose.onNodeWithText("0.0007 XOR", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val fiat = compose.onNodeWithText("<$0.01", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("Short fee and price fit on one line", token.bottom > fiat.top && fiat.bottom > token.top)
+        tag("AccountWithIcon").performClick()
+        compose.onNodeWithText(addressA).assertIsDisplayed()
+        tag("TransactionMax").performScrollTo()
+        assertEquals(initial, price.assertIsDisplayed().getUnclippedBoundsInRoot())
+
+        val exact = "0.000700000000000001 XOR"
+        compose.runOnIdle { fee.value = exact }
+        compose.onNodeWithText("0.0007 XOR").assertDoesNotExist()
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(exact, useUnmergedTree = true).assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertFalse(layouts.single().hasVisualOverflow)
+        compose.onNodeWithText(exact).assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithText(text(R.string.polkaswap_network_fee_info)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.common_ok)).performClick()
+        tag("ReviewButton").assertIsDisplayed().performClick()
+        assertEquals(listOf("review"), seen())
+    }
+
+    @Test fun aKeyboardSizedViewportLeavesRoomForTheAmountAndScrollsTheFee() {
+        readyWithFee()
+        compose.runOnIdle { availableHeight.value = 240.dp }
+        compose.onNode(hasSetTextAction()).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("0.0007 XOR").performScrollTo().assertIsDisplayed()
+        tag("ReviewButton").assertIsDisplayed()
+        compose.runOnIdle { availableHeight.value = 560.dp }
+        tag("AccountWithIcon").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("0.0007 XOR").assertIsDisplayed()
+        compose.runOnIdle { fee.value = "" }
+        compose.onNodeWithText("0.0007 XOR").assertDoesNotExist()
+        compose.onNodeWithText("<$0.01").assertDoesNotExist()
+    }
+
     @Test fun theAmountIsForwardedExactly() {
         compose.onAllNodes(hasSetTextAction())[1].performTextReplacement("0.00000001")
         compose.waitUntil(5_000) { events.any { it == "amount:0.00000001" } }

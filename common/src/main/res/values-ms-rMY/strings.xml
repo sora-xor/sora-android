@@ -78,6 +78,9 @@
   <string name="common_connecting">Menyambung …</string>
   <string name="common_continue">Teruskan</string>
   <string name="common_copied">Disalin ke papan klip</string>
+  <string name="receive_request_title">Permintaan SORA2</string>
+  <string name="receive_copy_address">Salin alamat</string>
+  <string name="receive_address_copied">Disalin</string>
   <string name="common_create_qr_request">Buat permintaan QR</string>
   <string name="common_currencies">Currencies</string>
   <string name="common_delete">Padam</string>
@@ -428,7 +431,7 @@
   <string name="wallet_connect_account">Akaun</string>
   <string name="wallet_connect_done">Selesai</string>
   <string name="wallet_market_refresh">Segarkan semula</string>
-  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">Imbas QR ini untuk menghantar saya %s. ID Akaun Rangkaian %s saya:\n%s</string>
+  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">Sila hantar %1$s melalui rangkaian %2$s\n%3$s</string>
   <string name="wallet_receive_xor">Terima XOR</string>
   <string name="wallet_redeemable">Boleh ditebus</string>
   <string name="wallet_scan_qr">Imbas kod QR</string>

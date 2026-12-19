@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="common_akkadian">اکدی باستان</string>
-    <string name="wallet_transaction_status_unknown">وضعیت ارسال نامشخص است</string>
+    <string name="wallet_transaction_status_unknown">تأیید نشده</string>
     <string name="networks_title">شبکه‌ها</string>
     <string name="network_history_counterparty">نشانی · %1$s</string>
     <string name="network_history_transaction_hash">تراکنش · %1$s</string>
@@ -40,7 +40,7 @@
     <string name="wallet_technical_details">جزئیات فنی</string>
     <string name="wallet_hide_details">پنهان کردن جزئیات فنی</string>
     <string name="wallet_receive_notice">فقط دارایی‌های شبکه %1$s را به این نشانی بفرستید.</string>
-    <string name="wallet_submission_uncertain">شبکه هنوز نتیجه را تأیید نکرده است. برای جلوگیری از انتقال تکراری، پیش از ارسال دوباره فعالیت‌ها را بررسی کنید.</string>
+    <string name="wallet_submission_uncertain">بخش Activity را بررسی کنید و دوباره ارسال نکنید.</string>
     <string name="wallet_pending_notice">انتقال شما ارسال شده است. وضعیت آن در بخش فعالیت به‌روز می‌شود. تا زمانی که تأیید در انتظار است، دوباره ارسال نکنید.</string>
     <string name="wallet_submission_failed">انتقال تکمیل نشد. پیش از تلاش مجدد، فعالیت‌ها را بررسی کنید.</string>
     <string name="wallet_google_explanation">نسخه پشتیبان رمزگذاری‌شده را از Google Drive بازیابی کنید یا کیف پولی با پشتیبان محافظت‌شده با گذرواژه در Google Drive بسازید.</string>

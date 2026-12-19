@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="common_akkadian">الأكادية القديمة</string>
-    <string name="wallet_transaction_status_unknown">حالة الإرسال غير معروفة</string>
+    <string name="wallet_transaction_status_unknown">غير مؤكد</string>
     <string name="networks_title">الشبكات</string>
     <string name="network_history_counterparty">العنوان · %1$s</string>
     <string name="network_history_transaction_hash">المعاملة · %1$s</string>
@@ -38,7 +38,7 @@
     <string name="wallet_technical_details">التفاصيل التقنية</string>
     <string name="wallet_hide_details">إخفاء التفاصيل التقنية</string>
     <string name="wallet_receive_notice">أرسل فقط الأصول الموجودة على %1$s إلى هذا العنوان.</string>
-    <string name="wallet_submission_uncertain">لم تؤكد الشبكة النتيجة. تحقق من النشاط قبل الإرسال مجددًا لتجنب تكرار التحويل.</string>
+    <string name="wallet_submission_uncertain">تحقق من النشاط ولا ترسل الحوالة مرة أخرى.</string>
     <string name="wallet_pending_notice">تم إرسال تحويلك. ستُحدّث حالته في النشاط. لا ترسله مرة أخرى أثناء انتظار التأكيد.</string>
     <string name="wallet_submission_failed">لم يكتمل التحويل. تحقق من النشاط قبل إعادة المحاولة.</string>
     <string name="wallet_google_explanation">استعد نسخة احتياطية مشفرة من Google Drive، أو أنشئ محفظة بنسخة احتياطية محمية بكلمة مرور على Google Drive.</string>

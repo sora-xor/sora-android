@@ -213,15 +213,22 @@ class HashiSoraRpcClient(
     /** [requestStatus] with the raw SCALE value, which carries the errors of `Failed` and `Broken`. */
     suspend fun requestStatusValue(requestHash: ByteArray, at: String? = null): HashiRequestStatusValue? {
         val key = HashiSoraStorage.requestStatusKey(requestHash)
-        val raw = storage(listOf(key), at = at)[key] ?: return null
+        val raw = storage(listOf(key), at = at ?: finalizedHead().first)[key] ?: return null
         return HashiRequestStatusValue(HashiRequestStatus.fromScale(raw), raw)
     }
 
     /** The incoming request hash of an Ethereum deposit, or null before peers imported it. */
-    suspend fun incomingRequestHash(ethTxHash: ByteArray): ByteArray? {
+    suspend fun incomingRequestHash(ethTxHash: ByteArray, at: String? = null): ByteArray? {
         val key = HashiSoraStorage.loadToIncomingRequestHashKey(ethTxHash)
-        val value = storage(listOf(key))[key] ?: return null
+        val value = storage(listOf(key), at = at ?: finalizedHead().first)[key] ?: return null
         return EthHex.decodeFixed(value, 32).takeUnless { bytes -> bytes.all { it == 0.toByte() } }
+    }
+
+    /** Read the mapping and its status from the same finalized SORA state. */
+    suspend fun incomingRequest(ethTxHash: ByteArray): Pair<ByteArray, HashiRequestStatusValue?>? {
+        val at = finalizedHead().first
+        val hash = incomingRequestHash(ethTxHash, at) ?: return null
+        return hash to requestStatusValue(hash, at)
     }
 
     /** `bridgeProxy.lockedAssets(EVMLegacy(0), asset)`; 0 when absent. */

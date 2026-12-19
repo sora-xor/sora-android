@@ -37,6 +37,7 @@ import jp.co.soramitsu.feature_account_impl.domain.keys.FakeStoredKeyCrypto
 import jp.co.soramitsu.feature_account_impl.domain.keys.NexusChildAccounts
 import jp.co.soramitsu.feature_account_impl.domain.keys.realSr25519Keypair
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsDatasource
+import jp.co.soramitsu.feature_account_api.domain.interfaces.SigningKeyRead
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsRepository
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserRepository
 import jp.co.soramitsu.feature_account_api.domain.model.OnboardingState
@@ -230,9 +231,11 @@ class MigrationManagerSafetyTest {
         coEvery { datasource.isExplicitWatchOnly(any()) } returns false
         // The 12-word wallet deliberately has no address-suffixed record. Its key, mnemonic, and
         // seed lookup must use the legacy empty suffix, while the 24-word wallet stays suffixed.
-        coEvery { datasource.retrieveKeys(twelveVector.address) } returns null
-        coEvery { datasource.retrieveKeys(twentyFourVector.address) } answers {
-            sr25519KeyPair(twentyFourVector.seed)
+        coEvery { datasource.readSigningKey(twelveVector.address) } answers {
+            SigningKeyRead(sr25519KeyPair(twelveVector.seed), fromLegacy = true)
+        }
+        coEvery { datasource.readSigningKey(twentyFourVector.address) } answers {
+            SigningKeyRead(sr25519KeyPair(twentyFourVector.seed), fromLegacy = false)
         }
         coEvery { datasource.retrieveKeys("") } answers {
             sr25519KeyPair(twelveVector.seed)
@@ -308,8 +311,8 @@ class MigrationManagerSafetyTest {
                 onboardingState = OnboardingState.REGISTRATION_FINISHED,
             )
             coEvery { datasource.isExplicitWatchOnly(any()) } returns false
-            coEvery { datasource.retrieveKeys(vector.address) } answers {
-                sr25519KeyPair(vector.seed)
+            coEvery { datasource.readSigningKey(vector.address) } answers {
+                SigningKeyRead(sr25519KeyPair(vector.seed), fromLegacy = false)
             }
             coEvery { datasource.retrieveKeys("") } returns null
             coEvery { datasource.retrieveMnemonic(vector.address) } returns
@@ -372,8 +375,8 @@ class MigrationManagerSafetyTest {
                 onboardingState = OnboardingState.REGISTRATION_FINISHED,
             )
             coEvery { datasource.isExplicitWatchOnly(any()) } returns false
-            coEvery { datasource.retrieveKeys(vector.address) } answers {
-                sr25519KeyPair(vector.seed)
+            coEvery { datasource.readSigningKey(vector.address) } answers {
+                SigningKeyRead(sr25519KeyPair(vector.seed), fromLegacy = false)
             }
             coEvery { datasource.retrieveKeys("") } returns null
             coEvery { datasource.retrieveMnemonic(vector.address) } returns

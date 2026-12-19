@@ -20,6 +20,7 @@ limitations under the License.
 package jp.co.soramitsu.common_wallet.presentation.compose.send
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -43,17 +44,23 @@ import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import java.math.BigDecimal
 import jp.co.soramitsu.androidfoundation.format.orZero
@@ -65,7 +72,8 @@ import jp.co.soramitsu.common.presentation.compose.components.AssetAmountInput
 import jp.co.soramitsu.common.presentation.compose.components.DetailsItemNetworkFee
 import jp.co.soramitsu.common.presentation.compose.components.NetworkFeeUnavailableNotice
 import jp.co.soramitsu.common.presentation.compose.components.previewAssetAmountInputState
-import jp.co.soramitsu.common.presentation.compose.neon.FilledButton
+import jp.co.soramitsu.common.presentation.compose.neon.NeonButton
+import jp.co.soramitsu.common.presentation.compose.neon.NeonVariant
 import jp.co.soramitsu.common.presentation.compose.neon.safemode.AccountReadOnlyReason
 import jp.co.soramitsu.common.presentation.compose.neon.safemode.LocalSelectedAccountReadOnly
 import jp.co.soramitsu.common.presentation.compose.neon.safemode.ReadOnlyReason
@@ -77,10 +85,8 @@ import jp.co.soramitsu.common.util.testTagAsId
 import jp.co.soramitsu.common.view.WarningTextCard
 import jp.co.soramitsu.ui_core.component.button.ButtonLabel
 import jp.co.soramitsu.ui_core.component.button.buttonLabelEnds
-import jp.co.soramitsu.ui_core.component.button.properties.Order
 import jp.co.soramitsu.ui_core.component.button.properties.Size
 import jp.co.soramitsu.ui_core.lit.Lit
-import jp.co.soramitsu.ui_core.lit.litPad
 import jp.co.soramitsu.ui_core.lit.litPress
 import jp.co.soramitsu.ui_core.resources.Dimens
 import jp.co.soramitsu.ui_core.sacred.SacredSeal
@@ -93,7 +99,8 @@ import jp.co.soramitsu.ui_core.theme.customTypography
  * tokens and the XOR of the other networks are sent from this one form; [networks] are its pills,
  * null when there is nothing to choose.
  *
- * The button stands at the bottom of the form, above the keyboard; the rest scrolls behind it.
+ * Review stays above the keyboard. The fee joins it if the form scrolls and there is room to
+ * keep editing. On short views (e.g. with a keyboard), the fee scrolls with the amount.
  *
  * @param enabled false while the exact fee of what is entered is read with the form locked.
  * @param tokenSelectable false when the amount can only be of the token shown.
@@ -123,6 +130,7 @@ fun SendScreen(
     shouldTransactionReminderInsufficientWarningBeShown: Boolean = false,
     readOnly: Boolean = rememberWalletReadOnly(),
     accountReadOnly: Boolean = LocalSelectedAccountReadOnly.current,
+    onMaxClick: (() -> Unit)? = null,
     notes: @Composable ColumnScope.() -> Unit = {},
 ) {
     val recipientFocus = remember { FocusRequester() }
@@ -131,17 +139,43 @@ fun SendScreen(
     // Someone is chosen: what is left to enter is the amount. One that is already entered (a
     // payment request, a move, back from the review) keeps the keyboard away.
     LaunchedEffect(recipient.chosen?.address, amountOpen) {
-        if (recipient.chosen != null && amountOpen && inputState?.amount.orZero().signum() == 0) {
+        if (recipient.chosen != null && amountOpen && inputState.amount.orZero().signum() == 0) {
             amountFocus.requestFocus()
         }
     }
-    Column(modifier.fillMaxSize()) {
+    // Moving this same row out of the scroll viewport shrinks the viewport and its content by
+    // exactly the same height. This keeps the overflow decision stable as text and insets change.
+    var formSize by remember { mutableStateOf(IntSize.Zero) }
+    var feeHeight by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    // Reclaim just the side space needed for the amount and token to fit beside each other.
+    val margin = with(density) {
+        if (fontScale >= 1.5f) ((formSize.width.toDp() - 308.dp) / 2).coerceIn(6.dp, Dimens.x2) else Dimens.x2
+    }
+    val compact = margin < Dimens.x2
+    val editingSpace = with(density) { 280.dp.roundToPx() }
+    val pinFee = button is SendButton.Review && feeAmount.isNotBlank() && !readOnly && !accountReadOnly &&
+        feeHeight > 0 && formSize.height - feeHeight >= editingSpace &&
+        scrollState.maxValue in 1 until Int.MAX_VALUE
+    val fee: @Composable () -> Unit = {
+        if (feeAmount.isNotBlank()) {
+            DetailsItemNetworkFee(
+                transaction = true,
+                compactFigures = compact,
+                modifier = Modifier.onSizeChanged { feeHeight = it.height }
+                    .padding(top = if (compact) 0.dp else Dimens.x1, start = Dimens.x1, end = Dimens.x1),
+                fee = feeAmount,
+                feeFiat = feeFiat,
+            )
+        }
+    }
+    Column(modifier.fillMaxSize().onSizeChanged { formSize = it }) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
                 .scrollsBehindButton(scrollState)
-                .padding(horizontal = Dimens.x2)
+                .padding(horizontal = margin)
                 .padding(top = Dimens.x1, bottom = Dimens.x2),
         ) {
             if (networks != null) {
@@ -149,7 +183,7 @@ fun SendScreen(
                     networks = networks,
                     enabled = enabled,
                     onNetwork = onNetwork,
-                    modifier = Modifier.padding(bottom = Dimens.x2),
+                    modifier = Modifier.padding(bottom = if (compact) Dimens.x1 else Dimens.x2),
                 )
             }
             SendRecipientCard(
@@ -157,28 +191,26 @@ fun SendScreen(
                 actions = recipientActions,
                 enabled = enabled,
                 switchable = networks != null,
+                compact = compact,
                 focusRequester = recipientFocus,
             )
-            Spacer(Modifier.size(Dimens.x2))
+            Spacer(Modifier.size(Dimens.x1_5))
             AssetAmountInput(
                 modifier = Modifier
                     .fillMaxWidth()
                     .wrapContentHeight(),
                 focusRequester = amountFocus,
                 state = inputState,
+                label = stringResource(R.string.asset_to_send),
+                transaction = true,
+                onMaxClick = onMaxClick.takeIf { enabled && feeAmount.isNotBlank() },
                 onAmountChange = onAmountChange,
                 onSelectToken = onSelectToken,
                 onFocusChange = onFocusChange,
                 tokenSelectable = tokenSelectable,
             )
             if (lockedNote != null) SendScreenNote(lockedNote, modifier = Modifier.testTagAsId("SendLockedBalanceNote"))
-            if (feeAmount.isNotBlank()) {
-                DetailsItemNetworkFee(
-                    modifier = Modifier.padding(top = Dimens.x1, start = Dimens.x1, end = Dimens.x1),
-                    fee = feeAmount,
-                    feeFiat = feeFiat,
-                )
-            }
+            if (!pinFee) fee()
             if (feeUnavailable != null) {
                 NetworkFeeUnavailableNotice(
                     modifier = Modifier.padding(top = Dimens.x2),
@@ -204,9 +236,10 @@ fun SendScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = Dimens.x2)
+                .padding(horizontal = margin)
                 .padding(top = Dimens.x1, bottom = Dimens.x2),
         ) {
+            if (pinFee) fee()
             if (readOnly) {
                 // U9: sending is off in read-only mode; the reason sits above the disabled button.
                 ReadOnlyReason(modifier = Modifier.padding(bottom = Dimens.x2))
@@ -257,11 +290,11 @@ private fun SendFormButton(button: SendButton, allowed: Boolean, onClick: () -> 
     }
     val modifier = Modifier.testTagAsId("ReviewButton").fillMaxWidth()
     if (enabled && allowed && button is SendButton.Review) {
-        FilledButton(
+        NeonButton(
             modifier = modifier,
             text = text,
             size = Size.Large,
-            order = Order.PRIMARY,
+            variant = NeonVariant.Transaction,
             maxLines = 2,
             onClick = onClick,
         )
@@ -295,7 +328,7 @@ private fun SendFormButton(button: SendButton, allowed: Boolean, onClick: () -> 
     }
 }
 
-/** A soft raised pad with [text] in [ink]. It keeps its ink where it cannot be tapped: that is what it says. */
+/** Keep the explanation legible while the action is disabled. */
 @Composable
 private fun SendFormPad(text: String, ink: Color, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
@@ -305,12 +338,12 @@ private fun SendFormPad(text: String, ink: Color, enabled: Boolean, modifier: Mo
         modifier = modifier
             .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
             .litPress(pressed, motion = !LocalFx.current.reduceMotion)
-            .litPad(Lit.ControlRadius, elevation = 8.dp, pressed = pressed)
+            .background(MaterialTheme.neon.surface, RoundedCornerShape(Lit.ControlRadius))
             .then(
                 if (focused) {
                     Modifier.border(2.dp, MaterialTheme.neon.textSecondary, RoundedCornerShape(Lit.ControlRadius))
                 } else {
-                    Modifier
+                    Modifier.border(1.dp, MaterialTheme.neon.hairline, RoundedCornerShape(Lit.ControlRadius))
                 }
             )
             .heightIn(min = Size.Large),

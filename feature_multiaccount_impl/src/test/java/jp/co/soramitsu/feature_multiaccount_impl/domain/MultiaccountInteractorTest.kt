@@ -34,6 +34,7 @@ import android.net.Uri
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.impl.annotations.MockK
 import io.mockk.junit4.MockKRule
 import io.mockk.mockk
@@ -1029,6 +1030,77 @@ class MultiaccountInteractorTest {
         assertEquals(ResponseCode.JSON_BACKUP_INVALID, (error as? SoraException)?.errorResponseCode)
         coVerify(exactly = 0) { credentialsRepository.commitDraft(any()) }
         assertTrue(other.isDestroyedForTest())
+    }
+
+    @Test
+    fun `duplicate target drafts are rejected before even checking for a local account`() = runTest {
+        val drafts = listOf(jsonDraft("cnA", "First"), jsonDraft("cnB", "Other"), jsonDraft("cnA", "Last"))
+        coEvery { credentialsRepository.draftsFromJson(any(), any(), any()) } returns drafts
+
+        val error = runCatching {
+            multiaccountInteractor.importFromJson("{batch}", "password", "", expectedAddress = "cnA")
+        }.exceptionOrNull()
+
+        assertEquals(ResponseCode.JSON_BACKUP_INVALID, (error as? SoraException)?.errorResponseCode)
+        coVerify(exactly = 0) {
+            userRepository.accountExists(any())
+            credentialsRepository.commitDraft(any())
+            credentialsRepository.addMissingBackup(any())
+        }
+        assertTrue(drafts.all { it.isDestroyedForTest() })
+    }
+
+    @Test
+    fun `only the selected JSON account is committed and every draft is destroyed`() = runTest {
+        val chosen = jsonDraft("cnB", "Selected")
+        val drafts = listOf(jsonDraft("cnA", "Other"), chosen, jsonDraft("cnC", "Other"))
+        val imported = SoraAccount("cnB", "Selected")
+        coEvery { credentialsRepository.draftsFromJson(any(), any(), any()) } returns drafts
+        coEvery { userRepository.accountExists("cnB") } returns false
+        coEvery { credentialsRepository.commitDraft(chosen) } returns imported
+
+        val result = multiaccountInteractor.importFromJson("{batch}", "password", "", expectedAddress = "cnB")
+
+        assertEquals(listOf(imported), result.imported)
+        coVerify(exactly = 1) { credentialsRepository.commitDraft(chosen) }
+        coVerify(exactly = 0) { userRepository.accountExists(match { it != "cnB" }) }
+        assertTrue(drafts.all { it.isDestroyedForTest() })
+    }
+
+    @Test
+    fun `phrase and seed drafts are checked under the lock on import and repair`() = runTest {
+        val drafts = List(4) { draft("cnWrong", "Other") }
+        coEvery { credentialsRepository.draftFromMnemonic(any(), any()) } returnsMany drafts.take(2)
+        coEvery { credentialsRepository.draftFromRawSeed(any(), any()) } returnsMany drafts.drop(2)
+        coEvery { userRepository.retrievePin() } returns ""
+
+        val errors = listOf(
+            runCatching { multiaccountInteractor.importFromMnemonic("words", "Name", "cnSelected") },
+            runCatching { multiaccountInteractor.repairFromMnemonic("words", "Name", "", expectedAddress = "cnSelected") },
+            runCatching { multiaccountInteractor.importFromRawSeed("seed", "Name", "cnSelected") },
+            runCatching { multiaccountInteractor.repairFromRawSeed("seed", "Name", "", expectedAddress = "cnSelected") },
+        )
+        errors.forEach {
+            assertEquals(ResponseCode.GOOGLE_BACKUP_UNREADABLE, (it.exceptionOrNull() as? SoraException)?.errorResponseCode)
+        }
+        coVerify(exactly = 0) {
+            userRepository.accountExists(any())
+            credentialsRepository.addMissingBackup(any())
+            credentialsRepository.commitDraft(any())
+            credentialsRepository.repairWithDraft(any())
+        }
+        assertTrue(drafts.all { it.isDestroyedForTest() })
+    }
+
+    @Test
+    fun `backup identity is the SORA reencoding of a successfully decoded key`() {
+        val key = ByteArray(32) { it.toByte() }
+        every { runtimeManager.soraPublicKeyOrNull("unknown") } returns null
+        every { runtimeManager.soraPublicKeyOrNull("alias") } returns key
+        every { runtimeManager.toSoraAddressOrNull(key) } returns "cnA"
+
+        assertEquals(null, multiaccountInteractor.backupAddressOrNull("unknown"))
+        assertEquals("cnA", multiaccountInteractor.backupAddressOrNull("alias"))
     }
 
     private fun jsonDraft(address: String, name: String) = WalletDraft(

@@ -30,6 +30,7 @@ class WalletDisplayTest {
         assertEquals(WalletIssue.RECOVERY, walletIssue("NEXUS_PENDING_RECOVERY_REQUIRED"))
         assertEquals(WalletIssue.ADDRESS, walletIssue("NEXUS_INVALID_RECIPIENT"))
         assertEquals(WalletIssue.BALANCE, walletIssue("NEXUS_INSUFFICIENT_BALANCE"))
+        assertEquals(WalletIssue.BALANCE_UNAVAILABLE, walletIssue("NEXUS_BALANCE_UNAVAILABLE"))
         assertEquals(WalletIssue.QUOTE, walletIssue("POLKAMARKT_STALE_QUOTE"))
         assertEquals(WalletIssue.CONNECTION, walletIssue("UNKNOWN_ERROR"))
     }

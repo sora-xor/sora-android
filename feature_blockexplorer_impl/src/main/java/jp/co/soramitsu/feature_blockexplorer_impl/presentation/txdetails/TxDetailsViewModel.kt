@@ -61,12 +61,16 @@ import jp.co.soramitsu.ui_core.component.toolbar.BasicToolbarState
 import jp.co.soramitsu.ui_core.component.toolbar.SoramitsuToolbarState
 import jp.co.soramitsu.ui_core.component.toolbar.SoramitsuToolbarType
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 class TxDetailsViewModel @AssistedInject constructor(
@@ -86,9 +90,11 @@ class TxDetailsViewModel @AssistedInject constructor(
         fun create(txHash: String): TxDetailsViewModel
     }
 
-    private val _txDetailsScreenState = MutableStateFlow(emptyTxDetailsState)
+    private val _txDetailsScreenState = MutableStateFlow(emptyTxDetailsState.copy(loading = true))
     val txDetailsScreenState = _txDetailsScreenState.asStateFlow()
 
+    private var receiptRead: Job? = null
+    private var receiptWalletId: String? = null
     private var waitingStatusJob: Job? = null
 
     /** The page shows a transaction of this device that has no final status yet. */
@@ -106,20 +112,45 @@ class TxDetailsViewModel @AssistedInject constructor(
                 navIcon = null,
             ),
         )
-        viewModelScope.launch {
-            // A failed read (offline, database busy) keeps the page as it is; the next change of
-            // the local transactions refreshes it. It must never end the app.
-            tryCatch { calcState() }
-        }
+        refreshReceipt()
+        assetsInteractor.flowCurSoraAccount()
+            .distinctUntilChangedBy { it.substrateAddress }
+            .catch { onError(it) }
+            .onEach { account ->
+                if (receiptWalletId != null && account.substrateAddress != receiptWalletId) {
+                    clearReceipt(loading = true)
+                    refreshReceipt()
+                }
+            }
+            .launchIn(viewModelScope)
         // Every tick redraws the page. The first one must not be skipped: after a restart
         // nothing is replayed, so the first tick is the journal write that makes a waiting
         // transaction final, and skipping it left the page on "Pending".
         transactionHistoryHandler.flowLocalTransactions()
             .catch { onError(it) }
-            .onEach {
-                tryCatch { calcState() }
-            }
+            .onEach { refreshReceipt() }
             .launchIn(viewModelScope)
+    }
+
+    // Resume, journal writes and manual retries must not race to publish different statuses.
+    fun refreshReceipt() {
+        receiptRead?.cancel()
+        if (_txDetailsScreenState.value.txType == null) {
+            _txDetailsScreenState.value = emptyTxDetailsState.copy(loading = true)
+        }
+        receiptRead = viewModelScope.launch {
+            guarded { calcState() }
+            if (!isActive) return@launch
+            if (_txDetailsScreenState.value.loading) _txDetailsScreenState.value = emptyTxDetailsState
+            // On a transient read failure the last receipt is still visible. Resume its checks.
+            followWhileWaiting()
+        }
+    }
+
+    private fun clearReceipt(loading: Boolean = false) {
+        stopFollowing()
+        showsWaitingTransaction = false
+        _txDetailsScreenState.value = emptyTxDetailsState.copy(loading = loading)
     }
 
     /**
@@ -130,7 +161,7 @@ class TxDetailsViewModel @AssistedInject constructor(
         super.onScreenResumed()
         if (refreshOnReturn) {
             refreshOnReturn = false
-            viewModelScope.launch { tryCatch { calcState() } }
+            refreshReceipt()
         } else {
             followWhileWaiting()
         }
@@ -192,6 +223,9 @@ class TxDetailsViewModel @AssistedInject constructor(
 
     private suspend fun calcState() {
         val currentAddress = assetsInteractor.getCurSoraAccount().substrateAddress
+        currentCoroutineContext().ensureActive()
+        if (receiptWalletId != null && receiptWalletId != currentAddress) clearReceipt(loading = true)
+        receiptWalletId = currentAddress
         val feeToken = walletInteractor.getFeeToken()
         val transaction = transactionHistoryHandler.getTransaction(txHash)
         val explorerUrl = transaction?.base?.txHash?.let {
@@ -657,6 +691,12 @@ class TxDetailsViewModel @AssistedInject constructor(
         val statusDetail = transaction?.base?.statusDetail
         val neverOnChain = statusDetail?.neverOnChain == true
         val basic = screenState.basicTxDetailsState
+        val selectedAddress = assetsInteractor.getCurSoraAccount().substrateAddress
+        currentCoroutineContext().ensureActive()
+        if (selectedAddress != currentAddress) {
+            clearReceipt()
+            return
+        }
         _txDetailsScreenState.value = if (transaction == null) {
             screenState
         } else {
@@ -677,7 +717,6 @@ class TxDetailsViewModel @AssistedInject constructor(
                 kind == TransactionStatusDetail.Kind.WAITING_FOR_CONFIRMATION ||
                     kind == TransactionStatusDetail.Kind.SUBMISSION_UNCERTAIN
             }
-        followWhileWaiting()
     }
 
     /**

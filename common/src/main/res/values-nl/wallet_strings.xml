@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="common_akkadian">Oud-Akkadisch</string>
-    <string name="wallet_transaction_status_unknown">Verzendstatus onbekend</string>
+    <string name="wallet_transaction_status_unknown">Onbevestigd</string>
     <string name="networks_title">Netwerken</string>
     <string name="network_history_counterparty">Adres · %1$s</string>
     <string name="network_history_transaction_hash">Transactie · %1$s</string>
@@ -40,7 +40,7 @@
     <string name="wallet_technical_details">Technische details</string>
     <string name="wallet_hide_details">Technische details verbergen</string>
     <string name="wallet_receive_notice">Stuur alleen activa op %1$s naar dit adres.</string>
-    <string name="wallet_submission_uncertain">Het netwerk heeft het resultaat nog niet bevestigd. Controleer Activiteit voordat u opnieuw verzendt om een dubbele overboeking te voorkomen.</string>
+    <string name="wallet_submission_uncertain">Controleer Activity en verstuur niet opnieuw.</string>
     <string name="wallet_pending_notice">Uw overboeking is verzonden. De status wordt bijgewerkt in Activiteit. Verzend niet opnieuw zolang de bevestiging nog uitstaat.</string>
     <string name="wallet_submission_failed">De overboeking is niet voltooid. Controleer Activiteit voordat u het opnieuw probeert.</string>
     <string name="wallet_google_explanation">Herstel een versleutelde back-up uit Google Drive of maak een wallet met een wachtwoordbeveiligde Google Drive-back-up.</string>

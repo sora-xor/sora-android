@@ -26,28 +26,27 @@ class SendRecipientBookImpl @Inject constructor(
         walletId: String,
         sentTo: List<String>,
     ): List<SendRecipientRow> {
-        val own = orNone { otherWallets(network, walletId) }
+        // walletId is a SORA2 address even when the form uses the wallet's Nexus address.
+        val addresses = if (network == WalletNetworkId.SORA2) {
+            emptyMap()
+        } else {
+            orNone { database.walletIdentityDao().getAllNetworkAccounts() }
+                .filter { it.networkId == network.wireId && it.enabled }
+                .associate { it.walletId to it.address }
+        }
+        fun addressOf(id: String) = if (network == WalletNetworkId.SORA2) id else addresses[id]
+        val self = addressOf(walletId)
+        val own = orNone { userRepository.soraAccountsList() }.mapNotNull { account ->
+            addressOf(account.substrateAddress)?.let { SendRecipientRow(it, account.nameOrNull()) }
+        }
         val sent = if (network == WalletNetworkId.SORA2) {
             orNone { transactionHistoryRepository.getContacts(walletId, "").toList() }
         } else {
             sentTo
         }
-        return (own + sent.filter { it != walletId }.map { SendRecipientRow(it) })
-            .filter { isAddress(network, it.address) }
+        return (own + sent.map { SendRecipientRow(it) })
+            .filter { it.address != self && isAddress(network, it.address) }
             .distinctBy { it.address }
-    }
-
-    private suspend fun otherWallets(network: WalletNetworkId, walletId: String): List<SendRecipientRow> {
-        val others = userRepository.soraAccountsList().filter { it.substrateAddress != walletId }
-        if (network == WalletNetworkId.SORA2) {
-            return others.map { SendRecipientRow(it.substrateAddress, it.nameOrNull()) }
-        }
-        val addresses = database.walletIdentityDao().getAllNetworkAccounts()
-            .filter { it.networkId == network.wireId && it.enabled }
-            .associate { it.walletId to it.address }
-        return others.mapNotNull { account ->
-            addresses[account.substrateAddress]?.let { SendRecipientRow(it, account.nameOrNull()) }
-        }
     }
 
     /** A wallet without a name is its address, like everyone else in the list. */
@@ -68,7 +67,7 @@ class SendRecipientBookImpl @Inject constructor(
             runtimeManager.isAddressOk(text)
         } else {
             NexusNetworks.find(network)?.let { known ->
-                runCatching { IrohaAddressCodec.parse(text, known.chainDiscriminant) }.isSuccess
+                runCatching { IrohaAddressCodec.parseAccount(text, known) }.isSuccess
             } ?: false
         }
 }

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="common_akkadian">Eski Akadca</string>
-    <string name="wallet_transaction_status_unknown">Gönderim durumu bilinmiyor</string>
+    <string name="wallet_transaction_status_unknown">Onaylanmadı</string>
     <string name="networks_title">Ağlar</string>
     <string name="network_history_counterparty">Adres · %1$s</string>
     <string name="network_history_transaction_hash">İşlem · %1$s</string>
@@ -40,7 +40,7 @@
     <string name="wallet_technical_details">Teknik ayrıntılar</string>
     <string name="wallet_hide_details">Teknik ayrıntıları gizle</string>
     <string name="wallet_receive_notice">Bu adrese yalnızca %1$s ağındaki varlıkları gönderin.</string>
-    <string name="wallet_submission_uncertain">Ağ sonucu henüz onaylamadı. Çift transferi önlemek için tekrar göndermeden önce işlem geçmişini kontrol edin.</string>
+    <string name="wallet_submission_uncertain">Activity bölümünü kontrol edin ve tekrar göndermeyin.</string>
     <string name="wallet_pending_notice">Transferiniz gönderildi. Durumu işlem geçmişinde güncellenecek. Onay beklenirken tekrar göndermeyin.</string>
     <string name="wallet_submission_failed">Transfer tamamlanmadı. Tekrar denemeden önce işlem geçmişini kontrol edin.</string>
     <string name="wallet_google_explanation">Google Drive’dan şifreli bir yedeği geri yükleyin veya parola korumalı Google Drive yedeği olan bir cüzdan oluşturun.</string>

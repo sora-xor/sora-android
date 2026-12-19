@@ -1,5 +1,6 @@
 package jp.co.soramitsu.feature_wallet_impl.bridge
 
+import io.mockk.mockk
 import java.io.IOException
 import java.math.BigDecimal
 import java.math.BigInteger
@@ -9,8 +10,20 @@ import jp.co.soramitsu.common.hashi.HashiBridgeContract
 import jp.co.soramitsu.common.hashi.HashiCurrency
 import jp.co.soramitsu.common.hashi.HashiPeerSignature
 import jp.co.soramitsu.common.hashi.HashiRequestStatus
+import jp.co.soramitsu.common.hashi.HashiRpcTransport
+import jp.co.soramitsu.common.hashi.HashiSoraRpcClient
+import jp.co.soramitsu.common.hashi.HashiSoraStorage
 import jp.co.soramitsu.xsubstrate.ss58.SS58Encoder.toAccountId
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -31,8 +44,8 @@ class HashiBridgeFinalityTest {
     private var clock = 1_000_000L
     private var ids = 0
 
-    private fun appStart() = HashiBridgeService(
-        sora, ethereum, accounts, store, { clock }, { "t${++ids}" }, pollIntervalMillis = 0, backgroundMonitoring = false,
+    private fun appStart(source: HashiSoraGateway = sora) = HashiBridgeService(
+        source, ethereum, accounts, store, { clock }, { "t${++ids}" }, pollIntervalMillis = 0, backgroundMonitoring = false,
     )
 
     private val recipient = "0x94b3c5Fc67b0c63beFCC74D7Afcd333baa697B2A"
@@ -75,6 +88,167 @@ class HashiBridgeFinalityTest {
         )
         sora.status(requestHash, HashiRequestStatus.APPROVALS_READY)
         return refresh(testAccount, sent.id)!!.also { assertEquals(HashiTransferState.READY_TO_CLAIM, it.state) }
+    }
+
+    private suspend fun monitoredDeposit(): Pair<String, String> {
+        val service = appStart()
+        val record = service.broadcastDeposit()
+        val hash = record.step(HashiEthIntent.DEPOSIT)!!.latest.hash
+        ethereum.confirm(hash, listOf(Logs.deposit(destination, amount, USDT_TOKEN)), block = 100)
+        ethereum.finalizedBlock = BigInteger.valueOf(101)
+        sora.incoming[hash] = requestHash
+        sora.status(requestHash, HashiRequestStatus.PENDING)
+        service.refreshOpen()
+        assertEquals(HashiTransferState.WAITING_SORA, saved(record.id).state)
+        assertEquals(EthHex.encode(requestHash), saved(record.id).incomingRequestHash)
+        return record.id to hash
+    }
+
+    @Test
+    fun `a cached import marked done cannot settle a deposit now mapped to a pending import`() = runBlocking {
+        val (id, hash) = monitoredDeposit()
+        val current = ByteArray(32) { 0x22 }
+        sora.status(requestHash, HashiRequestStatus.DONE)
+        sora.incoming[hash] = current
+        sora.status(current, HashiRequestStatus.PENDING)
+        appStart().refreshOpen()
+        assertEquals(HashiTransferState.WAITING_SORA, saved(id).state)
+        assertEquals(EthHex.encode(current), saved(id).incomingRequestHash)
+        sora.status(current, HashiRequestStatus.DONE)
+        appStart().refreshOpen()
+        assertEquals(HashiTransferState.DONE, saved(id).state)
+        assertEquals(EthHex.encode(current), saved(id).incomingRequestHash)
+        assertEquals(1, ethereum.sent.size)
+    }
+
+    @Test
+    fun `a disappeared import mapping cannot settle a deposit from the saved request`() = runBlocking {
+        val (id, hash) = monitoredDeposit()
+        sora.status(requestHash, HashiRequestStatus.DONE)
+        sora.incoming.remove(hash)
+        appStart().refreshOpen()
+        assertEquals(HashiTransferState.WAITING_SORA, saved(id).state)
+        assertNull(saved(id).incomingRequestHash)
+        assertNull(saved(id).requestStatus)
+        assertEquals(1, ethereum.sent.size)
+    }
+
+    private fun gateway(rpc: HashiSoraRpcClient) = AppHashiSoraGateway(
+        rpc = rpc,
+        signerReports = { error("unexpected signer report") },
+        chainSupport = mockk(),
+        extrinsicManager = mockk(),
+        runtimeRpcClient = mockk(),
+        credentials = mockk(),
+        assetsInteractor = mockk(),
+        pendingSubmissions = mockk(),
+    )
+
+    private class FinalizedReads : HashiRpcTransport {
+        val head = "0x" + "a1".repeat(32)
+        val other = "0x" + "b2".repeat(32)
+        var headReads = 0
+        var wrongBlockFor: String? = null
+        val finalized = mutableMapOf<String, String>()
+        val best = mutableMapOf<String, String>()
+        val reads = mutableListOf<Pair<String, String?>>()
+
+        override suspend fun post(endpoint: String, body: String): String {
+            val request = Json.parseToJsonElement(body).jsonObject
+            val params = request.getValue("params").jsonArray
+            val result = when (val method = request.getValue("method").jsonPrimitive.content) {
+                "chain_getFinalizedHead" -> {
+                    headReads++
+                    JsonPrimitive(head)
+                }
+                "chain_getHeader" -> {
+                    assertEquals(head, params.single().jsonPrimitive.content)
+                    buildJsonObject { put("number", "0x64") }
+                }
+                "state_queryStorageAt" -> {
+                    val key = params.first().jsonArray.single().jsonPrimitive.content
+                    val at = params.getOrNull(1)?.jsonPrimitive?.content
+                    reads += key to at
+                    val value = if (at == head) finalized[key] else best[key]
+                    buildJsonArray {
+                        add(buildJsonObject {
+                            put("block", if (key == wrongBlockFor) other else at ?: other)
+                            put("changes", buildJsonArray {
+                                if (value != null) add(JsonArray(listOf(JsonPrimitive(key), JsonPrimitive(value))))
+                            })
+                        })
+                    }
+                }
+                else -> error(method)
+            }
+            return buildJsonObject {
+                put("jsonrpc", "2.0")
+                put("id", request.getValue("id"))
+                put("result", result)
+            }.toString()
+        }
+    }
+
+    @Test
+    fun `a best block done status cannot replace a finalized pending status`() = runBlocking {
+        val transport = FinalizedReads()
+        val rpc = HashiSoraRpcClient(transport)
+        val key = HashiSoraStorage.requestStatusKey(requestHash)
+        transport.best[key] = "0x04"
+        transport.finalized[key] = "0x00"
+        assertEquals(HashiRequestStatus.PENDING, gateway(rpc).requestStatus(requestHash)?.status)
+        assertEquals(HashiRequestStatus.PENDING, rpc.requestStatus(requestHash))
+        assertEquals(HashiRequestStatus.PENDING, rpc.requestStatusValue(requestHash)?.status)
+        assertEquals(List(3) { key to transport.head }, transport.reads)
+    }
+
+    @Test
+    fun `the monitor requires a fresh mapping and status at one finalized SORA block`() = runBlocking {
+        val (id, hash) = monitoredDeposit()
+        val current = ByteArray(32) { 0x22 }
+        val mapping = HashiSoraStorage.loadToIncomingRequestHashKey(EthHex.decode(hash))
+        val status = HashiSoraStorage.requestStatusKey(current)
+        val transport = FinalizedReads()
+        transport.best[mapping] = EthHex.encode(requestHash)
+        transport.best[HashiSoraStorage.requestStatusKey(requestHash)] = "0x04"
+        transport.best[status] = "0x04"
+        transport.finalized[mapping] = EthHex.encode(current)
+        transport.finalized[status] = "0x00"
+        val service = appStart(gateway(HashiSoraRpcClient(transport)))
+        service.refreshOpen()
+        assertEquals(HashiTransferState.WAITING_SORA, saved(id).state)
+        assertEquals(EthHex.encode(current), saved(id).incomingRequestHash)
+        val expected = listOf(mapping to transport.head, status to transport.head)
+        assertEquals(expected, transport.reads)
+        assertEquals(1, transport.headReads)
+
+        transport.finalized[status] = "0x04"
+        transport.wrongBlockFor = status
+        service.refreshOpen()
+        assertEquals(HashiTransferState.WAITING_SORA, saved(id).state)
+        transport.wrongBlockFor = mapping
+        service.refreshOpen()
+        assertEquals(HashiTransferState.WAITING_SORA, saved(id).state)
+        transport.wrongBlockFor = null
+        transport.reads.clear()
+        service.refreshOpen()
+        assertEquals(HashiTransferState.DONE, saved(id).state)
+        assertEquals(EthHex.encode(current), saved(id).incomingRequestHash)
+        assertEquals(expected, transport.reads)
+        assertEquals(4, transport.headReads)
+        assertEquals(1, ethereum.sent.size)
+    }
+
+    @Test
+    fun `zero and absent finalized import mappings cannot authorize a status lookup`() = runBlocking {
+        val transport = FinalizedReads()
+        val rpc = HashiSoraRpcClient(transport)
+        val mapping = HashiSoraStorage.loadToIncomingRequestHashKey(requestHash)
+        transport.best[mapping] = EthHex.encode(requestHash)
+        assertNull(rpc.incomingRequest(requestHash))
+        transport.finalized[mapping] = EthHex.encode(ByteArray(32))
+        assertNull(rpc.incomingRequest(requestHash))
+        assertEquals(List(2) { mapping to transport.head }, transport.reads)
     }
 
     // --- Failed and replaced ---------------------------------------------------------------------

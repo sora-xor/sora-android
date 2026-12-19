@@ -30,7 +30,7 @@
   <string name="add_liquidity_alert_text">流動性を供給して、プールシェアに比例した手数料を獲得できます</string>
   <string name="add_liquidity_confirmation_title">供給の確認</string>
   <string name="add_node_name_already_existing">この名前のノードは既に追加されています</string>
-  <string name="amount_error_no_funds">指定された金額を送金するための十分な残高がありません</string>
+  <string name="amount_error_no_funds">残高が不足しています</string>
   <string name="appearance_title">外観</string>
   <string name="apr_description">APR in farming denotes the annualized return on investment for participating in DeFi liquidity provision or staking activities.</string>
   <string name="ask_biometry_message">認証に生体認証を使用しますか？</string>
@@ -38,7 +38,7 @@
   <string name="asset_details_liquid_balance">利用可能残高</string>
   <string name="asset_details_recent_activity">最近の履歴</string>
   <string name="asset_details_your_pools">%s プール</string>
-  <string name="asset_to_send">送信するアセット</string>
+  <string name="asset_to_send">送金額</string>
   <string name="backup_not_enough_space_error">Google ドライブの空き容量を増やしてから、もう一度お試しください。</string>
   <string name="backup_now">バックアップする</string>
   <string name="backup_password_mandatory_reqs_fulfilled">必要な長さに達しました</string>
@@ -78,6 +78,9 @@
   <string name="common_connecting">接続中…</string>
   <string name="common_continue">続行する</string>
   <string name="common_copied">クリップボードにコピーしました</string>
+  <string name="receive_request_title">SORA2の請求</string>
+  <string name="receive_copy_address">アドレスをコピー</string>
+  <string name="receive_address_copied">コピーしました</string>
   <string name="common_create_qr_request">請求用QRを作成</string>
   <string name="common_currencies">トークン</string>
   <string name="common_delete">削除</string>
@@ -180,7 +183,7 @@
   <string name="common_upload_from_library">写真を選ぶ</string>
   <string name="common_vietnamese">ベトナム語</string>
   <string name="common_yesterday">昨日</string>
-  <string name="confirm_sending">送信の確認</string>
+  <string name="confirm_sending">送金内容の確認</string>
   <string name="confirn_supply_liquidity_first_provider_warning">You are the first liquidity provider. The ratio of tokens you add will set the price of this pool.</string>
   <string name="copy_to_clipboard">クリップボードにコピー</string>
   <string name="create_account_title">アカウントを作成</string>
@@ -257,7 +260,7 @@
   <string name="network_fee">ネットワーク手数料</string>
   <string name="network_fee_unavailable">接続を確認して再試行してください。</string>
   <string name="network_fee_unavailable_short">ネットワーク手数料を確認できません</string>
-  <string name="network_fee_unreachable">SORAネットワークに接続できないため、ネットワーク手数料を確認できません。インターネット接続を確認して、もう一度お試しください。資産はブロックチェーン上で安全です。</string>
+  <string name="network_fee_unreachable">手数料を確認できません。接続を確認して、もう一度お試しください。</string>
   <string name="node_details_address_validation_failed">URLの検証に失敗しました (アドレスが間違っています)</string>
   <string name="node_details_genesis_validation_failed">あなたのノードのジェネシスハッシュが、ネットワークのジェネシスハッシュと異なっています</string>
   <string name="node_details_node_already_added" formatted="false">このノードは既に追加されています: %s\nノード %s との接続が確立されました</string>
@@ -300,7 +303,7 @@
   <string name="polkaswap_info_text_6">今一度、%%Polkaswapのよくある質問%%、%%Polkaswap覚書と利用規約%%、%%個人情報保護方針%%を読まずに続行しないでください！</string>
   <string name="polkaswap_info_title">免責事項</string>
   <string name="polkaswap_info_title_2">ポルカスワップの免責事項</string>
-  <string name="polkaswap_input_estimated">入力は推定です。最大で%s売らないと、取引は元に戻ります</string>
+  <string name="polkaswap_input_estimated">支払額は概算です。%s を超えるとスワップはキャンセルされます。</string>
   <string name="polkaswap_insufficient_balance">%s 残高不足</string>
   <string name="polkaswap_insufficient_liqudity">流動性不足</string>
   <string name="polkaswap_market">市場</string>
@@ -308,12 +311,12 @@
   <string name="polkaswap_market_tbc_description">TBC — トークン・ボンディング・カーブ(一次市場)からのみ購入します。 XYKプール(二次市場)に比べて価格が不利になる可能性もありますが、既得の報酬から受け取る価値が、時間の経過とともにはるかに有利になる可能性があります</string>
   <string name="polkaswap_market_title">市場</string>
   <string name="polkaswap_market_xyk_description">XYK — XYKプール(二次市場)からのみ購入します。x*y=k 曲線上のマーケットメーカーの位置をシフトすることで、誰でも資産を売買できる従来のXYKプールスワップ</string>
-  <string name="polkaswap_maximum_sold">最大販売数</string>
+  <string name="polkaswap_maximum_sold">最大支払額</string>
   <string name="polkaswap_maximum_sold_info">確認される前に大きくて不利な価格変動があった場合、取引は元に戻ります</string>
-  <string name="polkaswap_minimum_received">最小受取量</string>
+  <string name="polkaswap_minimum_received">最小受取額</string>
   <string name="polkaswap_minimum_received_info">確認される前に大きくて不利な価格変動があった場合、取引は元に戻ります</string>
   <string name="polkaswap_network_fee_info">ネットワーク手数料は、SORAシステムの発展と安定したパフォーマンスを確保するために使用されます</string>
-  <string name="polkaswap_output_estimated">表示は推定値です。少なくとも %s 受け取らなければ、取引は元に戻ります</string>
+  <string name="polkaswap_output_estimated">受取額は概算です。%s を下回るとスワップはキャンセルされます。</string>
   <string name="polkaswap_pool_farms_title">Stake your pool share for extra rewards</string>
   <string name="polkaswap_pool_not_created">プールが作成されていません</string>
   <string name="polkaswap_reward_payout">Rewards payout in</string>
@@ -332,9 +335,9 @@
   <string name="pooled_assets">プールされたアセット</string>
   <string name="profile_biometry_title">生体認証でロック解除</string>
   <string name="qr_code">QRコード</string>
-  <string name="receive_tokens">受け取り</string>
+  <string name="receive_tokens">SORA2アドレス</string>
   <string name="received_from_adar">Received from ADAR</string>
-  <string name="recipient_address">送金先アドレス</string>
+  <string name="recipient_address">送金先</string>
   <string name="recovery_enter_passphrase_title">秘密のパスフレーズを入力してください</string>
   <string name="recovery_enter_seed_title">秘密のシードを入力してください</string>
   <string name="recovery_input_raw_seed_hint">シード（16進数64桁）</string>
@@ -381,7 +384,7 @@
   <string name="scan_qr_show_my_qr">自分のQRコード</string>
   <string name="search_empty_state">検索結果が存在しません</string>
   <string name="search_token_placeholder">Search by Asset ID, Name or Ticker Symbol</string>
-  <string name="select_account_address_1">アドレスを検索・貼り付け</string>
+  <string name="select_account_address_1">名前・アドレス</string>
   <string name="select_account_import">Select account to import</string>
   <string name="select_node_add_custom_node">カスタムノードの追加</string>
   <string name="select_node_custom_node_edit_node">ノードの編集</string>
@@ -415,7 +418,7 @@
   <string name="status_successful">成功</string>
   <string name="status_title">ステータス</string>
   <string name="succesfully_imported_account_title">You have succesfully imported an account</string>
-  <string name="swap_confirmation_screen_warning_balance_afterwards_transaction_is_too_small">Ensure that you have %s left after this transaction. Otherwise, you won’t be able to do another transaction.</string>
+  <string name="swap_confirmation_screen_warning_balance_afterwards_transaction_is_too_small">次の取引手数料として %s 以上残してください。</string>
   <string name="tabbar_polkaswap_title">Polkaswap</string>
   <string name="transaction_date_1">日付と時刻</string>
   <string name="transaction_id">外部ハッシュ</string>
@@ -429,7 +432,7 @@
   <string name="wallet_bonded">ボンド済み</string>
   <string name="wallet_connect_done">終了</string>
   <string name="wallet_market_refresh">更新</string>
-  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">このQRをスキャンして%sを送ってください。私の%sネットワークのアカウントID: \n %s</string>
+  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">%2$sで%1$sを送ってください\n%3$s</string>
   <string name="wallet_receive_xor">XORを受け取る</string>
   <string name="wallet_redeemable">償還可能</string>
   <string name="wallet_send_existential_warning_message">本取引を行うと、残高不足のためアカウントがサーバーのブロックストアから削除されます</string>
@@ -638,7 +641,7 @@
   <string name="tx_outcome_note_not_reached">SORAネットワークに接続できなかったため、このトランザクションは端末から送信されていません。何も送信されておらず、手数料もかかっていません。インターネット接続を確認して、もう一度お試しください。</string>
   <string name="network_fee_needs_app_update">SORAネットワークがアップグレードされたため、このバージョンのアプリではまだトランザクションを作成できません。送金・スワップ・請求を行うには、アプリをアップデートしてください。残高は引き続き更新され、資産はブロックチェーン上で安全です。</string>
   <string name="tx_outcome_not_sent_needs_app_update">SORAネットワークがアップグレードされたため、このバージョンのアプリではまだトランザクションを作成できません。何も送信されておらず、手数料もかかっていません。アプリをアップデートしてから、もう一度お試しください。資産はブロックチェーン上で安全です。</string>
-  <string name="send_locked_balance_note">%1$s はステーキングや投票などによりネットワーク上でロックされているため、送金できません。</string>
+  <string name="send_locked_balance_note">%1$s はロック中のため送金できません。</string>
   <string name="tx_outcome_not_sent_fee_locked">ネットワーク手数料の支払いに使うXORが、ステーキングや投票などによりネットワーク上でロックされているため、このアカウントは現在手数料を支払えません。何も送信されておらず、手数料もかかっていません。</string>
   <string name="send_fee_locked_hint">ネットワーク手数料に使える、ロックされていないXORが不足しています</string>
   <string name="asset_frozen_amount_suffix">・凍結中 %1$s</string>

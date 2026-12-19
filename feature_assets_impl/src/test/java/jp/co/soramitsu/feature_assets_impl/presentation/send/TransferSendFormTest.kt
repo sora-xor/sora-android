@@ -31,8 +31,13 @@ import jp.co.soramitsu.feature_wallet_api.launcher.WalletRouter
 import jp.co.soramitsu.test_data.TestAssets
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.*
 import org.junit.*
@@ -82,9 +87,12 @@ class TransferSendFormTest {
         @Composable override fun Page(scrollState: ScrollState, networks: SendNetworks?, onNetwork: (WalletNetworkId) -> Unit,
             onSwitchNetwork: (WalletNetworkId, String) -> Unit, onScan: () -> Unit) = Unit
     }
+    private var loadRecipients: suspend (String) -> List<SendRecipientRow> = { walletId ->
+        listOf(SendRecipientRow(savings, "Savings"), SendRecipientRow(friend), SendRecipientRow(walletId, "Me"))
+    }
     private val book = object : SendRecipientBook {
         override suspend fun suggestions(network: WalletNetworkId, walletId: String, sentTo: List<String>) =
-            listOf(SendRecipientRow(savings, "Savings"), SendRecipientRow(friend), SendRecipientRow(walletId, "Me"))
+            loadRecipients(walletId)
         override fun isAddress(network: WalletNetworkId, text: String) =
             text.startsWith(if (network == WalletNetworkId.SORA2) "cn-" else "test-")
     }
@@ -127,6 +135,35 @@ class TransferSendFormTest {
         assertEquals(friend, vm.recipient.value.chosen?.address)
         assertEquals(friend, vm.state.address)
         assertEquals(SendButton.Review(true), vm.state.button)
+    }
+
+    @Test fun refreshingTheSameWalletWhileRecentsLoadDoesNotLoseSuggestions() = runTest {
+        val read = CompletableDeferred<List<SendRecipientRow>>()
+        loadRecipients = { read.await() }
+        val vm = vm()
+        runCurrent()
+        account.value = account.value.copy(accountName = "Renamed")
+        runCurrent()
+        read.complete(listOf(SendRecipientRow(friend)))
+        advanceUntilIdle()
+        assertEquals(friend, vm.recipient.value.rows.singleOrNull()?.address)
+    }
+
+    @Test fun slowRecentsCannotHoldTheNextWalletOrRestoreThePreviousSuggestions() = runTest {
+        val read = CompletableDeferred<List<SendRecipientRow>>()
+        loadRecipients = { wallet ->
+            if (wallet == own) withContext(NonCancellable) { read.await() }
+            else listOf(SendRecipientRow(own, "Wallet"))
+        }
+        val vm = vm()
+        runCurrent()
+        account.value = SoraAccount(savings, "Savings")
+        runCurrent()
+        val before = vm.recipient.value.rows.map { it.address }
+        read.complete(listOf(SendRecipientRow(friend)))
+        advanceUntilIdle()
+        assertEquals(listOf(own), before)
+        assertEquals(listOf(own), vm.recipient.value.rows.map { it.address })
     }
     @Test fun theWalletItselfIsRefusedEvenWhenItsAddressWasNotKnownYet() = runTest {
         every { interactor.flowCurSoraAccount() } returns kotlinx.coroutines.flow.flow { kotlinx.coroutines.delay(1_000); emit(account.value) }
@@ -209,6 +246,527 @@ class TransferSendFormTest {
         assertNotNull(vm.errorFromResourceLiveData.value)
         assertEquals(SendButton.FeeUnavailable, vm.state.button)
     }
+    @Test fun recipientChosenDuringInitialEstimateGetsTheExactFee() = runTest {
+        val pending = CompletableDeferred<BigDecimal?>()
+        coEvery { interactor.calcTransactionFee(own, any(), any(), own) } coAnswers { pending.await() }
+        val vm = vm(amount = "1")
+        runCurrent()
+        vm.actions.onPaste(friend)
+        advanceUntilIdle()
+        pending.complete(BigDecimal("9"))
+        advanceUntilIdle()
+        assertEquals("0.07 XOR", vm.state.fee)
+        assertEquals(SendButton.Review(true), vm.state.button)
+    }
+
+    @Test fun editDuringInitialFeeReadDoesNotLeaveTheFormCheckingForever() = runTest {
+        val pending = CompletableDeferred<BigDecimal?>()
+        coEvery { interactor.calcTransactionFee(friend, any(), BigDecimal.ONE, own) } coAnswers { pending.await() }
+        val vm = vm(recipient = friend, amount = "1")
+        runCurrent()
+        vm.amountChanged(BigDecimal("2"))
+        advanceUntilIdle()
+        pending.complete(BigDecimal("9"))
+        advanceUntilIdle()
+        assertEquals(SendButton.Review(true), vm.state.button)
+        assertEquals("2.07 XOR", vm.state.total)
+        coVerify { interactor.calcTransactionFee(friend, any(), BigDecimal("2"), own) }
+    }
+
+    @Test fun aFailedInitialAccountLookupCanBeRetriedWithoutEditing() = runTest {
+        every { interactor.flowCurSoraAccount() } returns emptyFlow()
+        coEvery { interactor.getCurSoraAccount() } throws IllegalStateException("temporarily unavailable")
+        val vm = vm(recipient = friend, amount = "1")
+        advanceUntilIdle()
+        assertEquals(SendButton.FeeUnavailable, vm.state.button)
+        coEvery { interactor.getCurSoraAccount() } returns account.value
+        vm.onRetryFee()
+        advanceUntilIdle()
+        assertEquals(SendButton.Review(true), vm.state.button)
+    }
+
+    @Test fun lateInitialAccountLookupCannotReplaceTheSelectedWallet() = runTest {
+        val pending = CompletableDeferred<SoraAccount>()
+        val selected = CompletableDeferred<SoraAccount>()
+        every { interactor.flowCurSoraAccount() } returns flow { emit(selected.await()) }
+        coEvery { interactor.getCurSoraAccount() } coAnswers { pending.await() }
+        val vm = vm(recipient = friend, amount = "1")
+        runCurrent()
+        selected.complete(SoraAccount(savings, "Savings"))
+        runCurrent()
+        pending.complete(account.value)
+        advanceUntilIdle()
+        coVerify(exactly = 0) { interactor.calcTransactionFee(any(), any(), any(), own) }
+        coVerify { interactor.calcTransactionFee(friend, any(), BigDecimal.ONE, savings) }
+        assertEquals(SendButton.Review(true), vm.state.button)
+    }
+
+    @Test fun aWalletChangeCannotLeaveTheReviewShowingThePreviousWalletFee() = runTest {
+        val vm = vm(recipient = friend, amount = "1")
+        advanceUntilIdle()
+        vm.setCurDestination(SendRoutes.confirm)
+        account.value = SoraAccount(savings, "Savings")
+        advanceUntilIdle()
+        assertFalse(vm.state.reviewEnabled)
+        assertEquals("", vm.state.fee)
+        assertEquals(NetworkFeeUnavailable.OTHER, vm.state.feeUnavailable)
+        assertFalse(vm.state.feeLoading)
+        vm.onRetryFee()
+        advanceUntilIdle()
+        coVerify { interactor.calcTransactionFee(friend, any(), BigDecimal.ONE, savings) }
+        assertTrue(vm.state.reviewEnabled)
+    }
+
+    @Test fun aQueuedAmountEditCannotAcceptTheNextWalletFeeWithoutRetry() = runTest {
+        val vm = vm(recipient = friend, amount = "1")
+        advanceUntilIdle()
+        vm.amountChanged(BigDecimal("2"))
+        runCurrent()
+        account.value = SoraAccount(savings, "Savings")
+        advanceUntilIdle()
+        assertEquals(NetworkFeeUnavailable.OTHER, vm.state.feeUnavailable)
+        assertFalse(vm.state.reviewEnabled)
+        coVerify(exactly = 0) { interactor.calcTransactionFee(friend, any(), any(), savings) }
+        vm.onRetryFee()
+        advanceUntilIdle()
+        assertTrue(vm.state.reviewEnabled)
+        coVerify(exactly = 1) { interactor.calcTransactionFee(friend, any(), BigDecimal("2"), savings) }
+    }
+
+    @Test fun aQueuedAmountEditCannotReplaceTheImmediateQuoteForANewToken() = runTest {
+        val vm = vm(recipient = friend, amount = "1")
+        advanceUntilIdle()
+        var calls = 0
+        coEvery { interactor.calcTransactionFee(friend, match { it.id == valToken }, any(), own) } coAnswers {
+            if (++calls != 1) error("Unexpected second quote")
+            BigDecimal("0.04")
+        }
+        vm.amountChanged(BigDecimal("2"))
+        runCurrent()
+        vm.onTokenChange(valToken)
+        runCurrent()
+        assertTrue(vm.onReviewClick())
+        vm.setCurDestination(SendRoutes.confirm)
+        advanceUntilIdle()
+        assertEquals("0.04 XOR", vm.state.fee)
+        assertTrue(vm.state.reviewEnabled)
+        assertEquals(1, calls)
+    }
+
+    @Test fun repeatedAndLateFeeRetriesCannotSupersedeTheSuccessfulRetry() = runTest {
+        coEvery { interactor.calcTransactionFee(any(), any(), any(), any()) } throws IllegalStateException("offline")
+        val vm = vm(recipient = friend, amount = "1")
+        advanceUntilIdle()
+        assertNotNull(vm.state.feeUnavailable)
+        val fee = CompletableDeferred<BigDecimal>()
+        var retries = 0
+        coEvery { interactor.calcTransactionFee(any(), any(), any(), any()) } coAnswers {
+            retries++
+            fee.await()
+        }
+        vm.onRetryFee()
+        vm.onRetryFee()
+        runCurrent()
+        fee.complete(BigDecimal("0.05"))
+        advanceUntilIdle()
+        vm.onRetryFee()
+        advanceUntilIdle()
+        assertEquals(1, retries)
+        assertEquals("0.05 XOR", vm.state.fee)
+        assertTrue(vm.state.reviewEnabled)
+    }
+
+    @Test fun anInterruptedFeeReadOffersRetryAndKeepsWatchingBalances() = runTest {
+        coEvery { interactor.calcTransactionFee(any(), any(), any(), any()) } throws
+            kotlinx.coroutines.CancellationException("read cancelled")
+        val vm = vm(recipient = friend, amount = "1")
+        advanceUntilIdle()
+        assertEquals(SendButton.FeeUnavailable, vm.state.button)
+        coEvery { interactor.calcTransactionFee(any(), any(), any(), any()) } returns BigDecimal("0.05")
+        vm.onRetryFee()
+        advanceUntilIdle()
+        assertTrue(vm.state.reviewEnabled)
+        assets.value = listOf(TestAssets.xorAsset(BigDecimal("0.1")))
+        advanceUntilIdle()
+        assertEquals(SendButton.NotEnough("XOR"), vm.state.button)
+    }
+
+    @Test fun maxUsesAFreshEstimateWhenTheAssetListComesBack() = runTest {
+        val original = assets.value
+        val vm = vm()
+        advanceUntilIdle()
+        assets.value = emptyList()
+        advanceUntilIdle()
+        coEvery { interactor.calcTransactionFee(any(), any(), any(), any()) } returns BigDecimal("0.11")
+        assets.value = original
+        advanceUntilIdle()
+        assertEquals("0.11 XOR", vm.state.fee)
+        vm.optionSelected(100)
+        advanceUntilIdle()
+        assertEquals(BigDecimal("9.89"), vm.state.input!!.amount)
+    }
+
+    @Test fun anUnavailableFeeBalanceCannotLeaveAnEditedAmountCheckingForever() = runTest {
+        val original = assets.value
+        val vm = vm(recipient = friend, asset = valToken, amount = "1")
+        advanceUntilIdle()
+        assets.value = listOf(original.last())
+        advanceUntilIdle()
+        vm.amountChanged(BigDecimal("2"))
+        advanceUntilIdle()
+        assertEquals(SendButton.BalanceUnavailable, vm.state.button)
+        assertFalse(vm.state.feeLoading)
+        assertFalse(vm.state.reviewEnabled)
+        assets.value = original
+        advanceUntilIdle()
+        assertEquals(SendButton.Review(true), vm.state.button)
+    }
+
+    @Test fun switchingTokensCannotDisplayTheOldFeeWhileReadingTheNewOne() = runTest {
+        val vm = vm(recipient = friend, amount = "1")
+        advanceUntilIdle()
+        val pending = CompletableDeferred<BigDecimal?>()
+        coEvery { interactor.calcTransactionFee(any(), any(), any(), any()) } coAnswers { pending.await() }
+        vm.onTokenChange(valToken)
+        runCurrent()
+        assertEquals("", vm.state.fee)
+        assertEquals("", vm.state.feeFiat)
+        pending.complete(BigDecimal("0.11"))
+        advanceUntilIdle()
+        assertEquals("0.11 XOR", vm.state.fee)
+    }
+
+    @Test fun aFailedAssetStreamCannotKeepAnOldBalanceReviewable() = runTest {
+        val failed = CompletableDeferred<Unit>()
+        every { interactor.subscribeAssetsActiveOfCurAccount() } returns flow {
+            emit(assets.value)
+            failed.await()
+            throw IllegalStateException("balance source unavailable")
+        }
+        val vm = vm(recipient = friend, amount = "1")
+        advanceUntilIdle()
+        assertTrue(vm.state.reviewEnabled)
+        failed.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(SendButton.BalanceUnavailable, vm.state.button)
+        vm.onConfirmClick()
+        advanceUntilIdle()
+        coVerify(exactly = 0) { interactor.observeTransfer(any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test fun checkAgainRestartsBothBalanceStreamsAndPreservesTheReviewDraft() = runTest {
+        val failed = CompletableDeferred<Unit>()
+        every { interactor.subscribeAssetsNotListedOfCurAccount() } returns flow {
+            emit(listOf(TestAssets.pswapAsset(BigDecimal.TEN)))
+            failed.await()
+            throw IllegalStateException("unlisted assets unavailable")
+        }
+        val vm = vm(recipient = friend, amount = "1", asset = TestAssets.pswapAsset().token.id)
+        advanceUntilIdle()
+        vm.amountChanged(BigDecimal("2.25"))
+        advanceUntilIdle()
+        vm.setCurDestination(SendRoutes.confirm)
+        failed.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(vm.state.balanceLoadFailed)
+        assertFalse(vm.state.reviewEnabled)
+        val recovered = MutableStateFlow(listOf(TestAssets.pswapAsset(BigDecimal.TEN)))
+        every { interactor.subscribeAssetsNotListedOfCurAccount() } returns recovered
+        vm.onRetryBalances()
+        advanceUntilIdle()
+        assertFalse(vm.state.balanceLoadFailed)
+        assertTrue(vm.state.reviewEnabled)
+        assertTrue(vm.state.input!!.readOnly)
+        assertEquals(BigDecimal("2.25"), vm.state.input!!.amount)
+        assertEquals(1, assets.subscriptionCount.value)
+        assertEquals(1, recovered.subscriptionCount.value)
+        recovered.value = listOf(TestAssets.pswapAsset(BigDecimal.ONE))
+        advanceUntilIdle()
+        assertFalse(vm.state.reviewEnabled)
+        assertTrue(vm.state.input!!.error)
+        store.clear()
+        runCurrent()
+        assertEquals(0, assets.subscriptionCount.value)
+        assertEquals(0, recovered.subscriptionCount.value)
+    }
+
+    @Test fun repeatedCheckAgainStartsOneCollectorAndOnlyAfterAFailure() = runTest {
+        every { interactor.subscribeAssetsActiveOfCurAccount() } throws IllegalStateException("source unavailable")
+        val vm = vm(recipient = friend, amount = "1")
+        advanceUntilIdle()
+        assertTrue(vm.state.balanceLoadFailed)
+        val pending = MutableSharedFlow<List<Asset>>()
+        every { interactor.subscribeAssetsActiveOfCurAccount() } returns pending
+        vm.onRetryBalances()
+        vm.onRetryBalances()
+        runCurrent()
+        assertEquals(SendButton.Checking, vm.state.button)
+        assertFalse(vm.state.balanceLoadFailed)
+        assertEquals(1, pending.subscriptionCount.value)
+        pending.emit(assets.value)
+        advanceUntilIdle()
+        assertTrue(vm.state.reviewEnabled)
+        vm.onRetryBalances()
+        advanceUntilIdle()
+        verify(exactly = 2) { interactor.subscribeAssetsActiveOfCurAccount() }
+        assertTrue(vm.state.reviewEnabled)
+    }
+
+    @Test fun switchingWalletDuringRetryRejectsBalancesFromTheOldCollector() = runTest {
+        every { interactor.subscribeAssetsActiveOfCurAccount() } returns flow { throw IllegalStateException("offline") }
+        val vm = vm(recipient = friend, amount = "2")
+        advanceUntilIdle()
+        val old = MutableSharedFlow<List<Asset>>()
+        every { interactor.subscribeAssetsActiveOfCurAccount() } returns old
+        vm.onRetryBalances()
+        runCurrent()
+        assertEquals(1, old.subscriptionCount.value)
+        val fresh = MutableSharedFlow<List<Asset>>()
+        every { interactor.subscribeAssetsActiveOfCurAccount() } returns fresh
+        account.value = SoraAccount(savings, "Savings")
+        runCurrent()
+        assertEquals(0, old.subscriptionCount.value)
+        assertEquals(1, fresh.subscriptionCount.value)
+        old.emit(assets.value)
+        vm.onRetryFee()
+        advanceUntilIdle()
+        assertNull(vm.state.input)
+        assertFalse(vm.state.reviewEnabled)
+        fresh.emit(listOf(TestAssets.xorAsset(BigDecimal.ONE)))
+        advanceUntilIdle()
+        vm.onRetryFee()
+        advanceUntilIdle()
+        assertEquals(SendButton.NotEnough("XOR"), vm.state.button)
+        fresh.emit(assets.value)
+        advanceUntilIdle()
+        assertTrue(vm.state.reviewEnabled)
+        coVerify { interactor.calcTransactionFee(friend, any(), BigDecimal("2"), savings) }
+        coVerify(exactly = 0) { interactor.calcTransactionFee(friend, any(), any(), own) }
+    }
+
+    @Test fun aNewWalletCannotReviewWhileItsBalancesAreLoading() = runTest {
+        val vm = vm(recipient = friend, amount = "2")
+        advanceUntilIdle()
+        assertTrue(vm.state.reviewEnabled)
+        val fresh = MutableSharedFlow<List<Asset>>()
+        every { interactor.subscribeAssetsActiveOfCurAccount() } returns fresh
+        account.value = SoraAccount(savings, "Savings")
+        runCurrent()
+        vm.onRetryFee()
+        advanceUntilIdle()
+        assertNull(vm.state.input)
+        assertFalse(vm.state.reviewEnabled)
+        assertEquals(SendButton.Checking, vm.state.button)
+        assertEquals(0, assets.subscriptionCount.value)
+        fresh.emit(listOf(TestAssets.xorAsset(BigDecimal("20"))))
+        advanceUntilIdle()
+        fresh.emit(assets.value)
+        advanceUntilIdle()
+        assertFalse(vm.state.reviewEnabled)
+        assertEquals(NetworkFeeUnavailable.OTHER, vm.state.feeUnavailable)
+        coVerify(exactly = 0) { interactor.calcTransactionFee(friend, any(), any(), savings) }
+    }
+
+    @Test fun reviewWaitsForBothBalancesAndRecoversTheExactDraftWithoutResubscribing() = runTest {
+        val original = assets.value
+        val vm = vm(recipient = friend, asset = valToken, amount = "2.123456789123")
+        advanceUntilIdle()
+        vm.setCurDestination(SendRoutes.confirm)
+        for (remaining in original) {
+            assets.value = listOf(remaining)
+            advanceUntilIdle()
+            assertFalse(vm.state.balanceLoadFailed)
+            assertFalse(vm.state.reviewEnabled)
+            assertEquals(SendButton.BalanceUnavailable, vm.state.button)
+            assertEquals("", vm.state.fee)
+            vm.onConfirmClick()
+            advanceUntilIdle()
+            coVerify(exactly = 0) { interactor.observeTransfer(any(), any(), any(), any(), any(), any()) }
+
+            assets.value = original
+            advanceUntilIdle()
+            assertTrue(vm.state.reviewEnabled)
+            assertTrue(vm.state.input!!.readOnly)
+            assertEquals("2.123456789123 VAL", vm.state.amountText)
+            assertEquals("0.07 XOR", vm.state.fee)
+            assertEquals(1, assets.subscriptionCount.value)
+        }
+    }
+
+    @Test fun aRestoredConfirmationKeepsItsAmountReadOnlyUntilBack() = runTest {
+        val original = assets.value
+        val vm = vm(recipient = friend, amount = "1.25")
+        advanceUntilIdle()
+        vm.setCurDestination(SendRoutes.confirm)
+        assets.value = emptyList()
+        advanceUntilIdle()
+        assets.value = original
+        advanceUntilIdle()
+        assertTrue(vm.state.input!!.readOnly)
+        assertTrue(vm.state.reviewEnabled)
+        assertEquals("1.25 XOR", vm.state.amountText)
+        vm.setCurDestination(SendRoutes.start)
+        assertFalse(vm.state.input!!.readOnly)
+    }
+
+    @Test fun aTokenRefreshThatRejectsTheAmountAlsoDisablesConfirmation() = runTest {
+        val vm = vm(recipient = friend, amount = "1.234", asset = valToken)
+        advanceUntilIdle()
+        assertTrue(vm.state.reviewEnabled)
+        val asset = assets.value.last()
+        assets.value = listOf(assets.value.first(), asset.copy(token = asset.token.copy(precision = 2)))
+        advanceUntilIdle()
+        assertTrue(vm.state.input!!.error)
+        assertFalse(vm.state.reviewEnabled)
+        assertNull(vm.state.input!!.amount)
+    }
+
+    @Test fun aDuplicateConfirmationCannotSubmitANewerDraft() = runTest {
+        val vm = vm(recipient = friend, amount = "1")
+        advanceUntilIdle()
+        coEvery { interactor.observeTransfer(any(), any(), any(), any(), any(), false) } throws
+            DuplicateWaitingTransactionException("older", 1L)
+        coEvery { interactor.observeTransfer(any(), any(), any(), any(), any(), true) } returns
+            TransactionOutcome.Confirmed("new", "block")
+        vm.onConfirmClick()
+        advanceUntilIdle()
+        val previousQuestion = checkNotNull(vm.confirmDialogLiveData.value)
+        vm.amountChanged(BigDecimal("2"))
+        advanceUntilIdle()
+        assertTrue(vm.state.reviewEnabled)
+        previousQuestion.onConfirm()
+        advanceUntilIdle()
+        coVerify(exactly = 0) { interactor.observeTransfer(any(), any(), any(), any(), any(), true) }
+    }
+
+    @Test fun aDuplicateQuestionExpiresWhenLeavingReviewEvenIfTheDraftIsUnchanged() = runTest {
+        val vm = vm(recipient = friend, amount = "1")
+        advanceUntilIdle()
+        vm.setCurDestination(SendRoutes.confirm)
+        coEvery { interactor.observeTransfer(any(), any(), any(), any(), any(), false) } throws
+            DuplicateWaitingTransactionException("older", 1L)
+        coEvery { interactor.observeTransfer(any(), any(), any(), any(), any(), true) } returns
+            TransactionOutcome.Confirmed("new", "block")
+        vm.onConfirmClick()
+        advanceUntilIdle()
+        val previousQuestion = checkNotNull(vm.confirmDialogLiveData.value)
+        vm.setCurDestination(SendRoutes.start)
+        vm.setCurDestination(SendRoutes.confirm)
+        previousQuestion.onConfirm()
+        advanceUntilIdle()
+        coVerify(exactly = 0) { interactor.observeTransfer(any(), any(), any(), any(), any(), true) }
+        assertTrue(vm.state.reviewEnabled)
+    }
+
+    @Test fun aChangedFeeReturnsToReviewWhileTheReplacementIsLoading() = runTest {
+        val vm = vm(recipient = friend, amount = "1")
+        advanceUntilIdle()
+        vm.setCurDestination(SendRoutes.confirm)
+        val fee = CompletableDeferred<BigDecimal>()
+        coEvery { interactor.observeTransfer(any(), any(), any(), any(), any(), any()) } throws
+            IllegalStateException("SORA2_TRANSFER_FEE_CHANGED")
+        coEvery { interactor.calcTransactionFee(any(), any(), any(), any()) } coAnswers { fee.await() }
+        vm.onConfirmClick()
+        runCurrent()
+        val pending = vm.state
+        vm.onConfirmClick()
+        fee.complete(BigDecimal("0.02"))
+        advanceUntilIdle()
+        assertNull(pending.status)
+        assertFalse(pending.inProgress)
+        assertTrue(pending.feeLoading)
+        assertFalse(pending.reviewEnabled)
+        assertEquals("", pending.fee)
+        assertEquals("0.02 XOR", vm.state.fee)
+        assertTrue(vm.state.reviewEnabled)
+        coVerify(exactly = 1) { interactor.observeTransfer(any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test fun aLateFeeChangeCannotAuthorizeTheNewWalletOrShowItThePreviousFailure() = runTest {
+        val vm = vm(recipient = friend, amount = "1")
+        advanceUntilIdle()
+        vm.setCurDestination(SendRoutes.confirm)
+        val previous = CompletableDeferred<Unit>()
+        coEvery { interactor.observeTransfer(any(), any(), any(), any(), own, false) } coAnswers {
+            previous.await()
+            error("SORA2_TRANSFER_FEE_CHANGED")
+        }
+        vm.onConfirmClick()
+        runCurrent()
+        account.value = SoraAccount(savings, "Savings")
+        runCurrent()
+        previous.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(NetworkFeeUnavailable.OTHER, vm.state.feeUnavailable)
+        assertNull(vm.state.status)
+        assertNull(vm.alertDialogLiveData.value)
+        assertFalse(vm.state.reviewEnabled)
+        coVerify(exactly = 0) { interactor.calcTransactionFee(friend, any(), any(), savings) }
+    }
+
+    @Test fun maxUsesTheEstimatedFeeForTheReminderAndSelectingARecipientRechecksTheExactFee() = runTest {
+        val estimate = BigDecimal("0.07")
+        val exactFee = BigDecimal("0.02")
+        coEvery { interactor.calcTransactionFee(friend, any(), any(), own) } returns exactFee
+        coEvery { interactor.isNotEnoughXorLeftAfterTransaction(any(), any()) } answers {
+            val fee = firstArg<BigDecimal>()
+            val sent = secondArg<BigDecimal?>() ?: BigDecimal.ZERO
+            BigDecimal.TEN - sent - fee <= fee
+        }
+        val vm = vm()
+        advanceUntilIdle()
+        vm.optionSelected(100)
+        advanceUntilIdle()
+        val amount = vm.state.input!!.amount!!
+        assertTrue(vm.state.shouldTransactionReminderInsufficientWarningBeShown)
+        assertFalse(vm.state.reviewEnabled)
+        coVerify { interactor.isNotEnoughXorLeftAfterTransaction(estimate, amount) }
+
+        vm.actions.onPaste(friend)
+        advanceUntilIdle()
+        assertFalse(vm.state.shouldTransactionReminderInsufficientWarningBeShown)
+        assertTrue(vm.state.reviewEnabled)
+        coVerify { interactor.isNotEnoughXorLeftAfterTransaction(exactFee, amount) }
+    }
+
+    @Test fun reminderTracksTheCurrentTokenAndLiveBalanceAndClearsWithTheAmount() = runTest {
+        coEvery { interactor.isNotEnoughXorLeftAfterTransaction(any(), any()) } answers {
+            secondArg<BigDecimal?>() != null || assets.value.first().balance.transferable <= BigDecimal("0.14")
+        }
+        val vm = vm(recipient = friend, amount = "9.90")
+        advanceUntilIdle()
+        assertTrue(vm.state.shouldTransactionReminderInsufficientWarningBeShown)
+        vm.onTokenChange(valToken)
+        assertFalse(vm.state.shouldTransactionReminderInsufficientWarningBeShown)
+        advanceUntilIdle()
+        coVerify { interactor.isNotEnoughXorLeftAfterTransaction(BigDecimal("0.07"), null) }
+        assertFalse(vm.state.shouldTransactionReminderInsufficientWarningBeShown)
+
+        assets.value = listOf(TestAssets.xorAsset(BigDecimal("0.10")), assets.value.last())
+        advanceUntilIdle()
+        assertTrue(vm.state.shouldTransactionReminderInsufficientWarningBeShown)
+        vm.amountChanged(BigDecimal.ZERO)
+        advanceUntilIdle()
+        assertFalse(vm.state.shouldTransactionReminderInsufficientWarningBeShown)
+    }
+
+    @Test fun aLateXorReminderCannotReplaceTheCurrentTokensResult() = runTest {
+        val release = CompletableDeferred<Unit>()
+        coEvery { interactor.isNotEnoughXorLeftAfterTransaction(any(), BigDecimal.ONE) } coAnswers {
+            withContext(NonCancellable) { release.await() }
+            true
+        }
+        val vm = vm(recipient = friend, amount = "1")
+        runCurrent()
+        coVerify { interactor.isNotEnoughXorLeftAfterTransaction(BigDecimal("0.07"), BigDecimal.ONE) }
+        vm.onTokenChange(valToken)
+        runCurrent()
+        release.complete(Unit)
+        advanceUntilIdle()
+        assertFalse(vm.state.shouldTransactionReminderInsufficientWarningBeShown)
+        assertTrue(vm.state.reviewEnabled)
+    }
+
     @Test fun aHundredPercentKeepsTheEstimatedFeeOut() = runTest {
         val vm = vm(); advanceUntilIdle(); vm.optionSelected(100); advanceUntilIdle()
         assertEquals(0, vm.state.input!!.amount!!.compareTo(BigDecimal("9.93")))
@@ -243,6 +801,33 @@ class TransferSendFormTest {
         vm.onTokenChange("missing"); advanceUntilIdle()
         assertEquals(SendButton.BalanceUnavailable, vm.state.button)
     }
+    @Test fun assetRefreshCannotRestoreAnEditedOrClearedPaymentAmount() = runTest {
+        val original = assets.value
+        val vm = vm(recipient = friend, amount = "8")
+        advanceUntilIdle()
+        for (edit in listOf(BigDecimal("1.25"), BigDecimal.ZERO)) {
+            vm.amountChanged(edit)
+            advanceUntilIdle()
+            assets.value = emptyList()
+            advanceUntilIdle()
+            assertFalse(vm.state.reviewEnabled)
+            assets.value = original
+            advanceUntilIdle()
+            assertEquals(edit, vm.state.input!!.amount ?: BigDecimal.ZERO)
+            assertEquals(edit.signum() > 0, vm.state.reviewEnabled)
+        }
+    }
+
+    @Test fun staleReviewTapCannotOpenConfirmationWhileTheNewFeeIsPending() = runTest {
+        val vm = vm(recipient = friend, amount = "1")
+        advanceUntilIdle()
+        assertTrue(vm.onReviewClick())
+        vm.amountChanged(BigDecimal("2"))
+        assertFalse(vm.onReviewClick())
+        advanceUntilIdle()
+        assertTrue(vm.onReviewClick())
+    }
+
     @Test fun theReviewSaysExactlyWhatIsSentAndWhatItCostsAltogether() = runTest {
         val vm = vm(recipient = friend, amount = "1.000000000000000001"); advanceUntilIdle()
         assertEquals("1.000000000000000001 XOR", vm.state.amountText)
@@ -272,6 +857,124 @@ class TransferSendFormTest {
         assertEquals(0, vm.state.input!!.amount!!.compareTo(BigDecimal("3.5")))
         assertEquals(SendButton.Review(true), vm.state.button)
     }
+    @Test fun delayedPaymentRequestCannotReplaceAManuallyChosenRecipientOrAmount() = runTest {
+        val pending = CompletableDeferred<Unit>()
+        coEvery { qr.processQrResult("substrate:request") } coAnswers {
+            pending.await()
+            Triple(friend, valToken, "3.5")
+        }
+        val vm = vm(amount = "2")
+        advanceUntilIdle()
+        vm.finishScan("substrate:request", false)
+        runCurrent()
+        vm.actions.onClear()
+        vm.actions.onPick(savings)
+        advanceUntilIdle()
+        pending.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(savings, vm.state.address)
+        assertEquals(savings, vm.recipient.value.chosen?.address)
+        assertEquals(xor, vm.state.input!!.token.id)
+        assertEquals(BigDecimal("2"), vm.state.input!!.amount)
+        assertTrue(vm.state.reviewEnabled)
+        coVerify(exactly = 0) { interactor.calcTransactionFee(friend, any(), any(), any()) }
+    }
+
+    @Test fun paymentRequestCannotReplaceAnAmountEditedWhileTheRecipientIsLoading() = runTest {
+        val pending = CompletableDeferred<Unit>()
+        coEvery { qr.processQrResult("substrate:request") } coAnswers {
+            pending.await()
+            Triple(friend, xor, "3.5")
+        }
+        val vm = vm()
+        advanceUntilIdle()
+        vm.actions.onPaste("substrate:request")
+        runCurrent()
+        vm.amountChanged(BigDecimal("1.25"))
+        pending.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(friend, vm.state.address)
+        assertEquals(BigDecimal("1.25"), vm.state.input!!.amount)
+        assertTrue(vm.state.reviewEnabled)
+    }
+
+    @Test fun dismissingTheKeyboardDuringALookupCannotOverwriteANewerAmount() = runTest {
+        val pending = CompletableDeferred<Unit>()
+        coEvery { qr.processQrResult("substrate:request") } coAnswers {
+            pending.await()
+            Triple(friend, xor, "3.5")
+        }
+        val vm = vm()
+        advanceUntilIdle()
+        vm.actions.onEdit("substrate:request")
+        runCurrent()
+        vm.amountChanged(BigDecimal("1.25"))
+        vm.actions.onLeave()
+        runCurrent()
+        pending.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(friend, vm.state.address)
+        assertEquals(BigDecimal("1.25"), vm.state.input!!.amount)
+        coVerify(exactly = 1) { qr.processQrResult("substrate:request") }
+    }
+
+    @Test fun delayedPaymentRequestCannotChangeTheTokenOfANewerEdit() = runTest {
+        val pending = CompletableDeferred<Unit>()
+        coEvery { qr.processQrResult("substrate:request") } coAnswers {
+            pending.await()
+            Triple(friend, valToken, "3.5")
+        }
+        val vm = vm()
+        advanceUntilIdle()
+        vm.actions.onPaste("substrate:request")
+        runCurrent()
+        vm.amountChanged(BigDecimal("1.25"))
+        pending.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("", vm.state.address)
+        assertEquals(xor, vm.state.input!!.token.id)
+        assertEquals(BigDecimal("1.25"), vm.state.input!!.amount)
+        assertFalse(vm.state.reviewEnabled)
+    }
+
+    @Test fun failedPaymentRequestCannotPutAnErrorBackOnAClearedField() = runTest {
+        val pending = CompletableDeferred<Unit>()
+        coEvery { qr.processQrResult("substrate:request") } coAnswers {
+            pending.await()
+            throw QrException.decodeError()
+        }
+        val vm = vm()
+        advanceUntilIdle()
+        vm.actions.onPaste("substrate:request")
+        runCurrent()
+        vm.actions.onClear()
+        pending.complete(Unit)
+        advanceUntilIdle()
+        assertNull(vm.recipient.value.notice)
+        assertNull(vm.recipient.value.chosen)
+        assertFalse(vm.state.reviewEnabled)
+    }
+
+    @Test fun aPaymentRequestReadForThePreviousWalletCannotPopulateTheNewWallet() = runTest {
+        val pending = CompletableDeferred<Unit>()
+        coEvery { qr.processQrResult("substrate:request") } coAnswers {
+            pending.await()
+            Triple(savings, valToken, "3")
+        }
+        val vm = vm()
+        advanceUntilIdle()
+        vm.actions.onPaste("substrate:request")
+        runCurrent()
+        account.value = SoraAccount(savings, "Savings")
+        runCurrent()
+        pending.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("", vm.state.address)
+        assertEquals(xor, vm.state.input!!.token.id)
+        assertFalse(vm.state.reviewEnabled)
+    }
+
     @Test fun aPaymentRequestWithoutAnAmountKeepsWhatWasEntered() = runTest {
         coEvery { qr.processQrResult("substrate:request") } returns Triple(friend, xor, null)
         val vm = vm(); advanceUntilIdle(); vm.amountChanged(BigDecimal("2")); advanceUntilIdle()

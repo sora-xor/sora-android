@@ -317,7 +317,7 @@
   <string name="pooled_assets">Makkūrū ša būrtim</string>
   <string name="profile_biometry_title">Kunuk zumrim</string>
   <string name="qr_code">Kunukkum QR</string>
-  <string name="receive_tokens">Kaspī maḫārum</string>
+  <string name="receive_tokens">SORA2 · Kaspī maḫārum</string>
   <string name="received_from_adar">Ištu ADAR maḫir</string>
   <string name="recipient_address">Ašar maḫirim</string>
   <string name="recovery_enter_passphrase_title">Ṣerret awāt niṣirtika šuknum</string>
@@ -409,7 +409,7 @@
   <string name="wallet_balance_locked">Kaṣir</string>
   <string name="wallet_balance_reserved">Naṣir</string>
   <string name="wallet_bonded">Rakis</string>
-  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">Kunukkam QR annâm šasi ana %s ana yâšim šapārim. Šum nikkassim ša ḫarrān %s ša yâšim:\n%s</string>
+  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">Kunukkam QR annâm šasi ana %1$s ana yâšim šapārim. Šum nikkassim ša ḫarrān %2$s ša yâšim:\n%3$s</string>
   <string name="wallet_redeemable">Ana padêm</string>
   <string name="wallet_send_existential_warning_message">Šūbiltuka nikkassam ištu bīt libittim inassaḫ, aššum kaspum kalûm šapl šīm šakān nikkassim uššap</string>
   <string name="wallet_title">Bīt kaspim</string>

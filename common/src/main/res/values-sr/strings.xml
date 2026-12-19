@@ -78,6 +78,9 @@
   <string name="common_connecting">Повезивање…</string>
   <string name="common_continue">Настави</string>
   <string name="common_copied">Копирано у међуспремник</string>
+  <string name="receive_request_title">Захтев за SORA2</string>
+  <string name="receive_copy_address">Копирај адресу</string>
+  <string name="receive_address_copied">Копирано</string>
   <string name="common_create_qr_request">Create QR-request</string>
   <string name="common_currencies">Currencies</string>
   <string name="common_delete">Delete</string>
@@ -427,7 +430,7 @@
   <string name="wallet_bonded">Vezano</string>
   <string name="wallet_connect_account">Рачун</string>
   <string name="wallet_connect_done">Готово</string>
-  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">Скенирајте овај КР да бисте ми послали %s . ИД мог %s мрежног налога: \n %s</string>
+  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">Пошаљите %1$s преко мреже %2$s\n%3$s</string>
   <string name="wallet_receive_xor">Примите XOR</string>
   <string name="wallet_redeemable">Otkupljivo</string>
   <string name="wallet_send_existential_warning_message">Ваш пренос ће уклонити налог из блокчејна, јер ће укупни салдо бити нижи од егзистенцијалног депозита.</string>

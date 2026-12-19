@@ -30,6 +30,9 @@ class WalletDesignPreviewContractTest(private val preview: Fixture) {
                 val label = if (expected.startsWith("@string/")) context.getString(context.resources.getIdentifier(expected.removePrefix("@string/"), "string", context.packageName)) else expected
                 assertTrue("${preview.target} must expose '$label'", compose.onAllNodesWithText(label, substring = true, ignoreCase = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
             }
+            if (preview.target.endsWith("PreviewReceiveTokenByQrScreen")) {
+                compose.onNodeWithContentDescription(context.getString(jp.co.soramitsu.common.R.string.commom_scan_qr)).assertExists()
+            }
             if ((preview.target.endsWith("PreviewLoadableContentCard_LOADING") || preview.target.endsWith("EditFarmScreenKt.PreviewEditFarms"))) {
                 compose.onNode(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.ProgressBarRangeInfo)).assertExists()
                 compose.onNodeWithText("Loaded").assertDoesNotExist()
@@ -146,7 +149,7 @@ class WalletDesignPreviewContractTest(private val preview: Fixture) {
             arrayOf(Fixture("jp.co.soramitsu.feature_blockexplorer_api.presentation.screen.EventDemeterKt.PreviewEventTransferReceived", listOf("@string/demeter_claimed_reward", "@string/demeter_staked_liquidity"))),
             arrayOf(Fixture("jp.co.soramitsu.common.presentation.compose.components.NetworkFeeUnavailableNoticeKt.PreviewNetworkFeeUnavailableNotice", listOf("@string/network_fee_unreachable", "@string/common_try_again"))),
             arrayOf(Fixture("jp.co.soramitsu.feature_assets_impl.presentation.components.compose.receiverequest.RequestTokenConfirmScreenKt.PreviewRequestTokenConfirmScreen", listOf("@string/common_share", "XOR"))),
-            arrayOf(Fixture("jp.co.soramitsu.common_wallet.presentation.compose.receive.ReceiveTokenScreenKt.PreviewReceiveTokenByQrScreen", listOf("@string/common_share", "@string/commom_scan_qr"))),
+            arrayOf(Fixture("jp.co.soramitsu.common_wallet.presentation.compose.receive.ReceiveTokenScreenKt.PreviewReceiveTokenByQrScreen", listOf("@string/common_share", "@string/account_address"))),
             arrayOf(Fixture("jp.co.soramitsu.feature_assets_impl.presentation.components.compose.scan.QrCodeScannerScreenKt.PreviewQrCodeScannerScreen", listOf("@string/common_upload_from_library", "@string/scan_qr_show_my_qr"))),
             arrayOf(Fixture("jp.co.soramitsu.feature_ecosystem_impl.presentation.alldemeter.AllDemeterScreenKt.PreviewAllPoolsInternal", listOf("@string/explore_demeter_title"))),
             arrayOf(Fixture("jp.co.soramitsu.feature_blockexplorer_api.presentation.screen.EventTransferReceivedKt.PreviewEventTransferReceived", listOf("@string/common_received"))),

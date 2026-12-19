@@ -21,6 +21,7 @@ package jp.co.soramitsu.common.presentation.compose.components
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -41,7 +42,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import jp.co.soramitsu.common.presentation.compose.neon.neonGlass
 import jp.co.soramitsu.common.presentation.compose.theme.neon.LocalFx
-import jp.co.soramitsu.common.presentation.compose.theme.neon.neon
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -68,7 +68,7 @@ fun TransactionResultBadgeOverlay(badge: TransactionResultBadge) {
         modifier = Modifier
             .testTagAsId("TransactionResultBadge")
             .wrapContentSize()
-            .semantics { liveRegion = LiveRegionMode.Polite }
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
             .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
             .neonGlass(RoundedCornerShape(MaterialTheme.borderRadius.xl), MaterialTheme.customColors.bgSurface)
             .padding(Dimens.x2),
@@ -77,6 +77,7 @@ fun TransactionResultBadgeOverlay(badge: TransactionResultBadge) {
         Column(
             modifier = Modifier.wrapContentSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(Dimens.x1),
         ) {
             Icon(
                 modifier = Modifier.size(size = Dimens.x3),
@@ -88,7 +89,11 @@ fun TransactionResultBadgeOverlay(badge: TransactionResultBadge) {
                     }
                 ),
                 contentDescription = null,
-                tint = MaterialTheme.neon.cyan,
+                tint = when (badge) {
+                    TransactionResultBadge.CONFIRMED -> MaterialTheme.customColors.statusSuccess
+                    TransactionResultBadge.SUBMITTED -> MaterialTheme.customColors.fgSecondary
+                    TransactionResultBadge.FAILED, TransactionResultBadge.NOT_SENT -> MaterialTheme.customColors.statusError
+                },
             )
             Text(
                 modifier = Modifier.wrapContentSize(),

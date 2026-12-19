@@ -33,6 +33,7 @@ import javax.inject.Singleton
 import jp.co.soramitsu.androidfoundation.coroutine.CoroutineManager
 import jp.co.soramitsu.common.data.EncryptedPreferences
 import jp.co.soramitsu.common.data.SoraPreferences
+import jp.co.soramitsu.common.nexus.NexusToriiClient
 import jp.co.soramitsu.common.resourses.LanguagesHolder
 import jp.co.soramitsu.core_db.AppDatabase
 import jp.co.soramitsu.feature_account_api.domain.PhoneScreenLock
@@ -64,6 +65,7 @@ class AccountFeatureModule {
         phoneScreenLock: PhoneScreenLock,
         removalListeners: Provider<Set<@JvmSuppressWildcards WalletRemovalListener>>,
         bridgeTransfersInFlight: WalletBridgeTransfersInFlight,
+        torii: NexusToriiClient,
     ): UserRepository =
         UserRepositoryImpl(
             ud,
@@ -76,6 +78,7 @@ class AccountFeatureModule {
             phoneScreenLock,
             removalListeners,
             bridgeTransfersInFlight,
+            torii,
         )
 
     /**

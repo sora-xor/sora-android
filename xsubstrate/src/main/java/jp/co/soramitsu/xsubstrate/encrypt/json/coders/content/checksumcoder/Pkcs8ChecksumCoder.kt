@@ -2,6 +2,7 @@ package jp.co.soramitsu.xsubstrate.encrypt.json.coders.content.checksumcoder
 
 import java.lang.Exception
 import jp.co.soramitsu.xsubstrate.encrypt.json.coders.content.JsonChecksumCoder
+import jp.co.soramitsu.xsubstrate.encrypt.json.coders.content.JsonContentDecoder
 import jp.co.soramitsu.xsubstrate.extensions.split
 
 private val PKCS8_HEADER =
@@ -39,5 +40,25 @@ object Pkcs8ChecksumCoder : JsonChecksumCoder {
         if (encodedSecrets.size != 2) throw IncorrectPkcs8Checksum
 
         return encodedSecrets
+    }
+}
+
+/** The sr25519 secret and public key are binary data and may contain the delimiter bytes. */
+internal object Sr25519Pkcs8Decoder : JsonContentDecoder.ChecksumDecoder {
+    private const val SECRET_BYTES = 64
+    private const val PUBLIC_BYTES = 32
+
+    override fun decode(data: ByteArray): List<ByteArray> {
+        val secretStart = PKCS8_HEADER.size
+        val dividerStart = secretStart + SECRET_BYTES
+        val publicStart = dividerStart + PKCS8_DIVIDER.size
+        if (
+            data.size != publicStart + PUBLIC_BYTES ||
+            PKCS8_HEADER.indices.any { data[it] != PKCS8_HEADER[it] } ||
+            PKCS8_DIVIDER.indices.any { data[dividerStart + it] != PKCS8_DIVIDER[it] }
+        ) {
+            throw IncorrectPkcs8Checksum
+        }
+        return listOf(data.copyOfRange(secretStart, dividerStart), data.copyOfRange(publicStart, data.size))
     }
 }

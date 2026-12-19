@@ -1,7 +1,9 @@
 package jp.co.soramitsu.common.nexus
 
+import jp.co.soramitsu.common.ethereum.Secp256k1
+
 /**
- * Canonical single-key Ed25519 I105 codec. It accepts only canonical literals and can therefore
+ * Canonical single-key I105 codec for Ed25519, secp256k1 and extended ML-DSA controllers. It accepts only canonical literals and can therefore
  * be used as the send-screen network boundary.
  */
 object IrohaAddressCodec {
@@ -11,11 +13,9 @@ object IrohaAddressCodec {
     private const val DIGITS_PER_GROUP = 4
     private const val GROUP_BASE = BASE * BASE * BASE * BASE
     /** Maximum I105 literal length in UTF-16 code units, including its network prefix. */
-    const val MAX_ADDRESS_CHARACTERS = 160
-    private const val MAX_ADDRESS_BYTES = 512
+    const val MAX_ADDRESS_CHARACTERS = 3110
     private const val BECH32M_CONST = 0x2bc830a3
     private const val HRP = "snx"
-    private const val ED25519_KEY_LENGTH = 32
     private const val BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
     private val poem = listOf(
         '\uff72', '\uff9b', '\uff8a', '\uff86', '\uff8e', '\uff8d', '\uff84', '\uff81',
@@ -63,6 +63,7 @@ object IrohaAddressCodec {
         val canonicalHex: String,
         val publicKeyHex: String,
         val address: String,
+        val algorithm: NexusKeyAlgorithm = NexusKeyAlgorithm.ED25519,
     )
 
     enum class ErrorCode {
@@ -82,9 +83,13 @@ object IrohaAddressCodec {
     ) : IllegalArgumentException(code.name, cause)
 
     fun encode(publicKey: ByteArray, chainDiscriminant: Int): String {
-        if (publicKey.size != ED25519_KEY_LENGTH) throw AddressException(ErrorCode.INVALID_PUBLIC_KEY)
+        val algorithm = NexusKeyAlgorithm.forKeyLength(publicKey.size)
+            ?: throw AddressException(ErrorCode.INVALID_PUBLIC_KEY)
+        if (!algorithm.validPublicKey(publicKey)) {
+            throw AddressException(ErrorCode.INVALID_PUBLIC_KEY)
+        }
         val prefix = sentinel(checkedDiscriminant(chainDiscriminant))
-        val payload = byteArrayOf(0x02, 0x00, 0x01, ED25519_KEY_LENGTH.toByte()) + publicKey
+        val payload = algorithm.header() + publicKey
         val checksum = checksum(payload)
         return buildString {
             append(prefix)
@@ -97,15 +102,20 @@ object IrohaAddressCodec {
 
     fun parse(address: String, expectedDiscriminant: Int? = null): Parsed {
         val (discriminant, payload) = validatedPayload(address, expectedDiscriminant)
+        val algorithm = NexusKeyAlgorithm.entries.single { it.curve == payload[2] }
         val canonicalHex = "0x" + payload.toHexString()
 
         return Parsed(
             chainDiscriminant = discriminant,
             canonicalHex = canonicalHex,
-            publicKeyHex = canonicalHex.takeLast(ED25519_KEY_LENGTH * 2),
+            publicKeyHex = canonicalHex.takeLast(algorithm.publicKeyBytes * 2),
+            algorithm = algorithm,
             address = address,
         )
     }
+
+    /** Parse the controller even after policy changes, so its owner can recover it and see its history. */
+    fun parseAccount(address: String, network: NexusNetwork): Parsed = parse(address, network.chainDiscriminant)
 
     /** Validates the same canonical literal as [parse] when no hexadecimal key is needed. */
     fun requireCanonicalAddress(address: String, expectedDiscriminant: Int): String {
@@ -144,7 +154,6 @@ object IrohaAddressCodec {
         if (
             address.isEmpty() ||
             address.length > MAX_ADDRESS_CHARACTERS ||
-            (address.length > MAX_ADDRESS_BYTES / 3 && address.encodeToByteArray().size > MAX_ADDRESS_BYTES) ||
             address.first().isWhitespace() || address.last().isWhitespace()
         ) {
             throw AddressException(ErrorCode.NON_CANONICAL_ADDRESS)
@@ -252,23 +261,33 @@ object IrohaAddressCodec {
         return state xor BECH32M_CONST
     }
 
-    private fun requireCanonicalPublicKey(payload: ByteArray) {
-        if (payload.size != 4 + ED25519_KEY_LENGTH) {
-            throw AddressException(ErrorCode.INVALID_CANONICAL_PAYLOAD)
+    // The extended single-key controller uses a big-endian u16 length.
+    private fun NexusKeyAlgorithm.header(): ByteArray = if (!isPostQuantum) {
+        byteArrayOf(2, 0, curve, publicKeyBytes.toByte())
+    } else {
+        byteArrayOf(2, 2, curve, (publicKeyBytes ushr 8).toByte(), publicKeyBytes.toByte())
+    }
+
+    internal fun NexusKeyAlgorithm.validPublicKey(publicKey: ByteArray): Boolean {
+        if (publicKey.size != publicKeyBytes) return false
+        return when (this) {
+            NexusKeyAlgorithm.ED25519 -> true // Preserve the existing fixed-width I105 codec.
+            NexusKeyAlgorithm.SECP256K1 -> try {
+                publicKey[0].toInt() in 2..3 && Secp256k1.decodePoint(publicKey).getEncoded(true).contentEquals(publicKey)
+            } catch (_: IllegalArgumentException) {
+                false
+            }
+            else -> publicKey.any { it != 0.toByte() }
         }
-        val header = payload[0].toInt() and 0xff
-        val version = header ushr 5
-        val addressClass = (header ushr 3) and 0b11
-        val normalizationVersion = (header ushr 1) and 0b11
-        val hasExtension = (header and 1) == 1
-        if (
-            version != 0 ||
-            addressClass != 0 ||
-            normalizationVersion != 1 ||
-            hasExtension ||
-            payload[1].toInt() != 0 ||
-            payload[2].toInt() != 1 ||
-            payload[3].toInt() != ED25519_KEY_LENGTH
+    }
+
+    private fun requireCanonicalPublicKey(payload: ByteArray) {
+        val algorithm = NexusKeyAlgorithm.entries.singleOrNull { it.curve == payload.getOrNull(2) }
+            ?: throw AddressException(ErrorCode.INVALID_CANONICAL_PAYLOAD)
+        val header = algorithm.header()
+        if (payload.size != header.size + algorithm.publicKeyBytes ||
+            !header.indices.all { payload[it] == header[it] } ||
+            (algorithm != NexusKeyAlgorithm.ED25519 && !algorithm.validPublicKey(payload.copyOfRange(header.size, payload.size)))
         ) {
             throw AddressException(ErrorCode.INVALID_CANONICAL_PAYLOAD)
         }

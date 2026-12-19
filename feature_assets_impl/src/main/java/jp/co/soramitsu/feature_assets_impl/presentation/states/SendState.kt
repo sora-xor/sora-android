@@ -47,6 +47,9 @@ internal data class SendState(
     val lockedNote: String? = null,
     /** The balances have arrived: a token that is missing from them is missing, not late. */
     val loaded: Boolean = false,
+    /** A terminated subscription can be retried. An empty snapshot remains live. */
+    val balanceLoadFailed: Boolean = false,
+    val feeBalanceKnown: Boolean = false,
     /** The symbol of the token there is too little of for what is entered, while that is so. */
     val shortOf: String? = null,
     /** The exact amount with its symbol, as the review says it and sends it. */
@@ -62,7 +65,7 @@ internal data class SendState(
             // Without a balance there is no amount to enter: the button says that instead.
             hasAmount = input == null || (input.amount?.signum() ?: 0) > 0,
             shortOf = shortOf,
-            balanceKnown = input != null,
+            balanceKnown = input != null && feeBalanceKnown,
             feeUnavailable = feeUnavailable != null,
             readingFee = feeLoading,
             ready = reviewEnabled,

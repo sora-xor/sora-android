@@ -7,10 +7,11 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 import jp.co.soramitsu.common.account.RecoveryPhrase
+import jp.co.soramitsu.common.ethereum.Secp256k1
 import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
 
 /**
- * BIP-39 + SLIP-0010 Ed25519 derivation used for SORA Nexus accounts.
+ * BIP-39 + hardened SLIP-0010 child derivation for SORA Nexus accounts.
  *
  * Existing SORA2 key derivation is intentionally not routed through this class.
  */
@@ -27,11 +28,12 @@ object IrohaKeyDerivation {
         val chainCode: ByteArray,
         val publicKey: ByteArray,
         val address: String,
+        val algorithm: NexusKeyAlgorithm = NexusKeyAlgorithm.ED25519,
     ) {
         init {
             require(privateKeySeed.size == 32)
             require(chainCode.size == 32)
-            require(publicKey.size == 32)
+            require(publicKey.size == algorithm.publicKeyBytes)
         }
 
         fun destroy() {
@@ -67,13 +69,15 @@ object IrohaKeyDerivation {
         mnemonic: String,
         network: NexusNetwork,
         passphrase: String = "",
-    ): DerivedAccount = derive(mnemonic, network.derivationProfile, passphrase)
+        algorithm: NexusKeyAlgorithm = NexusKeyAlgorithm.ED25519,
+    ): DerivedAccount = derive(mnemonic, network.derivationProfile, passphrase, algorithm = algorithm)
 
     fun derive(
         mnemonic: String,
         profile: NexusDerivationProfile,
         passphrase: String = "",
         phraseText: PhraseText = PhraseText.CANONICAL,
+        algorithm: NexusKeyAlgorithm = NexusKeyAlgorithm.ED25519,
     ): DerivedAccount {
         // Parsed once with the library parser, the same reading the SORA2 derivation uses.
         val phrase = requireNotNull(RecoveryPhrase.parseOrNull(mnemonic)) {
@@ -108,16 +112,22 @@ object IrohaKeyDerivation {
             password.fill('\u0000')
             salt.fill(0)
         }
+        val path = algorithm.path(profile)
         val derived = try {
-            derivePrivateKey(seed, profile.derivationPath)
+            derivePrivateKey(seed, path)
         } finally {
             seed.fill(0)
         }
         return try {
-            val publicKey = Ed25519PrivateKeyParameters(derived.first, 0).generatePublicKey().encoded
+            val publicKey = when (algorithm) {
+                NexusKeyAlgorithm.ED25519 -> Ed25519PrivateKeyParameters(derived.first, 0).generatePublicKey().encoded
+                NexusKeyAlgorithm.SECP256K1 -> Secp256k1.publicKeyCompressed(derived.first)
+                else -> algorithm.withMlDsaKey(derived.first) { it.publicKey }
+            }
             DerivedAccount(
                 network = profile.id,
-                derivationPath = profile.derivationPath,
+                derivationPath = path,
+                algorithm = algorithm,
                 privateKeySeed = derived.first,
                 chainCode = derived.second,
                 publicKey = publicKey,
@@ -145,9 +155,11 @@ object IrohaKeyDerivation {
         existingPublicKey: ByteArray,
         passphrase: String = "",
     ): DerivedAccount? {
+        val algorithm = NexusKeyAlgorithm.forKeyLength(existingPublicKey.size) ?: return null
         PhraseText.entries.forEach { phraseText ->
+            if (phraseText == PhraseText.AS_FIRST_DERIVED && algorithm != NexusKeyAlgorithm.ED25519) return null
             val derived = try {
-                derive(mnemonic, profile, passphrase, phraseText)
+                derive(mnemonic, profile, passphrase, phraseText, algorithm)
             } catch (_: IllegalArgumentException) {
                 return@forEach
             }

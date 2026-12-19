@@ -105,6 +105,22 @@ class HistoryReadAndActivityFlowTest {
         assertIndexed(result.transactions.single()); assertFalse(result.endReached)
         coVerify(exactly = 0) { rpc.getBlockHash(any()) }
     }
+    @Test fun aBareHashOnACachedPageUsesTheJournalStatusAndDoesNotDuplicateTheLocalRow() = runTest {
+        qualified(emptyList(), cached = true)
+        saved(listOf(item.copy(id = item.id.removePrefix("0x").uppercase())))
+        rows = listOf(row(item.id))
+        val transaction = page().transactions.single()
+        assertEquals(item.id, transaction.base.txHash)
+        assertEquals(TransactionStatus.PENDING, transaction.base.status)
+    }
+    @Test fun aBareHashOnALaterPageCannotBypassAnUnresolvedJournalEntry() = runTest {
+        qualified(emptyList(), cached = true)
+        saved(listOf(item.copy(id = item.id.removePrefix("0x"))))
+        rows = listOf(row(item.id))
+        val transaction = page(2).transactions.single()
+        assertEquals(TransactionStatus.PENDING, transaction.base.status)
+        assertEquals(item.id, transaction.base.txHash)
+    }
     @Test fun rawCachedDetailWithoutValidatedCopyMustUseRpc() = runTest {
         qualified(cached = true); assertIndexed(detail()); coVerify(exactly = 1) { rpc.getBlockHash(100) }
     }

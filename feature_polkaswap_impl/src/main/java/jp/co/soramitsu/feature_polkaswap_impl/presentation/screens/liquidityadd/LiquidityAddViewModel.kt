@@ -40,6 +40,7 @@ import jp.co.soramitsu.common.domain.LiquidityDetails
 import jp.co.soramitsu.common.domain.NetworkFeeUnavailable
 import jp.co.soramitsu.common.domain.SoraException
 import jp.co.soramitsu.common.domain.TransactionOutcome
+import jp.co.soramitsu.common.domain.payableAsFee
 import jp.co.soramitsu.common.domain.printFiat
 import jp.co.soramitsu.common.logger.WalletDiagnostics
 import jp.co.soramitsu.common.presentation.compose.states.ButtonState
@@ -82,7 +83,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
@@ -135,6 +135,7 @@ class LiquidityAddViewModel @AssistedInject constructor(
     private var amountFrom: BigDecimal = BigDecimal.ZERO
     private var amountTo: BigDecimal = BigDecimal.ZERO
     private var desired: WithDesired = WithDesired.INPUT
+    private var focused: WithDesired = WithDesired.INPUT
     private var liquidityData: LiquidityData = LiquidityData()
     private var liquidityDataSubscriptionJob: Job? = null
     private var pairEnabledJob: Job? = null
@@ -142,11 +143,10 @@ class LiquidityAddViewModel @AssistedInject constructor(
     private var liquidityDetails: LiquidityDetails? = null
     private val assets = mutableListOf<Asset>()
     private var catalogJob: Job? = null
-    private var catalogVersion = 0
+    private var estimateVersion = 0
     private var hasXorReminderWarningBeenChecked = false
 
     private val amount1Flow = MutableStateFlow(BigDecimal.ZERO)
-    private val amount2Flow = MutableStateFlow(BigDecimal.ZERO)
 
     private var pairEnabled: Boolean = true
     private var pairPresented: Boolean = true
@@ -184,6 +184,7 @@ class LiquidityAddViewModel @AssistedInject constructor(
     val searchTokenFilter = _searchTokenFilter.asStateFlow()
 
     private val _stateSlippage = MutableStateFlow(0.5)
+    private var finiteSlippage = true
     val stateSlippage = _stateSlippage.asStateFlow()
 
     private val _addState = MutableStateFlow(
@@ -257,34 +258,25 @@ class LiquidityAddViewModel @AssistedInject constructor(
             amount1Flow
                 .drop(1)
                 .debounce(ViewHelper.debounce)
-                .onEach { amount ->
-                    amountFrom = amount
-                    desired = WithDesired.INPUT
-                    // The earlier estimate was made for another amount: Supply is off until
-                    // the new one is there.
-                    updateButtonState()
-                    onChangedProperty.set(false)
-                }.filter {
-                    _addState.value.assetState1?.token?.id == SubstrateOptionsProvider.feeAssetId ||
-                        !hasXorReminderWarningBeenChecked
-                }.onEach {
-                    guarded {
-                        updateTransactionReminderWarningVisibility()
-                        hasXorReminderWarningBeenChecked = true
+                .collectLatest {
+                    if (addToken1 == SubstrateOptionsProvider.feeAssetId || !hasXorReminderWarningBeenChecked) {
+                        guarded {
+                            updateTransactionReminderWarningVisibility()
+                            hasXorReminderWarningBeenChecked = true
+                        }
                     }
-                }.collect()
-        }
-        viewModelScope.launch {
-            amount2Flow
-                .drop(1)
-                .debounce(ViewHelper.debounce)
-                .collectLatest { amount ->
-                    amountTo = amount
-                    desired = WithDesired.OUTPUT
-                    updateButtonState()
-                    onChangedProperty.set(false)
                 }
         }
+    }
+
+    /** Invalidate synchronously. Only the network request waits for the amount to settle. */
+    private fun requestEstimate() {
+        estimateVersion++
+        estimatedAmounts = null
+        if (!validDeposits()) clearEstimate()
+        setButtonLoading(false)
+        updateButtonState()
+        onChangedProperty.set(false)
     }
 
     private fun observeCatalog() {
@@ -332,12 +324,11 @@ class LiquidityAddViewModel @AssistedInject constructor(
         assets.addAll(available)
 
         if (available.isEmpty() || lostSelection) {
-            catalogVersion++
+            estimateVersion++
             cleanUpSubscriptions()
             amountFrom = BigDecimal.ZERO
             amountTo = BigDecimal.ZERO
             amount1Flow.value = BigDecimal.ZERO
-            amount2Flow.value = BigDecimal.ZERO
             balance1 = BigDecimal.ZERO
             balance2 = BigDecimal.ZERO
             balanceFee = BigDecimal.ZERO
@@ -421,13 +412,25 @@ class LiquidityAddViewModel @AssistedInject constructor(
         )
     }
 
-    private fun updateButtonState() {
-        val balanceCheckResult = if (amountTo > balance2) {
-            false
-        } else if (amountFrom > balance1) {
-            false
-        } else !(SubstrateOptionsProvider.feeAssetId == addToken1 && (amountFrom + networkFee) > balance1)
+    private fun validDeposit(amount: BigDecimal, precision: Int): Boolean =
+        finiteSlippage && PolkaswapFormulas.poolExactUnits(amount, precision) != null &&
+            PolkaswapFormulas.poolMinimum(amount, _stateSlippage.value, precision) != null
 
+    private fun validDeposits(): Boolean {
+        val first = _addState.value.assetState1 ?: return false
+        val second = _addState.value.assetState2 ?: return false
+        return validDeposit(amountFrom, first.token.precision) && validDeposit(amountTo, second.token.precision)
+    }
+
+    private fun balancesAllowSupply(): Boolean {
+        val xor = SubstrateOptionsProvider.feeAssetId
+        val first = if (addToken1 == xor) amountFrom + networkFee else amountFrom
+        val second = if (addToken2 == xor) amountTo + networkFee else amountTo
+        return first <= balance1 && second <= balance2 && networkFee <= balanceFee
+    }
+
+    private fun updateButtonState() {
+        val balanceCheckResult = balancesAllowSupply()
         val (text, enabled) = when {
             (_addState.value.assetState1 == null || _addState.value.assetState2 == null) -> {
                 resourceManager.getString(R.string.choose_tokens) to false
@@ -437,11 +440,7 @@ class LiquidityAddViewModel @AssistedInject constructor(
                 resourceManager.getString(R.string.tx_outcome_pool_unavailable_title) to false
             }
 
-            (_addState.value.assetState1?.token != null && amountFrom <= BigDecimal.ZERO) -> {
-                resourceManager.getString(R.string.common_enter_amount) to false
-            }
-
-            (_addState.value.assetState2?.token != null && amountTo <= BigDecimal.ZERO) -> {
+            !validDeposits() -> {
                 resourceManager.getString(R.string.common_enter_amount) to false
             }
 
@@ -473,11 +472,20 @@ class LiquidityAddViewModel @AssistedInject constructor(
             }
         }
 
-        _addState.value = _addState.value.copy(
-            btnState = _addState.value.btnState.copy(
+        val state = _addState.value
+        _addState.value = state.copy(
+            btnState = state.btnState.copy(
                 text = text,
                 enabled = enabled,
-            )
+            ),
+            // A balance update may arrive while the review is open. Keep its own loading
+            // state during submission and its existing retry path after an estimate error.
+            confirm = if (confirmLocked || !estimateReady()) state.confirm else state.confirm.copy(
+                btnState = state.confirm.btnState.copy(
+                    text = if (enabled) resourceManager.getString(R.string.common_confirm) else text,
+                    enabled = enabled,
+                ),
+            ),
         )
     }
 
@@ -489,7 +497,7 @@ class LiquidityAddViewModel @AssistedInject constructor(
 
         if (basedAmount.isZero() && targetAmount.isZero()) {
             // Nothing to estimate, so there is nothing to try again either.
-            clearEstimateNotice()
+            clearEstimate()
             return
         }
         if (tokenFrom == null || tokenTo == null || basedAmount < BigDecimal.ZERO || targetAmount < BigDecimal.ZERO) {
@@ -498,7 +506,14 @@ class LiquidityAddViewModel @AssistedInject constructor(
         // Nothing is estimated against reserves that were never read.
         if (!reservesReady) return
 
-        val version = catalogVersion
+        // On existing pairs only the edited side is known until the pool ratio is applied.
+        val fixed = if (desired == WithDesired.INPUT) tokenFrom else tokenTo
+        if (!validDeposit(basedAmount, fixed.precision) || (!pairPresented && !validDeposits())) {
+            clearEstimate()
+            return
+        }
+
+        val version = estimateVersion
         setButtonLoading(true)
         try {
             val details = poolsInteractor.calcLiquidityDetails(
@@ -515,9 +530,7 @@ class LiquidityAddViewModel @AssistedInject constructor(
                 pairPresented
             )
 
-            if (version != catalogVersion) return
-            networkFee = details.networkFee
-            liquidityDetails = details
+            if (version != estimateVersion) return
             details.targetAmount.let {
                 if (desired == WithDesired.INPUT) {
                     _addState.value = _addState.value.copy(
@@ -546,16 +559,23 @@ class LiquidityAddViewModel @AssistedInject constructor(
                 }
             }
 
+            // A valid input can still produce a counterpart whose minimum rounds to zero.
+            if (!validDeposits()) {
+                clearEstimate()
+                return
+            }
             updateLiquidityDetails(details, version)
-            if (version != catalogVersion) return
+            if (version != estimateVersion) return
+            networkFee = details.networkFee
+            liquidityDetails = details
             estimatedAmounts = amountFrom to amountTo
             clearEstimateNotice()
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (t: Throwable) {
-            if (version == catalogVersion) onEstimateUnavailable(t)
+            if (version == estimateVersion) onEstimateUnavailable(t)
         } finally {
-            if (version == catalogVersion) setButtonLoading(false)
+            if (version == estimateVersion) setButtonLoading(false)
         }
     }
 
@@ -579,13 +599,18 @@ class LiquidityAddViewModel @AssistedInject constructor(
         } else {
             WalletDiagnostics.recordException(error)
         }
+        clearEstimate(NetworkFeeUnavailable.from(error))
+    }
+
+    private fun clearEstimate(unavailable: NetworkFeeUnavailable? = null) {
         liquidityDetails = null
         estimatedAmounts = null
-        _addState.value = _addState.value.copy(
-            estimateUnavailable = NetworkFeeUnavailable.from(error),
-            // What an earlier estimate said no longer belongs to the amounts on screen.
-            estimated = _addState.value.estimated.copy(shareOfPool = ""),
-            prices = _addState.value.prices.copy(pair1Value = "", pair2Value = "", fee = ""),
+        // MAX still reserves the last known fee. The edited amounts have no quoted fee.
+        val state = _addState.value
+        _addState.value = state.copy(
+            estimateUnavailable = unavailable,
+            estimated = emptyForm.estimated,
+            prices = state.prices.copy(pair1Value = "", pair2Value = "", fee = ""),
         )
     }
 
@@ -614,7 +639,7 @@ class LiquidityAddViewModel @AssistedInject constructor(
         }
 
         val feeSymbol = feeToken().symbol
-        if (version != catalogVersion) return
+        if (version != estimateVersion) return
         _addState.value = _addState.value.copy(
             estimated = _addState.value.estimated.copy(
                 token1 = tokenFrom.symbol,
@@ -774,9 +799,9 @@ class LiquidityAddViewModel @AssistedInject constructor(
         addToken1 = token1State?.id
         addToken2 = token2State?.id
 
-        assets.find { it.token.id == SubstrateOptionsProvider.feeAssetId }?.let {
-            balanceFee = it.balance.transferable
-        }
+        balanceFee = assets.find { it.token.id == SubstrateOptionsProvider.feeAssetId }?.balance?.let {
+            it.transferable.min(it.payableAsFee)
+        }.orZero()
 
         assets.find { it.token.id == addToken1 }?.let { asset ->
             balance1 = asset.balance.transferable
@@ -801,9 +826,9 @@ class LiquidityAddViewModel @AssistedInject constructor(
             subscribeReserves(token1State.id, token2State.id)
             // The reserves of a newly chosen pair can take long to arrive (or not arrive while
             // offline), and the button must not keep the text of the previous state.
-            if (pairChanged) onChangedProperty.set(false)
+            if (pairChanged) requestEstimate() else updateButtonState()
         } else {
-            onChangedProperty.set(false)
+            requestEstimate()
         }
     }
 
@@ -815,9 +840,7 @@ class LiquidityAddViewModel @AssistedInject constructor(
         reservesReady = false
         reservesUnavailable = false
         // An estimate belongs to the pair it was made for.
-        liquidityDetails = null
-        estimatedAmounts = null
-        clearEstimateNotice()
+        clearEstimate()
     }
 
     private fun subscribePoolChanges(tokenFromId: String, tokenToId: String) {
@@ -831,7 +854,7 @@ class LiquidityAddViewModel @AssistedInject constructor(
                 .distinctUntilChanged()
                 .onEach {
                     pairEnabled = it
-                    onChangedProperty.set(false)
+                    requestEstimate()
                 }
                 .launchIn(viewModelScope)
         }
@@ -846,7 +869,7 @@ class LiquidityAddViewModel @AssistedInject constructor(
                 .distinctUntilChanged()
                 .onEach {
                     pairPresented = it
-                    onChangedProperty.set(false)
+                    requestEstimate()
                 }
                 .launchIn(viewModelScope)
         }
@@ -876,7 +899,7 @@ class LiquidityAddViewModel @AssistedInject constructor(
                                 )
                             }
                         }
-                        onChangedProperty.set(false)
+                        requestEstimate()
                     }
                     .launchIn(viewModelScope)
         }
@@ -945,7 +968,7 @@ class LiquidityAddViewModel @AssistedInject constructor(
                     setButtonLoading(false)
                 }
             }
-            onChangedProperty.set(false)
+            requestEstimate()
         }
     }
 
@@ -961,8 +984,10 @@ class LiquidityAddViewModel @AssistedInject constructor(
     }
 
     fun slippageChanged(slippageTolerance: Double) {
-        _stateSlippage.value = slippageTolerance
-        onChangedProperty.set(false)
+        // The editor converts its display value to BigDecimal when reopened.
+        finiteSlippage = slippageTolerance.isFinite()
+        if (finiteSlippage) _stateSlippage.value = slippageTolerance
+        requestEstimate()
     }
 
     fun onAmount1Change(value: BigDecimal) {
@@ -975,7 +1000,11 @@ class LiquidityAddViewModel @AssistedInject constructor(
                 ).orEmpty(),
             ),
         )
+        amountFrom = value
+        desired = WithDesired.INPUT
+        focused = desired
         amount1Flow.value = value
+        requestEstimate()
     }
 
     fun onAmount2Change(value: BigDecimal) {
@@ -988,57 +1017,31 @@ class LiquidityAddViewModel @AssistedInject constructor(
                 ).orEmpty(),
             )
         )
-        amount2Flow.value = value
+        amountTo = value
+        desired = WithDesired.OUTPUT
+        focused = desired
+        requestEstimate()
     }
 
     fun onAmount1Focused() {
-        if (desired != WithDesired.INPUT) {
-            desired = WithDesired.INPUT
-        }
+        focused = WithDesired.INPUT
     }
 
     fun onAmount2Focused() {
-        if (desired != WithDesired.OUTPUT) {
-            desired = WithDesired.OUTPUT
-        }
+        focused = WithDesired.OUTPUT
     }
 
     fun optionSelected(percent: Int) {
-        val tokenFrom = _addState.value.assetState1?.token
-        val tokenTo = _addState.value.assetState2?.token
-
-        if (desired == WithDesired.INPUT && tokenFrom != null) {
-            val availableBalance = if (tokenFrom.id == SubstrateOptionsProvider.feeAssetId) {
-                (balance1 - networkFee).max(BigDecimal.ZERO)
-            } else {
-                balance1
-            }
-            val amount = PolkaswapFormulas.calculateAmountByPercentage(
-                availableBalance,
-                percent.toDouble(), tokenFrom.precision
-            )
-            _addState.value = _addState.value.copy(
-                assetState1 = _addState.value.assetState1?.copy(
-                    amountFiat = tokenFrom.printFiat(amount, numbersFormatter),
-                    amount = amount,
-                )
-            )
-            amount1Flow.value = amount
-        } else if (desired == WithDesired.OUTPUT && tokenTo != null) {
-            val amount =
-                PolkaswapFormulas.calculateAmountByPercentage(
-                    balance2,
-                    percent.toDouble(),
-                    tokenTo.precision
-                )
-            _addState.value = _addState.value.copy(
-                assetState2 = _addState.value.assetState2?.copy(
-                    amountFiat = tokenTo.printFiat(amount, numbersFormatter),
-                    amount = amount,
-                )
-            )
-            amount2Flow.value = amount
-        }
+        if (percent !in 0..100) return
+        val state = _addState.value
+        val first = focused == WithDesired.INPUT
+        val token = (if (first) state.assetState1 else state.assetState2)?.token ?: return
+        val balance = if (first) balance1 else balance2
+        val available = if (token.id == SubstrateOptionsProvider.feeAssetId) {
+            (balance - networkFee).max(BigDecimal.ZERO)
+        } else balance
+        val amount = PolkaswapFormulas.calculateAmountByPercentage(available, percent.toDouble(), token.precision)
+        if (first) onAmount1Change(amount) else onAmount2Change(amount)
     }
 
     fun onConfirmClick() = confirmAddLiquidity(confirmedDuplicate = false)
@@ -1068,6 +1071,13 @@ class LiquidityAddViewModel @AssistedInject constructor(
             showAmountsNotChecked()
             return
         }
+        if (!balancesAllowSupply() || !validDeposits() || !_addState.value.btnState.enabled) return
+        val reviewedVersion = estimateVersion
+        val from = amountFrom
+        val to = amountTo
+        val enabled = pairEnabled
+        val presented = pairPresented
+        val slippage = _stateSlippage.value
         confirmLocked = true
         viewModelScope.launch {
             setConfirmButton(enabled = false, loading = true)
@@ -1077,11 +1087,11 @@ class LiquidityAddViewModel @AssistedInject constructor(
                 outcome = poolsInteractor.observeAddLiquidity(
                     state1.token,
                     state2.token,
-                    amountFrom,
-                    amountTo,
-                    pairEnabled,
-                    pairPresented,
-                    _stateSlippage.value,
+                    from,
+                    to,
+                    enabled,
+                    presented,
+                    slippage,
                     confirmedDuplicate,
                 )
             } catch (cancellation: CancellationException) {
@@ -1089,8 +1099,10 @@ class LiquidityAddViewModel @AssistedInject constructor(
             } catch (_: DuplicateWaitingTransactionException) {
                 confirmLocked = false
                 setConfirmButton(enabled = true, loading = false)
-                askBeforeSendingAgain(resourceManager) {
-                    confirmAddLiquidity(confirmedDuplicate = true)
+                if (reviewedVersion == estimateVersion) {
+                    askBeforeSendingAgain(resourceManager) {
+                        if (reviewedVersion == estimateVersion) confirmAddLiquidity(confirmedDuplicate = true)
+                    }
                 }
                 return@launch
             } catch (t: Throwable) {
@@ -1166,16 +1178,15 @@ class LiquidityAddViewModel @AssistedInject constructor(
                 )
             )
         )
+        if (enabled) updateButtonState()
     }
 
-    fun onReviewClick() {
+    fun onReviewClick(): Boolean {
         // Nothing new is reviewed while a Confirm is on its way or its result waits to be shown.
-        if (confirmLocked || resultHeld) return
+        if (confirmLocked || resultHeld || !_addState.value.btnState.enabled || !validDeposits()) return false
         val tokenFrom = _addState.value.assetState1?.token
         val tokenTo = _addState.value.assetState2?.token
-        if (tokenFrom == null || tokenTo == null) {
-            return
-        }
+        if (tokenFrom == null || tokenTo == null) return false
         _addState.value = _addState.value.copy(
             confirm = _addState.value.confirm.copy(
                 text = resourceManager.getString(R.string.remove_pool_confirmation_description)
@@ -1187,6 +1198,7 @@ class LiquidityAddViewModel @AssistedInject constructor(
                 ),
             )
         )
+        return true
     }
 
     private fun buildInitialAssetState(a: Asset) = AssetAmountInputState(

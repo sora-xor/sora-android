@@ -20,37 +20,28 @@ limitations under the License.
 package jp.co.soramitsu.common_wallet.presentation.compose.send
 
 import android.graphics.drawable.Drawable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.Divider
+import androidx.compose.material.Icon
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -61,6 +52,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -71,19 +63,17 @@ import jp.co.soramitsu.common.presentation.compose.TokenBadge
 import jp.co.soramitsu.common.presentation.compose.components.DetailsItem
 import jp.co.soramitsu.common.presentation.compose.components.DetailsItemNetworkFee
 import jp.co.soramitsu.common.presentation.compose.components.previewAssetAmountInputState
-import jp.co.soramitsu.common.presentation.compose.neon.FilledButton
-import jp.co.soramitsu.common.presentation.compose.neon.OpaqueContentCard as ContentCard
+import jp.co.soramitsu.common.presentation.compose.components.transactionSurface
+import jp.co.soramitsu.common.presentation.compose.neon.NeonButton
+import jp.co.soramitsu.common.presentation.compose.neon.NeonVariant
 import jp.co.soramitsu.common.presentation.compose.neon.safemode.LocalSelectedAccountReadOnly
 import jp.co.soramitsu.common.presentation.compose.neon.safemode.rememberWalletReadOnly
 import jp.co.soramitsu.common.presentation.compose.previewDrawable
-import jp.co.soramitsu.common.presentation.compose.theme.neon.LocalFx
 import jp.co.soramitsu.common.presentation.compose.theme.neon.neon
 import jp.co.soramitsu.common.util.testTagAsId
 import jp.co.soramitsu.ui_core.component.button.LoaderWrapper
-import jp.co.soramitsu.ui_core.component.button.properties.Order
 import jp.co.soramitsu.ui_core.component.button.properties.Size
 import jp.co.soramitsu.ui_core.component.text.FittedText
-import jp.co.soramitsu.ui_core.lit.Lit
 import jp.co.soramitsu.ui_core.resources.Dimens
 import jp.co.soramitsu.ui_core.theme.customColors
 import jp.co.soramitsu.ui_core.theme.customTypography
@@ -128,76 +118,84 @@ fun SendConfirmScreen(
                 .padding(horizontal = Dimens.x2)
                 .padding(bottom = Dimens.x2),
         ) {
-            ContentCard(
-                modifier = Modifier.fillMaxWidth(),
-                innerPadding = PaddingValues(horizontal = Dimens.x2, vertical = Dimens.x3),
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(vertical = Dimens.x3),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    inputState?.token?.let { token ->
-                        TokenBadge(assetId = token.id, symbol = token.symbol, uri = token.iconFile, size = 56.dp)
-                    }
-                    // Every digit of it: a long amount is set smaller, and never cut.
-                    FittedText(
-                        text = AnnotatedString(amount),
-                        style = MaterialTheme.customTypography.displayL.copy(
-                            color = MaterialTheme.customColors.fgPrimary,
-                            textAlign = TextAlign.Center,
-                        ),
-                        modifier = Modifier.padding(top = Dimens.x1).testTagAsId("SendReviewAmount"),
-                        maxLines = Int.MAX_VALUE,
-                        steps = AMOUNT_STEPS,
-                        smallest = MaterialTheme.customTypography.textM.fontSize,
-                    )
-                    if (!inputState?.amountFiat.isNullOrBlank()) {
-                        Text(
-                            text = inputState.amountFiat,
-                            style = MaterialTheme.customTypography.textSBold,
-                            color = MaterialTheme.customColors.fgSecondary,
-                        )
-                    }
-                    LineOfLight(Modifier.padding(vertical = Dimens.x1))
-                    AccountIcon(drawable = icon, size = SendRecipientModel.AVATAR_SIZE_DP.dp)
-                    if (!name.isNullOrBlank()) {
-                        Text(
-                            text = name,
-                            modifier = Modifier.padding(top = Dimens.x1),
-                            style = MaterialTheme.customTypography.textMBold,
-                            color = MaterialTheme.customColors.fgPrimary,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                    Text(
-                        text = addressInGroups(
-                            address,
-                            SpanStyle(color = MaterialTheme.neon.redText, fontWeight = FontWeight.Bold),
-                        ),
-                        modifier = Modifier
-                            .testTagAsId("SendReviewAddress")
-                            .clip(RoundedCornerShape(Lit.ControlRadius))
-                            .clickable(role = Role.Button, onClick = onAddressClick)
-                            .heightIn(min = 48.dp)
-                            .padding(Dimens.x1)
-                            .semantics { contentDescription = address },
-                        style = MaterialTheme.customTypography.textS.copy(
-                            fontFamily = FontFamily.Monospace,
-                            lineHeight = MaterialTheme.customTypography.textM.lineHeight,
-                        ),
+                inputState?.token?.let { token ->
+                    TokenBadge(assetId = token.id, symbol = token.symbol, uri = token.iconFile, size = 48.dp, besideSymbol = true)
+                }
+                FittedText(
+                    text = AnnotatedString(amount),
+                    style = MaterialTheme.customTypography.displayL.copy(
                         color = MaterialTheme.customColors.fgPrimary,
                         textAlign = TextAlign.Center,
+                    ),
+                    modifier = Modifier.padding(top = Dimens.x1).testTagAsId("SendReviewAmount"),
+                    maxLines = Int.MAX_VALUE,
+                    steps = AMOUNT_STEPS,
+                    smallest = MaterialTheme.customTypography.textM.fontSize,
+                )
+                if (!inputState?.amountFiat.isNullOrBlank()) {
+                    Text(
+                        text = inputState.amountFiat,
+                        style = MaterialTheme.customTypography.textS,
+                        color = MaterialTheme.customColors.fgSecondary,
                     )
-                    if (inputState?.error == true && inputState.errorHint.isNotBlank()) {
-                        Text(
-                            text = inputState.errorHint,
-                            style = MaterialTheme.customTypography.textXSBold,
-                            color = MaterialTheme.customColors.statusError,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
                 }
+                if (inputState?.error == true && inputState.errorHint.isNotBlank()) {
+                    Text(
+                        text = inputState.errorHint,
+                        style = MaterialTheme.customTypography.textXSBold,
+                        color = MaterialTheme.customColors.statusError,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+            // The full address is also the copy target. Keep its spoken value ungrouped.
+            val copy = stringResource(R.string.copy_to_clipboard)
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .testTagAsId("SendReviewAddress")
+                    .clip(RoundedCornerShape(Dimens.x2))
+                    .background(MaterialTheme.transactionSurface)
+                    .clickable(role = Role.Button, onClickLabel = copy, onClick = onAddressClick)
+                    .padding(Dimens.x2),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AccountIcon(drawable = icon, size = 32.dp)
+                    Text(
+                        text = name?.trim()?.takeIf { it.isNotEmpty() && it != address } ?: stringResource(R.string.common_recipient),
+                        modifier = Modifier.weight(1f).padding(horizontal = Dimens.x1_5),
+                        style = MaterialTheme.customTypography.textSBold,
+                        color = MaterialTheme.customColors.fgPrimary,
+                    )
+                    Icon(
+                        painterResource(R.drawable.ic_copy_24),
+                        contentDescription = null,
+                        tint = MaterialTheme.neon.redText,
+                        modifier = Modifier.size(Dimens.x3),
+                    )
+                }
+                Text(
+                    text = addressInGroups(
+                        address,
+                        SpanStyle(color = MaterialTheme.neon.redText, fontWeight = FontWeight.Bold),
+                    ),
+                    modifier = Modifier.padding(top = Dimens.x1_5).semantics { contentDescription = address },
+                    style = MaterialTheme.customTypography.textS.copy(
+                        fontFamily = FontFamily.Monospace,
+                        textDirection = TextDirection.Ltr,
+                        lineHeight = MaterialTheme.customTypography.textM.lineHeight,
+                    ),
+                    color = MaterialTheme.customColors.fgPrimary,
+                )
             }
             Column(Modifier.fillMaxWidth().padding(top = Dimens.x2, start = Dimens.x1, end = Dimens.x1)) {
                 if (network != null) {
                     DetailsItem(
+                        transaction = true,
                         modifier = Modifier.heightIn(min = 40.dp),
                         text = stringResource(R.string.portfolio_network),
                         value1 = if (network.testnet) {
@@ -207,9 +205,11 @@ fun SendConfirmScreen(
                         },
                     )
                 }
-                DetailsItemNetworkFee(fee = feeAmount, feeFiat = feeFiat)
+                DetailsItemNetworkFee(fee = feeAmount, feeFiat = feeFiat, transaction = true)
                 if (total != null) {
+                    Divider(color = MaterialTheme.neon.hairline, modifier = Modifier.padding(vertical = Dimens.x1))
                     DetailsItem(
+                        transaction = true,
                         modifier = Modifier.heightIn(min = 40.dp),
                         text = stringResource(R.string.send_total),
                         value1 = total,
@@ -227,14 +227,14 @@ fun SendConfirmScreen(
             loading = inProgress,
             loaderSize = Size.Large,
         ) { buttonModifier, _ ->
-            FilledButton(
+            NeonButton(
                 modifier = buttonModifier.testTagAsId("ConfirmButton"),
                 enabled = reviewEnabled && !inProgress &&
                     !rememberWalletReadOnly() && !LocalSelectedAccountReadOnly.current,
                 text = stringResource(R.string.send_amount, amount),
                 size = Size.Large,
-                order = Order.PRIMARY,
-                maxLines = 2,
+                variant = NeonVariant.Transaction,
+                maxLines = Int.MAX_VALUE,
                 onClick = onConfirmClick,
             )
         }
@@ -260,45 +260,6 @@ internal fun addressInGroups(address: String, ends: SpanStyle): AnnotatedString 
 
 private const val ADDRESS_GROUP = 4
 private const val AMOUNT_STEPS = 18
-
-/** A short line from the amount to its recipient, with light running down it. */
-@Composable
-private fun LineOfLight(modifier: Modifier = Modifier) {
-    val line = MaterialTheme.neon.hairline
-    val light = MaterialTheme.neon.redText
-    val phase = if (LocalFx.current.loops && !LocalFx.current.reduceMotion) {
-        rememberInfiniteTransition(label = "lineOfLight").animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(LIGHT_MILLIS, easing = LinearEasing), RepeatMode.Restart),
-            label = "lineOfLightPhase",
-        )
-    } else {
-        null
-    }
-    Canvas(modifier.width(3.dp).height(36.dp)) {
-        val x = size.width / 2
-        fun line(brush: Brush) =
-            drawLine(brush, Offset(x, 0f), Offset(x, size.height), strokeWidth = size.width, cap = StrokeCap.Round)
-        // It points at the recipient, with or without motion.
-        line(Brush.verticalGradient(listOf(line, light.copy(alpha = LIT_END))))
-        // Read while drawing: the light moves without laying anything out again.
-        phase?.let {
-            val reach = size.height * LIGHT_REACH
-            val head = -reach + (size.height + 2 * reach) * it.value
-            line(
-                Brush.verticalGradient(
-                    0f to Color.Transparent, 0.5f to light, 1f to Color.Transparent,
-                    startY = head - reach, endY = head + reach,
-                )
-            )
-        }
-    }
-}
-
-private const val LIGHT_MILLIS = 1_600
-private const val LIGHT_REACH = 0.45f
-private const val LIT_END = 0.6f
 
 @Preview(showBackground = true)
 @Composable

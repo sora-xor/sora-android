@@ -65,7 +65,10 @@ class NexusAssetPresentationTest {
         assertNull(presentation.avatar(WalletNetworkId.MINAMOTO, address))
         assertNotNull(presentation.shareFile(qrCode))
         val message = presentation.shareMessage("Taira Testnet", address)
-        assertTrue(message, message.contains("XOR") && message.contains("Taira Testnet") && message.contains(address))
+        val lines = message.lines()
+        assertEquals(2, lines.size)
+        assertTrue(message, lines.first().contains("XOR") && lines.first().contains("Taira Testnet"))
+        assertEquals(address, lines.last())
         assertTrue(presentation.dateTime(1_794_000_000_000).isNotBlank())
     }
 

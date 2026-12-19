@@ -12,6 +12,7 @@ import jp.co.soramitsu.common.nexus.IrohaAddressCodec
 import jp.co.soramitsu.common.nexus.NexusAssetAliasBinding
 import jp.co.soramitsu.common.nexus.NexusAssetDefinition
 import jp.co.soramitsu.common.nexus.NexusAssetBalance
+import jp.co.soramitsu.common.nexus.NexusKeyAlgorithm
 import jp.co.soramitsu.common.nexus.NexusNetworks
 import jp.co.soramitsu.common.nexus.NexusQuantityContract
 import jp.co.soramitsu.common.nexus.NexusSubmissionPayload
@@ -23,6 +24,7 @@ import jp.co.soramitsu.common.nexus.NexusTransactionStatusValue
 import jp.co.soramitsu.common.nexus.NexusTransferHistoryItem
 import jp.co.soramitsu.common.nexus.WalletNetworkId
 import jp.co.soramitsu.common.nexus.TairaHttpStatusException
+import jp.co.soramitsu.common.nexus.TairaSigningPolicy
 import jp.co.soramitsu.common.nexus.TairaTestnetContract
 import jp.co.soramitsu.core_db.AppDatabase
 import jp.co.soramitsu.core_db.dao.WalletIdentityDao
@@ -1229,13 +1231,25 @@ class NexusTransactionCoordinatorTest {
 
     @Test
     fun `emergency disablement before Torii handoff is definitively not submitted`() = runTest {
+        rejectBeforeHandoff(mlRecipient = false)
+    }
+
+    @Test
+    fun `withdrawn admission after signing rejects the staged ML transfer without submission`() = runTest {
+        rejectBeforeHandoff(mlRecipient = true)
+    }
+
+    private suspend fun rejectBeforeHandoff(mlRecipient: Boolean) {
         val hash = "f1".repeat(32)
         val account = verifiedNetworkAccount(WalletNetworkId.TAIRA)
         val network = NexusNetworks.taira
+        val destination = if (mlRecipient) IrohaAddressCodec.encode(
+            ByteArray(NexusKeyAlgorithm.ML_DSA_87.publicKeyBytes) { 1 }, network.chainDiscriminant,
+        ) else account.address
         val quote = NexusTransferFeeQuote(
             networkId = WalletNetworkId.TAIRA.wireId,
             authority = account.address,
-            recipient = account.address,
+            recipient = destination,
             assetDefinitionId = XOR_DEFINITION_ID,
             amount = "1",
             fee = "0.1",
@@ -1250,8 +1264,9 @@ class NexusTransactionCoordinatorTest {
             enabledFeatureState(),
             enabledFeatureState(),
             enabledFeatureState(),
-            enabledFeatureState().copy(nexusAvailable = false),
+            enabledFeatureState().copy(nexusAvailable = mlRecipient),
         )
+        coEvery { torii.tairaSigningPolicy() } returns TairaSigningPolicy(true, false)
         coEvery { torii.getXorBalance(network, account.address) } returns
             NexusAssetBalance(asset = XOR_DEFINITION_ID, quantity = "10")
         coEvery { signer.quote(any()) } returns quote
@@ -1278,13 +1293,14 @@ class NexusTransactionCoordinatorTest {
             NexusSendRequest(
                 walletId = WALLET_ID,
                 networkId = WalletNetworkId.TAIRA,
-                recipient = account.address,
+                recipient = destination,
                 amount = "1",
             )
         )
         val error = runCatching { submit(prepared) }.exceptionOrNull()
 
-        assertEquals("NEXUS_SEND_DISABLED", error?.message)
+        assertEquals(if (mlRecipient) TairaSigningPolicy.DENIED else "NEXUS_SEND_DISABLED", error?.message)
+        coVerify(exactly = if (mlRecipient) 1 else 0) { torii.tairaSigningPolicy() }
         assertTrue(error is NexusNotSubmittedException)
         assertEquals("REJECTED", persisted?.state)
         assertFalse(persisted?.submissionIsAmbiguous ?: true)

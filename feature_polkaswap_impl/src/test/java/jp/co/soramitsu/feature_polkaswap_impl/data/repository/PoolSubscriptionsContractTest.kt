@@ -129,7 +129,7 @@ class PoolSubscriptionsContractTest {
     }
     @Test fun `swap quote uses exact decimal units source filter dex and route`() = runTest {
         rpcReply = { mapOf("amount" to "9876543210987654321", "route" to listOf(xor, valId)) }
-        val quote = subject.getSwapQuote(xor, valId, BigDecimal("1.234567890123456789"), WithDesired.INPUT, listOf(Market.XYK), TestTokens.xorToken, 1)!!
+        val quote = subject.getSwapQuote(TestTokens.xorToken, TestTokens.valToken, BigDecimal("1.234567890123456789"), WithDesired.INPUT, listOf(Market.XYK), 1)!!
         assertDecimal("9.876543210987654321", quote.amount)
         assertEquals(listOf(xor, valId), quote.route)
         assertEquals("liquidityProxy_quote", requests.single().method)
@@ -137,17 +137,45 @@ class PoolSubscriptionsContractTest {
     }
     @Test fun `smart quote uses disabled source filtering and desired output`() = runTest {
         rpcReply = { mapOf("amount" to "7") }
-        val quote = subject.getSwapQuote(xor, valId, BigDecimal("0.000007"), WithDesired.OUTPUT, listOf(Market.SMART), TestTokens.xorToken.copy(precision = 6), 0)!!
+        val quote = subject.getSwapQuote(
+            TestTokens.xorToken.copy(precision = 6), TestTokens.valToken.copy(precision = 6),
+            BigDecimal("0.000007"), WithDesired.OUTPUT, listOf(Market.SMART), 0,
+        )!!
         assertDecimal("0.000007", quote.amount); assertNull(quote.route)
         assertEquals(listOf(0, xor, valId, "7", WithDesired.OUTPUT.backString, emptyList<String>(), "Disabled"), requests.single().params)
     }
+    @Test fun `exact input uses the pay token units and decodes the receive token units`() = runTest {
+        rpcReply = { mapOf("amount" to "2345678") }
+        val quote = subject.getSwapQuote(
+            TestTokens.xorToken, TestTokens.valToken.copy(precision = 6),
+            BigDecimal("1.234567890123456789"), WithDesired.INPUT, emptyList(), 0,
+        )!!
+        assertEquals("1234567890123456789", requests.single().params[3])
+        assertDecimal("2.345678", quote.amount)
+    }
+    @Test fun `exact output uses the receive token units and decodes the pay token units`() = runTest {
+        rpcReply = { mapOf("amount" to "1234567890123456789") }
+        val quote = subject.getSwapQuote(
+            TestTokens.xorToken, TestTokens.valToken.copy(precision = 6),
+            BigDecimal("2.345678"), WithDesired.OUTPUT, emptyList(), 0,
+        )!!
+        assertEquals("2345678", requests.single().params[3])
+        assertDecimal("1.234567890123456789", quote.amount)
+    }
+    @Test fun `quote never silently truncates an amount carried to a lower precision token`() = runTest {
+        val token = TestTokens.valToken.copy(precision = 6)
+        val amount = BigDecimal("1.2345678")
+        assertNull(subject.getSwapQuote(token, TestTokens.xorToken, amount, WithDesired.INPUT, emptyList(), 0))
+        assertNull(subject.getSwapQuote(TestTokens.xorToken, token, amount, WithDesired.OUTPUT, emptyList(), 0))
+        assertTrue(requests.isEmpty())
+    }
     @Test fun `absent swap quote is not replaced with zero output`() = runTest {
         rpcReply = { null }
-        assertNull(subject.getSwapQuote(xor, valId, BigDecimal.ONE, WithDesired.INPUT, emptyList(), TestTokens.xorToken, 0))
+        assertNull(subject.getSwapQuote(TestTokens.xorToken, TestTokens.valToken, BigDecimal.ONE, WithDesired.INPUT, emptyList(), 0))
     }
     @Test fun `swap quote cancellation cannot be converted into absent quote`() = runTest {
         rpcReply = { throw CancellationException("wallet changed") }
-        try { subject.getSwapQuote(xor, valId, BigDecimal.ONE, WithDesired.INPUT, emptyList(), TestTokens.xorToken, 0); fail("Cancellation swallowed") }
+        try { subject.getSwapQuote(TestTokens.xorToken, TestTokens.valToken, BigDecimal.ONE, WithDesired.INPUT, emptyList(), 0); fail("Cancellation swallowed") }
         catch (_: CancellationException) { }
     }
     @Test fun `enabled source list preserves recognized order and ignores unknown runtime source`() = runTest {

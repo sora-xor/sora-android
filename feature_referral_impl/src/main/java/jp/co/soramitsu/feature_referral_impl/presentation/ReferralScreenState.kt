@@ -19,6 +19,7 @@ limitations under the License.
 
 package jp.co.soramitsu.feature_referral_impl.presentation
 
+import jp.co.soramitsu.feature_referral_impl.domain.ReferralAction
 import jp.co.soramitsu.ui_core.component.input.InputTextState
 import jp.co.soramitsu.ui_core.component.wrappedtext.WrappedTextState
 
@@ -56,6 +57,7 @@ data class ReferralProgramState(
     val bondState: ReferralBondState,
     val referrerInputState: InputTextState,
     val referralInvitationsCardState: ReferralInvitationsCardState,
+    val action: ReferralAction? = null,
 ) {
     fun isInitialized(): Boolean {
         return common.referrer != null || referralInvitationsCardState.referrals.rewards.isNotEmpty() || referralInvitationsCardState.invitationsCount > 0

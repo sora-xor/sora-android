@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
@@ -120,12 +121,16 @@ fun BasicNumberInput(
         decimalFormatSymbols.minusSign
     }
 
-    val decimalFormatSymbolsValueFormatter: DecimalFormatSymbolsValueFormatter<BigDecimal> =
+    // The lifecycle observer stays attached while the user selects another token.
+    // Always validate the next edit with the current token's precision.
+    val decimalFormatSymbolsValueFormatter by rememberUpdatedState(
         remember(precision) {
             DecimalFormatSymbolsBigDecimalFormatter().apply {
                 decimalPrecision = precision
             }
         }
+    )
+    val currentOnValueChanged by rememberUpdatedState(onValueChanged)
 
     /*
         CurrentFieldState holds two important pieces of information:
@@ -142,7 +147,7 @@ fun BasicNumberInput(
             value = TextFieldValue(
                 text = DEFAULT_INPUT_VALUE_AS_STRING,
                 selection = TextRange(DEFAULT_INPUT_VALUE_LENGTH)
-            ) to BasicNumberInputSource.KEYBOARD_CHANGE
+            ) to BasicNumberInputSource.OUTSIDE_CHANGE
         )
     }
 
@@ -162,7 +167,7 @@ fun BasicNumberInput(
         )
     }
 
-    LaunchedEffect(initial) {
+    LaunchedEffect(initial, precision) {
         /*
             Omission of inputs that are now shown on user screen
 
@@ -182,8 +187,14 @@ fun BasicNumberInput(
                 decimalFormatSymbols
             ).equals(initial)
 
-        if (isInputAlreadyShown)
+        if (isInputAlreadyShown) {
+            // A rejected paste is still in the raw state. It must be possible to retry
+            // the same text after selecting a token with more decimal places.
+            if (currentFieldState.first.text != newFieldValue.text) {
+                currentFieldState = newFieldValue to BasicNumberInputSource.OUTSIDE_CHANGE
+            }
             return@LaunchedEffect
+        }
 
         /* Now, we can convert initial to string, if it truly is a new value to be displayed */
         val initialAsString =
@@ -277,7 +288,7 @@ fun BasicNumberInput(
                                 decimalFormatSymbols = decimalFormatSymbols
                             )
 
-                        onValueChanged.invoke(newValueBigDecimal)
+                        currentOnValueChanged(newValueBigDecimal)
                     }.launchIn(coroutineScope)
             } else if (event == Lifecycle.Event.ON_PAUSE) {
                 jobsToDisposeOf.forEach { it.cancel() }

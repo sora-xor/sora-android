@@ -78,6 +78,9 @@
   <string name="common_connecting">Подключение…</string>
   <string name="common_continue">Продолжить</string>
   <string name="common_copied">Скопировано в буфер обмена</string>
+  <string name="receive_request_title">Запрос SORA2</string>
+  <string name="receive_copy_address">Копировать адрес</string>
+  <string name="receive_address_copied">Скопировано</string>
   <string name="common_create_qr_request">Создать QR-запрос</string>
   <string name="common_currencies">Токены</string>
   <string name="common_delete">Удалить</string>
@@ -430,7 +433,7 @@
   <string name="wallet_bonded">В обеспечении</string>
   <string name="wallet_connect_account">Аккаунт</string>
   <string name="wallet_connect_done">Выполнено</string>
-  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">Отсканируйте этот QR, чтобы отправить мне %s. Мой идентификатор в %s:\n%s</string>
+  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">Пожалуйста, отправьте %1$s в сети %2$s\n%3$s</string>
   <string name="wallet_receive_xor">Получить XOR</string>
   <string name="wallet_redeemable">Можно забрать</string>
   <string name="wallet_scan_qr">Сканировать QR-код</string>

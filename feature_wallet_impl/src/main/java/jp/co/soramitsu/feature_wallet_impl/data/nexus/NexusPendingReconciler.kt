@@ -72,10 +72,7 @@ class NexusPendingReconciler @Inject constructor(
             "NEXUS_AMBIGUOUS_WITHOUT_HASH"
         })
         check(
-            IrohaAddressCodec.parse(
-                pending.recipient,
-                network.chainDiscriminant,
-            ).address == pending.recipient
+            IrohaAddressCodec.parseAccount(pending.recipient, network).address == pending.recipient
         ) { "NEXUS_PENDING_RECIPIENT_INVALID" }
         check(canonicalPositiveQuantity(pending.amount) == pending.amount) {
             "NEXUS_PENDING_AMOUNT_INVALID"
@@ -308,16 +305,14 @@ class NexusPendingReconciler @Inject constructor(
             "NEXUS_NETWORK_ACCOUNT_IDENTITY_MISMATCH"
         }
         val network = requireNetwork(networkId)
+        val parsedAddress = IrohaAddressCodec.parseAccount(account.address, network)
         check(
-            account.derivationPath == network.derivationPath &&
+            account.derivationPath == parsedAddress.algorithm.path(network.derivationProfile) &&
                 account.derivationVersion == identity.derivationVersion &&
                 account.derivationVersion == SUPPORTED_DERIVATION_VERSION
         ) { "NEXUS_NETWORK_ACCOUNT_DERIVATION_MISMATCH" }
-        val parsedAddress = IrohaAddressCodec.parse(account.address, network.chainDiscriminant)
         check(
-            account.publicKey == account.publicKey.lowercase() &&
-                ACCOUNT_PUBLIC_KEY.matches(account.publicKey) &&
-                parsedAddress.publicKeyHex == account.publicKey
+            parsedAddress.publicKeyHex == account.publicKey
         ) { "NEXUS_NETWORK_ACCOUNT_KEY_MISMATCH" }
         return account
     }
@@ -386,7 +381,6 @@ class NexusPendingReconciler @Inject constructor(
         }
 
     private companion object {
-        val ACCOUNT_PUBLIC_KEY = Regex("^[0-9a-f]{64}$")
         val TERMINAL_STATES = setOf("FINALIZED", "REJECTED")
         val NEXUS_PENDING_STATES = setOf(
             "SUBMITTED",

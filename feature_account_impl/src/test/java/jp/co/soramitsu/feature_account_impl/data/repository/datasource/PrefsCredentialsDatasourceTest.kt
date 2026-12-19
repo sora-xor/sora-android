@@ -73,9 +73,6 @@ class PrefsCredentialsDatasourceTest {
     @Test
     fun `save keys called`() = runTest {
         val address = "suffixaddress"
-        val privateKeyString = "prefs_priv_key"
-        val publicKeyString = "prefs_pub_key"
-        val nonceKeyString = "prefs_key_nonce"
         val privateKey = "privKey".toByteArray()
         val publicKey = "pubKey".toByteArray()
         val nonce = "nonce".toByteArray()
@@ -83,23 +80,23 @@ class PrefsCredentialsDatasourceTest {
 
         prefsCredentialsDatasource.saveKeys(keypair, address)
 
-        verify(encryptedPreferences).putEncryptedString(privateKeyString + address, privateKey.toHexString())
-        verify(encryptedPreferences).putEncryptedString(publicKeyString + address, publicKey.toHexString())
-        verify(encryptedPreferences).putEncryptedString(nonceKeyString + address, nonce.toHexString())
+        verify(encryptedPreferences).putSigningKey(
+            address, privateKey.toHexString(), publicKey.toHexString(), nonce.toHexString(),
+        )
     }
 
     @Test
     fun `retrieve keys called`() = runTest {
         val address = "suffixaddress"
-        val privateKeyString = "prefs_priv_key"
-        val publicKeyString = "prefs_pub_key"
-        val nonceKeyString = "prefs_key_nonce"
         val privateKey = "privKey".toByteArray()
         val publicKey = "pubKey".toByteArray()
         val nonce = "nonce".toByteArray()
-        given(encryptedPreferences.getDecryptedString(privateKeyString + address)).willReturn(privateKey.toHexString())
-        given(encryptedPreferences.getDecryptedString(publicKeyString + address)).willReturn(publicKey.toHexString())
-        given(encryptedPreferences.getDecryptedString(nonceKeyString + address)).willReturn(nonce.toHexString())
+        val stored = mapOf(
+            "prefs_priv_key$address" to privateKey.toHexString(),
+            "prefs_pub_key$address" to publicKey.toHexString(),
+            "prefs_key_nonce$address" to nonce.toHexString(),
+        )
+        given(encryptedPreferences.snapshot()).willReturn(EncryptedPreferences.Snapshot(stored::get))
 
         val keypair = prefsCredentialsDatasource.retrieveKeys(address)
 
@@ -111,12 +108,7 @@ class PrefsCredentialsDatasourceTest {
     @Test
     fun `retrieve keys called with no keys`() = runTest {
         val address = "suffixaddress"
-        val privateKeyString = "prefs_priv_key"
-        val publicKeyString = "prefs_pub_key"
-        val nonceKeyString = "prefs_key_nonce"
-        given(encryptedPreferences.getDecryptedString(privateKeyString + address)).willReturn("")
-        given(encryptedPreferences.getDecryptedString(publicKeyString + address)).willReturn("")
-        given(encryptedPreferences.getDecryptedString(nonceKeyString + address)).willReturn("")
+        given(encryptedPreferences.snapshot()).willReturn(EncryptedPreferences.Snapshot { null })
 
         val keypair = prefsCredentialsDatasource.retrieveKeys(address)
 

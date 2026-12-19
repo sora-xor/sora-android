@@ -60,8 +60,15 @@ class JsonSeedEncoder(
         val typeEncoder = TypeCoderFactory.getEncoder(encoding.type)!!
 
         val encodedContent = contentEncoder.encode(keypair, seed)
-        val encryptedContent = typeEncoder.encode(encodedContent, password.encodeToByteArray())
-
-        return encryptedContent.base64Encode()
+        return try {
+            val passwordBytes = password.encodeToByteArray()
+            try {
+                typeEncoder.encode(encodedContent, passwordBytes).base64Encode()
+            } finally {
+                passwordBytes.fill(0)
+            }
+        } finally {
+            encodedContent.fill(0)
+        }
     }
 }

@@ -351,6 +351,193 @@ class RemoveLiquidityViewModelTest {
 
     private fun confirmButton() = viewModel.removeState.confirm.btnState
 
+    @Test fun withdrawalRequiresPositiveMinimaAndAllowsEditingAfterDust() = runTest {
+        readyToConfirm()
+        val one = BigDecimal("0.000000000000000001")
+        viewModel.onAmount1Change(one)
+        advanceUntilIdle()
+        assertFalse(viewModel.removeState.btnState.enabled)
+        assertFalse(viewModel.onReviewClick())
+        confirm()
+        advanceUntilIdle()
+        verify(poolsInteractor, never()).removeLiquidity(any(), any(), any(), any(), any(), any(), any())
+        val two = one + one
+        viewModel.onAmount1Change(two)
+        advanceUntilIdle()
+        assertTrue(viewModel.removeState.btnState.enabled)
+        answers(false) { TransactionOutcome.Confirmed(txHash, "0xblock") }
+        confirm()
+        advanceUntilIdle()
+        val minimum = org.mockito.kotlin.argumentCaptor<BigDecimal>()
+        verify(poolsInteractor).removeLiquidity(any(), any(), any(), minimum.capture(), any(), any(), eq(false))
+        assertEquals(0, BigDecimal("0.00000000000000000199").compareTo(minimum.firstValue))
+    }
+
+    @Test fun malformedToleranceRevokesWithdrawalAndCanBeCorrected() = runTest {
+        readyToConfirm()
+        for (bad in listOf(Double.NaN, 0.001, 10.01)) {
+            viewModel.slippageChanged(bad)
+            assertTrue(viewModel.removeState.slippage.isFinite())
+            assertFalse(viewModel.removeState.btnState.enabled)
+            assertFalse(confirmButton().enabled)
+            confirm()
+        }
+        advanceUntilIdle()
+        verify(poolsInteractor, never()).removeLiquidity(any(), any(), any(), any(), any(), any(), any())
+        viewModel.slippageChanged(0.5)
+        assertTrue(viewModel.removeState.btnState.enabled)
+    }
+
+    @Test fun staleDisplayedOutputCannotBeCombinedWithAnEarlierMarkerAmount() = runTest {
+        readyToConfirm()
+        val shown = viewModel.removeState
+        viewModel.removeState = shown.copy(assetState2 = shown.assetState2!!.copy(amount = BigDecimal("0.7")))
+        assertFalse(viewModel.onReviewClick())
+        confirm()
+        advanceUntilIdle()
+        verify(poolsInteractor, never()).removeLiquidity(any(), any(), any(), any(), any(), any(), any())
+    }
+
+    @Test fun oneUnitLessThanAllCannotBurnTheEntireProviderBalance() = runTest {
+        readyToConfirm()
+        answers(false) { TransactionOutcome.Confirmed(txHash, "0xblock") }
+        viewModel.onAmount1Change(BigDecimal("0.999999999999999999"))
+        advanceUntilIdle()
+        confirm()
+        advanceUntilIdle()
+        val marker = org.mockito.kotlin.argumentCaptor<BigDecimal>()
+        verify(poolsInteractor).removeLiquidity(any(), any(), marker.capture(), any(), any(), any(), eq(false))
+        assertEquals(0, BigDecimal("9.999999999999999990").compareTo(marker.firstValue))
+    }
+
+    @Test fun aFullWithdrawalExcludesEvenASingleFarmedUnit() = runTest {
+        val farmed = BigDecimal("0.000000000000000001")
+        given(demeterFarmingInteractor.getFarmedPools()).willReturn(
+            listOf(jp.co.soramitsu.demeter.domain.DemeterFarmingPool(
+                XOR_ASSET.token, VAL_ASSET.token, VAL_ASSET.token, 0.0, farmed, BigDecimal.ZERO,
+            ))
+        )
+        readyToConfirm()
+        viewModel.onPercentClick(100)
+        advanceUntilIdle()
+        answers(false) { TransactionOutcome.Confirmed(txHash, "0xblock") }
+        confirm()
+        advanceUntilIdle()
+        val marker = org.mockito.kotlin.argumentCaptor<BigDecimal>()
+        verify(poolsInteractor).removeLiquidity(any(), any(), marker.capture(), any(), any(), eq(NETWORK_FEE), eq(false))
+        assertEquals(0, (BigDecimal.TEN - farmed).compareTo(marker.firstValue))
+    }
+
+    @Test fun enteringTheSameValueAfterAPercentChoiceUpdatesBothAmounts() = runTest {
+        readyToConfirm()
+        viewModel.onPercentClick(25)
+        advanceUntilIdle()
+        viewModel.onAmount1Change(BigDecimal("0.5"))
+        advanceUntilIdle()
+        assertTrue(viewModel.removeState.assetState2!!.amount!!.equalTo(BigDecimal("0.5")))
+    }
+
+    @Test fun aPercentChoiceSupersedesAnyPendingAmountEdit() = runTest {
+        readyToConfirm()
+        viewModel.onAmount2Change(BigDecimal("0.4"))
+        viewModel.onPercentClick(75)
+        advanceUntilIdle()
+        assertTrue(viewModel.removeState.assetState1!!.amount!!.equalTo(BigDecimal("0.75")))
+        assertTrue(viewModel.removeState.assetState2!!.amount!!.equalTo(BigDecimal("0.75")))
+    }
+
+    @Test fun anEditCannotSubmitThePreviousPoolShareWhileRecalculating() = runTest {
+        readyToConfirm()
+        viewModel.onAmount1Change(BigDecimal("0.25"))
+        assertFalse(viewModel.removeState.btnState.enabled)
+        assertFalse(confirmButton().enabled)
+        confirm()
+        advanceUntilIdle()
+        verify(poolsInteractor, never()).removeLiquidity(any(), any(), any(), any(), any(), any(), any())
+        assertTrue(confirmButton().enabled)
+        assertTrue(viewModel.removeState.assetState2!!.amount!!.equalTo(BigDecimal("0.25")))
+    }
+
+    @Test fun aNegativeWithdrawalNeverEnablesReview() = runTest {
+        readyToConfirm()
+        viewModel.onAmount2Change(BigDecimal("-0.1"))
+        advanceUntilIdle()
+        assertFalse(viewModel.removeState.btnState.enabled)
+        assertFalse(confirmButton().enabled)
+    }
+
+    @Test fun aStaleReviewTapCannotBypassTheFeeBalanceCheck() = runTest {
+        given(assetsInteractor.subscribeAssetsActiveOfCurAccount())
+            .willReturn(flowOf(listOf(XOR_ASSET_ZERO_BALANCE, VAL_ASSET)))
+        org.mockito.Mockito.lenient().`when`(resourceManager.getString(R.string.remove_pool_confirmation_description))
+            .thenReturn("Minimum %s")
+        readyToConfirm()
+        assertFalse(viewModel.removeState.btnState.enabled)
+        viewModel.onReviewClick()
+        assertFalse(confirmButton().enabled)
+    }
+
+    @Test fun anUnavailableFeeAssetDisablesRemovalAndCanRecover() = runTest {
+        val assets = MutableStateFlow(listOf(XOR_ASSET, VAL_ASSET))
+        given(assetsInteractor.subscribeAssetsActiveOfCurAccount()).willReturn(assets)
+        readyToConfirm()
+        assets.value = listOf(VAL_ASSET)
+        advanceUntilIdle()
+        assertFalse(confirmButton().enabled)
+        assets.value = listOf(XOR_ASSET, VAL_ASSET)
+        advanceUntilIdle()
+        assertTrue(confirmButton().enabled)
+    }
+
+    @Test fun frozenXorCannotCoverAWithdrawalFee() = runTest {
+        val frozen = XOR_ASSET.copy(balance = XOR_ASSET.balance.copy(feeFrozen = BigDecimal.ONE))
+        given(assetsInteractor.subscribeAssetsActiveOfCurAccount()).willReturn(flowOf(listOf(frozen, VAL_ASSET)))
+        readyToConfirm()
+        assertFalse(viewModel.removeState.btnState.enabled)
+        assertFalse(confirmButton().enabled)
+    }
+
+    @Test fun losingThePoolPositionDisablesRemovalAndKeepsWatchingForRecovery() = runTest {
+        val pool = MutableStateFlow(COMMON_POOL_DATA)
+        given(poolsInteractor.subscribePoolCacheOfCurAccount(XOR_ASSET.token.id, VAL_ASSET.token.id))
+            .willReturn(pool)
+        readyToConfirm()
+        pool.value = COMMON_POOL_DATA.copy(user = null)
+        advanceUntilIdle()
+        assertFalse(viewModel.removeState.btnState.enabled)
+        assertFalse(confirmButton().enabled)
+        pool.value = COMMON_POOL_DATA
+        advanceUntilIdle()
+        viewModel.onPercentClick(50)
+        advanceUntilIdle()
+        assertTrue(confirmButton().enabled)
+    }
+
+    @Test fun aZeroProviderBalanceCannotProduceAWithdrawal() = runTest {
+        val zero = COMMON_POOL_DATA.copy(
+            user = COMMON_POOL_DATA.user!!.copy(poolProvidersBalance = BigDecimal.ZERO),
+        )
+        given(poolsInteractor.subscribePoolCacheOfCurAccount(XOR_ASSET.token.id, VAL_ASSET.token.id))
+            .willReturn(flowOf(zero))
+        readyToConfirm()
+        assertFalse(viewModel.removeState.btnState.enabled)
+        assertFalse(confirmButton().enabled)
+    }
+
+    @Test fun aDuplicatePromptDoesNotApproveADifferentWithdrawal() = runTest {
+        readyToConfirm()
+        stubOutcomeTexts()
+        answers(false) { throw DuplicateWaitingTransactionException(txHash, 1L) }
+        confirm()
+        advanceUntilIdle()
+        val prompt = checkNotNull(viewModel.confirmDialogLiveData.value)
+        viewModel.onPercentClick(75)
+        advanceUntilIdle()
+        prompt.onConfirm()
+        runCurrent()
+        verify(poolsInteractor, never()).removeLiquidity(any(), any(), any(), any(), any(), any(), eq(true))
+    }
+
     private fun stubOutcomeTexts() {
         listOf(
             R.string.tx_outcome_refused_title,

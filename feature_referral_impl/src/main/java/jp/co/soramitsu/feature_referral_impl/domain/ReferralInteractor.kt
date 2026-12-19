@@ -62,6 +62,8 @@ class ReferralInteractor @Inject constructor(
         return feeToken ?: fetchFeeToken().also { feeToken = it }
     }
 
+    suspend fun selectedAddress(): String = userRepository.getCurSoraAccount().substrateAddress
+
     suspend fun updateReferrals() {
         val address = userRepository.getCurSoraAccount().substrateAddress
         referralRepository.updateReferralRewards(address)
@@ -74,7 +76,17 @@ class ReferralInteractor @Inject constructor(
             input
         }
         val myAddress = userRepository.getCurSoraAccount().substrateAddress
-        return (runtimeManager.isAddressOk(address) && (myAddress != address)) to address
+        return validReferrer(myAddress, address) to address
+    }
+
+    // Identity belongs to the account ID. Require the runtime's canonical
+    // spelling too, since Activity records the recipient as text.
+    private fun validReferrer(owner: String, address: String): Boolean {
+        val sender = runtimeManager.soraPublicKeyOrNull(owner) ?: return false
+        val recipient = runtimeManager.soraPublicKeyOrNull(address) ?: return false
+        return !sender.contentEquals(recipient) &&
+            runtimeManager.toSoraAddressOrNull(sender) == owner &&
+            runtimeManager.toSoraAddressOrNull(recipient) == address
     }
 
     suspend fun getInvitationLink(): String {
@@ -92,85 +104,88 @@ class ReferralInteractor @Inject constructor(
         return fetchBondFee(getFeeToken())
     }
 
+    suspend fun calcUnbondFee(): BigDecimal =
+        referralRepository.calcUnbondFee(selectedAddress(), getFeeToken()) ?: BigDecimal.ZERO
+
     private suspend fun fetchBondFee(feeToken: Token): BigDecimal {
         val address = userRepository.getCurSoraAccount().substrateAddress
         return referralRepository.calcBondFee(address, feeToken) ?: BigDecimal.ZERO
     }
 
     private suspend fun fetchFeeToken(): Token {
-        return assetsRepository.getToken(SubstrateOptionsProvider.feeAssetId)!!
+        return requireNotNull(assetsRepository.getToken(SubstrateOptionsProvider.feeAssetId))
     }
 
-    /**
-     * Bonds XOR for invitations and reports what is known about the transaction. Every outcome
-     * is listed in Activity as a referral bond; its status comes from the durable journal.
-     */
     suspend fun observeBond(
-        amount: BigDecimal,
+        review: ReferralAmount,
         confirmedDuplicate: Boolean = false,
-    ): TransactionOutcome {
-        val soraAccount = userRepository.getCurSoraAccount()
-        val keypair = credentialsRepository.retrieveKeyPair(soraAccount)
-        val feeToken = getFeeToken()
-        val fee = calcBondFee()
-        val outcome = sora2TransactionOutcome {
-            referralRepository.observeBond(
-                keypair,
-                soraAccount.substrateAddress,
-                amount,
-                feeToken,
-                fee,
-                Sora2SubmissionActivity.referralBond(
-                    bond = true,
-                    tokenId = feeToken.id,
-                    amount = amount,
-                    fee = fee,
-                ).copy(duplicateConfirmed = confirmedDuplicate),
-            )
-        }
-        saveToActivityBestEffort(soraAccount.substrateAddress) {
-            Transaction.ReferralBond(activityBase(outcome, fee), amount, feeToken)
-        }
-        return outcome
-    }
+    ): TransactionOutcome = submitAmount(review, bond = true, confirmedDuplicate)
 
     suspend fun observeUnbond(
-        amount: BigDecimal,
+        review: ReferralAmount,
         confirmedDuplicate: Boolean = false,
+    ): TransactionOutcome = submitAmount(review, bond = false, confirmedDuplicate)
+
+    private suspend fun submitAmount(
+        review: ReferralAmount,
+        bond: Boolean,
+        confirmedDuplicate: Boolean,
     ): TransactionOutcome {
+        require(review.valid())
         val soraAccount = userRepository.getCurSoraAccount()
-        val keypair = credentialsRepository.retrieveKeyPair(soraAccount)
-        val feeToken = getFeeToken()
-        val fee = calcBondFee()
-        val outcome = sora2TransactionOutcome {
-            referralRepository.observeUnbond(
-                keypair,
-                soraAccount.substrateAddress,
-                amount,
-                feeToken,
-                fee,
-                Sora2SubmissionActivity.referralBond(
-                    bond = false,
-                    tokenId = feeToken.id,
-                    amount = amount,
-                    fee = fee,
-                ).copy(duplicateConfirmed = confirmedDuplicate),
-            )
+        val owner = soraAccount.substrateAddress
+        if (owner != review.owner) throw ReferralReviewChanged()
+        val sender = runtimeManager.soraPublicKeyOrNull(owner) ?: throw ReferralReviewChanged()
+        if (runtimeManager.toSoraAddressOrNull(sender) != owner) throw ReferralReviewChanged()
+        val token = fetchFeeToken()
+        if (token.id != SubstrateOptionsProvider.feeAssetId || token.precision != review.precision) {
+            throw ReferralReviewChanged()
         }
-        saveToActivityBestEffort(soraAccount.substrateAddress) {
-            Transaction.ReferralUnbond(activityBase(outcome, fee), amount, feeToken)
+        val price = referralRepository.getSetReferrerFee(owner, token)
+        val fee = if (bond) referralRepository.calcBondFee(owner, token) else referralRepository.calcUnbondFee(owner, token)
+        if (price == null || fee == null || price.compareTo(review.price) != 0 ||
+            fee.compareTo(review.fee) != 0 || selectedAddress() != owner
+        ) throw ReferralReviewChanged()
+
+        val keypair = credentialsRepository.retrieveKeyPair(soraAccount)
+        if (selectedAddress() != owner) throw ReferralReviewChanged()
+        val amount = review.amount
+        val activity = Sora2SubmissionActivity.referralBond(
+            bond = bond,
+            tokenId = token.id,
+            amount = amount,
+            fee = fee,
+        ).copy(duplicateConfirmed = confirmedDuplicate)
+        val outcome = sora2TransactionOutcome {
+            if (bond) {
+                referralRepository.observeBond(keypair, owner, amount, token, fee, activity)
+            } else {
+                referralRepository.observeUnbond(keypair, owner, amount, token, fee, activity)
+            }
+        }
+        saveToActivityBestEffort(owner) {
+            val base = activityBase(outcome, fee)
+            if (bond) Transaction.ReferralBond(base, amount, token)
+            else Transaction.ReferralUnbond(base, amount, token)
         }
         return outcome
     }
 
     suspend fun observeSetReferrer(
-        referrer: String,
+        target: ReferralTarget,
         confirmedDuplicate: Boolean = false,
     ): TransactionOutcome {
         val soraAccount = userRepository.getCurSoraAccount()
+        val referrer = target.address
+        if (target.owner != soraAccount.substrateAddress || !validReferrer(target.owner, referrer)) {
+            throw ReferralReviewChanged()
+        }
+        val feeToken = requireNotNull(assetsRepository.getToken(SubstrateOptionsProvider.feeAssetId))
+        if (feeToken.id != SubstrateOptionsProvider.feeAssetId || selectedAddress() != target.owner) {
+            throw ReferralReviewChanged()
+        }
         val keypair = credentialsRepository.retrieveKeyPair(soraAccount)
-        val feeToken =
-            requireNotNull(assetsRepository.getToken(SubstrateOptionsProvider.feeAssetId))
+        if (selectedAddress() != target.owner) throw ReferralReviewChanged()
         val outcome = sora2TransactionOutcome {
             referralRepository.observeSetReferrer(
                 keypair,

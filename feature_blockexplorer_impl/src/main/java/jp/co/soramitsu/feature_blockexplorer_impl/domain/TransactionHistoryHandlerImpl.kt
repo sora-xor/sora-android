@@ -22,9 +22,9 @@ package jp.co.soramitsu.feature_blockexplorer_impl.domain
 import java.util.Date
 import javax.inject.Inject
 import jp.co.soramitsu.androidfoundation.coroutine.CoroutineManager
-import jp.co.soramitsu.androidfoundation.format.safeCast
 import jp.co.soramitsu.androidfoundation.resource.ResourceManager
 import jp.co.soramitsu.common.R
+import jp.co.soramitsu.common.account.SoraAccount
 import jp.co.soramitsu.common.date.DateTimeFormatter
 import jp.co.soramitsu.common.util.DateTimeUtils
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserRepository
@@ -35,6 +35,7 @@ import jp.co.soramitsu.feature_blockexplorer_api.domain.TransactionHistoryHandle
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.EventUiModel
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.Transaction
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.TransactionMappers
+import jp.co.soramitsu.feature_blockexplorer_impl.data.canonicalTransactionHashOrNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -71,6 +72,7 @@ class TransactionHistoryHandlerImpl @Inject constructor(
     // Last successfully loaded page. Failed reads must leave their page available for retry.
     private var historyPage: Long = 0
     private var historyEndReached: Boolean = false
+    private var historyWalletId: String? = null
     private var tokenIdFilter: String? = null
     private val _historyState = MutableStateFlow<HistoryState>(HistoryState.Loading)
 
@@ -84,17 +86,11 @@ class TransactionHistoryHandlerImpl @Inject constructor(
 
     override suspend fun onMoreHistoryEventsRequested() {
         withContext(coroutineManager.io) {
-            if (mutex.isLocked) return@withContext
-            mutex.withLock {
-                if (historyEndReached) return@withLock
-                try {
-                    val events = loadEvents()
-                    _historyState.emit(events)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (t: Throwable) {
-                    _historyState.emit(buildHistoryList(hasError = true))
-                }
+            if (!mutex.tryLock()) return@withContext
+            try {
+                readHistory(tokenIdFilter, refresh = false)
+            } finally {
+                mutex.unlock()
             }
         }
     }
@@ -118,15 +114,7 @@ class TransactionHistoryHandlerImpl @Inject constructor(
             // Account changes must wait for the current read, not silently drop the refresh
             // and leave the previous wallet's cached history on screen.
             mutex.withLock {
-                tokenIdFilter = tokenId
-                if (historyEvents.isEmpty()) {
-                    _historyState.emit(HistoryState.Loading)
-                }
-                _historyState.value.safeCast<HistoryState.History>()?.let { history ->
-                    _historyState.emit(history.copy(pullToRefresh = true))
-                }
-                val events = reloadHistoryEvents()
-                _historyState.emit(events)
+                readHistory(tokenId, refresh = true)
             }
         }
     }
@@ -150,20 +138,54 @@ class TransactionHistoryHandlerImpl @Inject constructor(
         }
     }
 
-    private suspend fun reloadHistoryEvents(): HistoryState =
+    private fun resetHistory() {
+        historyPage = 0
+        historyEndReached = false
+        historyEvents.clear()
+    }
+
+    /** The rows, page number and end marker all belong to one wallet and token filter. */
+    private suspend fun readHistory(tokenId: String?, refresh: Boolean) {
         try {
-            historyPage = 0
-            historyEndReached = false
-            historyEvents.clear()
-            loadEvents()
+            val account = userRepository.getCurSoraAccount()
+            val sameSelection = historyWalletId == account.substrateAddress && tokenIdFilter == tokenId
+            if (refresh || !sameSelection) {
+                val previous = _historyState.value as? HistoryState.History
+                _historyState.value = if (sameSelection && previous != null) {
+                    previous.copy(pullToRefresh = true)
+                } else HistoryState.Loading
+                historyWalletId = account.substrateAddress
+                tokenIdFilter = tokenId
+                resetHistory()
+            } else if (historyEndReached) return
+
+            val result = try {
+                loadEvents(account)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                buildHistoryList(hasError = true)
+            }
+
+            // Selection can change during the indexer read, before the next refresh takes the lock.
+            if (userRepository.getCurSoraAccount().substrateAddress == historyWalletId) {
+                _historyState.value = result
+            } else {
+                resetHistory()
+                _historyState.value = HistoryState.Loading
+            }
         } catch (cancelled: CancellationException) {
-            // A cancelled account/asset refresh must not expose the previous selection's rows
-            // or leave its pull-to-refresh spinner running indefinitely.
-            _historyState.value = HistoryState.Loading
+            if (refresh) {
+                resetHistory()
+                _historyState.value = HistoryState.Loading
+            }
             throw cancelled
-        } catch (t: Throwable) {
-            HistoryState.Error
+        } catch (_: Throwable) {
+            // Failed to establish which wallet owns these rows.
+            resetHistory()
+            _historyState.value = HistoryState.Error
         }
+    }
 
     /**
      * Loads the page after [historyPage], updates matching rows, and appends new rows.
@@ -178,8 +200,7 @@ class TransactionHistoryHandlerImpl @Inject constructor(
      * the next page is read automatically a bounded number of times, so the list never waits on
      * a load-more that the scroll position cannot trigger again.
      */
-    private suspend fun loadEvents(): HistoryState {
-        val curAccount = userRepository.getCurSoraAccount()
+    private suspend fun loadEvents(curAccount: SoraAccount): HistoryState {
         val tokens = assetsRepository.tokensList()
         val listed = HashMap<String, Int>()
         historyEvents.forEachIndexed { index, event ->
@@ -218,7 +239,6 @@ class TransactionHistoryHandlerImpl @Inject constructor(
                 newRowCount > 0 ||
                 historyEndReached ||
                 hasError ||
-                page == 1L ||
                 pagesWithoutNewRows >= MAX_EXTRA_PAGES_WITHOUT_NEW_ROWS
             ) {
                 return buildHistoryList(hasError)
@@ -227,10 +247,11 @@ class TransactionHistoryHandlerImpl @Inject constructor(
         }
     }
 
-    private fun EventUiModel.EventTxUiModel.historyIdentity(): String = txHash.lowercase()
+    private fun EventUiModel.EventTxUiModel.historyIdentity(): String =
+        canonicalTransactionHashOrNull(txHash) ?: txHash
 
     private fun buildHistoryList(hasError: Boolean): HistoryState {
-        return if (historyEvents.isEmpty()) {
+        return if (historyEvents.isEmpty() && (hasError || historyEndReached)) {
             if (hasError) {
                 HistoryState.Error
             } else {

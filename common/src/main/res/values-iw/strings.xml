@@ -78,6 +78,9 @@
   <string name="common_connecting">מתחבר…</string>
   <string name="common_continue">המשך</string>
   <string name="common_copied">הועתק ללוח</string>
+  <string name="receive_request_title">בקשת SORA2</string>
+  <string name="receive_copy_address">העתקת כתובת</string>
+  <string name="receive_address_copied">הועתק</string>
   <string name="common_create_qr_request">צור בקשת QR</string>
   <string name="common_currencies">מטבעות</string>
   <string name="common_delete">מחק</string>
@@ -430,7 +433,7 @@
   <string name="wallet_connect_account">חשבון</string>
   <string name="wallet_connect_done">בוצע</string>
   <string name="wallet_market_refresh">רענן</string>
-  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">סרוק את ה- QR הזה כדי לשלוח לי %s. מספר חשבון הרשת שלי %s:\n%s</string>
+  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">נא לשלוח %1$s ברשת %2$s\n%3$s</string>
   <string name="wallet_receive_xor">קבל XOR</string>
   <string name="wallet_redeemable">ניתן למימוש</string>
   <string name="wallet_scan_qr">סרוק קוד QR</string>

@@ -23,47 +23,45 @@ import android.graphics.drawable.Drawable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.Divider
-import androidx.compose.material.MaterialTheme
-import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
 import java.math.BigDecimal
-import jp.co.soramitsu.androidfoundation.format.ImageValue
 import jp.co.soramitsu.androidfoundation.format.TextValue
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.domain.AssetAmountInputState
 import jp.co.soramitsu.common.presentation.compose.components.AssetAmountInput
 import jp.co.soramitsu.common.presentation.compose.components.previewAssetAmountInputState
-import jp.co.soramitsu.common.presentation.compose.uikit.molecules.ListTile
-import jp.co.soramitsu.common.presentation.compose.uikit.molecules.ListTileState
-import jp.co.soramitsu.common.presentation.compose.uikit.organisms.LoadableContentCard
+import jp.co.soramitsu.common.presentation.compose.neon.NeonButton
+import jp.co.soramitsu.common.presentation.compose.neon.NeonVariant
 import jp.co.soramitsu.common.presentation.compose.uikit.tokens.ScreenStatus
-import jp.co.soramitsu.common.presentation.compose.neon.FilledButton
-import jp.co.soramitsu.ui_core.component.button.properties.Order
+import jp.co.soramitsu.common_wallet.presentation.compose.receive.ReceiveAddress
+import jp.co.soramitsu.common_wallet.presentation.compose.receive.ReceiveLoadingState
+import jp.co.soramitsu.common_wallet.presentation.compose.util.AmountFormat.exactInput
 import jp.co.soramitsu.ui_core.component.button.properties.Size
 import jp.co.soramitsu.ui_core.resources.Dimens
-import jp.co.soramitsu.ui_core.theme.customColors
-import jp.co.soramitsu.ui_core.theme.customTypography
+import kotlinx.coroutines.flow.first
 
 data class RequestTokenScreenState(
     val screenStatus: ScreenStatus,
@@ -85,18 +83,6 @@ data class RequestTokenScreenState(
             )
         }
 
-    private val recipientAddressAvatar: ImageValue
-        get() {
-            if (untransformedAvatarDrawable == null)
-                return ImageValue.ResImage(
-                    id = R.drawable.ic_empty_state
-                )
-
-            return ImageValue.DrawableImage(
-                drawable = untransformedAvatarDrawable
-            )
-        }
-
     val recipientAddressBody: TextValue
         get() {
             if (untransformedUserAddress == null)
@@ -109,18 +95,16 @@ data class RequestTokenScreenState(
             )
         }
 
-    val recipientListTileState by lazy {
-        ListTileState(
-            titleText = recipientAddressHeader,
-            image = recipientAddressAvatar,
-            bodyText = recipientAddressBody
-        )
-    }
-
-    val isCreateQRRequestEnabled: Boolean =
-        screenStatus === ScreenStatus.READY_TO_RENDER &&
-            !untransformedUserAddress.isNullOrBlank() &&
-            untransformedAvatarDrawable != null
+    val isCreateQRRequestEnabled: Boolean
+        get() {
+            val input = assetAmountInputState ?: return false
+            val amount = input.amount
+            return screenStatus == ScreenStatus.READY_TO_RENDER &&
+                !untransformedUserAddress.isNullOrBlank() &&
+                untransformedAvatarDrawable != null &&
+                !input.error && (amount == null ||
+                    (amount.signum() > 0 && exactInput(amount, input.token.precision) != null))
+        }
 }
 
 @Composable
@@ -130,7 +114,7 @@ fun RequestTokenScreen(
     pagerState: PagerState,
     scrollState: ScrollState,
     state: RequestTokenScreenState,
-    onUserAddressClick: () -> Unit,
+    onUserAddressClick: (String) -> Boolean,
     onAmountChanged: (BigDecimal) -> Unit,
     onTokenSelect: () -> Unit,
     onCreateRequestClick: () -> Unit,
@@ -147,75 +131,75 @@ fun RequestTokenScreen(
         }
     }
 
-    val amountEditable = state.assetAmountInputState?.let { it.enabled && !it.readOnly } == true
-    LaunchedEffect(requestFocus, amountEditable) {
-        if (requestFocus && amountEditable) {
-            focusRequester.requestFocus()
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // As in Send, give large type room for the token beside the amount on a narrow phone.
+        val inset = if (LocalDensity.current.fontScale >= 1.5f) {
+            ((maxWidth - 308.dp) / 2).coerceIn(6.dp, Dimens.x2)
+        } else {
+            Dimens.x2
         }
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
-            .padding(Dimens.x2),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(Dimens.x3)
-    ) {
-        LoadableContentCard(
-            modifier = Modifier
-                .fillMaxWidth()
-                .wrapContentHeight(),
-            innerPadding = PaddingValues(Dimens.x3),
-            cornerRadius = Dimens.x4,
-            state = state.screenStatus,
-            onTryAgainClick = onTryAgainClick
-        ) {
+        val formGap = if (maxHeight < 320.dp) Dimens.x1 else Dimens.x2
+        Column(Modifier.fillMaxSize()) {
+            // The keyboard reduces the pager's height. Keep Create visible while the form scrolls.
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .wrapContentHeight()
+                modifier = Modifier.weight(1f).verticalScroll(scrollState).padding(vertical = Dimens.x2),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(formGap),
             ) {
-                Text(
-                    modifier = Modifier
-                        .wrapContentHeight()
-                        .fillMaxWidth(),
-                    text = stringResource(id = R.string.recipient_address).uppercase(),
-                    style = MaterialTheme.customTypography.headline4,
-                    color = MaterialTheme.customColors.fgSecondary,
+                // Allow a rejected draft to be displayed and shortened a digit at a time. The
+                // selected token and its validation precision in the view model never change.
+                val editor = state.assetAmountInputState?.let { input ->
+                    val digits = input.amount?.scale() ?: 0
+                    val token = if (input.error && digits > input.token.precision) {
+                        input.token.copy(precision = digits)
+                    } else {
+                        input.token
+                    }
+                    // A payment request is independent of the receiving wallet's balance.
+                    input.copy(token = token, balance = "")
+                }
+                AssetAmountInput(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = inset),
+                    label = stringResource(R.string.portfolio_amount),
+                    transaction = true,
+                    state = editor,
+                    focusRequester = focusRequester,
+                    onAmountChange = onAmountChanged,
+                    onSelectToken = onTokenSelect,
+                    onFocusChange = {},
                 )
-                Divider(thickness = Dimens.x2, color = Color.Transparent)
-                ListTile(
-                    state = state.recipientListTileState,
-                    copyAddress = true,
-                    onClick = onUserAddressClick
-                )
+                val window = LocalWindowInfo.current
+                val editable = editor?.let { it.enabled && !it.readOnly } == true
+                LaunchedEffect(requestFocus, editable) {
+                    if (requestFocus && editable) {
+                        // The field is subcomposed while measuring. Let it attach before asking
+                        // for focus, including when the page first appears in a new window.
+                        snapshotFlow { window.isWindowFocused }.first { it }
+                        withFrameNanos { }
+                        focusRequester.requestFocus()
+                    }
+                }
+                if (state.screenStatus == ScreenStatus.READY_TO_RENDER) {
+                    ReceiveAddress(
+                        name = state.untransformedUserName,
+                        avatar = state.untransformedAvatarDrawable,
+                        address = state.untransformedUserAddress,
+                        onCopy = onUserAddressClick,
+                    )
+                } else {
+                    ReceiveLoadingState(state.screenStatus, onTryAgainClick)
+                }
             }
+            NeonButton(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = Dimens.x2).padding(top = Dimens.x1, bottom = Dimens.x2),
+                size = Size.Large,
+                maxLines = Int.MAX_VALUE,
+                variant = NeonVariant.Transaction,
+                text = stringResource(id = R.string.common_create_qr_request),
+                enabled = state.isCreateQRRequestEnabled,
+                onClick = onCreateRequestClick
+            )
         }
-        AssetAmountInput(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    horizontal = Dimens.x1
-                ),
-            state = state.assetAmountInputState,
-            focusRequester = focusRequester,
-            onAmountChange = onAmountChanged,
-            onSelectToken = onTokenSelect,
-            onFocusChange = {},
-        )
-        FilledButton(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    horizontal = Dimens.x1
-                ),
-            size = Size.Large,
-            order = Order.PRIMARY,
-            text = stringResource(id = R.string.common_create_qr_request),
-            enabled = state.isCreateQRRequestEnabled,
-            onClick = onCreateRequestClick
-        )
     }
 }
 
@@ -239,7 +223,7 @@ private fun PreviewRequestTokenScreen() {
             untransformedUserAddress = null,
             assetAmountInputState = previewAssetAmountInputState
         ),
-        onUserAddressClick = {},
+        onUserAddressClick = { false },
         onAmountChanged = {},
         onTokenSelect = {},
         onCreateRequestClick = {},

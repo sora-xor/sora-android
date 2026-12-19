@@ -37,7 +37,7 @@
     <string name="hashi_bridge_speed_up">高速化</string>
     <string name="hashi_bridge_try_again">もう一度試す</string>
     <string name="hashi_bridge_error_amount">正しい数量を入力してください</string>
-    <string name="hashi_bridge_error_decimals">このトークンの小数点以下は%d桁までです</string>
+    <string name="hashi_bridge_error_decimals">小数点以下は%d桁まで</string>
     <string name="hashi_bridge_error_fee_balance">手数料に必要なXORが足りません</string>
     <string name="hashi_bridge_error_eth_gas">ガス代のETHが足りません</string>
     <string name="hashi_bridge_error_recipient">無効なEthereumアドレスです</string>

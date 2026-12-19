@@ -47,7 +47,7 @@ import jp.co.soramitsu.common.presentation.args.tokenFromId
 import jp.co.soramitsu.common.presentation.args.tokenToId
 import jp.co.soramitsu.common.presentation.compose.components.PercentContainer
 import jp.co.soramitsu.common.presentation.compose.components.PolkaswapDisclaimer
-import jp.co.soramitsu.feature_assets_api.presentation.selectsearchtoken.SelectSearchTokenScreen
+import jp.co.soramitsu.feature_assets_api.presentation.selectsearchtoken.TransactionTokenPicker
 import jp.co.soramitsu.feature_polkaswap_impl.presentation.components.compose.SwapConfirmScreen
 import jp.co.soramitsu.ui_core.resources.Dimens
 import jp.co.soramitsu.feature_polkaswap_impl.presentation.components.compose.SwapAssetsUnavailable
@@ -61,6 +61,7 @@ import kotlinx.coroutines.FlowPreview
 @FlowPreview
 @AndroidEntryPoint
 class SwapFragment : SoraBaseFragment<SwapViewModel>() {
+    override val plainBackground: Boolean = true
 
     /**
      * Swap signs with the selected account. When that account cannot sign on this phone, the
@@ -95,10 +96,15 @@ class SwapFragment : SoraBaseFragment<SwapViewModel>() {
             navController.navigate(SwapRoutes.disclaimer)
         }
         composable(SwapRoutes.confirm) {
-            Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = Dimens.x2)) {
+            val review = viewModel.swapMainState.collectAsStateWithLifecycle().value
+            if (review.assetCatalogUnavailable && review.confirmResult == null && !review.confirmButtonState.loading) {
+                Box(Modifier.fillMaxWidth().padding(Dimens.x2)) {
+                    SwapAssetsUnavailable(review.refreshingAssets, viewModel::retryAssets)
+                }
+            } else {
                 SwapConfirmScreen(
-                    state = viewModel.swapMainState.collectAsStateWithLifecycle().value,
-                    onConfirmClick = viewModel::onConfirmClicked,
+                    state = review,
+                    onConfirmClick = { viewModel.onConfirmClicked(review) },
                 )
             }
         }
@@ -133,8 +139,12 @@ class SwapFragment : SoraBaseFragment<SwapViewModel>() {
                     SwapAssetsUnavailable(catalog.refreshingAssets, viewModel::retryAssets)
                 }
             } else {
-                SelectSearchTokenScreen(
-                    scrollState = scrollState,
+                TransactionTokenPicker(
+                    selectedTokenId = if (type == SwapRoutes.SelectTokenParam.FROM.path) {
+                        catalog.tokenFromState?.token?.id
+                    } else {
+                        catalog.tokenToState?.token?.id
+                    },
                     onAssetSelect = { id -> onTokenSelected.invoke(id, type) },
                     searchTokenFilter = state.value,
                 )
@@ -164,12 +174,10 @@ class SwapFragment : SoraBaseFragment<SwapViewModel>() {
                 navController.popBackStack()
             }
             val state = viewModel.swapMainState
-            Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = Dimens.x2)) {
-                SwapSlippageScreen(
-                    value = state.collectAsStateWithLifecycle().value.slippage,
-                    onDone = { debounceClickHandler.debounceClick { onSlippageEntered(it) } },
-                )
-            }
+            SwapSlippageScreen(
+                value = state.collectAsStateWithLifecycle().value.slippage,
+                onDone = { debounceClickHandler.debounceClick { onSlippageEntered(it) } },
+            )
         }
         composable(
             route = SwapRoutes.start,
@@ -199,8 +207,7 @@ class SwapFragment : SoraBaseFragment<SwapViewModel>() {
                 if (it) viewModel.toAmountFocused()
             }
             val onSwapReview: () -> Unit = {
-                viewModel.swapClicked()
-                navController.navigate(SwapRoutes.confirm)
+                if (viewModel.swapClicked()) navController.navigate(SwapRoutes.confirm)
             }
             PercentContainer(
                 modifier = Modifier.fillMaxSize(),
@@ -208,23 +215,22 @@ class SwapFragment : SoraBaseFragment<SwapViewModel>() {
                 barVisible = percentageVisibility.value,
             ) {
                 val swapState = viewModel.swapMainState
-                Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = Dimens.x2)) {
-                    SwapMainScreen(
-                        state = swapState.collectAsStateWithLifecycle().value,
-                        onSlippageClick = onSlippageClick,
-                        onSelectFrom = onFromAssetClick,
-                        onSelectTo = onToAssetClick,
-                        onMarketClick = onMarketClick,
-                        onFocusChangeFrom = onFocusChangeFromToken,
-                        onFocusChangeTo = onFocusChangeToToken,
-                        onAmountChangeFrom = viewModel::onFromAmountChange,
-                        onAmountChangeTo = viewModel::onToAmountChange,
-                        onTokenSwapClick = viewModel::onTokensSwapClick,
-                        onSwapClick = onSwapReview,
-                        onRetryFee = viewModel::onRetryFee,
-                        onRetryAssets = viewModel::retryAssets,
-                    )
-                }
+                SwapMainScreen(
+                    state = swapState.collectAsStateWithLifecycle().value,
+                    onSlippageClick = onSlippageClick,
+                    onSelectFrom = onFromAssetClick,
+                    onSelectTo = onToAssetClick,
+                    onMarketClick = onMarketClick,
+                    onFocusChangeFrom = onFocusChangeFromToken,
+                    onFocusChangeTo = onFocusChangeToToken,
+                    onAmountChangeFrom = viewModel::onFromAmountChange,
+                    onMaxClick = { viewModel.fromInputPercentClicked(100) },
+                    onAmountChangeTo = viewModel::onToAmountChange,
+                    onTokenSwapClick = viewModel::onTokensSwapClick,
+                    onSwapClick = onSwapReview,
+                    onRetryFee = viewModel::onRetryFee,
+                    onRetryAssets = viewModel::retryAssets,
+                )
             }
         }
     }

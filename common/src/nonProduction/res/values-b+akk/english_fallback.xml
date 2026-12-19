@@ -133,7 +133,7 @@
     <string name="network_fee_needs_app_update">The SORA network was upgraded, and this version of the app can\'t prepare transactions for it yet. Please update the app to send, swap or claim. Your balances still update, and your funds are safe on the blockchain.</string>
     <string name="network_fee_unavailable">Try again when connected.</string>
     <string name="network_fee_unavailable_short">Network fee unavailable</string>
-    <string name="network_fee_unreachable">The network fee can\'t be checked because the SORA network can\'t be reached right now. Check your internet connection and try again. Your funds are safe on the blockchain.</string>
+    <string name="network_fee_unreachable">Can’t reach SORA to check the fee. Check your connection and try again.</string>
     <string name="network_tag_coming_soon">Coming soon</string>
     <string name="network_tag_main">Main</string>
     <string name="network_tag_testnet">Testnet</string>
@@ -304,7 +304,7 @@
     <string name="safe_mode_updating_body">Your keys stay on this device.</string>
     <string name="safe_mode_updating_title">Updating your wallet</string>
     <string name="send_fee_locked_hint">Not enough unlocked XOR for the network fee</string>
-    <string name="send_locked_balance_note">%1$s is locked on the network, for example by staking or voting, and can\'t be sent.</string>
+    <string name="send_locked_balance_note">%1$s is locked and unavailable to send.</string>
     <string name="tabbar_polkaswap_title">Polkaswap</string>
     <string name="tx_outcome_badge_confirmed">Transaction\nconfirmed</string>
     <string name="tx_outcome_badge_failed">Transaction\nfailed</string>
@@ -477,7 +477,7 @@
     <string name="wallet_status_failed">Not completed</string>
     <string name="wallet_status_pending">Pending confirmation</string>
     <string name="wallet_submission_failed">The transfer was not completed. Check Activity before trying again.</string>
-    <string name="wallet_submission_uncertain">The network has not confirmed the outcome. Check Activity before sending again to avoid a duplicate transfer.</string>
+    <string name="wallet_submission_uncertain">Check Activity and do not send it again.</string>
     <string name="wallet_swap_direction">Reverse the tokens you pay and receive</string>
     <string name="wallet_technical_details">Technical details</string>
     <string name="wallet_transfer_complete">Your transfer is complete.</string>
@@ -504,7 +504,7 @@
     <string name="hashi_bridge_error_payout_changed">The amount you would receive on Ethereum changed. Check it and confirm again.</string>
     <string name="hashi_bridge_ethereum_backup">Only the recovery phrase restores this Ethereum account. A raw seed or a JSON backup restores the SORA account alone.</string>
     <string name="hashi_bridge_spender">Approved spender (bridge contract)</string>
-    <string name="select_account_address_1">Search or paste address</string>
+    <string name="select_account_address_1">Name or address</string>
     <string name="send_address_invalid">Not a valid address</string>
     <string name="send_amount">Send %1$s</string>
     <string name="send_checking">Checking…</string>
@@ -559,7 +559,7 @@
     <string name="hashi_bridge_speed_up">Speed up</string>
     <string name="hashi_bridge_try_again">Try again</string>
     <string name="hashi_bridge_error_amount">Enter a valid amount</string>
-    <string name="hashi_bridge_error_decimals">Too many decimal places for this token (up to %d)</string>
+    <string name="hashi_bridge_error_decimals">Up to %d decimal places</string>
     <string name="hashi_bridge_error_fee_balance">Not enough XOR for the fee</string>
     <string name="hashi_bridge_error_eth_gas">Not enough ETH for gas</string>
     <string name="hashi_bridge_error_recipient">Invalid Ethereum address</string>
@@ -624,4 +624,30 @@
     <string name="about_wiki">SORA Wiki</string>
     <string name="backup_password_requirments">At least 6 characters. Add uppercase letters, numbers or symbols for a stronger password.</string>
     <string name="delete_backup_alert_description">Keep your recovery phrase. You’ll need it to restore this wallet after deleting the Google Drive backup.</string>
+    <string name="nexus_key_title">Signing key</string>
+    <string name="nexus_key_compare">Compare keys</string>
+    <string name="nexus_key_active">In use</string>
+    <string name="nexus_key_unavailable">Unavailable</string>
+    <string name="nexus_key_checking">Checking which ML-DSA keys Taira accepts…</string>
+    <string name="nexus_key_admission">Some ML-DSA keys are unavailable. Both Taira and its node must accept the key before you can use it.</string>
+    <string name="nexus_key_denied">Taira or its node does not accept this key. Choose a supported key before sending or receiving.</string>
+    <string name="nexus_key_policy_failed">Couldn’t verify which ML-DSA keys Taira accepts. Check your connection and try again.</string>
+    <string name="nexus_key_use">Use %1$s</string>
+    <string name="nexus_key_scope">Each key has its own address on %1$s. Switching leaves funds and history at the old address. Switch back to see them again.</string>
+    <string name="nexus_key_restore">When restoring this wallet, use the same recovery phrase and select the same key type on this network.</string>
+    <string name="nexus_key_ed">Default for everyday use. Compact signatures, QR codes and IrohaConnect. No post-quantum protection.</string>
+    <string name="nexus_key_secp">Compact ECDSA signatures for apps that require this curve. Supports QR codes. No IrohaConnect or post-quantum protection.</string>
+    <string name="nexus_key_ml65">Post-quantum signatures with less data than ML-DSA-87. Long addresses limit app support.</string>
+    <string name="nexus_key_ml87">Higher post-quantum security category than ML-DSA-65. The largest signatures and longest addresses.</string>
+    <string name="nexus_key_sizes">%1$,d-byte public key · %2$,d-byte signature</string>
+    <string name="nexus_key_text_only">This address is too long for a single QR code. Copy it as text. IrohaConnect requires Ed25519.</string>
+    <string name="nexus_key_show_full">Show full address</string>
+    <string name="nexus_key_hide_full">Shorten address</string>
+    <string name="nexus_key_pending">Wait for pending transfers on this network to finish before switching keys.</string>
+    <string name="nexus_key_legacy">This wallet cannot recreate the current address from the standard recovery phrase. To keep access, the key must stay the same.</string>
+    <string name="nexus_key_error">Couldn’t verify the new address. Check the selected wallet and try again.</string>
+    <string name="receive_copy_address">Copy address</string>
+    <string name="receive_request_title">SORA2 request</string>
+    <string name="receive_address_copied">Copied</string>
+    <string name="nexus_key_connect">IrohaConnect requires Ed25519. Open this network in your wallet and switch its signing key to Ed25519 to connect.</string>
 </resources>

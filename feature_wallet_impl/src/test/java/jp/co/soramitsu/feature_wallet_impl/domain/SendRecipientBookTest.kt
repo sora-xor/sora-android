@@ -81,6 +81,11 @@ class SendRecipientBookTest {
         coVerify(exactly = 0) { history.getContacts(any(), any()) }
     }
 
+    @Test fun `the selected wallet's network address is excluded from recents as well as other wallets`() = runTest {
+        val rows = book.suggestions(WalletNetworkId.TAIRA, "cnMain", listOf(nexus(1), nexus(9)))
+        assertEquals(listOf(SendRecipientRow(nexus(2), "Savings"), SendRecipientRow(nexus(9))), rows)
+    }
+
     @Test fun `a part that cannot be read leaves the other part`() = runTest {
         coEvery { history.getContacts(any(), any()) } throws IllegalStateException("indexer down")
         assertEquals(listOf("cnSavings", "cnNameless"), book.suggestions(WalletNetworkId.SORA2, "cnMain").map { it.address })

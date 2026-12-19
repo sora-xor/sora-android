@@ -1,6 +1,7 @@
 package jp.co.soramitsu.xsubstrate.encrypt.json.coders.content
 
 import jp.co.soramitsu.xsubstrate.encrypt.json.coders.content.checksumcoder.Pkcs8ChecksumCoder
+import jp.co.soramitsu.xsubstrate.encrypt.json.coders.content.checksumcoder.Sr25519Pkcs8Decoder
 import jp.co.soramitsu.xsubstrate.encrypt.json.coders.content.secretcoder.EcdsaJsonSecretCoder
 import jp.co.soramitsu.xsubstrate.encrypt.json.coders.content.secretcoder.Ed25519JsonSecretCoder
 import jp.co.soramitsu.xsubstrate.encrypt.json.coders.content.secretcoder.EthereumJsonSecretCoder
@@ -37,7 +38,11 @@ object ContentCoderFactory {
         return retrieveConfiguration(configuration)?.let { (checksumCoder, secretCoder) ->
             JsonContentDecoderImpl(
                 secretDecoder = secretCoder,
-                checksumDecoder = checksumCoder,
+                checksumDecoder = if (checksumCoder === Pkcs8ChecksumCoder && secretCoder === Sr25519JsonSecretCoder) {
+                    Sr25519Pkcs8Decoder
+                } else {
+                    checksumCoder
+                },
             )
         }
     }

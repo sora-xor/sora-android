@@ -135,7 +135,7 @@ class ReferralFragment : SoraBaseFragment<ReferralViewModel>() {
                     onBondInvitationsCountChange = { viewModel.onBondValueChange(it) },
                     onBondMinus = { viewModel.onBondMinus() },
                     onBondPlus = { viewModel.onBondPlus() },
-                    onBondClick = { viewModel.onBondButtonClick() }
+                    onBondClick = { viewModel.onBondButtonClick(state.action) }
                 )
             }
         }
@@ -151,7 +151,7 @@ class ReferralFragment : SoraBaseFragment<ReferralViewModel>() {
                     onUnbondInvitationsCountChange = { viewModel.onUnbondValueChange(it) },
                     onUnbondMinus = { viewModel.onUnbondMinus() },
                     onUnbondPlus = { viewModel.onUnbondPlus() },
-                    onUnbondClick = { viewModel.onUnbondButtonClick() }
+                    onUnbondClick = { viewModel.onUnbondButtonClick(state.action) }
                 )
             }
         }
@@ -160,11 +160,12 @@ class ReferralFragment : SoraBaseFragment<ReferralViewModel>() {
             route = ReferralFeatureRoutes.REFERRER_INPUT
         ) {
             ReferralWrapper(scrollState) {
+                val state = viewModel.referralScreenState.collectAsStateWithLifecycle().value
                 ReferrerInput(
-                    common = viewModel.referralScreenState.collectAsStateWithLifecycle().value.common,
-                    state = viewModel.referralScreenState.collectAsStateWithLifecycle().value.referrerInputState,
+                    common = state.common,
+                    state = state.referrerInputState,
                     onActivateReferrerClicked = {
-                        viewModel.onActivateLinkClick()
+                        viewModel.onActivateLinkClick(state.action)
                     },
                     onReferrerValueChanged = { viewModel.onReferrerInputChange(it) }
                 )

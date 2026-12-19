@@ -78,6 +78,9 @@
   <string name="common_connecting">Menghubungkan …</string>
   <string name="common_continue">Lanjutkan</string>
   <string name="common_copied">Disalin ke Clipboard</string>
+  <string name="receive_request_title">Permintaan SORA2</string>
+  <string name="receive_copy_address">Salin alamat</string>
+  <string name="receive_address_copied">Disalin</string>
   <string name="common_create_qr_request">Create QR-request</string>
   <string name="common_currencies">Currencies</string>
   <string name="common_delete">Delete</string>
@@ -425,7 +428,7 @@
   <string name="wallet_bonded">Terikat</string>
   <string name="wallet_connect_account">Akun</string>
   <string name="wallet_connect_done">Selesai</string>
-  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">Scan this QR to send me %s. My %s Network Account ID:\n%s</string>
+  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">Silakan kirim %1$s melalui jaringan %2$s\n%3$s</string>
   <string name="wallet_receive_xor">Menerima XOR</string>
   <string name="wallet_redeemable">Dapat ditukarkan</string>
   <string name="wallet_send_existential_warning_message">Transfer Anda akan menghapus akun dari blockstore karena akan membuat total saldo lebih rendah dari deposit eksistensial.</string>

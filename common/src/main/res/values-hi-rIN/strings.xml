@@ -78,6 +78,9 @@
   <string name="common_connecting">जुड़ रहा है…</string>
   <string name="common_continue">जारी रखें</string>
   <string name="common_copied">क्लिपबोर्ड पर प्रतिलिपि किया गया</string>
+  <string name="receive_request_title">SORA2 अनुरोध</string>
+  <string name="receive_copy_address">पता कॉपी करें</string>
+  <string name="receive_address_copied">कॉपी किया गया</string>
   <string name="common_create_qr_request">Create QR-request</string>
   <string name="common_currencies">Currencies</string>
   <string name="common_delete">Delete</string>
@@ -427,7 +430,7 @@
   <string name="wallet_bonded">बॉन्डेड</string>
   <string name="wallet_connect_done">हो गया</string>
   <string name="wallet_market_refresh">ताज़ा करना</string>
-  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">मुझे %s भेजने के लिए इस क्यूआर को स्कैन करें। मेरा %s नेटवर्क खाता आईडी: \n %s</string>
+  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">कृपया %2$s नेटवर्क पर %1$s भेजें\n%3$s</string>
   <string name="wallet_receive_xor">XOR प्राप्त करें</string>
   <string name="wallet_redeemable">प्रतिदेय</string>
   <string name="wallet_send_existential_warning_message">आपका स्थानांतरण ब्लॉकस्टोर से खाता हटा देगा क्योंकि यह अस्तित्वगत जमा से कुल शेष कम कर देगा</string>

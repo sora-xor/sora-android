@@ -54,6 +54,7 @@ import jp.co.soramitsu.feature_polkaswap_api.launcher.PolkaswapRouter
 import jp.co.soramitsu.feature_referral_api.ReferralRouter
 import jp.co.soramitsu.common_wallet.presentation.compose.send.SendRecipientNotice
 import jp.co.soramitsu.common_wallet.presentation.compose.send.SendRecipientRow
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendButton
 import jp.co.soramitsu.feature_wallet_api.domain.interfaces.SendRecipientBook
 import jp.co.soramitsu.feature_wallet_api.launcher.WalletRouter
 import jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusPortfolioBalance
@@ -69,6 +70,7 @@ import jp.co.soramitsu.feature_wallet_impl.presentation.cardshub.NexusAssetPrese
 import jp.co.soramitsu.feature_wallet_impl.presentation.cardshub.NexusRoutes
 import jp.co.soramitsu.feature_wallet_impl.presentation.cardshub.NexusSendChecks
 import jp.co.soramitsu.feature_wallet_impl.presentation.cardshub.NexusSendStep
+import jp.co.soramitsu.feature_wallet_impl.presentation.cardshub.button
 import jp.co.soramitsu.feature_wallet_impl.presentation.cardshub.checks
 import jp.co.soramitsu.feature_wallet_impl.presentation.cardshub.needsStatusCheck
 import jp.co.soramitsu.feature_wallet_impl.presentation.cardshub.step
@@ -79,6 +81,7 @@ import jp.co.soramitsu.test_data.TestAssets
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
@@ -87,6 +90,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -160,10 +164,11 @@ class CardsHubViewModelTest {
     /** Every "test-…" text is a Taira address and every "cn…" one SORA2's; whom it was asked to suggest, and for whom. */
     private val suggested = mutableListOf<Triple<WalletNetworkId, String, List<String>>>()
     private var suggestions = listOf(SendRecipientRow("test-savings", "Savings"), SendRecipientRow("test-friend"))
+    private var loadSuggestions: suspend (List<String>) -> List<SendRecipientRow> = { suggestions }
     private val recipientBook = object : SendRecipientBook {
         override suspend fun suggestions(network: WalletNetworkId, walletId: String, sentTo: List<String>): List<SendRecipientRow> {
             suggested += Triple(network, walletId, sentTo)
-            return suggestions
+            return loadSuggestions(sentTo)
         }
         override fun isAddress(network: WalletNetworkId, text: String) =
             text.startsWith(if (network == WalletNetworkId.SORA2) "cn" else "test-")
@@ -766,6 +771,103 @@ class CardsHubViewModelTest {
         cardsHubViewModel.confirmNexusSend()
         verify(exactly = 0) { nexusTransactionCoordinator.send(any()) }
     }
+
+    @Test fun `back from a frozen review restores the freshest balance to the draft`() = runTest {
+        val prepared = reviewNexusSend()
+        val reviewed = send.network!!
+        rows(reviewed.copy(xorQuantity = "0.1"))
+        assertEquals(prepared, send.prepared)
+        assertEquals(reviewed, send.network)
+        cardsHubViewModel.nexusSendBack()
+        assertEquals(NexusSendStep.FORM, send.step())
+        assertEquals("0.25", send.amount)
+        assertEquals("0.1", send.network?.xorQuantity)
+        assertEquals(SendButton.NotEnough("XOR"), send.button())
+    }
+
+    @Test fun `a failed preparation restores balance updates received while checking the quote`() = runTest {
+        openForm()
+        cardsHubViewModel.setNexusRecipient("test-friend")
+        cardsHubViewModel.setNexusAmount("0.25")
+        val pending = CompletableDeferred<Unit>()
+        coEvery { nexusTransactionCoordinator.prepare(any()) } coAnswers {
+            pending.await()
+            error("NEXUS_QUOTE_FAILED")
+        }
+        cardsHubViewModel.prepareNexusSend()
+        runCurrent()
+        rows(taira().copy(xorQuantity = "0.1"))
+        pending.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("NEXUS_QUOTE_FAILED", send.errorCode)
+        assertEquals("0.1", send.network?.xorQuantity)
+        assertEquals(SendButton.NotEnough("XOR"), send.button())
+    }
+
+    @Test fun `an expired unsent quote restores the current balance without another refresh`() = runTest {
+        val prepared = reviewNexusSend()
+        val pending = sends(prepared)
+        cardsHubViewModel.confirmNexusSend()
+        runCurrent()
+        rows(send.network!!.copy(xorQuantity = "0.1"))
+        pending.fail(jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusNotSubmittedException(
+            IllegalStateException("TAIRA_QUOTE_EXPIRED")
+        ))
+        advanceUntilIdle()
+        assertEquals(NexusSendStep.FORM, send.step())
+        assertEquals("TAIRA_QUOTE_EXPIRED", send.errorCode)
+        assertEquals("0.1", send.network?.xorQuantity)
+        assertEquals(SendButton.NotEnough("XOR"), send.button())
+    }
+
+    @Test fun `a late Review tap cannot request a quote when the balance no longer covers the amount`() = runTest {
+        openForm()
+        cardsHubViewModel.setNexusRecipient("test-friend")
+        cardsHubViewModel.setNexusAmount("0.25")
+        assertEquals(SendButton.Review(true), send.button())
+        rows(taira().copy(xorQuantity = "0.1"))
+        cardsHubViewModel.prepareNexusSend()
+        advanceUntilIdle()
+        coVerify(exactly = 0) { nexusTransactionCoordinator.prepare(any()) }
+        assertNull(send.errorCode)
+        assertEquals(SendButton.NotEnough("XOR"), send.button())
+    }
+
+    @Test fun `a late recipient callback cannot leave a different person in the form after Back`() = runTest {
+        reviewNexusSend()
+        cardsHubViewModel.nexusRecipient.paste("test-other")
+        cardsHubViewModel.nexusSendBack()
+        assertEquals("recipient", send.recipient)
+        assertEquals(send.recipient, recipient.chosen?.address)
+    }
+
+    @Test fun `a cancelled quote request leaves the active form available for another review`() = runTest {
+        openForm()
+        cardsHubViewModel.setNexusRecipient("test-friend")
+        cardsHubViewModel.setNexusAmount("0.25")
+        coEvery { nexusTransactionCoordinator.prepare(any()) } throws kotlinx.coroutines.CancellationException("cancelled read")
+        cardsHubViewModel.prepareNexusSend()
+        advanceUntilIdle()
+        assertFalse(send.preparing)
+        assertEquals(SendButton.Review(true), send.button())
+        cardsHubViewModel.prepareNexusSend()
+        advanceUntilIdle()
+        coVerify(exactly = 2) { nexusTransactionCoordinator.prepare(any()) }
+    }
+
+    @Test fun `a confirmation interrupted before any result cannot lock the screen or be repeated`() = runTest {
+        val prepared = reviewNexusSend()
+        sends(prepared).fail(kotlinx.coroutines.CancellationException("interrupted"))
+        cardsHubViewModel.confirmNexusSend()
+        advanceUntilIdle()
+        assertFalse(send.submitting)
+        assertTrue(send.submissionNeedsCheck)
+        assertEquals(NexusSendStep.OUTCOME, send.step())
+        cardsHubViewModel.confirmNexusSend()
+        verify(exactly = 1) { nexusTransactionCoordinator.send(prepared) }
+        cardsHubViewModel.nexusSendBack()
+        assertFalse(send.visible)
+    }
     @Test fun `Nexus submission ambiguity stays locked against a second submission`() = runTest {
         val prepared = reviewNexusSend()
         sends(prepared).fail(IllegalStateException("transport lost"))
@@ -1080,6 +1182,67 @@ class CardsHubViewModelTest {
         assertEquals(jp.co.soramitsu.feature_wallet_impl.presentation.cardshub.NexusReceiveUiState(), cardsHubViewModel.nexusReceive.value)
     }
 
+    @Test fun `a Nexus receive address uses the selected wallet's name while cards still show the old one`() = runTest {
+        advanceUntilIdle()
+        every { coroutineManager.io } returns kotlinx.coroutines.Dispatchers.Main
+        selectedAccountFlow.value = secondAccount
+        val balance = nexusBalance(secondAccount.substrateAddress, WalletNetworkId.TAIRA)
+        nexusPortfolioFlow.value = listOf(balance)
+        advanceUntilIdle()
+        cardsHubViewModel.loadNexusReceive(balance)
+        advanceUntilIdle()
+        val screen = cardsHubViewModel.nexusReceive.value.screen
+        assertEquals(balance.address, screen.untransformedUserAddress)
+        assertEquals(secondAccount.accountTitle(), screen.untransformedUserName)
+    }
+
+    @Test fun `renaming the wallet keeps its open Nexus QR available under the new name`() = runTest {
+        advanceUntilIdle()
+        every { coroutineManager.io } returns kotlinx.coroutines.Dispatchers.Main
+        val balance = nexusBalance(account.substrateAddress, WalletNetworkId.TAIRA)
+        nexusPortfolioFlow.value = listOf(balance)
+        advanceUntilIdle()
+        cardsHubViewModel.loadNexusReceive(balance)
+        advanceUntilIdle()
+        val qr = checkNotNull(cardsHubViewModel.nexusReceive.value.screen.untransformedQrBitmap)
+        val renamed = account.copy(accountName = "renamed")
+        every {
+            assetsInteractor.subscribeAssetOfAccount(renamed, SubstrateOptionsProvider.feeAssetId)
+        } returns firstXorFlow
+        selectedAccountFlow.value = renamed
+        advanceUntilIdle()
+        val screen = cardsHubViewModel.nexusReceive.value.screen
+        assertEquals(renamed.accountTitle(), screen.untransformedUserName)
+        assertEquals(qr, screen.untransformedQrBitmap)
+        assertTrue(screen.isShareQRCodeEnabled)
+    }
+
+    @Test fun `a failed Nexus QR share leaves the current address available for retry`() = runTest {
+        advanceUntilIdle()
+        every { coroutineManager.io } returns kotlinx.coroutines.Dispatchers.Main
+        io.mockk.mockkObject(jp.co.soramitsu.common.logger.WalletDiagnostics)
+        every { jp.co.soramitsu.common.logger.WalletDiagnostics.recordException(any()) } just Runs
+        try {
+            val balance = nexusBalance(account.substrateAddress, WalletNetworkId.TAIRA)
+            nexusPortfolioFlow.value = listOf(balance)
+            advanceUntilIdle()
+            cardsHubViewModel.loadNexusReceive(balance)
+            advanceUntilIdle()
+            val bitmap = checkNotNull(cardsHubViewModel.nexusReceive.value.screen.untransformedQrBitmap)
+            every { nexusPresentation.shareFile(bitmap) } throws java.io.IOException("storage unavailable")
+            cardsHubViewModel.shareNexusAddress(balance)
+            assertNotNull(cardsHubViewModel.errorFromResourceLiveData.value)
+            assertNull(cardsHubViewModel.nexusShare.value)
+            assertTrue(cardsHubViewModel.nexusReceive.value.screen.isShareQRCodeEnabled)
+
+            val file = io.mockk.mockk<android.net.Uri>()
+            every { nexusPresentation.shareFile(bitmap) } returns file
+            every { nexusPresentation.shareMessage("Taira Testnet", balance.address) } returns "share message"
+            cardsHubViewModel.shareNexusAddress(balance)
+            assertEquals(file to "share message", cardsHubViewModel.nexusShare.value)
+        } finally { io.mockk.unmockkObject(jp.co.soramitsu.common.logger.WalletDiagnostics) }
+    }
+
     @Test fun `a receive page that cannot be built says so and can be built again`() = runTest {
         advanceUntilIdle()
         every { coroutineManager.io } returns kotlinx.coroutines.Dispatchers.Main
@@ -1092,6 +1255,9 @@ class CardsHubViewModelTest {
             cardsHubViewModel.loadNexusReceive(balance); advanceUntilIdle()
             assertEquals(jp.co.soramitsu.common.presentation.compose.uikit.tokens.ScreenStatus.ERROR,
                 cardsHubViewModel.nexusReceive.value.screen.screenStatus)
+            val failed = cardsHubViewModel.nexusReceive.value.screen
+            assertEquals(balance.address, failed.copyableAddress)
+            assertFalse(failed.isShareQRCodeEnabled)
             every { nexusPresentation.qrCode(any()) } returns io.mockk.mockk()
             cardsHubViewModel.loadNexusReceive(balance); advanceUntilIdle()
             assertEquals(jp.co.soramitsu.common.presentation.compose.uikit.tokens.ScreenStatus.READY_TO_RENDER,
@@ -1103,11 +1269,11 @@ class CardsHubViewModelTest {
         advanceUntilIdle()
         val balance = nexusBalance(account.substrateAddress, WalletNetworkId.TAIRA)
         nexusPortfolioFlow.value = listOf(balance); advanceUntilIdle()
-        cardsHubViewModel.copyNexusAddress(balance.copy(walletId = "other-wallet"))
+        assertFalse(cardsHubViewModel.copyNexusAddress(balance.copy(walletId = "other-wallet")))
         cardsHubViewModel.copyNexusValue(" ")
         verify(exactly = 0) { nexusPresentation.copy(any()) }
         assertNull(cardsHubViewModel.copiedToast.value)
-        cardsHubViewModel.copyNexusAddress(balance, announce = false)
+        assertTrue(cardsHubViewModel.copyNexusAddress(balance, announce = false))
         assertNull(cardsHubViewModel.copiedToast.value)
         cardsHubViewModel.copyNexusAddress(balance)
         cardsHubViewModel.copyNexusValue("hash")
@@ -1194,6 +1360,22 @@ class CardsHubViewModelTest {
     }
 
     // ── Its recipient ─────────────────────────────────────────────────────────────────────────
+
+    @Test fun `an older suggestion read cannot erase new recipients when the network history arrives`() = runTest {
+        val first = CompletableDeferred<List<SendRecipientRow>>()
+        loadSuggestions = { sentTo ->
+            if (sentTo.isEmpty()) withContext(NonCancellable) { first.await() }
+            else sentTo.map { SendRecipientRow(it) }
+        }
+        openForm(taira().copy(historyLoading = true))
+        val sent = jp.co.soramitsu.common.nexus.NexusTransferHistoryItem("ab".repeat(32), 1L, "1", "test-own", "test-shop")
+        rows(taira().copy(confirmedTransfers = listOf(sent)))
+        val before = recipient.rows.map { it.address }
+        first.complete(emptyList())
+        advanceUntilIdle()
+        assertEquals(listOf("test-shop"), before)
+        assertEquals(listOf("test-shop"), recipient.rows.map { it.address })
+    }
 
     @Test fun `the form offers the other wallets and whom this one sent to, and asks again when the history arrives`() = runTest {
         val sent = jp.co.soramitsu.common.nexus.NexusTransferHistoryItem("ab".repeat(32), 1L, "1", "test-own", "test-friend")

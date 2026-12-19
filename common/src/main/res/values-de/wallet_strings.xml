@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="common_akkadian">Altakkadisch</string>
-    <string name="wallet_transaction_status_unknown">Übermittlungsstatus unbekannt</string>
+    <string name="wallet_transaction_status_unknown">Unbestätigt</string>
     <string name="networks_title">Netzwerke</string>
     <string name="network_history_counterparty">Adresse · %1$s</string>
     <string name="network_history_transaction_hash">Transaktion · %1$s</string>
@@ -42,7 +42,7 @@
     <string name="wallet_technical_details">Technische Details</string>
     <string name="wallet_hide_details">Technische Details ausblenden</string>
     <string name="wallet_receive_notice">Sende nur Vermögenswerte aus %1$s an diese Adresse.</string>
-    <string name="wallet_submission_uncertain">Das Netzwerk hat das Ergebnis noch nicht bestätigt. Prüfe die Aktivitäten vor einem erneuten Senden, um eine doppelte Überweisung zu vermeiden.</string>
+    <string name="wallet_submission_uncertain">Prüfe „Activity“ und sende die Überweisung nicht erneut.</string>
     <string name="wallet_pending_notice">Deine Überweisung wurde übermittelt. Ihr Status wird unter Aktivitäten aktualisiert. Sende sie nicht erneut, solange die Bestätigung aussteht.</string>
     <string name="wallet_submission_failed">Die Überweisung wurde nicht abgeschlossen. Prüfe die Aktivitäten, bevor du es erneut versuchst.</string>
     <string name="wallet_google_explanation">Stelle eine verschlüsselte Sicherung aus Google Drive wieder her oder erstelle eine Wallet mit einer passwortgeschützten Google-Drive-Sicherung.</string>

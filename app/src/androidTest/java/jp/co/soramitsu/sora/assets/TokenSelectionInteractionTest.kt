@@ -4,8 +4,13 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
@@ -62,5 +67,70 @@ class TokenSelectionInteractionTest {
         screenState.value = SelectSearchAssetState((1..20).map { row("asset$it") }); show()
         compose.onNodeWithText("Asset asset20").performScrollTo().assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(listOf("token-asset20"), selected) }
+    }
+
+    private fun showPicker(fontScale: Float = 1f) {
+        compose.setContent {
+            SoraAppTheme {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                    Box(Modifier.size(320.dp, 480.dp)) {
+                        TransactionTokenPicker(query.value, "token-xor", vm) { selected += it }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun selectionIsByIdAndDuplicateSymbolsShowTheirFullIdentifiers() {
+        val first = row("xor")
+        val second = first.copy(tokenId = "token-other")
+        screenState.value = SelectSearchAssetState(listOf(first, second), ambiguousSymbols = setOf("XOR"))
+        showPicker()
+        compose.onNodeWithText(first.tokenId).assertIsSelected().assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithText(second.tokenId).assertIsNotSelected().performClick()
+        compose.runOnIdle { assertEquals(listOf(second.tokenId), selected) }
+    }
+
+    @Test fun startsNewSearchAtFirstMatchWithoutExposingThePreviousRows() {
+        val rows = (1..28).map { row("asset$it") }
+        screenState.value = SelectSearchAssetState(rows)
+        showPicker()
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex)).performScrollToIndex(22)
+        compose.onNodeWithText("Asset asset23").assertIsDisplayed()
+        val filter = SearchTokenFilter("asset", rows.take(20).map { it.tokenId })
+        compose.runOnIdle { query.value = filter }
+        compose.onNodeWithText("Asset asset23").assertDoesNotExist()
+        compose.onAllNodes(hasClickAction()).assertCountEquals(0)
+        compose.runOnIdle { screenState.value = SelectSearchAssetState(rows.take(20), appliedFilter = filter) }
+        compose.onNodeWithText("Asset asset1").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(listOf("token-asset1"), selected) }
+    }
+
+    @Test fun unavailableCatalogueOffersRetryAndHidesStaleChoices() {
+        screenState.value = SelectSearchAssetState(listOf(row("xor")), failed = true)
+        showPicker()
+        compose.onNodeWithText("Asset xor").assertDoesNotExist()
+        compose.onNodeWithText(compose.activity.getString(R.string.wallet_assets_unavailable)).assertIsDisplayed()
+        compose.onNodeWithText(compose.activity.getString(R.string.common_try_again)).assertHeightIsAtLeast(48.dp).performClick()
+        compose.runOnIdle {
+            verify(exactly = 1) { vm.retry() }
+            screenState.value = SelectSearchAssetState(listOf(row("val")))
+        }
+        compose.onNodeWithText("Asset val").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(listOf("token-val"), selected) }
+    }
+
+    @Test fun largeTypeStacksTheExactBalanceBelowTheNameWithoutCuttingDigits() {
+        val amount = "123456.789012345678901234"
+        screenState.value = SelectSearchAssetState(listOf(row("xor").copy(assetAmount = "$amount XOR")))
+        showPicker(2f)
+        val name = compose.onNodeWithText("Asset xor", useUnmergedTree = true)
+        val figure = compose.onNodeWithText(amount, useUnmergedTree = true).assertIsDisplayed()
+        assertTrue(name.getUnclippedBoundsInRoot().bottom <= figure.getUnclippedBoundsInRoot().top)
+        val results = mutableListOf<TextLayoutResult>()
+        figure.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        val layout = results.single()
+        assertFalse(layout.hasVisualOverflow)
+        assertEquals(amount.length, layout.getLineEnd(layout.lineCount - 1, visibleEnd = true))
     }
 }

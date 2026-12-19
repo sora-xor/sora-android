@@ -63,6 +63,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -134,10 +135,11 @@ class SwapViewModelTest {
         secondTokenId: String? = null,
         emptyCatalog: Boolean = false,
         poolUpdates: Flow<String> = flowOf(""),
+        valPrecision: Int = TestTokens.valToken.precision,
     ) = runTest {
         assets = if (emptyCatalog) emptyList() else listOf(
             TestAssets.xorAsset(xorBalance),
-            TestAssets.valAsset(valBalance),
+            TestAssets.valAsset(valBalance).let { it.copy(token = it.token.copy(precision = valPrecision)) },
             TestAssets.pswapAsset(pswapBalance)
         )
         given(assetsInteractor.subscribeAssetsActiveOfCurAccount()).willReturn(flowOf(assets))
@@ -184,12 +186,15 @@ class SwapViewModelTest {
         given(swapInteractor.getPolkaswapDisclaimerVisibility()).willReturn(flowOf(true))
         given(resourceManager.getString(R.string.choose_tokens)).willReturn("Choose token")
         given(resourceManager.getString(R.string.wallet_assets_unavailable)).willReturn("Assets unavailable")
+        given(resourceManager.getString(R.string.balance_unavailable)).willReturn("Balance unavailable")
         given(resourceManager.getString(R.string.common_confirm)).willReturn("Confirm")
         given(resourceManager.getString(R.string.common_enter_amount)).willReturn("Enter amount")
         given(resourceManager.getString(R.string.polkaswap_pool_not_created)).willReturn("Pool not created")
         given(resourceManager.getString(R.string.review)).willReturn("Review")
         given(resourceManager.getString(R.string.polkaswap_insufficient_balance)).willReturn("Insufficient balance")
         given(resourceManager.getString(R.string.polkaswap_insufficient_liqudity)).willReturn("Insufficient liquidity")
+        given(resourceManager.getString(R.string.polkaswap_output_estimated)).willReturn("Receive at least %s")
+        given(resourceManager.getString(R.string.polkaswap_input_estimated)).willReturn("Pay at most %s")
     }
 
     @Test
@@ -276,6 +281,17 @@ class SwapViewModelTest {
         assertEquals(BigDecimal.TEN, viewModel.swapMainState.value.tokenToState?.amount)
         assertEquals("Review", viewModel.swapMainState.value.swapButtonState.text)
         assertTrue(viewModel.swapMainState.value.swapButtonState.enabled)
+
+        val quote = viewModel.swapMainState.value
+        viewModel.fromCardClicked()
+        viewModel.fromAssetSelected(TestTokens.valToken.id)
+        advanceUntilIdle()
+        viewModel.toCardClicked()
+        viewModel.toAssetSelected(TestTokens.xorToken.id)
+        advanceUntilIdle()
+        assertEquals(quote, viewModel.swapMainState.value)
+        kVerify(swapInteractor).calcDetails(any(), any(), any(), any(), any(), anyDouble())
+        kVerify(swapInteractor).fetchAvailableSources(TestTokens.valToken.id, TestTokens.xorToken.id)
     }
 
     @Test
@@ -766,8 +782,14 @@ class SwapViewModelTest {
     private val txHash = "0x" + "ab".repeat(32)
 
     /** Brings the screen to the reviewed state in which Confirm is available. */
-    private suspend fun TestScope.readyToConfirmSwap() {
-        initViewModel(xorBalance = 100.toBigDecimal())
+    private suspend fun TestScope.readyToConfirmSwap(
+        limit: BigDecimal = BigDecimal("22.33"),
+        quoteFee: BigDecimal = networkFee,
+        poolUpdates: Flow<String> = flowOf(""),
+        outputTemplate: String = "Receive at least %s",
+    ) {
+        initViewModel(xorBalance = 100.toBigDecimal(), poolUpdates = poolUpdates)
+        given(resourceManager.getString(R.string.polkaswap_output_estimated)).willReturn(outputTemplate)
         given(resourceManager.getString(R.string.review)).willReturn("Review")
         given(
             swapInteractor.fetchAvailableSources(
@@ -789,8 +811,8 @@ class SwapViewModelTest {
                 BigDecimal("0.02"),
                 BigDecimal("12.2"),
                 BigDecimal("18.3"),
-                BigDecimal("22.33"),
-                networkFee,
+                limit,
+                quoteFee,
                 PoolDex(0, assetsListItems.first().tokenId, assetsListItems.last().tokenId),
                 null,
             )
@@ -846,6 +868,286 @@ class SwapViewModelTest {
         }
     }
 
+    @Test fun clearingEitherInputExpiresTheEntireQuote() = runTest {
+        readyToConfirmSwap()
+        viewModel.swapClicked()
+        viewModel.onFromAmountChange(BigDecimal.ZERO)
+        assertFalse(viewModel.swapMainState.value.confirmButtonState.enabled)
+        advanceUntilIdle()
+        val emptyPay = viewModel.swapMainState.value
+        assertEquals(null, emptyPay.tokenToState?.amount)
+        assertEquals("", emptyPay.tokenToState?.amountFiat)
+        assertEquals("", emptyPay.details.minmaxValue)
+        assertEquals("", emptyPay.details.transactionFee)
+        assertEquals("", emptyPay.confirmText.text)
+        assertFalse(emptyPay.swapButtonState.enabled)
+
+        viewModel.onToAmountChange(BigDecimal("4.5"))
+        advanceUntilIdle()
+        assertEquals(BigDecimal("0.02"), viewModel.swapMainState.value.tokenFromState?.amount)
+        viewModel.onToAmountChange(BigDecimal.ZERO)
+        advanceUntilIdle()
+        val emptyReceive = viewModel.swapMainState.value
+        assertEquals(null, emptyReceive.tokenFromState?.amount)
+        assertEquals("", emptyReceive.tokenFromState?.amountFiat)
+        assertEquals("", emptyReceive.details.minmaxValue)
+        assertEquals("", emptyReceive.confirmText.text)
+        assertFalse(emptyReceive.confirmButtonState.enabled)
+    }
+
+    @Test fun switchingFocusIgnoresThePreviousDirectionsDelayedQuote() = runTest {
+        val pools = MutableSharedFlow<String>()
+        readyToConfirmSwap(poolUpdates = pools)
+        val pending = kotlinx.coroutines.CompletableDeferred<SwapDetails?>()
+        given(swapInteractor.calcDetails(any(), any(), any(), any(), any(), anyDouble()))
+            .willSuspendableAnswer { pending.await() }
+        pools.emit("refresh")
+        advanceUntilIdle()
+        val to = viewModel.swapMainState.value.tokenToState!!.amount
+        viewModel.toAmountFocused()
+        val switching = viewModel.swapMainState.value
+        assertEquals(to, switching.tokenToState?.amount)
+        assertEquals(null, switching.tokenFromState?.amount)
+        assertEquals("", switching.details.minmaxValue)
+        assertFalse(switching.confirmButtonState.enabled)
+        pending.complete(
+            SwapDetails(BigDecimal("9"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal("8.9"),
+                networkFee, PoolDex(0, assetsListItems.first().tokenId, assetsListItems.last().tokenId), null)
+        )
+        runCurrent()
+        assertEquals(to, viewModel.swapMainState.value.tokenToState?.amount)
+        assertEquals("", viewModel.swapMainState.value.confirmText.text)
+        advanceUntilIdle()
+        val outputQuote = viewModel.swapMainState.value
+        assertEquals(to, outputQuote.tokenToState?.amount)
+        assertEquals(BigDecimal("9"), outputQuote.tokenFromState?.amount)
+        assertEquals("Pay at most 8.9 XOR", outputQuote.confirmText.text)
+        viewModel.fromAmountFocused()
+        assertEquals(BigDecimal("9"), viewModel.swapMainState.value.tokenFromState?.amount)
+        assertEquals(null, viewModel.swapMainState.value.tokenToState?.amount)
+        assertFalse(viewModel.swapMainState.value.swapButtonState.enabled)
+    }
+
+    @Test fun exchangeRatesKeepTheSameUnitsWhenEditingTheReceiveAmount() = runTest {
+        readyToConfirmSwap()
+        val dex = PoolDex(0, assetsListItems.first().tokenId, assetsListItems.last().tokenId)
+        given(swapInteractor.calcDetails(any(), any(), any(), any(), any(), anyDouble())).willReturn(
+            SwapDetails(BigDecimal("5"), BigDecimal("0.4"), BigDecimal("2.5"), BigDecimal("4.975"), networkFee, dex),
+            SwapDetails(BigDecimal("2"), BigDecimal("2.5"), BigDecimal("0.4"), BigDecimal("2.01"), networkFee, dex),
+        )
+        fun rates() = viewModel.swapMainState.value.details.run {
+            mapOf(priceFromToTitle to priceFromTo, priceToFromTitle to priceToFrom)
+        }
+        viewModel.onFromAmountChange(BigDecimal("2"))
+        advanceUntilIdle()
+        val inputRates = rates()
+        assertEquals(mapOf("XOR / PSWAP" to "0.4", "PSWAP / XOR" to "2.5"), inputRates)
+        viewModel.onToAmountChange(BigDecimal("5"))
+        advanceUntilIdle()
+        assertEquals(inputRates, rates())
+    }
+
+    @Test fun selectingALowerPrecisionTokenValidatesTheEditedSideOnly() = runTest {
+        initViewModel(valPrecision = 2)
+        given(resourceManager.getString(R.string.hashi_bridge_error_decimals)).willReturn("Up to %d decimals")
+        advanceUntilIdle()
+        viewModel.fromAssetSelected(assets[0].token.id)
+        viewModel.toAssetSelected(assets[2].token.id)
+        viewModel.onFromAmountChange(BigDecimal("1.234"))
+        viewModel.fromAssetSelected(assets[1].token.id)
+        advanceUntilIdle()
+        val rejected = viewModel.swapMainState.value
+        assertNull(rejected.tokenFromState?.amount)
+        assertEquals("Up to 2 decimals", rejected.tokenFromState?.errorHint)
+        assertFalse(rejected.swapButtonState.enabled)
+        viewModel.onFromAmountChange(BigDecimal("1.23"))
+        assertFalse(viewModel.swapMainState.value.tokenFromState!!.error)
+        viewModel.fromAssetSelected(assets[0].token.id)
+        viewModel.onToAmountChange(BigDecimal("1.2300"))
+        viewModel.toAssetSelected(assets[1].token.id)
+        advanceUntilIdle()
+        val kept = viewModel.swapMainState.value
+        assertEquals(BigDecimal("1.23"), kept.tokenToState?.amount)
+        assertFalse(kept.tokenToState!!.error)
+    }
+
+    @Test fun tinyExchangeRatesRetainSignificantDigits() = runTest {
+        readyToConfirmSwap()
+        val dex = PoolDex(0, assetsListItems.first().tokenId, assetsListItems.last().tokenId)
+        given(swapInteractor.calcDetails(any(), any(), any(), any(), any(), anyDouble())).willReturn(
+            SwapDetails(BigDecimal("800000000"), BigDecimal("0.00000000125"), BigDecimal("800000000"),
+                BigDecimal("796000000"), networkFee, dex)
+        )
+        viewModel.onFromAmountChange(BigDecimal.ONE)
+        advanceUntilIdle()
+        assertEquals("0.00000000125", viewModel.swapMainState.value.details.priceFromTo)
+    }
+
+    @Test fun focusingAnEmptySideAfterQuoteFailurePreservesTheDraftUntilAnEdit() = runTest {
+        readyToConfirmSwap()
+        given(swapInteractor.calcDetails(any(), any(), any(), any(), any(), anyDouble())).willReturn(null)
+        viewModel.onFromAmountChange(BigDecimal.TEN)
+        advanceUntilIdle()
+        viewModel.toAmountFocused()
+        advanceUntilIdle()
+        assertEquals(BigDecimal.TEN, viewModel.swapMainState.value.tokenFromState?.amount)
+        assertNull(viewModel.swapMainState.value.tokenToState?.amount)
+        assertFalse(viewModel.swapMainState.value.swapButtonState.enabled)
+        viewModel.onToAmountChange(BigDecimal.ONE)
+        advanceUntilIdle()
+        viewModel.fromAmountFocused()
+        advanceUntilIdle()
+        assertEquals(BigDecimal.ONE, viewModel.swapMainState.value.tokenToState?.amount)
+        assertNull(viewModel.swapMainState.value.tokenFromState?.amount)
+        assertFalse(viewModel.swapMainState.value.confirmButtonState.enabled)
+    }
+
+    @Test fun incompleteBalancesImmediatelyExpireTheReviewAndRecoverTheEditedAmount() = runTest {
+        readyToConfirmSwap()
+        given(swapInteractor.fetchAvailableSources(any(), any())).willReturn(setOf(Market.SMART))
+        viewModel.fromAssetSelected(assets[1].token.id)
+        advanceUntilIdle()
+        assertTrue(viewModel.swapClicked())
+        val updates = MutableSharedFlow<List<Asset>>()
+        given(assetsInteractor.subscribeAssetsActiveOfCurAccount()).willReturn(updates)
+        viewModel.retryAssets()
+        runCurrent()
+
+        // VAL to PSWAP needs three balances, including the separate XOR fee token.
+        for (missing in listOf(assets.drop(1), assets.dropLast(1), assets.filterNot { it == assets[1] }, emptyList())) {
+            updates.emit(missing)
+            runCurrent()
+            val state = viewModel.swapMainState.value
+            assertEquals(BigDecimal.ONE, state.tokenFromState?.amount)
+            assertNull(state.tokenToState?.amount)
+            assertEquals("", state.details.minmaxValue)
+            assertEquals(if (missing.isEmpty()) "Assets unavailable" else "Balance unavailable", state.confirmButtonState.text)
+            assertFalse(state.confirmButtonState.enabled)
+            assertFalse(viewModel.swapClicked())
+            viewModel.onConfirmClicked()
+            if (missing.none { it.token.id == assets[1].token.id }) {
+                assertEquals("", state.tokenFromState?.balance)
+                viewModel.fromInputPercentClicked(100)
+                assertEquals(BigDecimal.ONE, viewModel.swapMainState.value.tokenFromState?.amount)
+            }
+            advanceUntilIdle()
+            assertFalse(viewModel.swapMainState.value.swapButtonState.enabled)
+
+            updates.emit(assets)
+            advanceUntilIdle()
+            val recovered = viewModel.swapMainState.value
+            assertEquals(assets[1].token.id, recovered.tokenFromState?.token?.id)
+            assertEquals(BigDecimal.ONE, recovered.tokenFromState?.amount)
+            assertEquals(BigDecimal("0.02"), recovered.tokenToState?.amount)
+            assertTrue(recovered.confirmButtonState.enabled)
+        }
+        kVerify(swapInteractor, org.mockito.kotlin.never()).swap(any(), any(), any(), any(), any(), any(), any(), any(), any())
+    }
+
+    @Test fun swapFiatTracksPricesForBothAmountsTheLimitAndTheFee() = runTest {
+        readyToConfirmSwap(limit = BigDecimal("0.019"), quoteFee = BigDecimal("0.07"))
+        val initial = viewModel.swapMainState.value
+        assertEquals("", initial.tokenFromState?.amountFiat)
+        assertEquals("", initial.tokenToState?.amountFiat)
+        assertEquals("", initial.details.minmaxValueFiat)
+        assertEquals("", initial.details.transactionFeeFiat)
+
+        val priced = assets.map { it.copy(token = it.token.copy(fiatPrice = 0.00001, fiatSymbol = "$")) }
+        given(assetsInteractor.subscribeAssetsActiveOfCurAccount()).willReturn(flowOf(priced))
+        viewModel.retryAssets()
+        advanceUntilIdle()
+        val updated = viewModel.swapMainState.value
+        assertEquals("100 (<$0.01)", updated.tokenFromState?.balance)
+        assertEquals("<$0.01", updated.tokenFromState?.amountFiat)
+        assertEquals("<$0.01", updated.tokenToState?.amountFiat)
+        assertEquals("<$0.01", updated.details.minmaxValueFiat)
+        assertEquals("<$0.01", updated.details.transactionFeeFiat)
+        assertEquals("0.019 PSWAP", updated.details.minmaxValue)
+        assertEquals("0.07 XOR", updated.details.transactionFee)
+    }
+
+    @Test fun aBalanceRefreshCannotSilentlyRoundTheFixedOutput() = runTest {
+        readyToConfirmSwap()
+        given(resourceManager.getString(R.string.hashi_bridge_error_decimals)).willReturn("Up to %d decimals")
+        viewModel.onToAmountChange(BigDecimal("1.234"))
+        advanceUntilIdle()
+        assertTrue(viewModel.swapClicked())
+        val token = assets.last().token.copy(precision = 2)
+        given(assetsInteractor.subscribeAssetsActiveOfCurAccount()).willReturn(
+            flowOf(assets.dropLast(1) + assets.last().copy(token = token))
+        )
+        viewModel.retryAssets()
+        advanceUntilIdle()
+        val invalid = viewModel.swapMainState.value
+        assertEquals("Up to 2 decimals", invalid.tokenToState?.errorHint)
+        assertNull(invalid.tokenFromState?.amount)
+        assertFalse(invalid.confirmButtonState.enabled)
+        viewModel.onToAmountChange(BigDecimal("1.23"))
+        advanceUntilIdle()
+        assertTrue(viewModel.swapMainState.value.confirmButtonState.enabled)
+    }
+
+    @Test fun aTapOnThePreviousLimitCannotSubmitANewerPrice() = runTest {
+        val updates = MutableSharedFlow<String>()
+        readyToConfirmSwap(poolUpdates = updates)
+        assertTrue(viewModel.swapClicked())
+        val review = viewModel.swapMainState.value
+        val changed = SwapDetails(
+            BigDecimal("0.02"), BigDecimal("12.2"), BigDecimal("18.3"),
+            BigDecimal("0.019"), networkFee, PoolDex(0, assets.first().token.id, assets.last().token.id), null,
+        )
+        given(swapInteractor.calcDetails(any(), any(), any(), any(), any(), anyDouble())).willReturn(changed)
+        updates.emit("changed")
+        advanceUntilIdle()
+        assertTrue(viewModel.swapMainState.value.confirmButtonState.enabled)
+        assertEquals("0.019 PSWAP", viewModel.swapMainState.value.details.minmaxValue)
+        viewModel.onConfirmClicked(review)
+        val updatedReview = viewModel.swapMainState.value
+        given(swapInteractor.calcDetails(any(), any(), any(), any(), any(), anyDouble()))
+            .willReturn(changed.copy(dex = PoolDex(1, assets.first().token.id, assets.last().token.id)))
+        updates.emit("same price on another DEX")
+        advanceUntilIdle()
+        assertEquals(updatedReview.details.minmaxValue, viewModel.swapMainState.value.details.minmaxValue)
+        viewModel.onConfirmClicked(updatedReview)
+        advanceUntilIdle()
+        kVerify(swapInteractor, org.mockito.kotlin.never()).swap(any(), any(), any(), any(), any(), any(), any(), any(), any())
+    }
+
+    @Test fun reviewHintAndCalculatedAmountTrackRefreshingAndMissingPrices() = runTest {
+        val pools = MutableSharedFlow<String>()
+        readyToConfirmSwap(poolUpdates = pools)
+        viewModel.swapClicked()
+        assertEquals("Receive at least 22.33 PSWAP", viewModel.swapMainState.value.confirmText.text)
+        val updated = SwapDetails(
+            BigDecimal("2"), BigDecimal("2"), BigDecimal("0.5"),
+            BigDecimal("1.998765432109876543"), networkFee,
+            PoolDex(0, assetsListItems.first().tokenId, assetsListItems.last().tokenId), null,
+        )
+        given(swapInteractor.calcDetails(any(), any(), any(), any(), any(), anyDouble()))
+            .willReturn(updated, null, updated)
+        pools.emit("price changed")
+        advanceUntilIdle()
+        val refreshed = viewModel.swapMainState.value
+        assertEquals("1.998765432109876543 PSWAP", refreshed.details.minmaxValue)
+        assertEquals("Receive at least ${refreshed.details.minmaxValue}", refreshed.confirmText.text)
+        assertEquals(BigDecimal("2"), refreshed.tokenToState?.amount)
+
+        pools.emit("no price")
+        advanceUntilIdle()
+        val missing = viewModel.swapMainState.value
+        assertEquals(BigDecimal.ONE, missing.tokenFromState?.amount)
+        assertEquals(null, missing.tokenToState?.amount)
+        assertEquals("", missing.tokenToState?.amountFiat)
+        assertEquals("", missing.confirmText.text)
+        assertEquals("", missing.details.transactionFee)
+        assertFalse(missing.confirmButtonState.enabled)
+
+        pools.emit("price recovered")
+        advanceUntilIdle()
+        assertEquals(refreshed.confirmText, viewModel.swapMainState.value.confirmText)
+        assertTrue(viewModel.swapMainState.value.confirmButtonState.enabled)
+    }
+
     @Test
     fun `a failed quote drops the earlier one so its limit is never signed for another amount`() =
         runTest {
@@ -892,6 +1194,10 @@ class SwapViewModelTest {
             assertFalse(state.swapButtonState.loading)
             assertFalse(state.confirmButtonState.enabled)
             assertEquals("", state.details.minmaxValue)
+            assertEquals(BigDecimal.TEN, state.tokenFromState?.amount)
+            assertEquals(null, state.tokenToState?.amount)
+            assertEquals("", state.tokenToState?.amountFiat)
+            assertEquals("", state.confirmText.text)
             viewModel.onConfirmClicked()
             advanceUntilIdle()
             kVerify(swapInteractor, org.mockito.kotlin.never()).swap(
@@ -1223,9 +1529,30 @@ class SwapViewModelTest {
         viewModel.onSlippageClick(); viewModel.slippageChanged(2.5); advanceUntilIdle()
         assertEquals(2.5, viewModel.swapMainState.value.slippage, 0.0)
     }
+    @Test fun `swap limit fee and review hint retain all 18 decimals for both directions`() = runTest {
+        val limit = BigDecimal("1.123456789012345678")
+        val fee = BigDecimal("0.012345678901234567")
+        readyToConfirmSwap(limit, fee)
+
+        viewModel.swapClicked()
+        val minimum = viewModel.swapMainState.value
+        assertEquals("1.123456789012345678 PSWAP", minimum.details.minmaxValue)
+        assertEquals("0.012345678901234567 XOR", minimum.details.transactionFee)
+        assertEquals("Receive at least 1.123456789012345678 PSWAP", minimum.confirmText.text)
+
+        viewModel.toAmountFocused()
+        viewModel.onToAmountChange(BigDecimal("2"))
+        advanceUntilIdle()
+        viewModel.swapClicked()
+        val maximum = viewModel.swapMainState.value
+        assertEquals("1.123456789012345678 XOR", maximum.details.minmaxValue)
+        assertEquals("0.012345678901234567 XOR", maximum.details.transactionFee)
+        assertEquals("Pay at most 1.123456789012345678 XOR", maximum.confirmText.text)
+        kVerify(swapInteractor, org.mockito.kotlin.never()).swap(any(), any(), any(), any(), any(), any(), any(), any(), any())
+    }
+
     @Test fun `review displays exact minimum output with emphasis and does not submit`() = runTest {
-        readyToConfirmSwap()
-        given(resourceManager.getString(R.string.polkaswap_output_estimated)).willReturn("Receive at least %s after slippage")
+        readyToConfirmSwap(outputTemplate = "Receive at least %s after slippage")
         viewModel.swapClicked()
         val review = viewModel.swapMainState.value
         assertTrue(review.confirmText.text.startsWith("Receive at least "))
@@ -1237,8 +1564,6 @@ class SwapViewModelTest {
     }
     @Test fun `output amount focus quotes maximum input and returning focus restores input quoting`() = runTest {
         readyToConfirmSwap()
-        given(resourceManager.getString(R.string.polkaswap_input_estimated)).willReturn("Pay at most %s")
-        given(resourceManager.getString(R.string.polkaswap_output_estimated)).willReturn("Receive at least %s")
         viewModel.toAmountFocused(); viewModel.onToAmountChange(BigDecimal("2")); advanceUntilIdle()
         viewModel.swapClicked()
         assertTrue(viewModel.swapMainState.value.confirmText.text.startsWith("Pay at most "))
@@ -1249,8 +1574,7 @@ class SwapViewModelTest {
         kVerify(swapInteractor, org.mockito.kotlin.never()).swap(any(), any(), any(), any(), any(), any(), any(), any(), any())
     }
     @Test fun `translation without quantity placeholder remains readable and unstyled`() = runTest {
-        readyToConfirmSwap()
-        given(resourceManager.getString(R.string.polkaswap_output_estimated)).willReturn("Review this trade")
+        readyToConfirmSwap(outputTemplate = "Review this trade")
         viewModel.swapClicked()
         assertEquals("Review this trade", viewModel.swapMainState.value.confirmText.text)
         assertTrue(viewModel.swapMainState.value.confirmText.spanStyles.isEmpty())

@@ -30,7 +30,6 @@ import jp.co.soramitsu.androidfoundation.fragment.SingleLiveEvent
 import jp.co.soramitsu.androidfoundation.resource.ResourceManager
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.logger.WalletDiagnostics
-import jp.co.soramitsu.common.domain.AssetHolder
 import jp.co.soramitsu.common.domain.DuplicateWaitingTransactionException
 import jp.co.soramitsu.common.domain.Token
 import jp.co.soramitsu.common.domain.TransactionOutcome
@@ -45,7 +44,14 @@ import jp.co.soramitsu.feature_assets_api.domain.AssetsInteractor
 import jp.co.soramitsu.feature_assets_api.presentation.AssetsRouter
 import jp.co.soramitsu.feature_assets_api.presentation.TransactionScreen
 import jp.co.soramitsu.feature_main_api.launcher.MainRouter
+import jp.co.soramitsu.feature_referral_impl.domain.ReferralAction
+import jp.co.soramitsu.feature_referral_impl.domain.ReferralAmount
 import jp.co.soramitsu.feature_referral_impl.domain.ReferralInteractor
+import jp.co.soramitsu.feature_referral_impl.domain.ReferralReviewChanged
+import jp.co.soramitsu.feature_referral_impl.domain.ReferralReviewGate
+import jp.co.soramitsu.feature_referral_impl.domain.ReferralTarget
+import jp.co.soramitsu.feature_referral_impl.domain.fundedInvitations
+import jp.co.soramitsu.feature_referral_impl.domain.referralUnits
 import jp.co.soramitsu.feature_referral_impl.presentation.ReferralFeatureRoutes.BOND_XOR
 import jp.co.soramitsu.feature_referral_impl.presentation.ReferralFeatureRoutes.REFERRAL_PROGRAM
 import jp.co.soramitsu.feature_referral_impl.presentation.ReferralFeatureRoutes.REFERRER_FILLED
@@ -56,7 +62,6 @@ import jp.co.soramitsu.feature_wallet_api.domain.interfaces.WalletInteractor
 import jp.co.soramitsu.sora.substrate.runtime.SubstrateOptionsProvider
 import jp.co.soramitsu.ui_core.component.input.InputTextState
 import jp.co.soramitsu.ui_core.component.wrappedtext.WrappedTextState
-import kotlin.math.truncate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -85,7 +90,9 @@ class ReferralViewModel @Inject constructor(
     private val feeTokenAsync by viewModelScope.lazyAsync { walletInteractor.getFeeToken() }
     private suspend fun feeToken() = feeTokenAsync.await()
 
-    private var currentEnteredReferrerLink: String? = null
+    private val reviews = ReferralReviewGate()
+    private var editor: String? = null
+    private var programOwner: String? = null
     private var xorBalance: BigDecimal = BigDecimal.ZERO
     private var referrerBalance: BigDecimal = BigDecimal.ZERO
     private var extrinsicFee: BigDecimal = BigDecimal.ZERO
@@ -148,24 +155,32 @@ class ReferralViewModel @Inject constructor(
      * user with Try again and Close; it never ends the app and never leaves an endless spinner.
      */
     private fun loadProgram() {
+        invalidateReview()
         programJob?.cancel()
         programReady = false
         programJob = interactor.observeReferrerBalance()
             .onStart {
-                extrinsicFee = interactor.calcBondFee()
-                setReferrerFee = interactor.getSetReferrerFee()
+                val owner = interactor.selectedAddress()
+                check(owner.isNotBlank() && (programOwner == null || programOwner == owner))
+                val token = feeToken()
+                val fee = interactor.calcBondFee()
+                val price = interactor.getSetReferrerFee()
+                check(validQuote(token, price, fee) && interactor.selectedAddress() == owner)
+                programOwner = owner
+                extrinsicFee = fee
+                setReferrerFee = price
             }
-            .debounce(500)
             .distinctUntilChanged()
             .onEach {
+                invalidateReview()
                 referrerBalance = it.orZero()
                 val feeToken = feeToken()
                 val invitationsCount = calcInvitationsCount()
                 _referralScreenState.value =
-                    if (currentDestination == ReferralFeatureRoutes.WELCOME_PROGRESS) {
+                    if (currentDestination == ReferralFeatureRoutes.WELCOME_PROGRESS && editor == null) {
                         ReferralProgramState(
                             common = ReferralCommonState(
-                                activate = true,
+                                activate = false,
                                 progress = false,
                                 referrer = referrer,
                                 referrerFee = feeToken.printAmountWithFee(
@@ -212,7 +227,8 @@ class ReferralViewModel @Inject constructor(
                         )
                     }
                 programReady = true
-                if (currentDestination == ReferralFeatureRoutes.WELCOME_PROGRESS) {
+                editor?.let(::refreshReview)
+                if (currentDestination == ReferralFeatureRoutes.WELCOME_PROGRESS && editor == null) {
                     _navToStart.value = if (_referralScreenState.value.isInitialized()) REFERRAL_PROGRAM else WELCOME_PAGE
                 }
             }
@@ -223,6 +239,7 @@ class ReferralViewModel @Inject constructor(
 
     private fun onProgramUnavailable(error: Throwable) {
         programReady = false
+        invalidateReview()
         WalletDiagnostics.recordException(error)
         onErrorResetProgress()
         showFeesUnavailable(
@@ -268,7 +285,7 @@ class ReferralViewModel @Inject constructor(
             .distinctUntilChanged()
             .onEach { asset ->
                 xorBalance = asset?.balance?.transferable ?: BigDecimal.ZERO
-                if (programReady) reCalcOnChange(currentDestination)
+                if (programReady) editor?.let(::refreshReview)
             }
             .catch { onBackgroundError(it) }
             .launchIn(viewModelScope)
@@ -293,82 +310,51 @@ class ReferralViewModel @Inject constructor(
             .launchIn(viewModelScope)
     }
 
-    /** Recalculations read fees; a failure leaves the screen as it is and never ends the app. */
-    private fun launchSafely(block: suspend () -> Unit) {
-        viewModelScope.launch { tryCatch(block) }
-    }
-
     fun onShareLink() {
         _shareLinkEvent.value =
             _referralScreenState.value.referralInvitationsCardState.wrappedTextState.text
     }
 
     fun onBondMinus() {
-        if (bondInvitationsCount > 1) {
-            launchSafely {
-                bondInvitationsCount--
-                reCalcOnChange(BOND_XOR)
-            }
-        }
+        if (bondInvitationsCount > 1) onBondValueChange(bondInvitationsCount - 1)
     }
 
     fun onBondPlus() {
-        launchSafely {
-            bondInvitationsCount++
-            reCalcOnChange(BOND_XOR)
-        }
+        if (bondInvitationsCount < Int.MAX_VALUE) onBondValueChange(bondInvitationsCount + 1)
     }
 
     fun onBondValueChange(value: Int) {
-        val realValue = getRealValue(value)
-        if (realValue >= 0) {
-            launchSafely {
-                bondInvitationsCount = realValue
-                reCalcOnChange(BOND_XOR)
-            }
-        }
+        if (value >= 0) changeCount(BOND_XOR, value)
     }
 
     fun onUnbondMinus() {
-        if (bondInvitationsCount > 1) {
-            launchSafely {
-                bondInvitationsCount--
-                reCalcOnChange(UNBOND_XOR)
-            }
-        }
+        if (bondInvitationsCount > 1) changeCount(UNBOND_XOR, bondInvitationsCount - 1)
     }
 
     fun onUnbondPlus() {
-        if (bondInvitationsCount < calcInvitationsCount()) {
-            launchSafely {
-                bondInvitationsCount++
-                reCalcOnChange(UNBOND_XOR)
-            }
-        }
+        if (bondInvitationsCount < calcInvitationsCount()) onUnbondValueChange(bondInvitationsCount + 1)
     }
 
     fun onUnbondValueChange(value: Int) {
-        val realValue = getRealValue(value)
-        if (realValue >= 0 && realValue <= calcInvitationsCount()) {
-            launchSafely {
-                bondInvitationsCount = realValue
-                reCalcOnChange(UNBOND_XOR)
-            }
-        }
+        if (value in 0..calcInvitationsCount()) changeCount(UNBOND_XOR, value)
     }
 
-    fun onBondButtonClick() = submit(REFERRAL_PROGRAM) { confirmedDuplicate ->
-        interactor.observeBond(calcInvitationsAmount(bondInvitationsCount), confirmedDuplicate)
+    private fun changeCount(route: String, count: Int) {
+        if (editor != route) return
+        bondInvitationsCount = count
+        refreshReview(route)
     }
 
-    fun onUnbondButtonClick() = submit(REFERRAL_PROGRAM) { confirmedDuplicate ->
-        interactor.observeUnbond(calcInvitationsAmount(bondInvitationsCount), confirmedDuplicate)
+    fun onBondButtonClick(action: ReferralAction? = _referralScreenState.value.action) {
+        if (action is ReferralAction.Balance && action.bond) submit(action)
     }
 
-    fun onActivateLinkClick() = submit(destinationAfter = null) { confirmedDuplicate ->
-        val input = _referralScreenState.value.referrerInputState.value.text
-        val referrerOk = interactor.isLinkOrAddressOk(input)
-        interactor.observeSetReferrer(referrerOk.second, confirmedDuplicate)
+    fun onUnbondButtonClick(action: ReferralAction? = _referralScreenState.value.action) {
+        if (action is ReferralAction.Balance && !action.bond) submit(action)
+    }
+
+    fun onActivateLinkClick(action: ReferralAction? = _referralScreenState.value.action) {
+        if (action is ReferralAction.Activate) submit(action)
     }
 
     /**
@@ -383,52 +369,51 @@ class ReferralViewModel @Inject constructor(
      * delivered when the screen is shown again; the transaction page opens when it is in front
      * (see [openTransactionPage]), and until then nothing more is sent from here.
      */
-    private fun submit(
-        destinationAfter: String?,
-        confirmedDuplicate: Boolean = false,
-        send: suspend (confirmedDuplicate: Boolean) -> TransactionOutcome,
-    ) {
-        // One is on its way, or one reached the network and its page has not opened yet.
-        if (submitInFlight || resultHeld) return
+    private fun submit(action: ReferralAction, ticket: Any? = null) {
+        if (submitInFlight || resultHeld || !programReady || !reviews.start(action, ticket)) return
         submitInFlight = true
         viewModelScope.launch {
             try {
-                sendAndShowResult(destinationAfter, confirmedDuplicate, send)
+                sendAndShowResult(action, confirmedDuplicate = ticket != null)
             } finally {
                 submitInFlight = false
+                setProgress(false)
             }
         }
     }
 
-    private suspend fun sendAndShowResult(
-        destinationAfter: String?,
-        confirmedDuplicate: Boolean,
-        send: suspend (confirmedDuplicate: Boolean) -> TransactionOutcome,
-    ) {
+    private suspend fun sendAndShowResult(action: ReferralAction, confirmedDuplicate: Boolean) {
         setProgress(true)
         var outcome: TransactionOutcome? = null
         var notSent: Throwable? = null
         try {
-            outcome = send(confirmedDuplicate)
+            outcome = when (action) {
+                is ReferralAction.Balance -> if (action.bond) {
+                    interactor.observeBond(action.terms, confirmedDuplicate)
+                } else {
+                    interactor.observeUnbond(action.terms, confirmedDuplicate)
+                }
+                is ReferralAction.Activate -> interactor.observeSetReferrer(action.target, confirmedDuplicate)
+            }
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (_: DuplicateWaitingTransactionException) {
-            setProgress(false)
-            askBeforeSendingAgain(resourceManager) {
-                submit(destinationAfter, confirmedDuplicate = true, send = send)
-            }
+            val ticket = reviews.prompt(action) ?: return
+            askBeforeSendingAgain(resourceManager) { submit(action, ticket) }
             return
+        } catch (changed: ReferralReviewChanged) {
+            editor?.let(::refreshReview)
+            notSent = changed
         } catch (t: Throwable) {
             notSent = t
         }
-        setProgress(false)
         when (outcome) {
             is TransactionOutcome.Confirmed,
             is TransactionOutcome.Waiting,
             is TransactionOutcome.FailedOnChain -> {
                 openTransactionPage(outcome.txHash)
-                _navToStart.value = destinationAfter
-                    ?: if (_referralScreenState.value.isInitialized()) {
+                _navToStart.value =
+                    if (action is ReferralAction.Balance || _referralScreenState.value.isInitialized()) {
                         REFERRAL_PROGRAM
                     } else {
                         WELCOME_PAGE
@@ -455,80 +440,98 @@ class ReferralViewModel @Inject constructor(
         )
     }
 
-    /**
-     * Recalculates the bond screen from the current fee. The fee is read from the network; when
-     * that fails (for example offline) the failure is reported and the screen keeps what it
-     * shows. It used to end the app: several callers launch this without a handler.
-     */
-    private suspend fun reCalcOnChange(route: String?) {
-        try {
-            reCalc(route)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Throwable) {
-            onError(error)
-        }
+    private fun invalidateReview(): Any {
+        val edit = reviews.invalidate()
+        val state = _referralScreenState.value
+        _referralScreenState.value = state.copy(
+            action = null,
+            common = state.common.copy(activate = false),
+            bondState = state.bondState.copy(
+                invitationsCount = bondInvitationsCount,
+                invitationsAmount = if (state.bondState.invitationsCount == bondInvitationsCount) {
+                    state.bondState.invitationsAmount
+                } else "",
+            ),
+        )
+        return edit
     }
 
-    private suspend fun reCalc(route: String?) {
-        if (route == null) return
-        val feeToken = feeToken()
-        val bondFee = interactor.calcBondFee()
-        val buttonActiveValidation = when (route) {
-            REFERRER_INPUT -> {
-                interactor.isLinkOrAddressOk(currentEnteredReferrerLink.orEmpty()).first
-            }
+    private fun validQuote(token: Token, price: BigDecimal, fee: BigDecimal): Boolean =
+        price.signum() > 0 && fee.signum() > 0 &&
+            referralUnits(price, token.precision) != null && referralUnits(fee, token.precision) != null
 
-            BOND_XOR -> {
-                validateFeePayment(bondFee + calcInvitationsAmount(bondInvitationsCount))
-            }
-
-            UNBOND_XOR -> {
-                validateFeePayment(bondFee)
-            }
-
-            else -> true
-        }
-
-        val amount = calcInvitationsAmount(feeToken, bondInvitationsCount)
-        _referralScreenState.value =
-            _referralScreenState.value.copy(
-                common = _referralScreenState.value.common.copy(
-                    // A balance update during the wait for a result must not bring the button
-                    // back: the progress mark stays until the transaction reported its result.
-                    progress = submitInFlight,
-                    activate = buttonActiveValidation
-                ),
-                bondState = _referralScreenState.value.bondState.copy(
-                    invitationsCount = bondInvitationsCount,
-                    invitationsAmount = amount,
-                    balance = feeToken.formatBalance(xorBalance)
+    private fun refreshReview(route: String) {
+        val edit = invalidateReview()
+        if (!programReady) return
+        val owner = programOwner ?: return
+        val count = bondInvitationsCount
+        val input = _referralScreenState.value.referrerInputState.value.text
+        viewModelScope.launch {
+            try {
+                if (route == REFERRER_INPUT) {
+                    if (input.isBlank()) return@launch
+                    val (ok, address) = interactor.isLinkOrAddressOk(input)
+                    val action = if (ok && address.isNotBlank() && owner != address) {
+                        ReferralAction.Activate(ReferralTarget(owner, address))
+                    } else null
+                    if (reviews.publish(edit, action)) {
+                        val state = _referralScreenState.value
+                        _referralScreenState.value = state.copy(
+                            action = action,
+                            common = state.common.copy(activate = action != null),
+                        )
+                    }
+                    return@launch
+                }
+                val token = feeToken()
+                val bond = route == BOND_XOR
+                val fee = if (bond) interactor.calcBondFee() else interactor.calcUnbondFee()
+                val price = interactor.getSetReferrerFee()
+                if (!reviews.isCurrent(edit)) return@launch
+                check(validQuote(token, price, fee) && interactor.selectedAddress() == owner)
+                if (!reviews.isCurrent(edit)) return@launch
+                val terms = ReferralAmount(owner, token.precision, count, price, fee)
+                val action = if (terms.funded(bond, xorBalance, referrerBalance)) {
+                    ReferralAction.Balance(bond, terms)
+                } else null
+                val warning = assetsInteractor.isNotEnoughXorLeftAfterTransaction(
+                    xorChange = if (bond) terms.amount else -terms.amount,
+                    networkFeeInXor = fee,
                 )
-            )
-
-        updateTransactionReminderWarningVisibility(route == UNBOND_XOR)
+                if (!reviews.publish(edit, action)) return@launch
+                extrinsicFee = fee
+                setReferrerFee = price
+                val state = _referralScreenState.value
+                val available = calcInvitationsCount()
+                _referralScreenState.value = state.copy(
+                    action = action,
+                    common = state.common.copy(
+                        activate = action != null,
+                        referrerFee = token.printAmountWithFee(price, numbersFormatter),
+                        extrinsicFee = token.formatBalance(fee),
+                        extrinsicFeeFiat = token.formatFiatOrEmpty(token.calcFiat(fee), numbersFormatter),
+                    ),
+                    bondState = calcBondState(token).copy(
+                        isBond = bond,
+                        shouldTransactionReminderInsufficientWarningBeShown = warning,
+                    ),
+                    referralInvitationsCardState = state.referralInvitationsCardState.copy(
+                        invitationsCount = available,
+                        title = resourceManager.getString(
+                            if (available > 0) R.string.referral_invitaion_link_title
+                            else R.string.referral_no_available_invitations
+                        ),
+                    ),
+                )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                if (reviews.isCurrent(edit)) onProgramUnavailable(error)
+            }
+        }
     }
 
-    private suspend fun updateTransactionReminderWarningVisibility(isUnbonding: Boolean) {
-        val result = assetsInteractor.isNotEnoughXorLeftAfterTransaction(
-            xorChange = calcInvitationsAmount(_referralScreenState.value.bondState.invitationsCount).let {
-                if (isUnbonding) -it else it
-            },
-            networkFeeInXor = extrinsicFee.orZero(),
-        )
-
-        _referralScreenState.value = _referralScreenState.value.copy(
-            bondState = _referralScreenState.value.bondState.copy(
-                shouldTransactionReminderInsufficientWarningBeShown = result,
-            )
-        )
-    }
-
-    private fun calcInvitationsCount(): Int {
-        // The fee is zero until it has been read; dividing by it would throw.
-        if (setReferrerFee.signum() <= 0) return 0
-        return truncate((referrerBalance / setReferrerFee).toDouble()).toInt()
-    }
+    private fun calcInvitationsCount() = fundedInvitations(referrerBalance, setReferrerFee)
 
     private fun calcInvitationsAmount(count: Int): BigDecimal =
         setReferrerFee.multiply(count.toBigDecimal())
@@ -539,24 +542,16 @@ class ReferralViewModel @Inject constructor(
     }
 
     private fun Token.formatBalance(balance: BigDecimal): String =
-        this.printBalance(
-            balance = balance,
-            nf = numbersFormatter,
-            precision = AssetHolder.ROUNDING
-        )
+        printBalance(balance, numbersFormatter)
 
     /** "0.07 XOR ($0.01)", or just "0.07 XOR" while the token has no fiat price, never "(0)". */
     private fun Token.printAmountWithFee(
         amount: BigDecimal,
         numbersFormatter: NumbersFormatter
     ): String {
-        val balance = this.printBalance(amount, numbersFormatter, AssetHolder.ROUNDING)
+        val balance = printBalance(amount, numbersFormatter)
         val fiat = this.calcFiat(amount) ?: return balance
         return "$balance (${this.formatFiat(fiat, numbersFormatter)})"
-    }
-
-    private fun validateFeePayment(fee: BigDecimal): Boolean {
-        return xorBalance > fee
     }
 
     private fun calcBondState(feeToken: Token): ReferralBondState {
@@ -566,11 +561,6 @@ class ReferralViewModel @Inject constructor(
             invitationsAmount = calcInvitationsAmount(feeToken, bondInvitationsCount)
         )
     }
-
-    private fun getRealValue(value: Int) =
-        if (bondInvitationsCount == 0)
-            value.toString().removePrefix("0").removeSuffix("0").toIntOrNull() ?: 0
-        else value
 
     fun toggleReferralsCard() {
         referralsState = referralsState.copy(isExpanded = referralsState.isExpanded.not())
@@ -593,37 +583,24 @@ class ReferralViewModel @Inject constructor(
     }
 
     fun onReferrerInputChange(textValue: TextFieldValue) {
-        currentEnteredReferrerLink = textValue.text
-        launchSafely {
-            _referralScreenState.value = _referralScreenState.value.copy(
-                common = _referralScreenState.value.common.copy(
-                    activate = interactor.isLinkOrAddressOk(
-                        textValue.text
-                    ).first
-                ),
-                referrerInputState = _referralScreenState.value.referrerInputState.copy(
-                    value = textValue
-                ),
-            )
-        }
+        if (editor != REFERRER_INPUT) return
+        val state = _referralScreenState.value
+        _referralScreenState.value = state.copy(
+            referrerInputState = state.referrerInputState.copy(value = textValue),
+            action = null,
+            common = state.common.copy(activate = false),
+        )
+        refreshReview(REFERRER_INPUT)
     }
 
     fun openReferrerInput() {
-        _referralScreenState.value = _referralScreenState.value.copy(
-            referrerInputState = _referralScreenState.value.referrerInputState.copy(
-                value = TextFieldValue()
-            ),
-        )
-        launchSafely {
-            reCalcOnChange(REFERRER_INPUT)
-        }
+        editor = REFERRER_INPUT
+        onReferrerInputChange(TextFieldValue())
     }
 
     fun openBond() {
-        launchSafely {
-            bondInvitationsCount = 1
-            reCalcOnChange(BOND_XOR)
-        }
+        editor = BOND_XOR
+        changeCount(BOND_XOR, 1)
     }
 
     override fun onNavIcon() {
@@ -643,13 +620,15 @@ class ReferralViewModel @Inject constructor(
     }
 
     fun openUnbond() {
-        launchSafely {
-            bondInvitationsCount = 1
-            reCalcOnChange(UNBOND_XOR)
-        }
+        editor = UNBOND_XOR
+        changeCount(UNBOND_XOR, 1)
     }
 
     override fun onCurrentDestinationChanged(curDest: String) {
+        if (editor != null && editor != curDest) {
+            editor = null
+            invalidateReview()
+        }
         toggleToolbarTitle(curDest)
     }
 }

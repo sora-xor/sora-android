@@ -8,6 +8,7 @@ import androidx.room.Transaction
 import jp.co.soramitsu.common.data.WalletPreferenceIntegrity
 import jp.co.soramitsu.common.data.network.dto.PolkamarktPendingAssetId
 import jp.co.soramitsu.common.nexus.NexusAssetDefinitionIdentity
+import jp.co.soramitsu.common.nexus.IrohaAddressCodec
 import jp.co.soramitsu.common.nexus.NexusQuantityContract
 import jp.co.soramitsu.common.nexus.NexusTransactionHash
 import jp.co.soramitsu.common.nexus.TairaTestnetContract
@@ -1236,7 +1237,13 @@ interface WalletIdentityDao {
             ) { "PENDING_TRANSACTION_AMOUNT_INVALID" }
             check(
                 transaction.recipient.isNotBlank() &&
-                    transaction.recipient.length <= MAX_RECIPIENT_LENGTH
+                    (transaction.recipient.length <= MAX_RECIPIENT_LENGTH ||
+                        (transaction.networkId == "taira" &&
+                            transaction.recipient.length <= IrohaAddressCodec.MAX_ADDRESS_CHARACTERS &&
+                            runCatching {
+                                IrohaAddressCodec.parse(transaction.recipient, TairaTestnetContract.I105_DISCRIMINANT)
+                                    .algorithm.isPostQuantum
+                            }.getOrDefault(false)))
             ) { "PENDING_TRANSACTION_RECIPIENT_INVALID" }
             check(transaction.state in STATES) { "PENDING_TRANSACTION_STATE_INVALID" }
             check(

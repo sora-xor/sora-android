@@ -27,6 +27,7 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import java.math.BigDecimal
+import java.math.RoundingMode
 import jp.co.soramitsu.androidfoundation.format.nullZero
 import jp.co.soramitsu.androidfoundation.format.orZero
 import jp.co.soramitsu.androidfoundation.fragment.trigger
@@ -36,6 +37,7 @@ import jp.co.soramitsu.common.domain.Asset
 import jp.co.soramitsu.common.domain.AssetAmountInputState
 import jp.co.soramitsu.common.domain.DuplicateWaitingTransactionException
 import jp.co.soramitsu.common.domain.TransactionOutcome
+import jp.co.soramitsu.common.domain.payableAsFee
 import jp.co.soramitsu.common.domain.printFiat
 import jp.co.soramitsu.common.presentation.compose.states.ButtonState
 import jp.co.soramitsu.common.presentation.transaction.TransactionResultBadge
@@ -64,20 +66,14 @@ import jp.co.soramitsu.ui_core.component.toolbar.BasicToolbarState
 import jp.co.soramitsu.ui_core.component.toolbar.SoramitsuToolbarState
 import jp.co.soramitsu.ui_core.component.toolbar.SoramitsuToolbarType
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 
-@OptIn(FlowPreview::class)
 class LiquidityRemoveViewModel @AssistedInject constructor(
     private val assetsInteractor: AssetsInteractor,
     private val assetsRouter: AssetsRouter,
@@ -119,9 +115,20 @@ class LiquidityRemoveViewModel @AssistedInject constructor(
 
     private var poolDataUsable: CommonUserPoolData? = null
     private var poolDataReal: CommonUserPoolData? = null
-    private val amount1Flow = MutableStateFlow(BigDecimal.ZERO)
-    private val amount2Flow = MutableStateFlow(BigDecimal.ZERO)
-    private var percent: Double = 0.0
+    // A share close to 100% must not round up and consume the entire provider balance.
+    private data class WithdrawalShare(val part: BigDecimal, val whole: BigDecimal) {
+        fun of(value: BigDecimal, precision: Int): BigDecimal = when {
+            part.signum() <= 0 || whole.signum() <= 0 -> BigDecimal.ZERO
+            part >= whole -> value
+            else -> value.multiply(part).divide(whole, precision, RoundingMode.DOWN)
+        }
+    }
+
+    private var share = WithdrawalShare(BigDecimal.ZERO, BigDecimal.ONE)
+    private var amountEdit: Job? = null
+    private var editPending = false
+    private var withdrawalRevision = 0L
+    private var finiteSlippage = true
 
     /**
      * True from a tapped Confirm until it is known that nothing reached the network. The pool
@@ -163,7 +170,7 @@ class LiquidityRemoveViewModel @AssistedInject constructor(
                 confirmResult = null,
                 btnState = ButtonState(
                     text = resourceManager.getString(R.string.common_confirm),
-                    enabled = true,
+                    enabled = false,
                     loading = false,
                 ),
             ),
@@ -187,9 +194,11 @@ class LiquidityRemoveViewModel @AssistedInject constructor(
             // A failure while collecting must never leave viewModelScope uncaught.
             tryCatch {
                 assetsInteractor.subscribeAssetsActiveOfCurAccount()
-                    .catch { onError(it) }
+                    .catch {
+                        onError(it)
+                        emit(emptyList())
+                    }
                     .distinctUntilChanged()
-                    .debounce(500)
                     .collectLatest { assets ->
                         assetList.clear()
                         assetList.addAll(assets)
@@ -201,117 +210,42 @@ class LiquidityRemoveViewModel @AssistedInject constructor(
             // A failure while collecting must never leave viewModelScope uncaught.
             tryCatch {
                 poolsInteractor.subscribePoolCacheOfCurAccount(token1Id, token2Id)
-                    .map {
-                        it?.let {
-                            CommonUserPoolData(
-                                it.basic,
-                                it.user!!,
-                            )
-                        }
-                    }
-                    .catch { onError(it) }
+                    .map { pool -> pool?.user?.let { CommonUserPoolData(pool.basic, it) } }
                     .distinctUntilChanged()
-                    .debounce(500)
                     .map { poolDataLocal ->
                         poolDataReal = poolDataLocal
                         poolInFarming = false
                         if (poolDataLocal != null) {
-                            val maxPercent = demeterFarmingInteractor.getFarmedPools()?.filter { pool ->
+                            val farmed = demeterFarmingInteractor.getFarmedPools()?.filter { pool ->
                                 pool.tokenBase.id == token1Id && pool.tokenTarget.id == token2Id
-                            }?.maxOfOrNull {
-                                PolkaswapFormulas.calculateShareOfPoolFromAmount(
-                                    it.amount,
-                                    poolDataLocal.user.poolProvidersBalance,
-                                )
-                            }
-                            userPoolDataFixDemeter(poolDataLocal, maxPercent)
+                            }?.maxOfOrNull { it.amount }
+                            availablePool(poolDataLocal, farmed)
                         } else {
                             null
                         }
                     }
+                    .catch {
+                        onError(it)
+                        emit(null)
+                    }
                     .collectLatest(::onPoolCollect)
             }
         }
-        viewModelScope.launch {
-            amount1Flow
-                .debounce(ViewHelper.debounce)
-                .onEach { amount ->
-                    // A failure while recalculating must never leave viewModelScope uncaught.
-                    guarded {
-                        val pdu = poolDataUsable
-                        if (pdu != null) {
-                            amount1 = if (amount <= pdu.user.basePooled) amount else pdu.user.basePooled
-                            amount2 = PolkaswapFormulas.calculateOneAmountFromAnother(
-                                amount1,
-                                pdu.user.basePooled,
-                                pdu.user.targetPooled,
-                                removeState.assetState2?.token?.precision,
-                            )
-                            percent = PolkaswapFormulas.calculateShareOfPoolFromAmount(
-                                amount1,
-                                pdu.user.basePooled,
-                            )
-                            reCalcDetails()
-                        }
-                    }
-                }.filter {
-                    removeState.assetState1?.token?.id == SubstrateOptionsProvider.feeAssetId
-                }.onEach {
-                    guarded { updateTransactionReminderWarningVisibility() }
-                }.collect()
-        }
-        viewModelScope.launch {
-            amount2Flow
-                .debounce(ViewHelper.debounce)
-                .collectLatest { amount ->
-                    guarded {
-                        poolDataUsable?.let {
-                            amount2 =
-                                if (amount <= it.user.targetPooled) amount else it.user.targetPooled
-                            amount1 =
-                                PolkaswapFormulas.calculateOneAmountFromAnother(
-                                    amount2,
-                                    it.user.targetPooled,
-                                    it.user.basePooled,
-                                    removeState.assetState1?.token?.precision
-                                )
-                            percent = PolkaswapFormulas.calculateShareOfPoolFromAmount(
-                                amount1,
-                                it.user.basePooled,
-                            )
-                            reCalcDetails()
-                        }
-                    }
-                }
-        }
     }
 
-    private fun userPoolDataFixDemeter(poolData: CommonUserPoolData, prc: Double?): CommonUserPoolData {
-        return if (prc != null && !prc.isNaN()) {
-            poolInFarming = true
-            val usablePercent = 100 - prc
-            poolData.copy(
-                user = poolData.user.copy(
-                    basePooled = PolkaswapFormulas.calculateAmountByPercentage(
-                        poolData.user.basePooled,
-                        usablePercent,
-                        poolData.basic.baseToken.precision,
-                    ),
-                    targetPooled = PolkaswapFormulas.calculateAmountByPercentage(
-                        poolData.user.targetPooled,
-                        usablePercent,
-                        poolData.basic.baseToken.precision,
-                    ),
-                    poolProvidersBalance = PolkaswapFormulas.calculateAmountByPercentage(
-                        poolData.user.poolProvidersBalance,
-                        usablePercent,
-                        poolData.basic.baseToken.precision,
-                    ),
-                )
-            )
-        } else {
-            poolData
-        }
+    private fun availablePool(pool: CommonUserPoolData, farmed: BigDecimal?): CommonUserPoolData {
+        if (farmed == null || farmed.signum() <= 0) return pool
+        poolInFarming = true
+        val position = pool.user
+        val available = (position.poolProvidersBalance - farmed).max(BigDecimal.ZERO)
+        val usable = WithdrawalShare(available, position.poolProvidersBalance)
+        return pool.copy(
+            user = position.copy(
+                basePooled = usable.of(position.basePooled, pool.basic.baseToken.precision),
+                targetPooled = usable.of(position.targetPooled, pool.basic.targetToken.precision),
+                poolProvidersBalance = available,
+            ),
+        )
     }
 
     private fun onFeeUnavailable(error: Throwable) {
@@ -325,8 +259,18 @@ class LiquidityRemoveViewModel @AssistedInject constructor(
     }
 
     private suspend fun onAssetsActiveCollect() {
-        val asset1 = assetList.first { it.token.id == token1Id }
-        val asset2 = assetList.first { it.token.id == token2Id }
+        val asset1 = assetList.find { it.token.id == token1Id }
+        val asset2 = assetList.find { it.token.id == token2Id }
+        val xor = assetList.find { it.token.id == SubstrateOptionsProvider.feeAssetId }
+        if (asset1 == null || asset2 == null || xor == null) {
+            withdrawalRevision++
+            networkFee = null
+            balanceFee = BigDecimal.ZERO
+            removeState = removeState.copy(prices = removeState.prices.copy(fee = ""))
+            checkErrors()
+            return
+        }
+        balanceFee = xor.balance.transferable.min(xor.balance.payableAsFee)
         if (networkFee == null) {
             // Asked from the SORA network; while it cannot be reached the user is told so.
             networkFee = try {
@@ -341,57 +285,17 @@ class LiquidityRemoveViewModel @AssistedInject constructor(
                 return
             }
         }
-        if (removeState.assetState1 == null) {
-            removeState = removeState.copy(
-                assetState1 = AssetAmountInputState(
-                    token = asset1.token,
-                    balance = getAssetBalanceText(asset1),
-                    amount = null,
-                    amountFiat = "",
-                    enabled = true,
-                ),
-            )
-        }
-        if (removeState.assetState1?.token?.id != asset1.token.id) {
-            removeState = removeState.copy(
-                assetState1 = removeState.assetState1?.copy(
-                    token = asset1.token,
-                    balance = getAssetBalanceText(asset1),
-                ),
-            )
-        }
-        if (removeState.assetState2 == null) {
-            removeState = removeState.copy(
-                assetState2 = AssetAmountInputState(
-                    token = asset2.token,
-                    balance = getAssetBalanceText(asset2),
-                    amount = null,
-                    amountFiat = "",
-                    enabled = true,
-                ),
-            )
-        }
-        balanceFee =
-            assetList.first { it.token.id == SubstrateOptionsProvider.feeAssetId }.balance.transferable
-
-        removeState.assetState1?.let { state ->
-            assetList.find { it.token.id == state.token.id }?.let { asset ->
-                removeState = removeState.copy(
-                    assetState1 = state.copy(
-                        balance = getAssetBalanceText(asset)
-                    )
-                )
-            }
-        }
-        removeState.assetState2?.let { state ->
-            assetList.find { it.token.id == state.token.id }?.let { asset ->
-                removeState = removeState.copy(
-                    assetState2 = state.copy(
-                        balance = getAssetBalanceText(asset)
-                    )
-                )
-            }
-        }
+        fun input(asset: Asset, previous: AssetAmountInputState?) = AssetAmountInputState(
+            token = asset.token,
+            balance = getAssetBalanceText(asset),
+            amount = previous?.amount,
+            amountFiat = previous?.amountFiat.orEmpty(),
+            enabled = true,
+        )
+        removeState = removeState.copy(
+            assetState1 = input(asset1, removeState.assetState1),
+            assetState2 = input(asset2, removeState.assetState2),
+        )
         reCalcDetails()
     }
 
@@ -435,32 +339,28 @@ class LiquidityRemoveViewModel @AssistedInject constructor(
     }
 
     fun onPercentClick(prc: Int) {
-        viewModelScope.launch {
-            guarded { applyPercent(prc) }
-        }
+        if (prc !in 0..100) return
+        changeShare { WithdrawalShare(prc.toBigDecimal(), BigDecimal(100)) }
     }
 
-    private suspend fun applyPercent(prc: Int) {
-        val poolData = poolDataUsable ?: return
-        val asset1 = removeState.assetState1 ?: return
-        val asset2 = removeState.assetState2 ?: return
-        percent = prc.toDouble()
-        if (percent == 100.0) {
-            amount1 = poolData.user.basePooled
-            amount2 = poolData.user.targetPooled
-        } else {
-            amount1 = PolkaswapFormulas.calculateAmountByPercentage(
-                poolData.user.basePooled,
-                percent,
-                asset1.token.precision,
-            )
-            amount2 = PolkaswapFormulas.calculateAmountByPercentage(
-                poolData.user.targetPooled,
-                percent,
-                asset2.token.precision,
-            )
+    /** Both fields and the shortcuts edit the same share. Only the latest edit can apply. */
+    private fun changeShare(debounce: Boolean = false, calculate: (CommonUserPoolData) -> WithdrawalShare) {
+        amountEdit?.cancel()
+        withdrawalRevision++
+        editPending = true
+        checkErrors()
+        amountEdit = viewModelScope.launch {
+            if (debounce) delay(ViewHelper.debounce)
+            guarded {
+                editPending = false
+                val pool = poolDataUsable ?: return@guarded
+                share = calculate(pool)
+                updateAmounts(pool)
+                if (removeState.assetState1?.token?.id == SubstrateOptionsProvider.feeAssetId) {
+                    updateTransactionReminderWarningVisibility()
+                }
+            }
         }
-        reCalcDetails()
     }
 
     fun onSlippageClick() {
@@ -475,26 +375,44 @@ class LiquidityRemoveViewModel @AssistedInject constructor(
     }
 
     fun slippageChanged(slippageTolerance: Double) {
-        removeState = removeState.copy(
-            slippage = slippageTolerance
-        )
+        withdrawalRevision++
+        // Keep the editor reopenable even if a non-finite result reaches this callback.
+        finiteSlippage = slippageTolerance.isFinite()
+        if (finiteSlippage) removeState = removeState.copy(slippage = slippageTolerance)
+        checkErrors()
     }
 
-    private suspend fun onPoolCollect(cups: CommonUserPoolData?) {
-        poolDataUsable = cups
-        amount1 =
-            if (cups != null) PolkaswapFormulas.calculateAmountByPercentage(
-                cups.user.basePooled,
-                percent,
-                cups.basic.baseToken.precision,
-            ) else BigDecimal.ZERO
-        amount2 =
-            if (cups != null) PolkaswapFormulas.calculateAmountByPercentage(
-                cups.user.targetPooled,
-                percent,
-                cups.basic.targetToken.precision,
-            ) else BigDecimal.ZERO
+    private suspend fun onPoolCollect(pool: CommonUserPoolData?) {
+        withdrawalRevision++
+        poolDataUsable = pool
+        updateAmounts(pool)
+    }
+
+    private suspend fun updateAmounts(pool: CommonUserPoolData?) {
+        amount1 = pool?.let { share.of(it.user.basePooled, it.basic.baseToken.precision) }.orZero()
+        amount2 = pool?.let { share.of(it.user.targetPooled, it.basic.targetToken.precision) }.orZero()
         reCalcDetails()
+    }
+
+    private data class Withdrawal(val burn: BigDecimal, val minA: BigDecimal, val minB: BigDecimal)
+
+    // The displayed outputs and LP amount must all describe the same share.
+    private fun reviewedWithdrawal(): Withdrawal? {
+        if (editPending || !finiteSlippage) return null
+        val pool = poolDataUsable ?: return null
+        val first = removeState.assetState1 ?: return null
+        val second = removeState.assetState2 ?: return null
+        val a = pool.basic.baseToken
+        val b = pool.basic.targetToken
+        if (first.token.id != a.id || second.token.id != b.id ||
+            first.token.precision != a.precision || second.token.precision != b.precision ||
+            first.amount?.compareTo(amount1) != 0 || second.amount?.compareTo(amount2) != 0
+        ) return null
+        val minA = PolkaswapFormulas.poolMinimum(amount1, removeState.slippage, a.precision) ?: return null
+        val minB = PolkaswapFormulas.poolMinimum(amount2, removeState.slippage, b.precision) ?: return null
+        val burn = share.of(pool.user.poolProvidersBalance, a.precision)
+        if (PolkaswapFormulas.poolExactUnits(burn, a.precision) == null) return null
+        return Withdrawal(burn, minA, minB)
     }
 
     fun onAmount1Change(value: BigDecimal) {
@@ -507,7 +425,7 @@ class LiquidityRemoveViewModel @AssistedInject constructor(
                 amount = value
             )
         )
-        amount1Flow.value = value
+        changeShare(debounce = true) { WithdrawalShare(value, it.user.basePooled) }
     }
 
     fun onAmount2Change(value: BigDecimal) {
@@ -520,27 +438,23 @@ class LiquidityRemoveViewModel @AssistedInject constructor(
                 amount = value
             )
         )
-        amount2Flow.value = value
+        changeShare(debounce = true) { WithdrawalShare(value, it.user.targetPooled) }
     }
 
-    fun onReviewClick() {
-        // Nothing new is reviewed while a Confirm is on its way or its result waits to be shown.
-        if (confirmLocked || resultHeld) return
-        removeState.assetState1?.token?.let {
-            removeState.assetState2?.token?.let {
-                removeState = removeState.copy(
-                    confirm = removeState.confirm.copy(
-                        text = resourceManager.getString(R.string.remove_pool_confirmation_description)
-                            .format(removeState.slippage),
-                        btnState = removeState.btnState.copy(
-                            text = resourceManager.getString(R.string.common_confirm),
-                            enabled = true,
-                            loading = false,
-                        ),
-                    ),
-                )
-            }
-        }
+    fun onReviewClick(): Boolean {
+        if (confirmLocked || resultHeld || !removeState.btnState.enabled || reviewedWithdrawal() == null) return false
+        removeState = removeState.copy(
+            confirm = removeState.confirm.copy(
+                text = resourceManager.getString(R.string.remove_pool_confirmation_description)
+                    .format(removeState.slippage),
+                btnState = removeState.btnState.copy(
+                    text = resourceManager.getString(R.string.common_confirm),
+                    enabled = true,
+                    loading = false,
+                ),
+            )
+        )
+        return true
     }
 
     fun onConfirmClick() = confirmRemoveLiquidity(confirmedDuplicate = false)
@@ -565,23 +479,10 @@ class LiquidityRemoveViewModel @AssistedInject constructor(
         if (!confirmButton.enabled || confirmButton.loading) return
         val fromToken = removeState.assetState1 ?: return
         val toToken = removeState.assetState2 ?: return
-        val poolData = poolDataUsable ?: return
-        val firstAmountMin =
-            PolkaswapFormulas.calculateMinAmount(
-                fromToken.amount.orZero(),
-                removeState.slippage
-            )
-        val secondAmountMin =
-            PolkaswapFormulas.calculateMinAmount(
-                toToken.amount.orZero(),
-                removeState.slippage
-            )
-        val desired =
-            if (percent == 100.0) poolData.user.poolProvidersBalance else PolkaswapFormulas.calculateAmountByPercentage(
-                poolData.user.poolProvidersBalance,
-                percent,
-                poolData.basic.baseToken.precision
-            )
+        if (!removeState.btnState.enabled) return
+        val withdrawal = reviewedWithdrawal() ?: return
+        val fee = networkFee ?: return
+        val reviewedRevision = withdrawalRevision
 
         // Locked and shown busy before the coroutine starts, so a second tap is ignored
         // whichever dispatcher runs it.
@@ -594,19 +495,20 @@ class LiquidityRemoveViewModel @AssistedInject constructor(
                 outcome = poolsInteractor.removeLiquidity(
                     fromToken.token,
                     toToken.token,
-                    desired,
-                    firstAmountMin,
-                    secondAmountMin,
-                    networkFee.orZero(),
+                    withdrawal.burn,
+                    withdrawal.minA,
+                    withdrawal.minB,
+                    fee,
                     confirmedDuplicate,
                 )
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (_: DuplicateWaitingTransactionException) {
-                confirmLocked = false
-                setConfirmButton(enabled = true, loading = false)
-                askBeforeSendingAgain(resourceManager) {
-                    confirmRemoveLiquidity(confirmedDuplicate = true)
+                unlockConfirmation()
+                if (reviewedRevision == withdrawalRevision) {
+                    askBeforeSendingAgain(resourceManager) {
+                        if (reviewedRevision == withdrawalRevision) confirmRemoveLiquidity(confirmedDuplicate = true)
+                    }
                 }
                 return@launch
             } catch (t: Throwable) {
@@ -629,15 +531,13 @@ class LiquidityRemoveViewModel @AssistedInject constructor(
                     // The result mark stays until the page has taken this screen's place.
                     openTransactionPage(outcome.txHash)
                 is TransactionOutcome.RefusedByNode -> {
-                    confirmLocked = false
                     clearResultMark()
-                    setConfirmButton(enabled = true, loading = false)
+                    unlockConfirmation()
                     showTransactionRefused(resourceManager, outcome)
                 }
                 null -> {
-                    confirmLocked = false
                     clearResultMark()
-                    setConfirmButton(enabled = true, loading = false)
+                    unlockConfirmation()
                     showTransactionNotSent(resourceManager, checkNotNull(notSent))
                 }
             }
@@ -660,6 +560,12 @@ class LiquidityRemoveViewModel @AssistedInject constructor(
         )
     }
 
+    private fun unlockConfirmation() {
+        confirmLocked = false
+        setConfirmButton(enabled = false, loading = false)
+        checkErrors()
+    }
+
     private fun setConfirmButton(enabled: Boolean, loading: Boolean) {
         removeState = removeState.copy(
             confirm = removeState.confirm.copy(
@@ -672,10 +578,11 @@ class LiquidityRemoveViewModel @AssistedInject constructor(
     }
 
     private suspend fun reCalcDetails() {
+        if (editPending) return
         removeState.assetState1?.token?.let { firstToken ->
             removeState.assetState2?.token?.let { secondToken ->
                 val newPoolShare =
-                    if (amount1 != BigDecimal.ZERO && amount2 != BigDecimal.ZERO) {
+                    if (amount1.signum() > 0 && amount2.signum() > 0) {
                         poolDataReal?.let { poolDataRealLocal ->
                             val share = PolkaswapFormulas.estimateRemovingShareOfPool(
                                 amount2,
@@ -710,7 +617,8 @@ class LiquidityRemoveViewModel @AssistedInject constructor(
                 )
 
                 val poolDataLocal = poolDataUsable
-                val networkFeeString = "$networkFee ${feeToken().symbol}"
+                val networkFeeString = networkFee?.let { "$it ${feeToken().symbol}" }.orEmpty()
+                if (editPending) return
                 removeState = removeState.copy(
                     poolInFarming = poolInFarming,
                     prices = removeState.prices.copy(
@@ -770,11 +678,11 @@ class LiquidityRemoveViewModel @AssistedInject constructor(
     private fun checkErrors() {
         removeState.assetState1?.token?.let {
             val (text, enabled) = when {
-                amount1.compareTo(BigDecimal.ZERO) == 0 || amount2.compareTo(BigDecimal.ZERO) == 0 -> {
+                reviewedWithdrawal() == null -> {
                     resourceManager.getString(R.string.common_enter_amount) to false
                 }
 
-                balanceFee < networkFee -> {
+                networkFee == null || balanceFee < networkFee -> {
                     resourceManager.getString(R.string.polkaswap_insufficient_balance)
                         .format(resourceManager.getString(R.string.xor)) to false
                 }

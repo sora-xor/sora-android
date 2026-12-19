@@ -21,11 +21,32 @@ package jp.co.soramitsu.common_wallet.presentation.compose.util
 
 import java.math.BigDecimal
 import jp.co.soramitsu.common.domain.Asset
+import jp.co.soramitsu.common.domain.Token
+import jp.co.soramitsu.common.domain.calcFiat
 import jp.co.soramitsu.common.domain.formatFiatAmount
 import jp.co.soramitsu.common.domain.printFiat
 import jp.co.soramitsu.common.util.NumbersFormatter
 
 object AmountFormat {
+    /** Keep an editable draft only if it fits. Only insignificant trailing zeros may be removed. */
+    fun exactInput(value: BigDecimal?, precision: Int): BigDecimal? = when {
+        value == null || value.scale() <= precision -> value
+        value.stripTrailingZeros().scale() > precision -> null
+        else -> value.setScale(precision)
+    }
+
+    /** No valuation without a price. A priced zero is distinct from a positive amount below one cent. */
+    fun transactionFiat(token: Token, amount: BigDecimal?, nf: NumbersFormatter): String {
+        val value = amount?.let { token.calcFiat(it) } ?: return ""
+        if (!value.isFinite()) return ""
+        return fiatAtLeastCent(value, token.fiatSymbol.orEmpty(), nf)
+    }
+
+    fun transactionBalance(asset: Asset, nf: NumbersFormatter, precision: Int) = withFiat(
+        asset.printBalance(nf, withSymbol = false, precision = precision),
+        transactionFiat(asset.token, asset.balance.transferable, nf),
+    )
+
     fun getAssetBalanceText(asset: Asset, nf: NumbersFormatter, precision: Int) = withFiat(
         asset.printBalance(
             nf,

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="common_akkadian">Bahasa Akkadia Kuno</string>
-    <string name="wallet_transaction_status_unknown">Status pengiriman tidak diketahui</string>
+    <string name="wallet_transaction_status_unknown">Belum dikonfirmasi</string>
     <string name="networks_title">Jaringan</string>
     <string name="network_history_counterparty">Alamat · %1$s</string>
     <string name="network_history_transaction_hash">Transaksi · %1$s</string>
@@ -40,7 +40,7 @@
     <string name="wallet_technical_details">Detail teknis</string>
     <string name="wallet_hide_details">Sembunyikan detail teknis</string>
     <string name="wallet_receive_notice">Hanya kirim aset di %1$s ke alamat ini.</string>
-    <string name="wallet_submission_uncertain">Jaringan belum mengonfirmasi hasilnya. Periksa Aktivitas sebelum mengirim lagi agar transfer tidak terjadi dua kali.</string>
+    <string name="wallet_submission_uncertain">Periksa Activity dan jangan kirim ulang.</string>
     <string name="wallet_pending_notice">Transfer Anda telah dikirim. Statusnya akan diperbarui di Aktivitas. Jangan kirim ulang selama menunggu konfirmasi.</string>
     <string name="wallet_submission_failed">Transfer tidak selesai. Periksa Aktivitas sebelum mencoba lagi.</string>
     <string name="wallet_google_explanation">Pulihkan cadangan terenkripsi dari Google Drive, atau buat dompet dengan cadangan Google Drive yang dilindungi kata sandi.</string>

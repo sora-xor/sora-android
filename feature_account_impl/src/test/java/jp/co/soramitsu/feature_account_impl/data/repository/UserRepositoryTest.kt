@@ -36,10 +36,15 @@ import java.util.UUID
 import jp.co.soramitsu.androidfoundation.coroutine.CoroutineManager
 import jp.co.soramitsu.androidfoundation.testing.MainCoroutineRule
 import jp.co.soramitsu.common.R
+import jp.co.soramitsu.common.account.RecoveryPhrase
 import jp.co.soramitsu.common.account.SoraAccount
 import jp.co.soramitsu.common.account.WalletRecoveryCapabilityGate
 import jp.co.soramitsu.common.data.WalletPreferenceIntegrity
 import jp.co.soramitsu.common.domain.CardHubType
+import jp.co.soramitsu.common.nexus.NexusKeyAlgorithm
+import jp.co.soramitsu.common.nexus.TairaSigningPolicy
+import jp.co.soramitsu.common.nexus.TairaSigningPolicySource
+import jp.co.soramitsu.common.nexus.WalletNetworkId
 import jp.co.soramitsu.common.resourses.Language
 import jp.co.soramitsu.common.resourses.LanguagesHolder
 import jp.co.soramitsu.core_db.AppDatabase
@@ -50,12 +55,14 @@ import jp.co.soramitsu.core_db.dao.GlobalCardsHubDao
 import jp.co.soramitsu.core_db.dao.NodeDao
 import jp.co.soramitsu.core_db.dao.ReferralsDao
 import jp.co.soramitsu.core_db.dao.WalletIdentityDao
+import jp.co.soramitsu.core_db.model.PendingNetworkTransactionLocal
 import jp.co.soramitsu.core_db.model.SoraAccountLocal
 import jp.co.soramitsu.core_db.model.WalletDeletionContract
 import jp.co.soramitsu.core_db.model.WalletDeletionOperationLocal
 import jp.co.soramitsu.core_db.model.WalletDeletionTargetLocal
 import jp.co.soramitsu.core_db.model.WalletIdentityLocal
 import jp.co.soramitsu.feature_account_impl.domain.keys.FakeStoredKeyCrypto
+import jp.co.soramitsu.feature_account_impl.domain.keys.NexusChildAccounts
 import jp.co.soramitsu.feature_account_impl.domain.keys.realSr25519Keypair
 import jp.co.soramitsu.common.account.SelectedAccountSigning
 import jp.co.soramitsu.common.util.WalletDecryptionException
@@ -66,6 +73,7 @@ import jp.co.soramitsu.core_db.WalletUpgradeBackup
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialField
 import jp.co.soramitsu.feature_account_api.domain.PhoneScreenLock
 import jp.co.soramitsu.feature_account_api.domain.ScreenLockConfirmationRequiredException
+import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialInspection
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsDatasource
 import jp.co.soramitsu.feature_account_api.domain.interfaces.StoredCredential
 import jp.co.soramitsu.feature_account_api.domain.model.RetainedWallet
@@ -152,6 +160,7 @@ class UserRepositoryTest {
     @MockK
     lateinit var userRepositorySr25519Crypto: UserRepositorySr25519Crypto
 
+    private var policy = TairaSigningPolicy(false, false)
     private lateinit var userRepository: UserRepositoryImpl
     private var removalListeners = emptySet<WalletRemovalListener>()
 
@@ -172,6 +181,11 @@ class UserRepositoryTest {
         coEvery { credentialsDatasource.retrieveMnemonic(any()) } returns ""
         coEvery { credentialsDatasource.retrieveSeed(any()) } returns ""
         coEvery { credentialsDatasource.retrieveKeys(any()) } returns null
+        coEvery { credentialsDatasource.inspection() } returns object : CredentialInspection {
+            override suspend fun retrieveKeys(suffixAddress: String) = credentialsDatasource.retrieveKeys(suffixAddress)
+            override suspend fun retrieveMnemonic(suffixAddress: String) = credentialsDatasource.retrieveMnemonic(suffixAddress)
+            override suspend fun retrieveSeed(suffixAddress: String) = credentialsDatasource.retrieveSeed(suffixAddress)
+        }
         coEvery { credentialsDatasource.isExplicitWatchOnly(any()) } returns false
         every { userRepositorySr25519Crypto.generateKeypair(any()) } answers {
             testSr25519Keypair(firstArg())
@@ -244,6 +258,7 @@ class UserRepositoryTest {
             userRepositorySr25519Crypto,
             phoneScreenLock,
             { removalListeners },
+            tairaPolicy = TairaSigningPolicySource { policy },
         )
     }
 
@@ -965,6 +980,62 @@ class UserRepositoryTest {
 
         assertTrue(error is java.io.IOException)
         coVerify(exactly = 0) { userDatasource.savePin(any()) }
+    }
+
+    @Test
+    fun `Nexus switching requires the reviewed address and a settled account`() = runTest {
+        val wallet = "accountAddress"
+        val phrase = checkNotNull(RecoveryPhrase.parseOrNull("abandon ".repeat(11) + "about"))
+        val network = WalletNetworkId.TAIRA
+        val original = NexusChildAccounts.prepare(wallet, phrase.text, phrase, emptyMap(), 1)
+            .single { it.networkId == network.wireId }
+        var account = original
+        val key = NexusKeyAlgorithm.SECP256K1
+        coEvery { userDatasource.retrieveRegistratrionState() } returns OnboardingState.REGISTRATION_FINISHED
+        every { runtimeManager.soraPublicKeyOrNull(wallet) } answers { testSr25519Keypair(phrase.miniSeed()).publicKey }
+        every { runtimeManager.toSoraAddressOrNull(any()) } returns wallet
+        coEvery { credentialsDatasource.retrieveKeys(wallet) } answers { testSr25519Keypair(phrase.miniSeed()) }
+        coEvery { credentialsDatasource.retrieveMnemonic(wallet) } returns phrase.text
+        coEvery { walletIdentityDao.hasActiveDeletionOperation() } returns false
+        coEvery { walletIdentityDao.getNetworkAccount(wallet, network.wireId) } answers { account }
+        coEvery { walletIdentityDao.upsertNetworkAccount(any()) } answers { account = firstArg() }
+        coEvery { walletIdentityDao.getUnresolvedTransactions() } returns listOf(
+            PendingNetworkTransactionLocal("transfer", wallet, network.wireId, null, null, "xor", "1",
+                original.address, "SUBMITTED", true, 0L, 0L)
+        )
+        mockkStatic("androidx.room.RoomDatabaseKt")
+        val transaction = slot<suspend () -> Unit>()
+        coEvery { db.withTransaction(capture(transaction)) } coAnswers { transaction.captured.invoke() }
+
+        val candidate = userRepository.previewNexusKey(wallet, network, original.address, key)
+        assertEquals("NEXUS_KEY_TRANSFER_PENDING", runCatching {
+            userRepository.selectNexusKey(wallet, network, original.address, key, candidate)
+        }.exceptionOrNull()?.message)
+        coEvery { walletIdentityDao.getUnresolvedTransactions() } returns emptyList()
+        assertEquals("NEXUS_ACCOUNT_CHANGED", runCatching {
+            userRepository.selectNexusKey(wallet, network, original.address, key, "different")
+        }.exceptionOrNull()?.message)
+        val ml = NexusKeyAlgorithm.ML_DSA_65
+        assertEquals(TairaSigningPolicy.DENIED, runCatching {
+            userRepository.previewNexusKey(wallet, network, original.address, ml)
+        }.exceptionOrNull()?.message)
+        policy = TairaSigningPolicy(true, false)
+        val address = userRepository.previewNexusKey(wallet, network, original.address, ml)
+        policy = TairaSigningPolicy(false, false)
+        assertEquals(TairaSigningPolicy.DENIED, runCatching {
+            userRepository.selectNexusKey(wallet, network, original.address, ml, address)
+        }.exceptionOrNull()?.message)
+        coVerify(exactly = 0) { walletIdentityDao.upsertNetworkAccount(any()) }
+        userRepository.selectNexusKey(wallet, network, original.address, key, candidate)
+        assertEquals(candidate, account.address)
+        userRepository.selectNexusKey(wallet, network, candidate, NexusKeyAlgorithm.ED25519, original.address)
+        assertEquals(original, account)
+        policy = TairaSigningPolicy(true, false)
+        userRepository.selectNexusKey(wallet, network, original.address, ml, address)
+        assertEquals(address, account.address)
+        policy = TairaSigningPolicy(false, false)
+        userRepository.selectNexusKey(wallet, network, address, NexusKeyAlgorithm.ED25519, original.address)
+        assertEquals(original, account)
     }
 
     @Test

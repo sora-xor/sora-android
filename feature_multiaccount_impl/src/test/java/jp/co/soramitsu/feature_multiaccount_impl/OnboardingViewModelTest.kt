@@ -926,7 +926,7 @@ class OnboardingViewModelTest {
             )
         )
         whenever(multiAccInteractor.isJsonBackupValid("{backup json}")).thenReturn(true)
-        whenever(multiAccInteractor.isAddressValid(org.mockito.kotlin.any())).thenReturn(true)
+        whenever(multiAccInteractor.backupAddressOrNull(org.mockito.kotlin.any())).thenAnswer { it.getArgument<String>(0) }
         // Neither of the two is on this phone yet.
         whenever(multiAccInteractor.backupRestores(listOf("cnSecond", "cnThird"))).thenReturn(
             mapOf(
@@ -936,7 +936,7 @@ class OnboardingViewModelTest {
         )
         whenever(
             multiAccInteractor.importFromJson("{backup json}", "backup password", "Backed up", "cnBackedUp")
-        ).thenAnswer { throw repairOffer(accountExists = true, pinRequired = true) }
+        ).thenAnswer { throw repairOffer(accountExists = true, pinRequired = true, address = "cnBackedUp") }
         whenever(
             multiAccInteractor.repairFromJson(
                 "{backup json}",
@@ -984,7 +984,7 @@ class OnboardingViewModelTest {
             whenever(coroutineManager.io)
                 .thenReturn(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler))
             whenever(backupService.getBackupAccounts()).thenReturn(listOf(works, readOnly, notHere))
-            whenever(multiAccInteractor.isAddressValid(org.mockito.kotlin.any())).thenReturn(true)
+            whenever(multiAccInteractor.backupAddressOrNull(org.mockito.kotlin.any())).thenAnswer { it.getArgument<String>(0) }
             // On this phone: cnWorks can sign, cnBackedUp is listed but read-only, cnNotHere is
             // not listed. After the repair cnBackedUp can sign too.
             whenever(
@@ -1023,10 +1023,10 @@ class OnboardingViewModelTest {
             )
             whenever(multiAccInteractor.isMnemonicValid("own phrase")).thenReturn(true)
             whenever(multiAccInteractor.addressOfMnemonic("own phrase")).thenReturn("cnBackedUp")
-            whenever(multiAccInteractor.importFromMnemonic("own phrase", "Backed up")).thenAnswer {
-                throw repairOffer(accountExists = true, pinRequired = true)
+            whenever(multiAccInteractor.importFromMnemonic("own phrase", "Backed up", "cnBackedUp")).thenAnswer {
+                throw repairOffer(accountExists = true, pinRequired = true, address = "cnBackedUp")
             }
-            whenever(multiAccInteractor.repairFromMnemonic("own phrase", "Backed up", "135790", false))
+            whenever(multiAccInteractor.repairFromMnemonic("own phrase", "Backed up", "135790", false, "cnBackedUp"))
                 .thenReturn(jp.co.soramitsu.common.account.SoraAccount("cnBackedUp", "Kept name"))
             onboardingViewModel.onImportAccountSelected(navController, list.first())
             onboardingViewModel.onImportPasswordChanged(
@@ -1044,13 +1044,14 @@ class OnboardingViewModelTest {
                 org.mockito.kotlin.any(),
                 org.mockito.kotlin.any(),
                 org.mockito.kotlin.any(),
+                org.mockito.kotlin.anyOrNull(),
             )
 
             onboardingViewModel.onRepairConfirmed("135790")
             testScheduler.advanceUntilIdle()
 
             org.mockito.kotlin.verify(multiAccInteractor)
-                .repairFromMnemonic("own phrase", "Backed up", "135790", false)
+                .repairFromMnemonic("own phrase", "Backed up", "135790", false, "cnBackedUp")
             assertNull(onboardingViewModel.repairPrompt.value)
             // The success screen offers the backup that is left; the repaired account is not
             // offered again.
@@ -1073,7 +1074,7 @@ class OnboardingViewModelTest {
             whenever(backupService.getBackupAccounts()).thenReturn(
                 listOf(jp.co.soramitsu.xbackup.domain.models.BackupAccountMeta("Backed up", "cnBackedUp"))
             )
-            whenever(multiAccInteractor.isAddressValid("cnBackedUp")).thenReturn(true)
+            whenever(multiAccInteractor.backupAddressOrNull("cnBackedUp")).thenReturn("cnBackedUp")
             whenever(multiAccInteractor.backupRestores(listOf("cnBackedUp"))).thenReturn(
                 mapOf(
                     "cnBackedUp" to MultiaccountInteractor.BackupRestore.REPAIRS_READ_ONLY_ACCOUNT
@@ -1102,7 +1103,7 @@ class OnboardingViewModelTest {
             )
             whenever(multiAccInteractor.isRawSeedValid("own seed")).thenReturn(true)
             whenever(multiAccInteractor.addressOfRawSeed("own seed")).thenReturn("cnBackedUp")
-            whenever(multiAccInteractor.importFromRawSeed("own seed", "Backed up"))
+            whenever(multiAccInteractor.importFromRawSeed("own seed", "Backed up", "cnBackedUp"))
                 .thenReturn(jp.co.soramitsu.common.account.SoraAccount("cnBackedUp", "Kept name"))
             onboardingViewModel.onImportAccountSelected(navController, entry)
             onboardingViewModel.onImportPasswordChanged(
@@ -1111,7 +1112,7 @@ class OnboardingViewModelTest {
             onboardingViewModel.onImportContinueClicked(navController)
             testScheduler.advanceUntilIdle()
 
-            org.mockito.kotlin.verify(multiAccInteractor).importFromRawSeed("own seed", "Backed up")
+            org.mockito.kotlin.verify(multiAccInteractor).importFromRawSeed("own seed", "Backed up", "cnBackedUp")
             assertNull(onboardingViewModel.repairPrompt.value)
             // Nothing is left to restore: the account works and is not offered again.
             assertEquals(false, onboardingViewModel.importAccountPasswordState.value?.isImportMoreAvailable)
@@ -1124,7 +1125,7 @@ class OnboardingViewModelTest {
             whenever(backupService.getBackupAccounts()).thenReturn(
                 listOf(jp.co.soramitsu.xbackup.domain.models.BackupAccountMeta("Works", "cnWorks"))
             )
-            whenever(multiAccInteractor.isAddressValid("cnWorks")).thenReturn(true)
+            whenever(multiAccInteractor.backupAddressOrNull("cnWorks")).thenReturn("cnWorks")
             whenever(multiAccInteractor.backupRestores(listOf("cnWorks"))).thenReturn(emptyMap())
 
             onboardingViewModel.onSuccessfulGoogleSignin(navController)
@@ -1220,6 +1221,7 @@ class OnboardingViewModelTest {
                 seed = "",
             )
         )
+        whenever(multiAccInteractor.backupAddressOrNull("cnBackedUp")).thenReturn("cnBackedUp")
         whenever(multiAccInteractor.isMnemonicValid("not a phrase")).thenReturn(false)
         onboardingViewModel.onImportAccountSelected(
             navController,
@@ -1240,7 +1242,7 @@ class OnboardingViewModelTest {
             onboardingViewModel.errorFromResourceLiveData.value,
         )
         org.mockito.kotlin.verify(multiAccInteractor, org.mockito.kotlin.never())
-            .importFromMnemonic(org.mockito.kotlin.any(), org.mockito.kotlin.any())
+            .importFromMnemonic(org.mockito.kotlin.any(), org.mockito.kotlin.any(), org.mockito.kotlin.anyOrNull())
         assertEquals(false, onboardingViewModel.importAccountPasswordState.value?.isLoading)
     }
 
@@ -1254,9 +1256,9 @@ class OnboardingViewModelTest {
         )
     }
 
-    private fun repairOffer(accountExists: Boolean, pinRequired: Boolean) =
+    private fun repairOffer(accountExists: Boolean, pinRequired: Boolean, address: String = "cnBroken") =
         jp.co.soramitsu.feature_account_api.domain.model.WalletRepairAvailableException(
-            address = "cnBroken",
+            address = address,
             accountExists = accountExists,
             pinRequired = pinRequired,
         )
@@ -1328,7 +1330,7 @@ class OnboardingViewModelTest {
             org.mockito.kotlin.verify(multiAccInteractor)
                 .importFromJson("{backup json}", "backup password", "Backed up", "cnBackedUp")
             org.mockito.kotlin.verify(multiAccInteractor, org.mockito.kotlin.never())
-                .importFromMnemonic(org.mockito.kotlin.any(), org.mockito.kotlin.any())
+                .importFromMnemonic(org.mockito.kotlin.any(), org.mockito.kotlin.any(), org.mockito.kotlin.anyOrNull())
         }
 
     @Test
@@ -1343,14 +1345,14 @@ class OnboardingViewModelTest {
         whenever(multiAccInteractor.isRawSeedValid("own seed")).thenReturn(true)
         whenever(multiAccInteractor.addressOfMnemonic("other phrase")).thenReturn("cnOther")
         whenever(multiAccInteractor.addressOfRawSeed("own seed")).thenReturn("cnBackedUp")
-        whenever(multiAccInteractor.importFromRawSeed("own seed", "Backed up"))
+        whenever(multiAccInteractor.importFromRawSeed("own seed", "Backed up", "cnBackedUp"))
             .thenReturn(jp.co.soramitsu.common.account.SoraAccount("cnBackedUp", "Backed up"))
 
         importFromGoogle(googleBackup(types = all, phrase = "other phrase", seed = "own seed"))
 
-        org.mockito.kotlin.verify(multiAccInteractor).importFromRawSeed("own seed", "Backed up")
+        org.mockito.kotlin.verify(multiAccInteractor).importFromRawSeed("own seed", "Backed up", "cnBackedUp")
         org.mockito.kotlin.verify(multiAccInteractor, org.mockito.kotlin.never())
-            .importFromMnemonic(org.mockito.kotlin.any(), org.mockito.kotlin.any())
+            .importFromMnemonic(org.mockito.kotlin.any(), org.mockito.kotlin.any(), org.mockito.kotlin.anyOrNull())
     }
 
     @Test
@@ -1403,7 +1405,7 @@ class OnboardingViewModelTest {
         org.mockito.Mockito.lenient().`when`(backupService.getBackupAccounts())
             .thenReturn(emptyList())
         whenever(multiAccInteractor.isJsonBackupValid("{backup json}")).thenReturn(true)
-        whenever(multiAccInteractor.isAddressValid("cnBackedUp")).thenReturn(true)
+        whenever(multiAccInteractor.backupAddressOrNull("cnBackedUp")).thenReturn("cnBackedUp")
         whenever(
             multiAccInteractor.importFromJson(
                 "{backup json}",

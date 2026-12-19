@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.util.PACKAGE_ID
@@ -83,8 +84,14 @@ fun Toolbar(
             }
         }
 
+        // The token picker keeps both navigation and search accessible at large text sizes.
+        val basic = toolbarState.basic
+        val compactTokenTitle = basic.searchEnabled && basic.title == R.string.choose_token &&
+            LocalDensity.current.fontScale >= 1.5f
         SoramitsuToolbar(
-            state = toolbarState,
+            state = if (compactTokenTitle) {
+                toolbarState.copy(basic = basic.copy(title = R.string.common_currencies))
+            } else toolbarState,
             elevation = elevation.value,
             backgroundColor = backgroundColor,
             tint = tintColor,

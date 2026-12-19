@@ -15,6 +15,7 @@ class TairaTransactionSigner(
     private val credentials: CredentialsRepository,
     private val users: UserRepository,
     private val client: TairaSigningClient = TairaSigningClient(),
+    private val policy: TairaSigningPolicySource,
     private val now: () -> Long = System::currentTimeMillis,
 ) : NexusTransactionSigner {
     private data class Cached(val draft: TairaSigningClient.Draft, val quote: TairaSigningClient.Quote?)
@@ -26,13 +27,22 @@ class TairaTransactionSigner(
 
     /** The drafts are never held while the network is asked: signing must not wait for another draft's quote. */
     override suspend fun quote(request: NexusTransferSigningRequest): NexusTransferFeeQuote {
-        requireRequest(request)
+        val authority = requireRequest(request)
+        val recipient = IrohaAddressCodec.parseAccount(request.recipient, request.network)
+        // Both review and confirm obtain a fresh quote. Reject unsupported keys before auth.
+        try {
+            policy.requireTairaSigning(authority.algorithm, recipient.algorithm)
+        } catch (error: IllegalStateException) {
+            // A previous quote can no longer authorize a signature after admission changes.
+            mutex.withLock { drafts.remove(request) }
+            throw error
+        }
         val draft = mutex.withLock {
             drafts.entries.removeAll { now() >= it.value.draft.createdAt + 80_000 }
             drafts[request]?.draft ?: TairaSigningClient.Draft(
                 authority = request.account.address, recipient = request.recipient,
                 authorityKey = TairaTransferCodec.unhex(request.account.publicKey),
-                recipientKey = TairaTransferCodec.unhex(IrohaAddressCodec.parse(request.recipient, request.network.chainDiscriminant).publicKeyHex),
+                recipientKey = TairaTransferCodec.unhex(recipient.publicKeyHex),
                 amount = request.amount, createdAt = now(), nonce = (random.nextInt().toLong() and 0xffffffffL).coerceAtLeast(1),
             ).also {
                 if (drafts.size >= 8) drafts.remove(drafts.keys.first())
@@ -43,7 +53,7 @@ class TairaTransactionSigner(
             val derived = derive(request)
             try {
                 client.quote(draft) { message ->
-                    try { TairaTransferCodec.sign(derived.privateKeySeed, message) }
+                    try { TairaTransferCodec.sign(derived, message) }
                     finally { derived.destroy() }
                 }
             } finally { derived.destroy() }
@@ -72,7 +82,7 @@ class TairaTransactionSigner(
         val message = TairaTransferCodec.signingMessage(payload)
         val derived = derive(request)
         val signature = try {
-            TairaTransferCodec.sign(derived.privateKeySeed, message)
+            TairaTransferCodec.sign(derived, message)
         } finally { derived.destroy() }
         NexusSignedTransaction(
             TairaTransferCodec.envelope(payload, signature, derived.publicKey),
@@ -87,13 +97,16 @@ class TairaTransactionSigner(
         fee = quote.total, quoteIdentity = quote.identity, validUntilBlock = null,
     )
 
-    private fun requireRequest(request: NexusTransferSigningRequest) {
+    private fun requireRequest(request: NexusTransferSigningRequest): IrohaAddressCodec.Parsed {
         check(isQualifiedFor(request.network)) { "TAIRA_SIGNER_WRONG_NETWORK" }
         check(request.account.networkId == WalletNetworkId.TAIRA.wireId && request.account.enabled &&
-            request.account.derivationVersion == 1 && request.account.derivationPath == NexusNetworks.taira.derivationPath)
+            request.account.derivationVersion == 1)
         check(request.assetDefinitionId == TairaTestnetContract.XOR_ASSET_DEFINITION_ID)
         check(TairaTransferCodec.canonicalQuantity(request.amount) == request.amount)
-        check(IrohaAddressCodec.parse(request.account.address, request.network.chainDiscriminant).publicKeyHex == request.account.publicKey)
+        val parsed = IrohaAddressCodec.parseAccount(request.account.address, request.network)
+        check(parsed.publicKeyHex == request.account.publicKey &&
+            parsed.algorithm.path(request.network.derivationProfile) == request.account.derivationPath)
+        return parsed
     }
 
     private suspend fun derive(request: NexusTransferSigningRequest): IrohaKeyDerivation.DerivedAccount {

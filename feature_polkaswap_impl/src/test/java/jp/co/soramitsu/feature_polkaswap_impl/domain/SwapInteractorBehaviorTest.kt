@@ -62,16 +62,16 @@ class SwapInteractorBehaviorTest {
 
     @Test fun `input quote maximizes output and preserves route and minimum received`() = runTest {
         discover()
-        coEvery { subscription.getSwapQuote("xor", "val", any(), WithDesired.INPUT, emptyList(), xor, 0) } returns SwapQuote(BigDecimal("20.00"))
-        coEvery { subscription.getSwapQuote("xor", "val", any(), WithDesired.INPUT, emptyList(), xor, 1) } returns SwapQuote(BigDecimal("25.00"), listOf("xor", "missing", "val"))
+        coEvery { subscription.getSwapQuote(xor, valToken, any(), WithDesired.INPUT, emptyList(), 0) } returns SwapQuote(BigDecimal("20.00"))
+        coEvery { subscription.getSwapQuote(xor, valToken, any(), WithDesired.INPUT, emptyList(), 1) } returns SwapQuote(BigDecimal("25.00"), listOf("xor", "missing", "val"))
         coEvery { assets.getToken("xor") } returns xor
         coEvery { assets.getToken("val") } returns valToken
         coEvery { assets.getToken("missing") } returns null
         val result = checkNotNull(quote())
         assertEquals(secondDex, result.dex)
         assertEquals(BigDecimal("25.00"), result.amount)
-        assertEquals(BigDecimal("0.40"), result.per1)
-        assertEquals(BigDecimal("2.50"), result.per2)
+        assertEquals(0, result.per1.compareTo(BigDecimal("0.40")))
+        assertEquals(0, result.per2.compareTo(BigDecimal("2.50")))
         assertEquals(0, result.minmax.compareTo(BigDecimal("24.75")))
         assertEquals(listOf("XOR", "VAL"), result.swapRoute)
         assertEquals(fee, result.networkFee)
@@ -79,8 +79,8 @@ class SwapInteractorBehaviorTest {
 
     @Test fun `output quote minimizes required input and adds slippage allowance`() = runTest {
         discover()
-        coEvery { subscription.getSwapQuote(any(), any(), any(), WithDesired.OUTPUT, any(), any(), 0) } returns SwapQuote(BigDecimal("20.00"))
-        coEvery { subscription.getSwapQuote(any(), any(), any(), WithDesired.OUTPUT, any(), any(), 1) } returns SwapQuote(BigDecimal("25.00"))
+        coEvery { subscription.getSwapQuote(xor, valToken, any(), WithDesired.OUTPUT, any(), 0) } returns SwapQuote(BigDecimal("20.00"))
+        coEvery { subscription.getSwapQuote(xor, valToken, any(), WithDesired.OUTPUT, any(), 1) } returns SwapQuote(BigDecimal("25.00"))
         val result = checkNotNull(quote(WithDesired.OUTPUT))
         assertEquals(dex, result.dex)
         assertEquals(BigDecimal("20.00"), result.amount)
@@ -88,18 +88,54 @@ class SwapInteractorBehaviorTest {
         assertNull(result.swapRoute)
     }
 
+    @Test fun `missing fee stays unavailable and the next request retries`() = runTest {
+        coEvery { extrinsic.calcSwapNetworkFee(xor, "owner") } returns null andThen fee
+        val failure = runCatching { subject.fetchSwapNetworkFee(xor) }.exceptionOrNull()
+        assertTrue(failure is IllegalStateException)
+        assertEquals(fee, subject.fetchSwapNetworkFee(xor))
+        assertEquals(fee, subject.fetchSwapNetworkFee(xor))
+        coVerify(exactly = 2) { extrinsic.calcSwapNetworkFee(xor, "owner") }
+    }
+
+    @Test fun `whole amounts preserve fractional exchange rates`() = runTest {
+        discover()
+        coEvery { subscription.getSwapQuote(any(), any(), any(), any(), any(), any()) } returns SwapQuote(BigDecimal("25"))
+        val result = checkNotNull(subject.calcDetails(xor, valToken, xor, BigDecimal.TEN, WithDesired.INPUT, 1.0))
+        assertEquals(0, result.per1.compareTo(BigDecimal("0.4")))
+        assertEquals(0, result.per2.compareTo(BigDecimal("2.5")))
+    }
+
+    @Test fun `slippage limits stay within tolerance in whole units of the quoted token`() = runTest {
+        discover()
+        val token = valToken.copy(precision = 2)
+        coEvery { subscription.getSwapQuote(any(), any(), any(), any(), any(), any()) } returns SwapQuote(BigDecimal("1.23"))
+        val input = checkNotNull(subject.calcDetails(xor, token, xor, BigDecimal.ONE, WithDesired.INPUT, 1.0))
+        assertEquals(BigDecimal("1.22"), input.minmax)
+        val output = checkNotNull(
+            subject.calcDetails(xor.copy(precision = 2), valToken, xor, BigDecimal.ONE, WithDesired.OUTPUT, 1.0)
+        )
+        assertEquals(BigDecimal("1.24"), output.minmax)
+    }
+
+    @Test fun `slippage cannot reduce a one unit output to a zero minimum`() = runTest {
+        discover()
+        val smallest = BigDecimal("0.000000000000000001")
+        coEvery { subscription.getSwapQuote(any(), any(), any(), any(), any(), any()) } returns SwapQuote(smallest)
+        assertEquals(smallest, checkNotNull(quote()).minmax)
+    }
+
     @Test fun `explicit market only queries DEXes supporting that market`() = runTest {
         discover(); subject.setSwapMarket(Market.XYK)
-        coEvery { subscription.getSwapQuote(any(), any(), any(), any(), listOf(Market.XYK), xor, 0) } returns SwapQuote(BigDecimal.ONE)
+        coEvery { subscription.getSwapQuote(any(), any(), any(), any(), listOf(Market.XYK), 0) } returns SwapQuote(BigDecimal.ONE)
         assertEquals(dex, quote()?.dex)
         assertEquals(Market.XYK, subject.observeSelectedMarket().first())
-        coVerify(exactly = 0) { subscription.getSwapQuote(any(), any(), any(), any(), any(), any(), 1) }
+        coVerify(exactly = 0) { subscription.getSwapQuote(any(), any(), any(), any(), any(), 1) }
     }
 
     @Test fun `missing and zero quotes yield no executable swap`() = runTest {
         discover()
-        coEvery { subscription.getSwapQuote(any(), any(), any(), any(), any(), any(), 0) } returns null
-        coEvery { subscription.getSwapQuote(any(), any(), any(), any(), any(), any(), 1) } returns SwapQuote(BigDecimal.ZERO)
+        coEvery { subscription.getSwapQuote(any(), any(), any(), any(), any(), 0) } returns null
+        coEvery { subscription.getSwapQuote(any(), any(), any(), any(), any(), 1) } returns SwapQuote(BigDecimal.ZERO)
         assertNull(quote())
         coVerify(exactly = 0) { extrinsic.calcSwapNetworkFee(any(), any()) }
     }
@@ -113,6 +149,20 @@ class SwapInteractorBehaviorTest {
         assertEquals(setOf(Market.SMART, Market.XYK), subject.fetchAvailableSources("xor", "val"))
         assertEquals(Market.SMART, subject.observeSelectedMarket().first())
         coVerify(exactly = 0) { subscription.getAvailableSources(any(), any(), 1) }
+    }
+
+    @Test fun `fixed output requires the maximum sold plus any fee charged to the pay token`() {
+        val estimate = BigDecimal("2.00")
+        val details = SwapDetails(estimate, BigDecimal.ONE, BigDecimal.ONE, BigDecimal("2.02"), fee, dex)
+        fun check(pay: Token, balance: String) = subject.checkSwapBalances(
+            pay, BigDecimal(balance), estimate, fee, if (pay.id == xor.id) BigDecimal(balance) else fee, xor,
+            if (pay.id == xor.id) valToken else xor, BigDecimal.ZERO, estimate, WithDesired.OUTPUT, details,
+        )
+
+        assertEquals(valToken, check(valToken, "2.01"))
+        assertNull(check(valToken, "2.02"))
+        assertEquals(xor, check(xor, "2.02"))
+        assertNull(check(xor, "2.03"))
     }
 
     @Test fun `balance checks distinguish input shortfall from fee shortfall and output funded fees`() {

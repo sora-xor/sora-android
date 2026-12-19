@@ -41,9 +41,12 @@ import jp.co.soramitsu.feature_blockexplorer_api.domain.TransactionHistoryHandle
 import jp.co.soramitsu.feature_polkaswap_api.domain.interfaces.PoolsInteractor
 import jp.co.soramitsu.feature_polkaswap_api.launcher.PolkaswapRouter
 import jp.co.soramitsu.feature_wallet_api.launcher.WalletRouter
+import jp.co.soramitsu.test_data.TestAccounts
 import jp.co.soramitsu.test_data.TestAssets
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -76,9 +79,14 @@ class AssetDetailsViewModelTest {
     @get:Rule
     var mainCoroutineRule = MainCoroutineRule()
 
-    private val assetsInteractor = mockk<AssetsInteractor>()
+    private val accounts = MutableStateFlow(TestAccounts.soraAccount)
+    private val assetsInteractor = mockk<AssetsInteractor>().also {
+        every { it.flowCurSoraAccount() } returns accounts
+        coEvery { it.getCurSoraAccount() } answers { accounts.value }
+    }
     private val resourceManager = mockk<ResourceManager>().also {
         every { it.getString(R.string.asset_details_your_pools) } returns "Your %s pools"
+        every { it.getString(R.string.balance_unavailable) } returns "Balance unavailable"
         every { it.getString(R.string.send_locked_balance_note) } returns "%1\$s is locked"
     }
     private val poolsInteractor = mockk<PoolsInteractor>().also {
@@ -132,6 +140,140 @@ class AssetDetailsViewModelTest {
         redeemable = BigDecimal.ZERO,
         unbonding = BigDecimal.ZERO,
     )
+
+    @Test
+    fun `an older XOR refresh cannot replace a newer zero balance`() = runTest {
+        val slow = CompletableDeferred<XorAssetBalance>()
+        coEvery { assetsInteractor.getXorBalance(any()) } coAnswers { slow.await() }
+        val model = viewModel(allLocked)
+        runCurrent()
+        coEvery { assetsInteractor.getXorBalance(any()) } returns liveBreakdown("0", "2")
+        model.onPullToRefresh()
+        runCurrent()
+        assertEquals("2 XOR", model.state.state.frozenBalance)
+        slow.complete(liveBreakdown("90", "5"))
+        advanceUntilIdle()
+        assertEquals("0 XOR", model.state.state.transferableBalance)
+        assertEquals("2 XOR", model.state.state.frozenBalance)
+        assertFalse(model.state.state.isTransferableBalanceAvailable)
+    }
+
+    @Test
+    fun `a delayed token lookup cannot overwrite a later balance`() = runTest {
+        val asset = TestAssets.valAsset(BigDecimal.ONE)
+        val model = viewModel(asset)
+        advanceUntilIdle()
+        val slow = CompletableDeferred<Asset>()
+        coEvery { assetsInteractor.getAssetOrThrow(any()) } coAnswers { slow.await() }
+        model.onPullToRefresh()
+        runCurrent()
+        coEvery { assetsInteractor.getAssetOrThrow(any()) } returns TestAssets.valAsset(BigDecimal.TEN)
+        model.onPullToRefresh()
+        runCurrent()
+        slow.complete(asset)
+        advanceUntilIdle()
+        assertEquals("10 VAL", model.state.state.transferableBalance)
+    }
+
+    @Test
+    fun `switching wallets clears old balances and the open breakdown before the new read`() = runTest {
+        coEvery { assetsInteractor.getXorBalance(any()) } returns liveBreakdown("70", "5")
+        val model = viewModel(allLocked)
+        advanceUntilIdle()
+        model.onBalanceClick()
+        runCurrent()
+        assertNotNull(model.state.state.xorBalance)
+        val next = CompletableDeferred<XorAssetBalance>()
+        coEvery { assetsInteractor.getXorBalance(any()) } coAnswers { next.await() }
+        accounts.value = TestAccounts.soraAccount2
+        runCurrent()
+        assertTrue(model.state.loading)
+        assertEquals("", model.state.state.transferableBalance)
+        assertFalse(model.state.state.isTransferableBalanceAvailable)
+        assertNull(model.state.state.xorBalance)
+        assertNull(model.state.state.frozenBalance)
+        next.complete(liveBreakdown("9", "1"))
+        advanceUntilIdle()
+        assertFalse(model.state.loading)
+        assertEquals("9 XOR", model.state.state.transferableBalance)
+    }
+
+    @Test
+    fun `a slow XOR read cannot replace the selected wallet after a switch`() = runTest {
+        val old = CompletableDeferred<XorAssetBalance>()
+        coEvery { assetsInteractor.getXorBalance(any()) } coAnswers { old.await() }
+        val model = viewModel(allLocked)
+        runCurrent()
+        coEvery { assetsInteractor.getXorBalance(any()) } returns liveBreakdown("3", "1")
+        accounts.value = TestAccounts.soraAccount2
+        runCurrent()
+        old.complete(liveBreakdown("80", "7"))
+        advanceUntilIdle()
+        assertEquals("3 XOR", model.state.state.transferableBalance)
+        model.onBalanceClick()
+        assertEquals("1 XOR", model.state.state.xorBalance?.locked)
+    }
+
+    @Test
+    fun `a stalled local asset lookup also ends with an unavailable balance`() = runTest {
+        val model = viewModel(TestAssets.valAsset(BigDecimal.ONE))
+        advanceUntilIdle()
+        coEvery { assetsInteractor.getAssetOrThrow(any()) } coAnswers { awaitCancellation() }
+        model.onPullToRefresh()
+        advanceTimeBy(AssetDetailsViewModel.XOR_BREAKDOWN_READ_TIMEOUT_MILLIS + 1)
+        runCurrent()
+        assertFalse(model.state.loading)
+        assertFalse(model.state.state.isTransferableBalanceAvailable)
+        assertEquals("Balance unavailable", model.state.state.transferableBalance)
+    }
+
+    @Test
+    fun `a failed asset lookup stops loading and retry can recover`() = runTest {
+        val asset = TestAssets.valAsset(BigDecimal.ONE)
+        val model = viewModel(asset)
+        advanceUntilIdle()
+        coEvery { assetsInteractor.getAssetOrThrow(any()) } throws NoSuchElementException()
+        model.onPullToRefresh()
+        advanceUntilIdle()
+        assertFalse(model.state.loading)
+        assertFalse(model.state.state.isTransferableBalanceAvailable)
+        assertEquals("Balance unavailable", model.state.state.transferableBalance)
+        coEvery { assetsInteractor.getAssetOrThrow(any()) } returns asset
+        model.onPullToRefresh()
+        advanceUntilIdle()
+        assertEquals("1 VAL", model.state.state.transferableBalance)
+        assertTrue(model.state.state.isTransferableBalanceAvailable)
+    }
+
+    @Test
+    fun `the open XOR breakdown follows a refreshed card`() = runTest {
+        coEvery { assetsInteractor.getXorBalance(any()) } returns liveBreakdown("20", "5")
+        val model = viewModel(allLocked)
+        advanceUntilIdle()
+        model.onBalanceClick()
+        runCurrent()
+        assertEquals("5 XOR", model.state.state.xorBalance?.frozen)
+        coEvery { assetsInteractor.getXorBalance(any()) } returns liveBreakdown("6", "2", "3")
+        model.onPullToRefresh()
+        advanceUntilIdle()
+        assertEquals("2 XOR", model.state.state.xorBalance?.locked)
+        assertEquals("3 XOR", model.state.state.xorBalance?.reserved)
+        assertEquals(model.state.state.frozenBalance, model.state.state.xorBalance?.frozen)
+    }
+
+    @Test
+    fun `opening and closing the XOR breakdown needs no second asset lookup`() = runTest {
+        coEvery { assetsInteractor.getXorBalance(any()) } returns liveBreakdown("20", "5")
+        val model = viewModel(allLocked)
+        advanceUntilIdle()
+        model.onBalanceClick()
+        advanceUntilIdle()
+        assertNotNull(model.state.state.xorBalance)
+        model.onBalanceClick()
+        advanceUntilIdle()
+        assertNull(model.state.state.xorBalance)
+        coVerify(exactly = 1) { assetsInteractor.getAssetOrThrow(any()) }
+    }
 
     @Test
     fun `an account whose XOR is all locked sees the frozen amount, the reason and the breakdown`() =

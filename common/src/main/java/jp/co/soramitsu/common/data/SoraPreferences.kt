@@ -76,6 +76,25 @@ class SoraPreferences(
         }
     }
 
+    /** The three encrypted components become visible in the same DataStore transaction. */
+    internal suspend fun putSigningKey(
+        suffix: String,
+        privateKey: String,
+        publicKey: String,
+        nonce: String,
+    ) {
+        dataStore.edit { preferences ->
+            preferences[stringPreferencesKey(WalletPreferenceKeys.PRIVATE_KEY + suffix)] = privateKey
+            preferences[stringPreferencesKey(WalletPreferenceKeys.PUBLIC_KEY + suffix)] = publicKey
+            preferences[stringPreferencesKey(WalletPreferenceKeys.KEY_NONCE + suffix)] = nonce
+        }
+    }
+
+    internal suspend fun stringSnapshot(): (String) -> String {
+        val snapshot = dataStore.data.first()
+        return { field -> snapshot[stringPreferencesKey(field)].orEmpty() }
+    }
+
     /** Read and replace one string in a single DataStore transaction. Null deletes the key. */
     suspend fun updateString(field: String, transform: (String?) -> String?) {
         val key = stringPreferencesKey(field)

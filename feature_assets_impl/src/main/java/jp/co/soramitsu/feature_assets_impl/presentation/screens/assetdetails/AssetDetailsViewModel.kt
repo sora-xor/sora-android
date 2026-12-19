@@ -61,10 +61,14 @@ import jp.co.soramitsu.feature_wallet_api.domain.interfaces.HashiBridgeAssets
 import jp.co.soramitsu.feature_wallet_api.launcher.WalletRouter
 import jp.co.soramitsu.sora.substrate.runtime.SubstrateOptionsProvider
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -99,13 +103,58 @@ class AssetDetailsViewModel @AssistedInject constructor(
     internal var state by mutableStateOf(AssetCardState(true, emptyAssetCardState))
         private set
 
-    private var xorAssetBalance: XorAssetBalance? = null
+    private var frozenDetails: FrozenXorDetailsModel? = null
+    private var walletId: String? = null
+    private var walletJob: Job? = null
+    private var balanceJob: Job? = null
+    private var activitiesJob: Job? = null
+    private var poolsJob: Job? = null
 
     init {
         _toolbarState.value = initSmallTitle2(
             title = "",
         )
-        viewModelScope.launch {
+        observeWallet()
+        // A transaction of this asset that is still waiting for confirmation is listed here as
+        // well, and the list follows it when the background status check resolves it.
+        transactionHistoryHandler.flowLocalTransactions()
+            .catch { }
+            .onEach { refreshActivities() }
+            .launchIn(viewModelScope)
+        if (hashiBridgeAssets.supported) {
+            viewModelScope.launch {
+                // This page is the SORA network's asset page; Nexus and Taira have their own.
+                val registered = hashiBridgeAssets.isRegistered(assetId)
+                state = state.copy(state = state.state.copy(bridgeAvailable = registered))
+            }
+        }
+    }
+
+    private fun observeWallet() {
+        walletJob?.cancel()
+        walletJob = assetsInteractor.flowCurSoraAccount()
+            .onStart { emit(assetsInteractor.getCurSoraAccount()) }
+            .distinctUntilChangedBy { it.substrateAddress }
+            .onEach { account ->
+                if (walletId != account.substrateAddress) {
+                    walletId = account.substrateAddress
+                    frozenDetails = null
+                    state = AssetCardState(true, emptyAssetCardState.copy(bridgeAvailable = state.state.bridgeAvailable))
+                    observePools()
+                }
+                getBalance(account.substrateAddress)
+                refreshActivities()
+            }
+            .catch { error ->
+                balanceJob?.cancel()
+                balanceUnavailable(error)
+            }
+            .launchIn(viewModelScope)
+    }
+
+    private fun observePools() {
+        poolsJob?.cancel()
+        poolsJob = viewModelScope.launch {
             poolsInteractor.subscribePoolsCacheOfCurAccount()
                 .catch { onError(it) }
                 .collectLatest {
@@ -121,37 +170,27 @@ class AssetDetailsViewModel @AssistedInject constructor(
                     )
                 }
         }
-        // A transaction of this asset that is still waiting for confirmation is listed here as
-        // well, and the list follows it when the background status check resolves it.
-        transactionHistoryHandler.flowLocalTransactions()
-            .catch { }
-            .onEach { refreshActivities() }
-            .launchIn(viewModelScope)
-        onPullToRefresh()
-        if (hashiBridgeAssets.supported) {
-            viewModelScope.launch {
-                // This page is the SORA network's asset page; Nexus and Taira have their own.
-                val registered = hashiBridgeAssets.isRegistered(assetId)
-                state = state.copy(state = state.state.copy(bridgeAvailable = registered))
-            }
-        }
     }
 
-    private fun getBalance() {
-        state = state.copy(
-            loading = true,
-        )
-        viewModelScope.launch {
-            tryCatch {
-                val asset = assetsInteractor.getAssetOrThrow(assetId)
+    private fun getBalance(address: String) {
+        balanceJob?.cancel()
+        state = state.copy(loading = true)
+        balanceJob = viewModelScope.launch {
+            try {
+                val asset = withTimeoutOrNull(XOR_BREAKDOWN_READ_TIMEOUT_MILLIS) {
+                    assetsInteractor.getAssetOrThrow(assetId)
+                } ?: error("Asset lookup timed out")
+                ensureActive()
                 val isXor = asset.token.id == SubstrateOptionsProvider.feeAssetId
-                if (isXor) {
-                    // Whatever the transferable amount is. An account whose XOR is all locked
-                    // has nothing transferable, and it is the one that most needs to see where
-                    // its XOR is: skipping the breakdown for it showed "Frozen 0".
-                    xorAssetBalance = readXorBreakdown(asset)
+                // Even an account with no transferable XOR can have frozen funds.
+                val xorBalance = if (isXor) readXorBreakdown(asset) else null
+                val selected = assetsInteractor.getCurSoraAccount().substrateAddress
+                ensureActive()
+                if (selected != address) {
+                    observeWallet()
+                    return@launch
                 }
-                val xorBalance = xorAssetBalance?.takeIf { isXor }
+                frozenDetails = xorBalance?.let { asset.token.frozenDetails(it) }
                 // For XOR every amount on the card comes from the one breakdown, so that the
                 // liquid and the frozen amount always add up to what the account holds.
                 val transferable = xorBalance?.transferable ?: asset.balance.transferable
@@ -187,6 +226,7 @@ class AssetDetailsViewModel @AssistedInject constructor(
                             )
                         },
                         frozenBalanceFiat = xorBalance?.let { asset.token.valueOrEmpty(it.frozen) },
+                        xorBalance = if (state.state.xorBalance == null) null else frozenDetails,
                         lockedNote = xorBalance?.locked
                             ?.takeIf { it > BigDecimal.ZERO }
                             ?.let { locked ->
@@ -201,8 +241,30 @@ class AssetDetailsViewModel @AssistedInject constructor(
                         isTransferableBalanceAvailable = transferable > BigDecimal.ZERO,
                     )
                 )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                ensureActive()
+                balanceUnavailable(error)
             }
         }
+    }
+
+    private fun balanceUnavailable(error: Throwable) {
+        onBackgroundError(error)
+        frozenDetails = null
+        state = AssetCardState(
+            loading = false,
+            state = state.state.copy(
+                transferableBalance = resourceManager.getString(R.string.balance_unavailable),
+                transferableBalanceFiat = "",
+                frozenBalance = null,
+                frozenBalanceFiat = null,
+                xorBalance = null,
+                lockedNote = null,
+                isTransferableBalanceAvailable = false,
+            ),
+        )
     }
 
     /**
@@ -225,14 +287,20 @@ class AssetDetailsViewModel @AssistedInject constructor(
     }
 
     fun onPullToRefresh() {
-        getBalance()
+        val address = walletId
+        if (address == null || walletJob?.isActive != true) {
+            observeWallet()
+            return
+        }
+        getBalance(address)
         refreshActivities()
     }
 
     private fun refreshActivities() {
-        viewModelScope.launch {
+        activitiesJob?.cancel()
+        activitiesJob = viewModelScope.launch {
             // A failed read keeps the list as it is; it is read again on the next refresh.
-            tryCatch {
+            guarded {
                 val events =
                     withContext(coroutineManager.io) {
                         transactionHistoryHandler.getCachedEvents(TX_HISTORY_COUNT, assetId)
@@ -280,63 +348,32 @@ class AssetDetailsViewModel @AssistedInject constructor(
     }
 
     fun onBalanceClick() {
-        viewModelScope.launch {
-            val token = assetsInteractor.getAssetOrThrow(assetId).token
-            val xorBalance = xorAssetBalance
-            val curState = state
-            if (!curState.loading && xorBalance != null) {
-                if (curState.state.xorBalance == null) {
-                    state = curState.copy(
-                        state = curState.state.copy(
-                            xorBalance = FrozenXorDetailsModel(
-                                token.printBalance(
-                                    xorBalance.frozen,
-                                    numbersFormatter,
-                                    AssetHolder.ROUNDING,
-                                ),
-                                token.valueOrEmpty(xorBalance.frozen),
-                                token.printBalance(
-                                    xorBalance.bonded,
-                                    numbersFormatter,
-                                    AssetHolder.ROUNDING,
-                                ),
-                                token.valueOrEmpty(xorBalance.bonded),
-                                token.printBalance(
-                                    xorBalance.locked,
-                                    numbersFormatter,
-                                    AssetHolder.ROUNDING,
-                                ),
-                                token.valueOrEmpty(xorBalance.locked),
-                                token.printBalance(
-                                    xorBalance.reserved,
-                                    numbersFormatter,
-                                    AssetHolder.ROUNDING,
-                                ),
-                                token.valueOrEmpty(xorBalance.reserved),
-                                token.printBalance(
-                                    xorBalance.redeemable,
-                                    numbersFormatter,
-                                    AssetHolder.ROUNDING,
-                                ),
-                                token.valueOrEmpty(xorBalance.redeemable),
-                                token.printBalance(
-                                    xorBalance.unbonding,
-                                    numbersFormatter,
-                                    AssetHolder.ROUNDING,
-                                ),
-                                token.valueOrEmpty(xorBalance.unbonding),
-                            )
-                        )
-                    )
-                } else {
-                    state = state.copy(
-                        state = state.state.copy(
-                            xorBalance = null
-                        )
-                    )
-                }
-            }
+        val shown = state.state.xorBalance
+        val details = when {
+            shown != null -> null
+            state.loading -> return
+            else -> frozenDetails ?: return
         }
+        state = state.copy(state = state.state.copy(xorBalance = details))
+    }
+
+    /** All fields use the same token, price and balance as the card. */
+    private fun Token.frozenDetails(balance: XorAssetBalance): FrozenXorDetailsModel {
+        fun amount(value: BigDecimal) = printBalance(value, numbersFormatter, AssetHolder.ROUNDING)
+        return FrozenXorDetailsModel(
+            frozen = amount(balance.frozen),
+            frozenFiat = valueOrEmpty(balance.frozen),
+            bonded = amount(balance.bonded),
+            bondedFiat = valueOrEmpty(balance.bonded),
+            locked = amount(balance.locked),
+            lockedFiat = valueOrEmpty(balance.locked),
+            reserved = amount(balance.reserved),
+            reservedFiat = valueOrEmpty(balance.reserved),
+            redeemable = amount(balance.redeemable),
+            redeemableFiat = valueOrEmpty(balance.redeemable),
+            unbonding = amount(balance.unbonding),
+            unbondingFiat = valueOrEmpty(balance.unbonding),
+        )
     }
 
     /**

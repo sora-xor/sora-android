@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="common_akkadian">Bahasa Akkadia Lama</string>
-    <string name="wallet_transaction_status_unknown">Status penghantaran tidak diketahui</string>
+    <string name="wallet_transaction_status_unknown">Belum disahkan</string>
     <string name="networks_title">Rangkaian</string>
     <string name="network_history_counterparty">Alamat · %1$s</string>
     <string name="network_history_transaction_hash">Transaksi · %1$s</string>
@@ -38,7 +38,7 @@
     <string name="wallet_technical_details">Butiran teknikal</string>
     <string name="wallet_hide_details">Sembunyikan butiran teknikal</string>
     <string name="wallet_receive_notice">Hanya hantar aset di %1$s ke alamat ini.</string>
-    <string name="wallet_submission_uncertain">Rangkaian belum mengesahkan hasilnya. Semak Aktiviti sebelum menghantar lagi agar pemindahan tidak terjadi dua kali.</string>
+    <string name="wallet_submission_uncertain">Semak Aktiviti dan jangan hantar semula.</string>
     <string name="wallet_pending_notice">Pemindahan anda telah dihantar. Statusnya akan dikemas kini di Aktiviti. Jangan hantar semula selama menunggu pengesahan.</string>
     <string name="wallet_submission_failed">Pemindahan tidak selesai. Semak Aktiviti sebelum mencuba lagi.</string>
     <string name="wallet_google_explanation">Pulihkan sandaran yang disulitkan daripada Google Drive, atau cipta dompet dengan sandaran Google Drive yang dilindungi kata laluan.</string>

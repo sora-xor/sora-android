@@ -154,6 +154,16 @@ class SendRecipientTest {
     }
 
     @Test
+    fun `a network that disappears is no longer offered for a pasted address`() {
+        form()
+        model.paste(taira)
+        model.update(rules(others = emptyList()))
+        assertEquals(taira, state.text)
+        assertEquals(SendRecipientNotice.NotAnAddress, state.notice)
+        assertTrue(accepted.isEmpty())
+    }
+
+    @Test
     fun `on the other network it is SORA2's address that is named, also inside its payment request`() {
         val request = "substrate:$friend:0xkey:Friend:0xtoken:5"
         for (text in listOf(friend, request)) {
@@ -246,6 +256,50 @@ class SendRecipientTest {
     }
 
     @Test
+    fun `a tap on a row that became the wallet itself is ignored`() {
+        model.start(rules(ownAddress = null))
+        model.suggest(listOf(SendRecipientRow(own)))
+        assertEquals(own, state.rows.single().address)
+        model.update(rules())
+        model.pick(own)
+        assertNull(state.chosen)
+        assertTrue(accepted.isEmpty())
+    }
+
+    @Test
+    fun `an earlier row cannot replace a newer search or selection`() {
+        form()
+        model.edit("sav")
+        model.pick(friend)
+        assertNull(state.chosen)
+        assertEquals("sav", state.text)
+        model.pick(savings)
+        model.pick(friend)
+        assertEquals(savings, state.chosen?.address)
+        assertEquals(listOf(savings), accepted)
+    }
+
+    @Test
+    fun `a name typed before its wallet arrives is a match once loaded`() {
+        model.start(rules())
+        model.edit("savi")
+        model.suggest(listOf(SendRecipientRow(savings, "Savings")))
+        assertEquals(savings, state.rows.single().address)
+        assertNull(state.notice)
+        assertTrue(accepted.isEmpty())
+    }
+
+    @Test
+    fun `dismissing the keyboard leaves a matching wallet search usable without an address error`() {
+        form()
+        model.edit("savi")
+        model.leave()
+        assertNull(state.notice)
+        assertEquals(savings, state.rows.single().address)
+        assertTrue(accepted.isEmpty())
+    }
+
+    @Test
     fun `taking the choice back empties the field and brings the people back`() {
         form()
         model.paste(friend)
@@ -276,6 +330,16 @@ class SendRecipientTest {
         assertEquals(listOf(request), requests)
         assertNull(state.chosen)
         assertNull(state.notice)
+    }
+
+    @Test
+    fun `dismissing the keyboard does not resubmit the request being read`() {
+        form()
+        val request = "substrate:$friend:0xkey:Friend:0xtoken:5"
+        model.edit(request)
+        model.leave()
+        assertEquals(listOf(request), requests)
+        assertNull(state.chosen)
     }
 
     @Test

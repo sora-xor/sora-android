@@ -937,6 +937,201 @@ class AddLiquidityViewModelTest {
 
     private fun confirmButton() = viewModel.addState.value.confirm.btnState
 
+    @Test fun dustOrMalformedSlippageDoesNotStartAnEstimateAndStaysEditable() = runTest {
+        readyToConfirm()
+        org.mockito.Mockito.clearInvocations(poolsInteractor)
+        val one = BigDecimal("0.000000000000000001")
+        viewModel.onAmount1Change(one)
+        advanceUntilIdle()
+        assertEquals(0, one.compareTo(viewModel.addState.value.assetState1!!.amount))
+        assertFalse(viewModel.addState.value.btnState.enabled)
+        confirm()
+        viewModel.slippageChanged(Double.NaN)
+        assertTrue(viewModel.stateSlippage.value.isFinite())
+        viewModel.onAmount1Change(BigDecimal("0.5"))
+        advanceUntilIdle()
+        assertFalse(viewModel.addState.value.btnState.enabled)
+        confirm()
+        verify(poolsInteractor, never()).calcLiquidityDetails(
+            any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()
+        )
+        verifyNothingSigned()
+        viewModel.slippageChanged(0.5)
+        advanceUntilIdle()
+        assertTrue(viewModel.addState.value.btnState.enabled)
+        assertEquals(0, BigDecimal("0.5").compareTo(viewModel.addState.value.assetState1!!.amount))
+    }
+
+    private fun assertNoSupplyEstimate() {
+        val state = viewModel.addState.value
+        assertEquals("", state.prices.fee)
+        assertEquals("", state.prices.pair1Value)
+        assertEquals("", state.prices.pair2Value)
+        assertEquals("", state.estimated.shareOfPool)
+        assertEquals("", state.estimated.token1Value)
+        assertEquals("", state.estimated.token2Value)
+        assertEquals(null, state.estimateUnavailable)
+        assertFalse(state.btnState.enabled)
+    }
+
+    @Test fun invalidEditHidesTheQuoteButMaxStillReservesTheFee() = runTest {
+        val fee = BigDecimal("0.1")
+        given(poolsInteractor.calcLiquidityDetails(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+            .willReturn(LIQUIDITY_DETAILS.copy(networkFee = fee))
+        readyToConfirm()
+        assertTrue(viewModel.addState.value.prices.fee.isNotBlank())
+        assertTrue(viewModel.addState.value.estimated.shareOfPool.isNotBlank())
+        viewModel.onAmount1Change(BigDecimal("0.000000000000000001"))
+        assertNoSupplyEstimate()
+        advanceUntilIdle()
+        assertNoSupplyEstimate()
+        viewModel.optionSelected(100)
+        advanceUntilIdle()
+        assertEquals(0, (BigDecimal.ONE - fee).compareTo(viewModel.addState.value.assetState1!!.amount))
+        assertTrue(viewModel.addState.value.prices.fee.isNotBlank())
+        assertTrue(viewModel.addState.value.btnState.enabled)
+    }
+
+    @Test fun clearingTheSecondSideOfANewPoolKeepsBothFieldsEditable() = runTest {
+        given(poolsInteractor.isPairEnabled(XOR_ASSET.token.id, VAL_ASSET.token.id)).willReturn(flowOf(false))
+        given(poolsInteractor.isPairPresentedInNetwork(XOR_ASSET.token.id, VAL_ASSET.token.id)).willReturn(flowOf(false))
+        given(poolsInteractor.calcLiquidityDetails(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+            .willAnswer { LIQUIDITY_DETAILS.copy(targetAmount = it.getArgument(6)) }
+        setUpViewModel(VAL_ASSET.token.id)
+        advanceUntilIdle()
+        viewModel.onAmount1Change(BigDecimal("0.25"))
+        advanceUntilIdle()
+        assertNoSupplyEstimate()
+        viewModel.onAmount2Change(BigDecimal("0.5"))
+        advanceUntilIdle()
+        assertTrue(viewModel.addState.value.btnState.enabled)
+        viewModel.onAmount2Change(BigDecimal.ZERO)
+        advanceUntilIdle()
+        assertNoSupplyEstimate()
+        assertEquals(0, BigDecimal("0.25").compareTo(viewModel.addState.value.assetState1!!.amount))
+        viewModel.onAmount2Change(BigDecimal("0.75"))
+        advanceUntilIdle()
+        assertTrue(viewModel.addState.value.btnState.enabled)
+        viewModel.slippageChanged(0.001)
+        assertNoSupplyEstimate()
+        advanceUntilIdle()
+        assertNoSupplyEstimate()
+        viewModel.slippageChanged(0.5)
+        advanceUntilIdle()
+        assertTrue(viewModel.addState.value.estimated.shareOfPool.isNotBlank())
+        assertEquals(0, BigDecimal("0.75").compareTo(viewModel.addState.value.assetState2!!.amount))
+    }
+
+    @Test fun aLateEstimateCannotRestoreDetailsAfterAnInvalidEdit() = runTest {
+        readyToConfirm()
+        val pending = CompletableDeferred<Unit>()
+        given(poolsInteractor.calcLiquidityDetails(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+            .willSuspendableAnswer { pending.await(); LIQUIDITY_DETAILS }
+        viewModel.onAmount1Change(BigDecimal("0.25"))
+        advanceUntilIdle()
+        viewModel.onAmount2Change(BigDecimal("0.000000000000000001"))
+        pending.complete(Unit)
+        advanceUntilIdle()
+        assertNoSupplyEstimate()
+        assertEquals(0, BigDecimal("0.000000000000000001").compareTo(viewModel.addState.value.assetState2!!.amount))
+    }
+
+    @Test fun computedCounterpartWithZeroMinimumCannotEnableSupply() = runTest {
+        readyToConfirm()
+        given(poolsInteractor.calcLiquidityDetails(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+            .willReturn(LIQUIDITY_DETAILS.copy(targetAmount = BigDecimal("0.000000000000000001")))
+        viewModel.onAmount2Change(BigDecimal("0.25"))
+        advanceUntilIdle()
+        assertNoSupplyEstimate()
+        assertFalse(viewModel.onReviewClick())
+        confirm()
+        advanceUntilIdle()
+        verifyNothingSigned()
+    }
+
+    @Test fun aNewAmountImmediatelyRevokesTheOldSupplyQuote() = runTest {
+        stubEstimateTexts()
+        readyToConfirm()
+        viewModel.onAmount1Change(BigDecimal("0.25"))
+        assertFalse(viewModel.addState.value.btnState.enabled)
+        confirm()
+        runCurrent()
+        verifyNothingSigned()
+        advanceUntilIdle()
+        assertTrue(viewModel.addState.value.btnState.enabled)
+    }
+
+    @Test fun aPendingEstimateCannotApproveTheNextAmount() = runTest {
+        stubEstimateTexts()
+        readyToConfirm()
+        val stale = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val fresh = kotlinx.coroutines.CompletableDeferred<Unit>()
+        given(poolsInteractor.calcLiquidityDetails(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+            .willSuspendableAnswer {
+                if (it.getArgument<BigDecimal>(5).compareTo(BigDecimal("0.25")) == 0) stale.await() else fresh.await()
+                LIQUIDITY_DETAILS
+            }
+        viewModel.onAmount1Change(BigDecimal("0.25"))
+        advanceUntilIdle()
+        viewModel.onAmount1Change(BigDecimal("0.5"))
+        advanceUntilIdle()
+        stale.complete(Unit)
+        advanceUntilIdle()
+        assertFalse(viewModel.addState.value.btnState.enabled)
+        assertEquals(BigDecimal("0.5"), viewModel.addState.value.assetState1!!.amount)
+        fresh.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(viewModel.addState.value.btnState.enabled)
+    }
+
+    @Test fun aBalanceDropAfterReviewBlocksTheDeposit() = runTest {
+        val catalog = kotlinx.coroutines.flow.MutableStateFlow(listOf(XOR_ASSET, VAL_ASSET))
+        given(assetsInteractor.subscribeAssetsActiveOfCurAccount()).willReturn(catalog)
+        readyToConfirm()
+        assertTrue(viewModel.addState.value.btnState.enabled)
+        catalog.value = listOf(TestAssets.xorAsset(BigDecimal("0.1")), VAL_ASSET)
+        advanceUntilIdle()
+        assertFalse(viewModel.addState.value.btnState.enabled)
+        assertFalse(confirmButton().enabled)
+        confirm()
+        runCurrent()
+        verifyNothingSigned()
+        catalog.value = listOf(XOR_ASSET, VAL_ASSET)
+        advanceUntilIdle()
+        assertTrue(confirmButton().enabled)
+    }
+
+    @Test fun aDepositCannotUseFrozenXorForItsFee() = runTest {
+        val xor = TestAssets.xorAsset(BigDecimal.TEN)
+        val locked = xor.copy(balance = xor.balance.copy(feeFrozen = BigDecimal.TEN))
+        val catalog = kotlinx.coroutines.flow.MutableStateFlow(listOf(locked, VAL_ASSET))
+        given(assetsInteractor.subscribeAssetsActiveOfCurAccount()).willReturn(catalog)
+        given(poolsInteractor.calcLiquidityDetails(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+            .willReturn(LIQUIDITY_DETAILS.copy(networkFee = BigDecimal("0.05")))
+        readyToConfirm()
+        assertFalse(viewModel.addState.value.btnState.enabled)
+        confirm()
+        runCurrent()
+        verifyNothingSigned()
+        catalog.value = listOf(xor, VAL_ASSET)
+        advanceUntilIdle()
+        assertTrue(viewModel.addState.value.btnState.enabled)
+    }
+
+    @Test fun aDuplicatePromptDoesNotApproveAnEditedDeposit() = runTest {
+        readyToConfirm()
+        stubOutcomeTexts()
+        answers(false) { throw DuplicateWaitingTransactionException(txHash, 1L) }
+        confirm()
+        advanceUntilIdle()
+        val prompt = checkNotNull(viewModel.confirmDialogLiveData.value)
+        viewModel.onAmount1Change(BigDecimal("0.5"))
+        advanceUntilIdle()
+        prompt.onConfirm()
+        runCurrent()
+        kVerify(poolsInteractor, never()).observeAddLiquidity(any(), any(), any(), any(), any(), any(), any(), eq(true))
+    }
+
     private fun stubOutcomeTexts() {
         listOf(
             R.string.tx_outcome_refused_title,

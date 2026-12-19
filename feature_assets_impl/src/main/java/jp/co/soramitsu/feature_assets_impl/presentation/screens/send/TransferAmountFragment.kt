@@ -30,12 +30,19 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.Text
+import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -49,23 +56,29 @@ import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.base.SoraBaseFragment
 import jp.co.soramitsu.common.domain.BottomBarController
 import jp.co.soramitsu.common.nexus.WalletNetworkId
+import jp.co.soramitsu.common.presentation.compose.components.NetworkFeeUnavailableNotice
 import jp.co.soramitsu.common.presentation.compose.components.PercentContainer
 import jp.co.soramitsu.common.presentation.compose.components.TransactionResultBadgeOverlay
+import jp.co.soramitsu.common.presentation.compose.components.WalletErrorMessage
 import jp.co.soramitsu.common.presentation.compose.theme.SoraAppTheme
 import jp.co.soramitsu.common.presentation.compose.theme.neon.LocalFx
 import jp.co.soramitsu.common.util.ext.runDelayed
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendButton
 import jp.co.soramitsu.common_wallet.presentation.compose.send.SendConfirmScreen
 import jp.co.soramitsu.common_wallet.presentation.compose.send.SendNetworks
 import jp.co.soramitsu.common_wallet.presentation.compose.send.SendRecipientActions
 import jp.co.soramitsu.common_wallet.presentation.compose.send.SendStatusScreen
 import jp.co.soramitsu.common_wallet.presentation.compose.send.SendScreen
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendScreenNote
 import jp.co.soramitsu.feature_assets_api.presentation.OtherNetworkSends
 import jp.co.soramitsu.feature_assets_api.presentation.QrScanPurpose
 import jp.co.soramitsu.feature_assets_api.presentation.QrScannerContractFactory
-import jp.co.soramitsu.feature_assets_api.presentation.selectsearchtoken.SelectSearchTokenScreen
+import jp.co.soramitsu.feature_assets_api.presentation.selectsearchtoken.TransactionTokenPicker
+import jp.co.soramitsu.ui_core.resources.Dimens
 
 @AndroidEntryPoint
 class TransferAmountFragment : SoraBaseFragment<TransferAmountViewModel>() {
+    override val plainBackground: Boolean = true
 
     /**
      * Send signs with the selected account. When that account cannot sign on this phone, the
@@ -151,6 +164,19 @@ class TransferAmountFragment : SoraBaseFragment<TransferAmountViewModel>() {
                 )
                 return@composable
             }
+            // A live snapshot may temporarily lose the selected asset or the XOR fee balance.
+            // Keep observing it, without showing blank amounts or an unexplained disabled Send.
+            if (!state.loaded || state.input == null || !state.feeBalanceKnown) {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Dimens.x2)) {
+                    when {
+                        !state.loaded -> SendScreenNote(stringResource(R.string.send_checking))
+                        state.balanceLoadFailed -> BalanceRetry()
+                        else -> SendScreenNote(stringResource(R.string.balance_unavailable))
+                    }
+                    TextButton(onClick = viewModel::onBackPressed) { Text(stringResource(R.string.common_back)) }
+                }
+                return@composable
+            }
             val recipient = viewModel.recipient.collectAsStateWithLifecycle().value.chosen
             val network = viewModel.reviewNetwork.collectAsStateWithLifecycle().value
             SendConfirmScreen(
@@ -168,12 +194,17 @@ class TransferAmountFragment : SoraBaseFragment<TransferAmountViewModel>() {
                 reviewEnabled = state.reviewEnabled,
                 scrollState = scrollState,
                 network = network,
+                notes = {
+                    state.feeUnavailable?.takeUnless { state.feeLoading }?.let { reason ->
+                        NetworkFeeUnavailableNotice(reason = reason, onRetry = viewModel::onRetryFee)
+                    }
+                },
             )
         }
         composable(SendRoutes.selectToken) {
             val state = viewModel.sendState.collectAsStateWithLifecycle().value
-            SelectSearchTokenScreen(
-                scrollState = scrollState,
+            TransactionTokenPicker(
+                selectedTokenId = state.input?.token?.id,
                 onAssetSelect = onTokenChange,
                 searchTokenFilter = state.searchFilter,
             )
@@ -228,12 +259,12 @@ class TransferAmountFragment : SoraBaseFragment<TransferAmountViewModel>() {
                 scrollState = scrollState,
                 inputState = state.input,
                 onAmountChange = viewModel::amountChanged,
+                onMaxClick = { viewModel.optionSelected(100) },
                 onSelectToken = { navController.navigate(SendRoutes.selectToken) },
                 onFocusChange = { percentageVisibility.value = it },
                 button = state.button,
                 onReviewClick = {
-                    viewModel.onReviewClick()
-                    navController.navigate(SendRoutes.confirm)
+                    if (viewModel.onReviewClick()) navController.navigate(SendRoutes.confirm)
                 },
                 feeFiat = state.feeFiat,
                 feeAmount = state.fee,
@@ -242,8 +273,20 @@ class TransferAmountFragment : SoraBaseFragment<TransferAmountViewModel>() {
                 feeUnavailable = state.feeUnavailable.takeIf { !state.feeLoading },
                 onRetryFee = viewModel::onRetryFee,
                 lockedNote = state.lockedNote,
+                notes = {
+                    if (state.balanceLoadFailed) BalanceRetry(state.button == SendButton.BalanceUnavailable)
+                },
             )
         }
+    }
+
+    @Composable
+    private fun BalanceRetry(alreadyShown: Boolean = false) {
+        WalletErrorMessage(
+            code = "SORA2_BALANCE_UNAVAILABLE",
+            onRetry = viewModel::onRetryBalances,
+            balanceUnavailableShown = alreadyShown,
+        )
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {

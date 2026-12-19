@@ -133,6 +133,20 @@ class AssetsRepositoryImpl @Inject constructor(
         }
     }
 
+    // Catalog precision is u8. Reject fractions and overflow before constructing the u128 call.
+    // A zero amount is allowed only for a fee estimate while the form is empty.
+    private fun exactTransferUnits(value: BigDecimal, precision: Int): BigInteger? {
+        if (precision !in 0..255 || value.signum() < 0) return null
+        if (value.signum() == 0) return BigInteger.ZERO
+        // A u128 has at most 39 digits. Bound expansion before shifting a large exponent.
+        if (value.precision().toLong() - value.scale() + precision > 39) return null
+        if (value.stripTrailingZeros().scale() > precision) return null
+        return mapBalance(value, precision).takeIf { it.bitLength() <= 128 }
+    }
+
+    private fun transferUnits(amount: BigDecimal, token: Token): BigInteger =
+        checkNotNull(exactTransferUnits(amount, token.precision)) { "SORA2_TRANSFER_AMOUNT_INVALID" }
+
     override suspend fun calcTransactionFee(
         from: String,
         to: String,
@@ -145,7 +159,7 @@ class AssetsRepositoryImpl @Inject constructor(
             transfer(
                 token.id,
                 to,
-                mapBalance(amount, token.precision)
+                transferUnits(amount, token)
             )
         }
         return fee?.let {
@@ -216,10 +230,11 @@ class AssetsRepositoryImpl @Inject constructor(
         validateSelectedWallet: suspend () -> Unit,
         confirmedDuplicate: Boolean,
     ): ExtrinsicSubmitStatus {
-        val transferAmount = mapBalance(amount, token.precision)
-        val reviewedFee = mapBalance(fee, OptionsProvider.defaultScale)
+        val transferAmount = transferUnits(amount, token)
         check(transferAmount > BigInteger.ZERO) { "SORA2_TRANSFER_AMOUNT_INVALID" }
-        check(reviewedFee > BigInteger.ZERO) { "SORA2_TRANSFER_REVIEWED_FEE_INVALID" }
+        val reviewedFee = checkNotNull(exactTransferUnits(fee, OptionsProvider.defaultScale)?.takeIf { it.signum() > 0 }) {
+            "SORA2_TRANSFER_REVIEWED_FEE_INVALID"
+        }
         return extrinsicManager.submitFeeQualifiedAndWatchExtrinsic(
             from = from,
             keypair = keypair,
@@ -472,6 +487,8 @@ class AssetsRepositoryImpl @Inject constructor(
         token: Token,
         amount: BigDecimal
     ): Result<String> {
+        val transferAmount = exactTransferUnits(amount, token.precision)?.takeIf { it.signum() > 0 }
+            ?: return Result.failure(IllegalStateException("SORA2_TRANSFER_AMOUNT_INVALID"))
         return extrinsicManager.submitExtrinsic(
             from = from,
             keypair = keypair,
@@ -480,7 +497,7 @@ class AssetsRepositoryImpl @Inject constructor(
             transfer(
                 assetId = token.id,
                 to = to,
-                amount = mapBalance(amount, token.precision),
+                amount = transferAmount,
             )
         }
     }

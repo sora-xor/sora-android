@@ -236,6 +236,11 @@ class LivePortfolioSource @Inject constructor(
     private val restoreLock = Mutex()
     private var generation = Long.MIN_VALUE
     private var walletEpochs = emptyMap<String, Long>()
+    // A read may finish after a newer refresh or after the selected wallet's live rows win.
+    // These counters are protected by cacheLock along with the wallet lifetimes.
+    private var readRevision = 0L
+    private val networkRefresh = MutableStateFlow(0L)
+    private val latestRead = mutableMapOf<String, Long>()
     private var lastSelectedId: String? = null
     private var savedFiatSymbol: String? = null
     private var savedXor: PortfolioToken? = null
@@ -257,6 +262,7 @@ class LivePortfolioSource @Inject constructor(
             rememberedRows.value = rememberedRows.value.filterKeys(::retained)
             failedReads.value = failedReads.value.filterTo(mutableSetOf(), ::retained)
             lastReadsState.value = lastReadsState.value.filterKeys(::retained)
+            latestRead.keys.retainAll { retained(it) }
             lastSelectedId = lastSelectedId?.takeIf(::retained)
             walletEpochs = roster.walletEpochs
         }
@@ -460,6 +466,10 @@ class LivePortfolioSource @Inject constructor(
         val previous = lastSelectedId
         lastSelectedId = selectedId
         if (previous == null || previous == selectedId) return@synchronized
+        // Initial zero rows can precede the first balance subscription. A selection change
+        // alone cannot turn an unknown balance into a fresh zero or erase a successful read.
+        if (rememberedRows.value[previous]?.confirmed != true) return@synchronized
+        latestRead[previous] = ++readRevision
         val now = clock()
         reads.update { current -> current + (previous to WalletRead(now, null)) }
     }
@@ -487,15 +497,26 @@ class LivePortfolioSource @Inject constructor(
                 emit(lastRows.copy(failed = true))
             }
         // Balances only: the Portfolio view shows no history, so it never asks Torii for one.
+        var lastNetworks: List<NexusPortfolioBalance>? = null
         val nexus: Flow<List<NexusPortfolioBalance>?> =
             nexusPortfolioRepository.observeWallet(id, history = false)
-                .onEach { rows -> ifCurrentWallet(id, epoch) { rememberNetworks(id, rows) } }
-                .map<List<NexusPortfolioBalance>, List<NexusPortfolioBalance>?> { it }
-                .onStart { emit(null) }
-                .catch { error ->
-                    if (error is CancellationException) throw error
-                    emit(emptyList())
+                .onEach { rows ->
+                    lastNetworks = rows
+                    ifCurrentWallet(id, epoch) { rememberNetworks(id, rows) }
                 }
+                .map<List<NexusPortfolioBalance>, List<NexusPortfolioBalance>?> { it }
+                .retryWhen { error, _ ->
+                    if (error is CancellationException) throw error
+                    // An empty list means a network was removed. An interrupted observation
+                    // keeps its last addresses so only their own saved balances can be shown.
+                    val attempt = networkRefresh.value
+                    emit(lastNetworks?.map { it.copy(xorQuantity = null, sendAvailable = false) })
+                    withTimeoutOrNull(PortfolioFreshness.REFRESH_INTERVAL_MS) {
+                        networkRefresh.first { it != attempt }
+                    }
+                    true
+                }
+                .onStart { emit(null) }
         return combine(rows, nexus) { r, n -> WalletRaw(account, r, n, clock()) }
     }
 
@@ -739,15 +760,27 @@ class LivePortfolioSource @Inject constructor(
      * The first successful catalog load supplies token IDs and precisions for this refresh.
      */
     override suspend fun refresh(walletIds: Collection<String>) {
+        val request = synchronized(cacheLock) { ++readRevision }
         // Nexus balances are re-read for every observer; the repository keeps its own safety checks.
         nexusPortfolioRepository.refresh()
+        networkRefresh.update { it + 1 }
         withContext(workContext) {
             // A manual read can outlive the screen that started it. Keep observing account removals
             // until the last reply, even when there is no other portfolio collector.
             val changes = rosters.observe().onEach { retainRoster(it) }.conflate().produceIn(this)
             try {
                 val roster = changes.receive()
-                val requested = walletIds.distinct()
+                val requested = synchronized(cacheLock) {
+                    walletIds.distinct().filter { id ->
+                        val epoch = roster.walletEpochs[id]
+                        if (epoch == null || walletEpochs[id] != epoch || (latestRead[id] ?: 0L) > request) {
+                            false
+                        } else {
+                            latestRead[id] = request
+                            true
+                        }
+                    }
+                }
                 val tokens = RefreshTokens(assetsRepository)
                 val next = AtomicInteger()
                 List(minOf(MAX_PARALLEL_READS, requested.size)) {
@@ -755,7 +788,7 @@ class LivePortfolioSource @Inject constructor(
                         while (true) {
                             val id = requested.getOrNull(next.getAndIncrement()) ?: break
                             val epoch = roster.walletEpochs[id] ?: continue
-                            readPermits.withPermit { readWallet(id, epoch, tokens) }
+                            readPermits.withPermit { readWallet(id, epoch, request, tokens) }
                         }
                     }
                 }.awaitAll()
@@ -770,13 +803,16 @@ class LivePortfolioSource @Inject constructor(
      * within [READ_TIMEOUT_MS] (no node, a stalled socket) counts as failed: the wallet keeps its
      * last values and shows their age.
      */
-    private suspend fun readWallet(id: String, epoch: Long, tokens: RefreshTokens) {
-        if (!rosters.isCurrentWallet(id, epoch)) return
+    private suspend fun readWallet(id: String, epoch: Long, request: Long, tokens: RefreshTokens) {
+        fun current() = synchronized(cacheLock) {
+            latestRead[id] == request && rosters.isCurrentWallet(id, epoch)
+        }
+        if (!current()) return
         val read = try {
             withTimeoutOrNull(READ_TIMEOUT_MS) {
                 val catalog = tokens.get()
                 // Loading the whitelist can suspend across a deletion and reimport of this address.
-                if (rosters.isCurrentWallet(id, epoch)) readBalances(id, catalog) else null
+                if (current()) readBalances(id, catalog) else null
             }
         } catch (error: CancellationException) {
             throw error
@@ -785,6 +821,7 @@ class LivePortfolioSource @Inject constructor(
         }
         val now = clock()
         ifCurrentWallet(id, epoch) {
+            if (latestRead[id] != request) return@ifCurrentWallet
             if (read != null) {
                 reads.value = reads.value + (id to WalletRead(now, read))
                 failedReads.value = failedReads.value - id
@@ -805,6 +842,8 @@ class LivePortfolioSource @Inject constructor(
         suspend fun get(): BalanceCatalog = mutex.withLock {
             catalog ?: run {
                 val tokens = assets.subscribeTokensList().first().ifEmpty { assets.tokensList() }
+                // No whitelist means the non-XOR balances have not been checked.
+                check(tokens.isNotEmpty()) { "PORTFOLIO_TOKEN_CATALOG_UNAVAILABLE" }
                 val others = tokens.filter { it.id != AssetHolder.XOR_ASSET_ID }
                 val xor = tokens.firstOrNull { it.id == AssetHolder.XOR_ASSET_ID }?.let(::portfolioToken) ?: FALLBACK_XOR
                 BalanceCatalog(xor, others, others.map { it.id }).also { catalog = it }

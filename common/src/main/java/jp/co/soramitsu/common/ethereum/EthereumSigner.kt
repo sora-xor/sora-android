@@ -49,16 +49,17 @@ object Secp256k1 {
 
 /** An Ethereum ECDSA signature: 32-byte r and s (s in the lower half of the order) and yParity. */
 class EthSignature(r: ByteArray, s: ByteArray, val yParity: Int) {
-    val r: ByteArray = r.copyOf()
-    val s: ByteArray = s.copyOf()
+    val rValue = BigInteger(1, r)
+    val sValue = BigInteger(1, s)
+    val r: ByteArray get() = EthHex.toFixed(rValue, 32)
+    val s: ByteArray get() = EthHex.toFixed(sValue, 32)
 
     init {
         require(r.size == 32 && s.size == 32) { "ETH_SIGNATURE_LENGTH_INVALID" }
+        require(rValue.signum() > 0 && rValue < Secp256k1.order) { "ETH_SIGNATURE_R_INVALID" }
+        require(sValue.signum() > 0 && Secp256k1.isLowS(sValue)) { "ETH_SIGNATURE_S_INVALID" }
         require(yParity == 0 || yParity == 1) { "ETH_SIGNATURE_PARITY_INVALID" }
     }
-
-    val rValue: BigInteger get() = BigInteger(1, r)
-    val sValue: BigInteger get() = BigInteger(1, s)
 }
 
 /**

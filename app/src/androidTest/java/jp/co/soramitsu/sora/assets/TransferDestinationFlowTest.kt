@@ -39,7 +39,7 @@ import org.junit.runner.RunWith
 class TransferDestinationFlowTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val address = "public-recipient-fixture"
-    private val state = MutableStateFlow(SendState(address, reviewEnabled = true, loaded = true, amountText = "1.25 XOR", total = "1.257 XOR",
+    private val state = MutableStateFlow(SendState(address, reviewEnabled = true, loaded = true, feeBalanceKnown = true, amountText = "1.25 XOR", total = "1.257 XOR",
         input = AssetAmountInputState(Token("xor", "XOR", "SORA", 18, true, null, 1.0, 0.0, "$"),
             "100 XOR", BigDecimal("1.25"), "$1.25", true), fee = "0.007 XOR", feeFiat = "$0.007", feeLoading = false))
     private val readOnly = mutableStateOf(false)
@@ -50,6 +50,7 @@ class TransferDestinationFlowTest {
     private val actions = mockk<SendRecipientActions>(relaxed = true)
     private val vm = mockk<TransferAmountViewModel>(relaxed = true) {
         every { sendState } returns state
+        every { onReviewClick() } returns true
         every { recipient } returns this@TransferDestinationFlowTest.recipient
         every { network } returns this@TransferDestinationFlowTest.network
         every { networks } returns this@TransferDestinationFlowTest.networks
@@ -169,6 +170,21 @@ class TransferDestinationFlowTest {
     }
     @Test fun readOnlyAccountTransitionDisablesConfirmation() {
         show(SendRoutes.confirm); compose.runOnIdle { readOnly.value = true }; confirm().assertIsNotEnabled()
+    }
+    @Test fun liveBalanceGapsReplaceConfirmationUntilTheMissingRowsReturn() {
+        val ready = state.value
+        show(SendRoutes.confirm)
+        for (missing in listOf(ready.copy(input = null, amountText = ""), ready.copy(feeBalanceKnown = false))) {
+            compose.runOnIdle { state.value = missing.copy(fee = "", feeFiat = "", total = null, reviewEnabled = false) }
+            button(R.string.balance_unavailable).assertIsDisplayed()
+            button(R.string.wallet_check_again).assertDoesNotExist()
+            button(R.string.common_back).assertIsEnabled()
+            confirm().assertDoesNotExist()
+            compose.runOnIdle { state.value = ready }
+            button(R.string.balance_unavailable).assertDoesNotExist()
+            confirm().assertIsEnabled()
+        }
+        compose.runOnIdle { verify(exactly = 0) { vm.onConfirmClick() } }
     }
     @Test fun staleReadyConfirmationRespondsToBalanceChange() {
         show(SendRoutes.confirm); compose.runOnIdle { state.value = state.value.copy(reviewEnabled = false) }

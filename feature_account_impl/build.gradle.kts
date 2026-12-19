@@ -94,6 +94,7 @@ dependencies {
     implementation(libs.viewmodelKtxDep)
 
     testImplementation(libs.coroutineTestDep)
+    testImplementation(libs.datastoreDep)
     testImplementation(libs.junitDep)
     testImplementation(libs.mockkDep)
     testImplementation(libs.mockitoKotlinDep)

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="common_akkadian">प्राचीन अक्कादी</string>
-    <string name="wallet_transaction_status_unknown">भेजने की स्थिति अज्ञात है</string>
+    <string name="wallet_transaction_status_unknown">अपुष्ट</string>
     <string name="networks_title">नेटवर्क</string>
     <string name="network_history_counterparty">पता · %1$s</string>
     <string name="network_history_transaction_hash">लेन-देन · %1$s</string>
@@ -39,7 +39,7 @@
     <string name="wallet_technical_details">तकनीकी विवरण</string>
     <string name="wallet_hide_details">तकनीकी विवरण छिपाएँ</string>
     <string name="wallet_receive_notice">इस पते पर केवल %1$s नेटवर्क की संपत्तियाँ भेजें।</string>
-    <string name="wallet_submission_uncertain">नेटवर्क ने परिणाम की पुष्टि नहीं की है। दोहरा हस्तांतरण रोकने के लिए दोबारा भेजने से पहले गतिविधि जाँचें।</string>
+    <string name="wallet_submission_uncertain">गतिविधि देखें और दोबारा न भेजें।</string>
     <string name="wallet_pending_notice">आपका हस्तांतरण भेज दिया गया है। उसकी स्थिति गतिविधि में अपडेट होगी। पुष्टि की प्रतीक्षा के दौरान दोबारा न भेजें।</string>
     <string name="wallet_submission_failed">हस्तांतरण पूरा नहीं हुआ। फिर कोशिश करने से पहले गतिविधि जाँचें।</string>
     <string name="wallet_google_explanation">Google Drive से एन्क्रिप्ट किया गया बैकअप बहाल करें, या पासवर्ड से सुरक्षित Google Drive बैकअप वाला वॉलेट बनाएँ।</string>

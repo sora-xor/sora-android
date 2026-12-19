@@ -19,9 +19,6 @@ limitations under the License.
 
 package jp.co.soramitsu.feature_assets_impl.presentation.components.compose.receiverequest
 
-import androidx.compose.ui.res.stringResource
-import jp.co.soramitsu.common.presentation.compose.neon.NeonSegments
-import jp.co.soramitsu.common.presentation.compose.theme.neon.LocalFx
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Column
@@ -33,11 +30,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import java.math.BigDecimal
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.presentation.compose.components.previewAssetAmountInputState
+import jp.co.soramitsu.common.presentation.compose.theme.neon.LocalFx
 import jp.co.soramitsu.common.presentation.compose.uikit.tokens.ScreenStatus
+import jp.co.soramitsu.common_wallet.presentation.compose.TransferTabs
 import jp.co.soramitsu.common_wallet.presentation.compose.receive.ReceiveTokenByQrScreen
 import jp.co.soramitsu.common_wallet.presentation.compose.receive.ReceiveTokenByQrScreenState
 import jp.co.soramitsu.ui_core.resources.Dimens
@@ -54,11 +54,11 @@ fun QrCodeMainScreen(
     scrollState: ScrollState,
     receiveTokenByQrScreenState: ReceiveTokenByQrScreenState,
     requestTokenScreenState: RequestTokenScreenState,
-    receiveToken_onUserAddressClick: () -> Unit,
+    receiveToken_onUserAddressClick: (String) -> Boolean,
     receiveToken_onScanQrClick: () -> Unit,
     receiveToken_onShareCodeClick: () -> Unit,
     receiveToken_onTryAgainClick: () -> Unit,
-    requestToken_onUserAddressClick: () -> Unit,
+    requestToken_onUserAddressClick: (String) -> Boolean,
     requestToken_onAmountChanged: (BigDecimal) -> Unit,
     requestToken_onTokenSelect: () -> Unit,
     requestToken_onCreateRequestClick: () -> Unit,
@@ -73,7 +73,7 @@ fun QrCodeMainScreen(
         modifier = Modifier
             .fillMaxSize()
     ) {
-        NeonSegments(
+        TransferTabs(
             labels = listOf(stringResource(R.string.common_receive), stringResource(R.string.common_request)),
             selected = pagerState.currentPage,
             onSelect = { index ->
@@ -102,7 +102,7 @@ fun QrCodeMainScreen(
                     RequestTokenScreen(
                         index = pages.indexOf(QrCodeMainScreenPage.REQUEST),
                         pagerState = pagerState,
-                        scrollState = scrollState,
+                        scrollState = rememberScrollState(),
                         state = requestTokenScreenState,
                         onUserAddressClick = requestToken_onUserAddressClick,
                         onAmountChanged = requestToken_onAmountChanged,
@@ -135,11 +135,11 @@ private fun PreviewQrCodeMainScreen() {
             untransformedUserAddress = null,
             assetAmountInputState = previewAssetAmountInputState
         ),
-        receiveToken_onUserAddressClick = {},
+        receiveToken_onUserAddressClick = { false },
         receiveToken_onScanQrClick = {},
         receiveToken_onShareCodeClick = {},
         receiveToken_onTryAgainClick = {},
-        requestToken_onUserAddressClick = {},
+        requestToken_onUserAddressClick = { false },
         requestToken_onAmountChanged = {},
         requestToken_onTokenSelect = {},
         requestToken_onCreateRequestClick = {},

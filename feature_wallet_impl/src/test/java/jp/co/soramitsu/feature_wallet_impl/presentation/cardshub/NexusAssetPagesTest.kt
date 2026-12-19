@@ -107,6 +107,50 @@ class NexusAssetPagesTest {
         assertEquals("icon", incoming.tokenIcon)
     }
 
+    @Test fun `each movement in a batch opens its own transfer with the original transaction hash`() {
+        val sent = NexusTransferHistoryItem("aa", 7L, "2.5", owner, peer)
+        val received = sent.copy(sender = "other", receiver = owner, amount = "3.75")
+        val current = balance(confirmed = listOf(sent, received, sent))
+        val keys = nexusActivityEvents(current, "icon", numbers::nexusXor)
+            .map { (it as EventUiModel.EventTxUiModel).txHash }
+
+        assertEquals(3, keys.size)
+        val details = keys.map { nexusTransferDetails(current, it)!! }
+        assertEquals(listOf("2.5", "3.75", "2.5"), details.map { it.amount })
+        assertEquals(listOf(false, true, false), details.map { it.incoming })
+        assertEquals(listOf(owner, "other", owner), details.map { it.sender })
+        assertEquals(listOf(peer, owner, peer), details.map { it.recipient })
+        assertTrue(details.all { it.hash == "aa" && it.status == TransactionStatus.COMMITTED })
+    }
+
+    @Test fun `a refreshed batch cannot redirect an open transfer to another movement`() {
+        val sent = NexusTransferHistoryItem("aa", 7L, "2.5", owner, peer)
+        val other = sent.copy(receiver = "other")
+        val current = balance(confirmed = listOf(sent, other))
+        val key = (nexusActivityEvents(current, "icon", numbers::nexusXor).last() as EventUiModel.EventTxUiModel).txHash
+
+        // A hash that used to identify a single row is ambiguous once more of the batch loads.
+        assertNull(nexusTransferDetails(current, sent.transactionHash))
+        val reordered = balance(confirmed = listOf(sent.copy(transactionHash = "bb"), other, sent))
+        assertEquals("other", nexusTransferDetails(reordered, key)!!.recipient)
+        assertEquals("other", nexusTransferDetails(balance(confirmed = listOf(other)), key)!!.recipient)
+        assertNull(nexusTransferDetails(balance(confirmed = listOf(sent)), key))
+    }
+
+    @Test fun `the pending badge agrees with recent activity while local status catches up to history`() {
+        val submitted = pending("aa", "UNKNOWN", ambiguous = true)
+        val sent = NexusTransferHistoryItem("aa", 7L, submitted.amount, owner, peer)
+        val current = balance(pending = listOf(submitted), confirmed = listOf(sent))
+
+        assertEquals(0, current.unsettledTransfers)
+        val mixed = current.copy(pendingTransactions = listOf(
+            submitted, pending("bb"), pending("cc", "REJECTED"), pending("dd", "COMMITTED_PENDING_RECONCILIATION"),
+        ))
+        assertEquals(1, mixed.unsettledTransfers)
+        assertEquals(1, nexusActivityEvents(mixed, "icon", numbers::nexusXor)
+            .count { (it as EventUiModel.EventTxUiModel).status == TransactionStatus.PENDING })
+    }
+
     @Test fun `a transfer's page shows the history's transfer, or the transfer being checked`() {
         val received = NexusTransferHistoryItem("bb", 7L, "3.75", peer, owner)
         val current = balance(pending = listOf(pending("cc", "REJECTED"), pending(null, ambiguous = true)), confirmed = listOf(received))

@@ -23,7 +23,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
 import androidx.lifecycle.viewModelScope
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
@@ -44,9 +43,7 @@ import jp.co.soramitsu.common.domain.AssetHolder
 import jp.co.soramitsu.common.domain.DuplicateWaitingTransactionException
 import jp.co.soramitsu.common.domain.Market
 import jp.co.soramitsu.common.domain.NetworkFeeUnavailable
-import jp.co.soramitsu.common.domain.Token
 import jp.co.soramitsu.common.domain.TransactionOutcome
-import jp.co.soramitsu.common.domain.printFiat
 import jp.co.soramitsu.common.domain.subtractFee
 import jp.co.soramitsu.common.logger.WalletDiagnostics
 import jp.co.soramitsu.common.presentation.compose.states.ButtonState
@@ -129,8 +126,8 @@ class SwapViewModel @AssistedInject constructor(
 
     val navigationDisclaimerEvent = SingleLiveEvent<Unit>()
 
-    private val fromAmountFlow = MutableStateFlow(BigDecimal.ZERO)
-    private val toAmountFlow = MutableStateFlow(BigDecimal.ZERO)
+    // Edits invalidate an in-flight price even before the debounced collector starts the next one.
+    private var quoteRevision = 0L
     private var isExtrinsicSubmitted = false
 
     private val property = PropertyValue()
@@ -140,7 +137,7 @@ class SwapViewModel @AssistedInject constructor(
     private val availableMarkets = mutableListOf<Market>()
     private var marketsTokenPair: Pair<String, String>? = null
     private var desired: WithDesired = WithDesired.INPUT
-    private var swapDetails: SwapDetails? = null
+    private val swapDetails: SwapDetails? get() = _swapMainState.value.quote
 
     /**
      * The last request for a price failed, so there is no quote for the pair and amount now on
@@ -178,8 +175,6 @@ class SwapViewModel @AssistedInject constructor(
     private val _swapTokensFilter = MutableStateFlow(emptySearchTokenFilter)
     val swapTokensFilter = _swapTokensFilter.asStateFlow()
 
-    private var amountFromPrev: BigDecimal = BigDecimal.ZERO
-    private var amountToPrev: BigDecimal = BigDecimal.ZERO
     private val amountFrom: BigDecimal
         get() = _swapMainState.value.tokenFromState?.amount.orZero()
     private val amountTo: BigDecimal
@@ -208,7 +203,7 @@ class SwapViewModel @AssistedInject constructor(
                     title = if (curDest == SwapRoutes.start || curDest == SwapRoutes.confirm) R.drawable.ic_polkaswap_full_title else when (curDest) {
                         SwapRoutes.slippage -> R.string.slippage
                         SwapRoutes.markets -> R.string.polkaswap_market_title
-                        SwapRoutes.selectToken -> R.string.common_choose_asset
+                        SwapRoutes.selectToken -> R.string.choose_token
                         else -> ""
                     },
                     searchEnabled = curDest == SwapRoutes.selectToken,
@@ -247,6 +242,7 @@ class SwapViewModel @AssistedInject constructor(
                     _swapMainState.value = _swapMainState.value.copy(
                         market = it
                     )
+                    clearQuote()
                     onChangedProperty.set(property.newReloadMarkets(false))
                 }
         }
@@ -277,8 +273,7 @@ class SwapViewModel @AssistedInject constructor(
                     ),
                     confirmResult = null,
                 )
-                swapDetails = null
-                updateDetailsView()
+                clearQuote()
                 onChangedProperty.set(property.newReloadMarkets(false))
             }
             // After onEach, so a failure while clearing the form is handled here as well.
@@ -308,7 +303,7 @@ class SwapViewModel @AssistedInject constructor(
                     // viewModelScope uncaught.
                     var quoteSettled = false
                     try {
-                        if (assetCatalogUnavailable) {
+                        if (assetCatalogUnavailable || missingBalance()) {
                             toggleSwapButtonStatus()
                             resetLoading()
                             return@collectLatest
@@ -339,36 +334,10 @@ class SwapViewModel @AssistedInject constructor(
                             // The quote on screen may belong to other input: it is dropped and
                             // Review and Confirm go off. A failure after the quote was settled
                             // (the optional XOR reminder) leaves the valid quote alone.
-                            dropQuote()
+                            clearQuote(unavailable = true)
                             toggleSwapButtonStatus()
                         }
                         resetLoading()
-                    }
-                }
-        }
-        viewModelScope.launch {
-            fromAmountFlow
-                .debounce(ViewHelper.debounce)
-                .collectLatest { amount ->
-                    if (amount == amountFromPrev && desired == WithDesired.INPUT) {
-                        resetLoading()
-                    } else {
-                        amountFromPrev = amount
-                        desired = WithDesired.INPUT
-                        onChangedProperty.set(property.newReloadMarkets(false))
-                    }
-                }
-        }
-        viewModelScope.launch {
-            toAmountFlow
-                .debounce(ViewHelper.debounce)
-                .collectLatest { amount ->
-                    if (amount == amountToPrev && desired == WithDesired.OUTPUT) {
-                        resetLoading()
-                    } else {
-                        amountToPrev = amount
-                        desired = WithDesired.OUTPUT
-                        onChangedProperty.set(property.newReloadMarkets(false))
                     }
                 }
         }
@@ -418,29 +387,25 @@ class SwapViewModel @AssistedInject constructor(
                     }
                 }
 
-                _swapMainState.value.tokenFromState?.let { fromState ->
-                    assets.find { it.token.id == fromState.token.id }?.let { fromAsset ->
-                        _swapMainState.value = _swapMainState.value.copy(
-                            tokenFromState = fromState.copy(
-                                balance = getAssetBalanceText(fromAsset)
-                            )
-                        )
-                    }
-                }
-
-                _swapMainState.value.tokenToState?.let { toState ->
-                    assets.find { it.token.id == toState.token.id }?.let { toAsset ->
-                        _swapMainState.value = _swapMainState.value.copy(
-                            tokenToState = toState.copy(
-                                balance = getAssetBalanceText(toAsset)
-                            )
-                        )
-                    }
-                }
-
-                pickingFrom?.let(::updatePickerTokens)
+                val previous = _swapMainState.value
+                val from = previous.tokenFromState?.refreshed()
+                val to = previous.tokenToState?.refreshed()
                 assetCatalogUnavailable = false
-                _swapMainState.value = _swapMainState.value.copy(assetCatalogUnavailable = false)
+                _swapMainState.value = previous.copy(
+                    tokenFromState = from,
+                    tokenToState = to,
+                    assetCatalogUnavailable = false,
+                )
+                pickingFrom?.let(::updatePickerTokens)
+                // Invalidate synchronously. A tap may arrive before the debounced quote refresh.
+                if (missingBalance() || from?.token?.precision != previous.tokenFromState?.token?.precision ||
+                    to?.token?.precision != previous.tokenToState?.token?.precision
+                ) {
+                    clearQuote()
+                    toggleSwapButtonStatus()
+                } else if (swapDetails != null) {
+                    toggleSwapButtonStatus()
+                }
 
                 if (networkFee == null) {
                     // A failure here must not end this balance subscription; the fee is asked
@@ -457,27 +422,50 @@ class SwapViewModel @AssistedInject constructor(
             .launchIn(viewModelScope)
     }
 
+    private fun missingBalance(): Boolean {
+        val (from, to) = selectedTokenPair() ?: return false
+        return getAsset(from) == null || getAsset(to) == null || getFeeAsset() == null
+    }
+
+    private fun AssetAmountInputState.refreshed(): AssetAmountInputState {
+        val asset = getAsset(token.id) ?: return copy(balance = "")
+        val exact = AmountFormat.exactInput(amount, asset.token.precision)
+        val incompatible = amount != null && exact == null
+        return copy(
+            token = asset.token,
+            balance = getAssetBalanceText(asset),
+            amount = exact,
+            amountFiat = AmountFormat.transactionFiat(asset.token, exact?.takeIf { it.signum() > 0 }, numbersFormatter),
+            error = incompatible || error,
+            errorHint = if (incompatible) {
+                resourceManager.getString(R.string.hashi_bridge_error_decimals).format(asset.token.precision)
+            } else errorHint,
+        )
+    }
+
     private fun showCatalogUnavailable() {
         assetsList.clear()
         pickingFrom?.let(::updatePickerTokens)
         assetCatalogUnavailable = true
         availableMarkets.clear()
         marketsTokenPair = null
-        swapDetails = null
+        clearQuote()
         _swapMainState.value = _swapMainState.value.copy(
             assetCatalogUnavailable = true,
             details = defaultSwapDetailsState(),
             selectMarketState = null,
             feeUnavailable = null,
-            tokenFromState = null,
-            tokenToState = null,
+            tokenFromState = _swapMainState.value.tokenFromState?.copy(balance = ""),
+            tokenToState = _swapMainState.value.tokenToState?.copy(balance = ""),
             swapButtonState = _swapMainState.value.swapButtonState.copy(
                 text = resourceManager.getString(R.string.wallet_assets_unavailable),
                 enabled = false,
                 loading = false,
             ),
-            confirmButtonState = _swapMainState.value.confirmButtonState.copy(enabled = false, loading = false),
-            confirmResult = null,
+            confirmButtonState = _swapMainState.value.confirmButtonState.copy(
+                text = resourceManager.getString(R.string.wallet_assets_unavailable),
+                enabled = false,
+            ),
         )
     }
 
@@ -567,6 +555,7 @@ class SwapViewModel @AssistedInject constructor(
                 xorChange = change,
             )
 
+            if (details !== _swapMainState.value.details) return@with
             _swapMainState.value = _swapMainState.value.copy(
                 details = details.copy(
                     shouldTransactionReminderInsufficientWarningBeShown = result && swapButtonState.enabled,
@@ -574,17 +563,9 @@ class SwapViewModel @AssistedInject constructor(
             )
         }
 
-    fun fromAssetSelected(tokenId: String) {
-        assetsList.find { it.token.id == tokenId }?.let {
-            toAndFromAssetsSelected(null, it.token)
-        }
-    }
+    fun fromAssetSelected(tokenId: String) = selectToken(tokenId, WithDesired.INPUT)
 
-    fun toAssetSelected(tokenId: String) {
-        assetsList.find { it.token.id == tokenId }?.let {
-            toAndFromAssetsSelected(it.token, null)
-        }
-    }
+    fun toAssetSelected(tokenId: String) = selectToken(tokenId, WithDesired.OUTPUT)
 
     fun onMarketSelected(market: Market) {
         swapInteractor.setSwapMarket(market)
@@ -603,37 +584,34 @@ class SwapViewModel @AssistedInject constructor(
                 amount = _swapMainState.value.tokenFromState?.amount?.nullZero(),
             ),
         )
+        clearQuote()
         setSwapButtonLoading(true)
         onChangedProperty.set(property.newReloadMarkets(false))
     }
 
-    private fun toAndFromAssetsSelected(to: Token?, from: Token?) {
-        to?.let { token ->
-            getAsset(token.id)?.let { asset ->
-                _swapMainState.value = _swapMainState.value.copy(
-                    tokenToState = AssetAmountInputState(
-                        token = token,
-                        balance = getAssetBalanceText(asset),
-                        amount = amountTo.nullZero(),
-                        amountFiat = token.printFiat(amountTo, numbersFormatter),
-                        enabled = true,
-                    )
-                )
-            }
-        }
-        from?.let { token ->
-            getAsset(token.id)?.let { asset ->
-                _swapMainState.value = _swapMainState.value.copy(
-                    tokenFromState = AssetAmountInputState(
-                        token = token,
-                        balance = getAssetBalanceText(asset),
-                        amount = amountFrom.nullZero(),
-                        amountFiat = token.printFiat(amountFrom, numbersFormatter),
-                        enabled = _swapMainState.value.tokenToState != null,
-                    )
-                )
-            }
-        }
+    private fun selectToken(tokenId: String, side: WithDesired) {
+        val asset = getAsset(tokenId) ?: return
+        val state = _swapMainState.value
+        val from = side == WithDesired.INPUT
+        val current = if (from) state.tokenFromState else state.tokenToState
+        if (current?.token?.id == tokenId) return
+        // Only the edited side carries a draft. The previous quote belongs to another pair.
+        val draft = if (desired != side) null else (if (from) amountFrom else amountTo).nullZero()
+        val exact = AmountFormat.exactInput(draft, asset.token.precision)
+        val incompatible = draft != null && exact == null
+        val selected = AssetAmountInputState(
+            token = asset.token,
+            balance = getAssetBalanceText(asset),
+            amount = exact,
+            amountFiat = AmountFormat.transactionFiat(asset.token, exact, numbersFormatter),
+            enabled = !from || state.tokenToState != null,
+            error = incompatible,
+            errorHint = if (incompatible) {
+                resourceManager.getString(R.string.hashi_bridge_error_decimals).format(asset.token.precision)
+            } else "",
+        )
+        _swapMainState.value = if (from) state.copy(tokenFromState = selected) else state.copy(tokenToState = selected)
+        clearQuote()
         onChangedProperty.set(property.newReloadMarkets(true))
     }
 
@@ -673,13 +651,15 @@ class SwapViewModel @AssistedInject constructor(
     }
 
     private fun toggleSwapButtonStatus() {
-        val ok = isBalanceOk()
+        val unavailable = missingBalance()
+        val ok = if (unavailable) null else isBalanceOk()
 
         val (text, enabled) = when {
             // U9: swapping signs a transaction, which is off in read-only mode.
             WalletRecoveryCapabilityGate.isUserMutationBlocked() ->
                 resourceManager.getString(R.string.safe_mode_read_only_send_off) to false
             assetCatalogUnavailable -> resourceManager.getString(R.string.wallet_assets_unavailable) to false
+            unavailable -> resourceManager.getString(R.string.balance_unavailable) to false
             _swapMainState.value.tokenFromState == null || _swapMainState.value.tokenToState == null -> {
                 resourceManager.getString(R.string.choose_tokens) to false
             }
@@ -727,6 +707,7 @@ class SwapViewModel @AssistedInject constructor(
             WalletRecoveryCapabilityGate.isUserMutationBlocked() ->
                 resourceManager.getString(R.string.safe_mode_read_only_send_off) to false
             assetCatalogUnavailable -> resourceManager.getString(R.string.wallet_assets_unavailable) to false
+            unavailable -> resourceManager.getString(R.string.balance_unavailable) to false
             _swapMainState.value.feeUnavailable != null ->
                 resourceManager.getString(R.string.network_fee_unavailable_short) to false
             quoteUnavailable ->
@@ -741,9 +722,8 @@ class SwapViewModel @AssistedInject constructor(
                     .format("") to false
             }
 
-            else -> {
-                resourceManager.getString(R.string.common_confirm) to true
-            }
+            ok == null -> resourceManager.getString(R.string.balance_unavailable) to false
+            else -> resourceManager.getString(R.string.common_confirm) to true
         }
 
         _swapMainState.value = _swapMainState.value.copy(
@@ -768,8 +748,7 @@ class SwapViewModel @AssistedInject constructor(
         val tokenPair = selectedTokenPair() ?: return
         availableMarkets.clear()
         marketsTokenPair = null
-        swapDetails = null
-        updateDetailsView()
+        clearQuote()
         try {
             val markets = swapInteractor.fetchAvailableSources(tokenPair.first, tokenPair.second)
             // Token selection can change before the debounced collector cancels this lookup.
@@ -852,247 +831,159 @@ class SwapViewModel @AssistedInject constructor(
     }
 
     private suspend fun recalcDetails() {
-        _swapMainState.value.tokenFromState?.let { fromAsset ->
-            _swapMainState.value.tokenToState?.let { toAsset ->
-                val amountToCalc = if (desired == WithDesired.INPUT) amountFrom else amountTo
-                if (amountToCalc > BigDecimal.ZERO) {
-                    if (networkFee == null && !refreshNetworkFee()) {
-                        // Without a fee there is no quote to review; the notice explains why.
-                        swapDetails = null
-                        updateDetailsView()
-                        return
-                    }
-                    val details = try {
-                        swapInteractor.calcDetails(
-                            fromAsset.token,
-                            toAsset.token,
-                            feeToken(),
-                            amountToCalc,
-                            desired,
-                            _swapMainState.value.slippage,
-                        )
-                    } catch (cancellation: CancellationException) {
-                        throw cancellation
-                    } catch (t: Throwable) {
-                        // No price for what is on screen now. The earlier quote is dropped, so
-                        // its limit and route cannot be reviewed or signed for this input. The
-                        // price is asked again on the next change of the pools or of the input.
-                        onError(t)
-                        dropQuote()
-                        return
-                    }
-                    quoteUnavailable = false
-                    swapDetails = details
-                    updateDetailsView()
-                    details?.amount?.let {
-                        if (desired == WithDesired.INPUT) {
-                            _swapMainState.value = _swapMainState.value.copy(
-                                tokenToState = _swapMainState.value.tokenToState?.copy(
-                                    amountFiat = toAsset.token.printFiat(
-                                        it,
-                                        numbersFormatter
-                                    ),
-                                    amount = it,
-                                )
-                            )
-                        } else {
-                            _swapMainState.value = _swapMainState.value.copy(
-                                tokenFromState = _swapMainState.value.tokenFromState?.copy(
-                                    amountFiat = fromAsset.token.printFiat(
-                                        it,
-                                        numbersFormatter
-                                    ),
-                                    amount = it,
-                                )
-                            )
-                        }
-                    }
-                }
+        val state = _swapMainState.value
+        val from = state.tokenFromState ?: return clearQuote()
+        val to = state.tokenToState ?: return clearQuote()
+        val input = desired == WithDesired.INPUT
+        val amount = if (input) amountFrom else amountTo
+        if (amount.signum() <= 0) return clearQuote()
+
+        val revision = quoteRevision
+        if (networkFee == null && !refreshNetworkFee()) return clearQuote()
+        val fee = feeToken()
+        if (revision != quoteRevision) return
+        val details = try {
+            swapInteractor.calcDetails(from.token, to.token, fee, amount, desired, state.slippage)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Throwable) {
+            if (revision == quoteRevision) {
+                onError(failure)
+                clearQuote(unavailable = true)
             }
+            return
         }
+        if (revision != quoteRevision) return
+        if (details == null) return clearQuote()
+
+        val current = _swapMainState.value
+        val quoted = (if (input) current.tokenToState else current.tokenFromState)?.token ?: return clearQuote()
+        val limit = AmountFormat.exact(details.minmax, quoted.symbol, numbersFormatter)
+        val fiat = AmountFormat.transactionFiat(quoted, details.amount, numbersFormatter)
+        val per1 = formatRate(details.per1)
+        val per2 = formatRate(details.per2)
+        val next = current.copy(
+            tokenFromState = if (input) current.tokenFromState else current.tokenFromState?.copy(
+                amount = details.amount, amountFiat = fiat,
+            ),
+            tokenToState = if (!input) current.tokenToState else current.tokenToState?.copy(
+                amount = details.amount, amountFiat = fiat,
+            ),
+            confirmText = confirmationHint(limit),
+            quote = details,
+            details = current.details.copy(
+                transactionFee = AmountFormat.exact(details.networkFee, fee.symbol, numbersFormatter),
+                transactionFeeFiat = AmountFormat.transactionFiat(getFeeAsset()?.token ?: fee, details.networkFee, numbersFormatter),
+                priceFromTo = if (input) per1 else per2,
+                priceFromToTitle = "${from.token.symbol} / ${to.token.symbol}",
+                priceToFrom = if (input) per2 else per1,
+                priceToFromTitle = "${to.token.symbol} / ${from.token.symbol}",
+                minmaxTitle = if (input) R.string.polkaswap_minimum_received else R.string.polkaswap_maximum_sold,
+                minmaxHint = if (input) R.string.polkaswap_minimum_received_info else R.string.polkaswap_maximum_sold_info,
+                minmaxValue = limit,
+                minmaxValueFiat = AmountFormat.transactionFiat(quoted, details.minmax, numbersFormatter),
+                route = details.swapRoute?.joinToString("->").orEmpty(),
+            ),
+        )
+        quoteUnavailable = false
+        _swapMainState.value = next
     }
 
-    private suspend fun dropQuote() {
-        quoteUnavailable = true
-        swapDetails = null
-        try {
-            updateDetailsView()
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (_: Throwable) {
-            // The details rows are only cleared here; the quote itself is already gone.
-        }
+    private fun formatRate(rate: BigDecimal): String {
+        // Count the leading fractional zeros separately from the significant digits.
+        val leadingZeros = (rate.scale() - rate.precision()).coerceAtLeast(0)
+        return numbersFormatter.formatBigDecimal(rate, leadingZeros + AssetHolder.ROUNDING)
     }
 
-    private suspend fun updateDetailsView() {
-        if (swapDetails == null) {
-            _swapMainState.value = _swapMainState.value.copy(
-                details = defaultSwapDetailsState()
-            )
+    /** Keep the amount the user entered. Everything derived from the quote expires together. */
+    private fun clearQuote(unavailable: Boolean = false) {
+        quoteRevision++
+        quoteUnavailable = unavailable
+        val state = _swapMainState.value
+        _swapMainState.value = state.copy(
+            quote = null,
+            tokenFromState = if (desired == WithDesired.INPUT) state.tokenFromState else
+                state.tokenFromState?.copy(amount = null, amountFiat = "", error = false, errorHint = ""),
+            tokenToState = if (desired == WithDesired.OUTPUT) state.tokenToState else
+                state.tokenToState?.copy(amount = null, amountFiat = "", error = false, errorHint = ""),
+            details = defaultSwapDetailsState(),
+            confirmText = AnnotatedString(""),
+            swapButtonState = state.swapButtonState.copy(enabled = false),
+            confirmButtonState = state.confirmButtonState.copy(enabled = false),
+        )
+    }
+
+    fun onFromAmountChange(value: BigDecimal) = changeAmount(value, WithDesired.INPUT)
+
+    fun onToAmountChange(value: BigDecimal) = changeAmount(value, WithDesired.OUTPUT)
+
+    private fun changeAmount(value: BigDecimal, side: WithDesired) {
+        desired = side
+        clearQuote()
+        val state = _swapMainState.value
+        val input = side == WithDesired.INPUT
+        val loading = value.signum() > 0
+        fun AssetAmountInputState.edited() = copy(
+            amount = value,
+            amountFiat = if (loading) AmountFormat.transactionFiat(token, value, numbersFormatter) else "",
+            error = false,
+            errorHint = "",
+        )
+        _swapMainState.value = state.copy(
+            tokenFromState = if (input) state.tokenFromState?.edited() else state.tokenFromState?.copy(enabled = !loading),
+            tokenToState = if (!input) state.tokenToState?.edited() else state.tokenToState?.copy(enabled = !loading),
+            swapButtonState = state.swapButtonState.copy(loading = loading),
+        )
+        // The shared property collector already debounces changes, including Max and repeated edits.
+        onChangedProperty.set(property.newReloadMarkets(false))
+    }
+
+    fun fromAmountFocused() = focusAmount(WithDesired.INPUT)
+
+    fun toAmountFocused() = focusAmount(WithDesired.OUTPUT)
+
+    private fun focusAmount(side: WithDesired) {
+        if (desired == side) return
+        // Without a quote the other field is empty. Only an edit can replace the draft.
+        val amount = if (side == WithDesired.INPUT) amountFrom else amountTo
+        if (amount.signum() <= 0) return
+        // The value the user touched is now the fixed side. Expire the opposite side and its limit.
+        desired = side
+        clearQuote()
+        onChangedProperty.set(property.newReloadMarkets(false))
+    }
+
+    private fun confirmationHint(limit: String): AnnotatedString {
+        val template = if (desired == WithDesired.INPUT) {
+            R.string.polkaswap_output_estimated
         } else {
-            swapDetails?.let { details ->
-                val per1 = numbersFormatter.formatBigDecimal(details.per1, AssetHolder.ROUNDING)
-                val per2 = numbersFormatter.formatBigDecimal(details.per2, AssetHolder.ROUNDING)
-                val p1: String
-                val p2: String
-                val minmaxTitle: Int
-                val minmaxHint: Int
-                val minmaxToken: Token?
-                val maxMinToken: Token?
-                if (desired == WithDesired.INPUT) {
-                    p1 = per1
-                    p2 = per2
-                    minmaxTitle = R.string.polkaswap_minimum_received
-                    minmaxHint = R.string.polkaswap_minimum_received_info
-                    minmaxToken = _swapMainState.value.tokenToState?.token
-                    maxMinToken = _swapMainState.value.tokenFromState?.token
-                } else {
-                    p1 = per2
-                    p2 = per1
-                    minmaxTitle = R.string.polkaswap_maximum_sold
-                    minmaxHint = R.string.polkaswap_maximum_sold_info
-                    minmaxToken = _swapMainState.value.tokenFromState?.token
-                    maxMinToken = _swapMainState.value.tokenToState?.token
-                }
-                _swapMainState.value = _swapMainState.value.copy(
-                    details = _swapMainState.value.details.copy(
-                        transactionFee = feeToken().printBalance(
-                            details.networkFee,
-                            numbersFormatter,
-                            AssetHolder.ROUNDING,
-                        ),
-                        transactionFeeFiat = feeToken().printFiat(
-                            details.networkFee,
-                            numbersFormatter,
-                        ),
-                        priceFromTo = p1,
-                        priceFromToTitle = "%s / %s".format(
-                            maxMinToken?.symbol.orEmpty(),
-                            minmaxToken?.symbol.orEmpty(),
-                        ),
-                        priceToFrom = p2,
-                        priceToFromTitle = "%s / %s".format(
-                            minmaxToken?.symbol.orEmpty(),
-                            maxMinToken?.symbol.orEmpty(),
-                        ),
-                        minmaxTitle = minmaxTitle,
-                        minmaxHint = minmaxHint,
-                        minmaxValue = minmaxToken?.printBalance(
-                            details.minmax,
-                            numbersFormatter,
-                            AssetHolder.ROUNDING,
-                        ).orEmpty(),
-                        minmaxValueFiat = minmaxToken?.printFiat(details.minmax, numbersFormatter)
-                            .orEmpty(),
-                        route = details.swapRoute?.joinToString("->").orEmpty(),
-                    )
-                )
-            }
+            R.string.polkaswap_input_estimated
+        }
+        val text = resourceManager.getString(template).format(limit)
+        val start = text.indexOf(limit)
+        return buildAnnotatedString {
+            append(text)
+            if (start >= 0) addStyle(SpanStyle(fontWeight = FontWeight.Bold), start, start + limit.length)
         }
     }
 
-    private fun fromAmountOnEach() {
-        if (_swapMainState.value.swapButtonState.loading.not()) {
-            setSwapButtonLoading(true)
-            _swapMainState.value = _swapMainState.value.copy(
-                tokenToState = _swapMainState.value.tokenToState?.copy(
-                    enabled = false,
-                )
-            )
-        }
-    }
-
-    fun onFromAmountChange(value: BigDecimal) {
-        _swapMainState.value = _swapMainState.value.copy(
-            tokenFromState = _swapMainState.value.tokenFromState?.copy(
-                amount = value,
-                amountFiat = _swapMainState.value.tokenFromState?.token?.printFiat(
-                    value,
-                    numbersFormatter
-                ).orEmpty(),
-            )
+    fun swapClicked(): Boolean {
+        if (isExtrinsicSubmitted || resultHeld || swapDetails == null) return false
+        val state = _swapMainState.value
+        if (!state.swapButtonState.enabled || state.swapButtonState.loading) return false
+        _swapMainState.value = state.copy(
+            confirmResult = null,
+            confirmButtonState = ButtonState(
+                text = resourceManager.getString(R.string.common_confirm),
+                enabled = true,
+                loading = false,
+            ),
         )
-        fromAmountOnEach()
-        fromAmountFlow.value = value
+        return true
     }
 
-    fun onToAmountChange(value: BigDecimal) {
-        _swapMainState.value = _swapMainState.value.copy(
-            tokenToState = _swapMainState.value.tokenToState?.copy(
-                amount = value,
-                amountFiat = _swapMainState.value.tokenToState?.token?.printFiat(
-                    value,
-                    numbersFormatter
-                ).orEmpty()
-            )
-        )
-        toAmountOnEach()
-        toAmountFlow.value = value
-    }
-
-    private fun toAmountOnEach() {
-        if (_swapMainState.value.swapButtonState.loading.not()) {
-            setSwapButtonLoading(true)
-            _swapMainState.value = _swapMainState.value.copy(
-                tokenFromState = _swapMainState.value.tokenFromState?.copy(
-                    enabled = false,
-                )
-            )
-        }
-    }
-
-    fun fromAmountFocused() {
-        if (desired != WithDesired.INPUT) {
-            desired = WithDesired.INPUT
-            onChangedProperty.set(property.newReloadMarkets(false))
-        }
-    }
-
-    fun toAmountFocused() {
-        if (desired != WithDesired.OUTPUT) {
-            desired = WithDesired.OUTPUT
-            onChangedProperty.set(property.newReloadMarkets(false))
-        }
-    }
-
-    fun swapClicked() {
-        // Nothing new is reviewed while a Confirm is on its way or its result waits to be
-        // shown: the confirm screen keeps its progress or result mark and Confirm stays off.
-        if (isExtrinsicSubmitted || resultHeld) return
-        val token =
-            if (desired == WithDesired.INPUT) _swapMainState.value.tokenToState?.token else _swapMainState.value.tokenFromState?.token
-        val minmax = swapDetails?.minmax
-        if (token != null && minmax != null) {
-            val minmaxText =
-                "\n${token.printBalance(minmax, numbersFormatter, AssetHolder.ROUNDING)}\n"
-            val desc =
-                (
-                    if (desired == WithDesired.INPUT)
-                        resourceManager.getString(R.string.polkaswap_output_estimated) else
-                        resourceManager.getString(R.string.polkaswap_input_estimated)
-                    ).format(minmaxText)
-            val i1 = desc.indexOf(minmaxText)
-            _swapMainState.value = _swapMainState.value.copy(
-                confirmText = if (i1 >= 0) buildAnnotatedString {
-                    append(desc.substring(0, i1))
-                    withStyle(style = SpanStyle(fontWeight = FontWeight.Bold)) {
-                        append(desc.substring(i1, i1 + minmaxText.length))
-                    }
-                    append(desc.substring(i1 + minmaxText.length))
-                } else buildAnnotatedString {
-                    append(desc)
-                },
-                confirmResult = null,
-                confirmButtonState = ButtonState(
-                    text = resourceManager.getString(R.string.common_confirm),
-                    enabled = true,
-                    loading = false,
-                ),
-            )
-        }
-    }
-
-    fun onConfirmClicked() = confirmSwap(confirmedDuplicate = false)
+    fun onConfirmClicked(review: SwapMainState = swapMainState.value) =
+        confirmSwap(review, confirmedDuplicate = false)
 
     /**
      * Sends the reviewed swap and shows exactly what is known afterwards. A swap that reached the
@@ -1106,16 +997,26 @@ class SwapViewModel @AssistedInject constructor(
      * the transaction page opens when it is in front (see [openTransactionPage]). Until then
      * the result mark stays on the confirm screen and Confirm stays off.
      */
-    private fun confirmSwap(confirmedDuplicate: Boolean) {
+    private fun confirmSwap(review: SwapMainState, confirmedDuplicate: Boolean) {
         // A Confirm is on its way, or a swap of this screen reached the network and its page
         // has not opened yet. (The duplicate question clears the mark before it asks.)
         if (isExtrinsicSubmitted || resultHeld) return
         // Nothing is sent while the button is shown off or busy (a second tap of the same Confirm).
-        val confirmButton = _swapMainState.value.confirmButtonState
+        val current = _swapMainState.value
+        val confirmButton = current.confirmButtonState
         if (!confirmButton.enabled || confirmButton.loading) return
-        val details = swapDetails ?: return
-        val fromState = _swapMainState.value.tokenFromState ?: return
-        val toState = _swapMainState.value.tokenToState ?: return
+        val details = current.quote ?: return
+        val fromState = current.tokenFromState ?: return
+        val toState = current.tokenToState ?: return
+        // A price update can arrive between rendering the review and handling its tap.
+        fun AssetAmountInputState.matches(displayed: AssetAmountInputState?) =
+            displayed != null && token.id == displayed.token.id &&
+                token.precision == displayed.token.precision && amount == displayed.amount
+        if (review.quote != details || !fromState.matches(review.tokenFromState) || !toState.matches(review.tokenToState) ||
+            review.details.minmaxTitle != current.details.minmaxTitle ||
+            review.slippage != current.slippage || review.market != current.market
+        ) return
+        val direction = desired
         isExtrinsicSubmitted = true
         viewModelScope.launch {
             setConfirmButton(enabled = false, loading = true)
@@ -1125,12 +1026,12 @@ class SwapViewModel @AssistedInject constructor(
                 outcome = swapInteractor.swap(
                     fromState.token,
                     toState.token,
-                    desired,
-                    if (desired == WithDesired.INPUT) fromState.amount.orZero() else toState.amount.orZero(),
+                    direction,
+                    if (direction == WithDesired.INPUT) fromState.amount.orZero() else toState.amount.orZero(),
                     details.minmax,
                     details.networkFee,
                     details.dex.dexId,
-                    if (desired == WithDesired.OUTPUT) fromState.amount.orZero() else toState.amount.orZero(),
+                    if (direction == WithDesired.OUTPUT) fromState.amount.orZero() else toState.amount.orZero(),
                     confirmedDuplicate,
                 )
             } catch (cancellation: CancellationException) {
@@ -1138,7 +1039,7 @@ class SwapViewModel @AssistedInject constructor(
             } catch (_: DuplicateWaitingTransactionException) {
                 isExtrinsicSubmitted = false
                 setConfirmButton(enabled = true, loading = false)
-                askBeforeSendingAgain(resourceManager) { confirmSwap(confirmedDuplicate = true) }
+                askBeforeSendingAgain(resourceManager) { confirmSwap(review, confirmedDuplicate = true) }
                 return@launch
             } catch (t: Throwable) {
                 notSent = t
@@ -1195,7 +1096,7 @@ class SwapViewModel @AssistedInject constructor(
     private fun setConfirmButton(enabled: Boolean, loading: Boolean) {
         _swapMainState.value = _swapMainState.value.copy(
             confirmButtonState = _swapMainState.value.confirmButtonState.copy(
-                enabled = enabled,
+                enabled = enabled && _swapMainState.value.swapButtonState.enabled && swapDetails != null,
                 loading = loading,
             )
         )
@@ -1203,12 +1104,13 @@ class SwapViewModel @AssistedInject constructor(
 
     fun slippageChanged(slippageTolerance: Double) {
         _swapMainState.value = _swapMainState.value.copy(slippage = slippageTolerance)
+        clearQuote()
         onChangedProperty.set(property.newReloadMarkets(false))
     }
 
     fun fromInputPercentClicked(percent: Int) {
         _swapMainState.value.tokenFromState?.let { fromAsset ->
-            val transferable = getTransferable(fromAsset.token.id)
+            val transferable = getAsset(fromAsset.token.id)?.balance?.transferable ?: return
             var amount = PolkaswapFormulas.calculateAmountByPercentage(
                 transferable,
                 percent.toDouble(),
@@ -1218,17 +1120,7 @@ class SwapViewModel @AssistedInject constructor(
             if (fromAsset.token.id == SubstrateOptionsProvider.feeAssetId && amount > BigDecimal.ZERO) {
                 amount = subtractFee(amount, transferable, networkFee)
             }
-            _swapMainState.value = _swapMainState.value.copy(
-                tokenFromState = _swapMainState.value.tokenFromState?.copy(
-                    amountFiat = fromAsset.token.printFiat(amount, numbersFormatter),
-                    amount = amount,
-                )
-            )
-            desired = WithDesired.INPUT
-
-            fromAmountFlow.value = amount
-
-            onChangedProperty.set(property.newReloadMarkets(false))
+            onFromAmountChange(amount)
         }
     }
 
@@ -1243,7 +1135,7 @@ class SwapViewModel @AssistedInject constructor(
         assetsList.find { it.token.id == SubstrateOptionsProvider.feeAssetId }
 
     private fun getAssetBalanceText(asset: Asset) =
-        AmountFormat.getAssetBalanceText(asset, numbersFormatter, 3)
+        AmountFormat.transactionBalance(asset, numbersFormatter, 3)
 
     private companion object {
         const val RESULT_BADGE_MILLIS = 700L

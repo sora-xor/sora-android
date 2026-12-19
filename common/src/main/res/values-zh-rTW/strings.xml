@@ -78,6 +78,9 @@
   <string name="common_connecting">正在連線…</string>
   <string name="common_continue">繼續</string>
   <string name="common_copied">複製到剪貼板</string>
+  <string name="receive_request_title">SORA2 請求</string>
+  <string name="receive_copy_address">複製地址</string>
+  <string name="receive_address_copied">已複製</string>
   <string name="common_create_qr_request">Create QR-request</string>
   <string name="common_currencies">Currencies</string>
   <string name="common_delete">Delete</string>
@@ -424,7 +427,7 @@
   <string name="wallet_bonded">已綁定</string>
   <string name="wallet_connect_account">賬戶</string>
   <string name="wallet_connect_done">完成</string>
-  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">掃描此 QR 給我發送%s 。我的%s網絡帳戶 ID： \n %s</string>
+  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">請透過 %2$s 網路傳送 %1$s\n%3$s</string>
   <string name="wallet_receive_xor">收到XOR</string>
   <string name="wallet_redeemable">可贖回</string>
   <string name="wallet_send_existential_warning_message">您的轉賬將會從blockstore清除賬戶，因為這會使得賬戶總額低於目前存有的質押。</string>

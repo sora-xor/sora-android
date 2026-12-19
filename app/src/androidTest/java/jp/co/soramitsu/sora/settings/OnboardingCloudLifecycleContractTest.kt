@@ -66,10 +66,10 @@ class OnboardingCloudLifecycleContractTest {
             saved += firstArg<DecryptedBackupAccount>(); savedPasswords += secondArg<String>(); Unit
         }
         coEvery { backup.getBackupAccounts() } returns emptyList()
-        coEvery { interactor.isAddressValid(any()) } returns true
+        every { interactor.backupAddressOrNull(any()) } answers { firstArg<String>() }
         coEvery { interactor.isMnemonicValid(any()) } returns true
         coEvery { interactor.addressOfMnemonic(any()) } returns account.substrateAddress
-        coEvery { interactor.importFromMnemonic(any(), any()) } returns account
+        coEvery { interactor.importFromMnemonic(any(), any(), account.substrateAddress) } returns account
         coEvery { backup.importBackupAccount(any(), any()) } returns cloudBackup()
     }
     @After fun cleanup() { act { store.clear(); draft.destroy() } }
@@ -153,7 +153,7 @@ class OnboardingCloudLifecycleContractTest {
             assertEquals(password, vm.importAccountPasswordState.value!!.passwordInput.value.text)
         }
         assertSame(consent.intent, vm.consentExceptionHandler.value)
-        coVerify(exactly = 0) { interactor.importFromMnemonic(any(), any()) }
+        coVerify(exactly = 0) { interactor.importFromMnemonic(any(), any(), account.substrateAddress) }
     }
     @Test fun failedImportMorePreservesSelectionWhileSuccessfulRefreshClearsIt() {
         val vm = viewModel(); select(vm); val consent = consent()
@@ -172,7 +172,7 @@ class OnboardingCloudLifecycleContractTest {
         val vm = viewModel(); select(vm)
         coEvery { backup.getBackupAccounts() } throws IllegalStateException("list unavailable")
         act { vm.onImportContinueClicked(nav) }
-        coVerify(exactly = 1) { interactor.importFromMnemonic(words.joinToString(" "), account.accountName) }
+        coVerify(exactly = 1) { interactor.importFromMnemonic(words.joinToString(" "), account.accountName, account.substrateAddress) }
         assertFalse(vm.importAccountPasswordState.value!!.isImportMoreAvailable)
         assertFalse(vm.importAccountPasswordState.value!!.isLoading)
         act { vm.onImportFinished(activity) }; verify(exactly = 1) { starter.start(activity) }

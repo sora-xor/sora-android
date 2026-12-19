@@ -272,9 +272,9 @@ class EthereumRpcClient(
         val receipt = answer as? JsonObject ?: throw IllegalArgumentException("ETH_RECEIPT_INVALID")
         val status = (receipt["status"] ?: throw IllegalArgumentException("ETH_RECEIPT_INVALID")).quantity()
         require(status == BigInteger.ZERO || status == BigInteger.ONE) { "ETH_RECEIPT_INVALID" }
-        val block = receipt["blockNumber"]?.takeUnless { it is JsonNull }?.quantity() ?: return null
-        val transactionHash = receipt["transactionHash"]?.takeUnless { it is JsonNull }?.data()
-        require(transactionHash == null || transactionHash.contentEquals(hash)) { "ETH_RECEIPT_HASH_MISMATCH" }
+        val block = (receipt["blockNumber"] ?: throw IllegalArgumentException("ETH_RECEIPT_BLOCK_MISSING")).quantity()
+        val transactionHash = (receipt["transactionHash"] ?: throw IllegalArgumentException("ETH_RECEIPT_HASH_MISMATCH")).data()
+        require(transactionHash.size == 32 && transactionHash.contentEquals(hash)) { "ETH_RECEIPT_HASH_MISMATCH" }
         // A receipt without its log list is unreadable, never "no events": a mined deposit read
         // that way would look unproven.
         val logs = (receipt["logs"] as? JsonArray ?: throw IllegalArgumentException("ETH_RECEIPT_LOGS_MISSING")).map { entry ->
@@ -316,15 +316,19 @@ class EthereumRpcClient(
             if (admitted[endpoint] == false) continue
             try {
                 if (admitted[endpoint] != true) admit(endpoint)
-                val receipt = send(endpoint, "eth_getTransactionReceipt", buildJsonArray { add(EthHex.encode(hash)) })
-                if (receipt is JsonObject && receipt["blockNumber"]?.takeUnless { it is JsonNull } != null) {
-                    val status = (receipt["status"] ?: throw IllegalArgumentException("ETH_RECEIPT_INVALID")).quantity().toInt()
-                    if (status == 1) return EthTransactionLookup.Mined(1)
-                    reverted = EthTransactionLookup.Mined(status)
+                val result = send(endpoint, "eth_getTransactionReceipt", buildJsonArray { add(EthHex.encode(hash)) })
+                val receipt = parseReceipt(result, hash)
+                if (receipt != null) {
+                    if (receipt.status == 1) return EthTransactionLookup.Mined(1)
+                    reverted = EthTransactionLookup.Mined(receipt.status)
                 } else {
                     val transaction = send(endpoint, "eth_getTransactionByHash", buildJsonArray { add(EthHex.encode(hash)) })
+                    require(transaction is JsonNull || transaction is JsonObject) { "ETH_TRANSACTION_INVALID" }
                     if (transaction is JsonObject) {
-                        if (transaction["blockNumber"]?.takeUnless { it is JsonNull } != null) minedWithoutReceipt = true else pending = true
+                        val txHash = (transaction["hash"] ?: throw IllegalArgumentException("ETH_TRANSACTION_INVALID")).data()
+                        require(txHash.size == 32 && txHash.contentEquals(hash)) { "ETH_TRANSACTION_HASH_MISMATCH" }
+                        val block = transaction["blockNumber"]?.takeUnless { it is JsonNull }?.quantity()
+                        if (block != null) minedWithoutReceipt = true else pending = true
                     }
                 }
                 answers += 1

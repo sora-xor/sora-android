@@ -87,15 +87,23 @@ class JsonSeedDecoder(private val gson: Gson) {
             TypeCoderFactory.getDecoder(jsonData.encoding.type)
                 ?: throw InvalidJsonException()
 
-        val secret =
-            typeDecoder.decode(byteData, password.encodeToByteArray())
+        val passwordBytes = password.encodeToByteArray()
+        val secret = try {
+            typeDecoder.decode(byteData, passwordBytes)
                 ?: throw IncorrectPasswordException()
+        } finally {
+            passwordBytes.fill(0)
+        }
 
-        val contentDecoder =
-            ContentCoderFactory.getDecoder(jsonData.encoding.content)
-                ?: throw InvalidJsonException()
-
-        val decodedSecret = contentDecoder.decode(secret)
+        // The checksum decoders return independent slices, including the public key.
+        val decodedSecret = try {
+            val contentDecoder =
+                ContentCoderFactory.getDecoder(jsonData.encoding.content)
+                    ?: throw InvalidJsonException()
+            contentDecoder.decode(secret)
+        } finally {
+            secret.fill(0)
+        }
 
         return ImportAccountData(
             decodedSecret.keypair,

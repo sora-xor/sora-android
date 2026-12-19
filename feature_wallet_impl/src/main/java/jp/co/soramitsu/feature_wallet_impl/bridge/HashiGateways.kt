@@ -32,6 +32,14 @@ interface HashiSoraGateway {
     suspend fun approvedRequest(requestHash: ByteArray): HashiApprovedRequest?
     suspend fun requestStatus(requestHash: ByteArray): HashiRequestStatusValue?
     suspend fun incomingRequestHash(ethTxHash: ByteArray): ByteArray?
+
+    /** Live gateways pin both reads to one finalized block. Fixtures have a single state. */
+    suspend fun incomingRequest(ethTxHash: ByteArray): Pair<ByteArray, HashiRequestStatusValue?>? {
+        val hash = incomingRequestHash(ethTxHash) ?: return null
+        if (hash.size != 32 || hash.all { it == 0.toByte() }) return null
+        return hash to requestStatus(hash)
+    }
+
     suspend fun lockedAssets(assetId: ByteArray): BigInteger
     suspend fun denominationFactor(assetId: String): BigInteger
 

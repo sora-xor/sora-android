@@ -17,6 +17,7 @@ import jp.co.soramitsu.common.irohaconnect.IrohaConnectUri
 import jp.co.soramitsu.common.irohaconnect.IrohaConnectWalletSession
 import jp.co.soramitsu.common.nexus.IrohaAddressCodec
 import jp.co.soramitsu.common.nexus.IrohaKeyDerivation
+import jp.co.soramitsu.common.nexus.NexusKeyAlgorithm
 import jp.co.soramitsu.core_db.AppDatabase
 import jp.co.soramitsu.core_db.model.NetworkAccountLocal
 import jp.co.soramitsu.core_db.model.WalletMigrationIds
@@ -69,6 +70,8 @@ class IrohaConnectViewModel @Inject constructor(
     private val resourceManager: jp.co.soramitsu.androidfoundation.resource.ResourceManager,
     private val pinVerifier: WalletPinVerifier = WalletPinVerifier(userRepository),
 ) : ViewModel() {
+    private class Ed25519Required : IllegalStateException()
+
     private data class ActiveAccount(
         val walletId: String,
         val displayName: String,
@@ -116,12 +119,13 @@ class IrohaConnectViewModel @Inject constructor(
                     transport = transportFactory.connect(parsed, listenerFor(attempt))
                     watchSelectedAccount(attempt, account.walletId)
                     scheduleExpiry(attempt, OPEN_TTL_MILLIS, IrohaConnectUiPhase.WAITING_FOR_APP)
-                } catch (_: Exception) {
+                } catch (error: Exception) {
                     if (attempt == generation) {
                         dispose(sendClose = false)
-                        fail(
-                            resourceManager.getString(jp.co.soramitsu.common.R.string.wallet_connect_cannot_open),
-                        )
+                        fail(resourceManager.getString(
+                            if (error is Ed25519Required) jp.co.soramitsu.common.R.string.nexus_key_connect
+                            else jp.co.soramitsu.common.R.string.wallet_connect_cannot_open
+                        ))
                     }
                 }
             }
@@ -443,6 +447,10 @@ class IrohaConnectViewModel @Inject constructor(
             selected.substrateAddress,
             parsed.network.id.wireId,
         ) ?: throw IllegalStateException("SORA 3 network account is missing")
+        // IrohaConnect's pairing frame commits an Ed25519 public key. Never reinterpret
+        // another algorithm's child seed as Ed25519 or silently pair the wallet's old address.
+        val algorithm = NexusKeyAlgorithm.forPath(parsed.network.derivationProfile, networkAccount.derivationPath)
+        if (algorithm != null && algorithm != NexusKeyAlgorithm.ED25519) throw Ed25519Required()
         if (
             !networkAccount.enabled ||
             networkAccount.derivationVersion != DERIVATION_VERSION ||

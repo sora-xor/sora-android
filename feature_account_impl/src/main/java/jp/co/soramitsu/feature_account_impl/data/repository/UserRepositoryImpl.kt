@@ -28,6 +28,12 @@ import jp.co.soramitsu.common.account.Sora2AddressCodec
 import jp.co.soramitsu.common.account.WalletMutationCoordinator
 import jp.co.soramitsu.common.account.WalletRecoveryCapabilityGate
 import jp.co.soramitsu.common.domain.CardHubType
+import jp.co.soramitsu.common.nexus.NexusKeyAlgorithm
+import jp.co.soramitsu.common.nexus.TairaSigningPolicy
+import jp.co.soramitsu.common.nexus.TairaSigningPolicySource
+import jp.co.soramitsu.common.nexus.requireTairaSigning
+import jp.co.soramitsu.common.nexus.NexusNetworks
+import jp.co.soramitsu.common.nexus.WalletNetworkId
 import jp.co.soramitsu.common.resourses.Language
 import jp.co.soramitsu.common.resourses.LanguagesHolder
 import jp.co.soramitsu.core_db.AppDatabase
@@ -52,6 +58,7 @@ import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialField
 import jp.co.soramitsu.feature_account_api.domain.PhoneScreenLock
 import jp.co.soramitsu.feature_account_api.domain.ScreenLockConfirmation
 import jp.co.soramitsu.feature_account_api.domain.ScreenLockConfirmationRequiredException
+import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialInspection
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsDatasource
 import jp.co.soramitsu.feature_account_api.domain.interfaces.StoredCredential
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserDatasource
@@ -137,6 +144,7 @@ class UserRepositoryImpl(
     private val phoneScreenLock: PhoneScreenLock,
     private val removalListeners: Provider<Set<@JvmSuppressWildcards WalletRemovalListener>> = Provider { emptySet() },
     private val bridgeTransfersInFlight: WalletBridgeTransfersInFlight = WalletBridgeTransfersInFlight { 0 },
+    private val tairaPolicy: TairaSigningPolicySource = TairaSigningPolicySource { error(TairaSigningPolicy.UNAVAILABLE) },
 ) : UserRepository {
 
     private companion object {
@@ -251,15 +259,16 @@ class UserRepositoryImpl(
      * the credentials repository and the upgrade verification use. Reads only.
      */
     private suspend fun readSecrets(address: String): StoredSecrets {
-        val scopedKeys = credentialsDatasource.retrieveKeys(address)
+        val inspection = credentialsDatasource.inspection()
+        val scopedKeys = inspection.retrieveKeys(address)
         val legacyKeys = if (scopedKeys == null) {
-            releaseEraKeysOwnedBy(address)
+            releaseEraKeysOwnedBy(address, inspection)
         } else {
             null
         }
         var legacyOwnedChecked: Boolean? = null
         suspend fun legacyOwned(): Boolean = legacyOwnedChecked
-            ?: (if (scopedKeys == null) legacyKeys != null else releaseEraOwnerIs(address))
+            ?: (if (scopedKeys == null) legacyKeys != null else releaseEraOwnerIs(address, inspection))
                 .also { legacyOwnedChecked = it }
         try {
             // The signing key was read first, on its own. Backup material that cannot be read
@@ -267,12 +276,12 @@ class UserRepositoryImpl(
             // decides whether the account can sign. Only a Keystore or storage failure, which
             // says nothing about the account, is rethrown.
             val mnemonic = readableOrNull {
-                credentialsDatasource.retrieveMnemonic(address).takeIf(String::isNotEmpty)
-                    ?: if (legacyOwned()) credentialsDatasource.retrieveMnemonic("") else ""
+                inspection.retrieveMnemonic(address).takeIf(String::isNotEmpty)
+                    ?: if (legacyOwned()) inspection.retrieveMnemonic("") else ""
             }
             val rawSeed = readableOrNull {
-                credentialsDatasource.retrieveSeed(address).takeIf(String::isNotEmpty)
-                    ?: if (legacyOwned()) credentialsDatasource.retrieveSeed("") else ""
+                inspection.retrieveSeed(address).takeIf(String::isNotEmpty)
+                    ?: if (legacyOwned()) inspection.retrieveSeed("") else ""
             }
             return StoredSecrets(scopedKeys ?: legacyKeys, mnemonic, rawSeed)
         } catch (error: Throwable) {
@@ -315,20 +324,32 @@ class UserRepositoryImpl(
         )
     }
 
-    private suspend fun releaseEraKeysOwnedBy(address: String): Sr25519Keypair? {
+    private suspend fun releaseEraKeysOwnedBy(
+        address: String,
+        inspection: CredentialInspection?,
+    ): Sr25519Keypair? {
         val legacy = try {
-            credentialsDatasource.retrieveKeys("")
+            if (inspection == null) credentialsDatasource.retrieveKeys("") else inspection.retrieveKeys("")
         } catch (_: WalletDecryptionException) {
             null
         } ?: return null
-        if (sora2AddressCodec.toSoraAddressOrNull(legacy.publicKey) == address) return legacy
-        legacy.privateKey.fill(0)
-        legacy.nonce.fill(0)
-        return null
+        var owned = false
+        try {
+            owned = sora2AddressCodec.toSoraAddressOrNull(legacy.publicKey) == address
+            return if (owned) legacy else null
+        } finally {
+            if (!owned) {
+                legacy.privateKey.fill(0)
+                legacy.nonce.fill(0)
+            }
+        }
     }
 
-    private suspend fun releaseEraOwnerIs(address: String): Boolean =
-        releaseEraKeysOwnedBy(address)?.let { keys ->
+    private suspend fun releaseEraOwnerIs(
+        address: String,
+        inspection: CredentialInspection? = null,
+    ): Boolean =
+        releaseEraKeysOwnedBy(address, inspection)?.let { keys ->
             keys.privateKey.fill(0)
             keys.nonce.fill(0)
             true
@@ -532,6 +553,75 @@ class UserRepositoryImpl(
             ) { "SELECTED_WALLET_NOT_VERIFIED" }
             userDatasource.setCurAccountAddress(soraAccount.substrateAddress)
             currentSoraAccount.value = soraAccount
+        }
+    }
+
+    override suspend fun previewNexusKey(
+        walletId: String,
+        networkId: WalletNetworkId,
+        expectedAddress: String,
+        algorithm: NexusKeyAlgorithm,
+    ): String {
+        if (networkId == WalletNetworkId.TAIRA) tairaPolicy.requireTairaSigning(algorithm)
+        return withWalletMutationLocked { snapshot ->
+            check(snapshot.selectedAccount?.substrateAddress == walletId) { "NEXUS_SELECTED_WALLET_CHANGED" }
+            deriveReplacement(walletId, networkId, expectedAddress, algorithm).second.address
+        }
+    }
+
+    private suspend fun deriveReplacement(
+        walletId: String,
+        networkId: WalletNetworkId,
+        expectedAddress: String,
+        algorithm: NexusKeyAlgorithm,
+    ): Pair<NetworkAccountLocal, NetworkAccountLocal> {
+        val network = NexusNetworks.require(networkId)
+        val dao = db.walletIdentityDao()
+        val current = checkNotNull(dao.getNetworkAccount(walletId, networkId.wireId))
+        check(current.walletId == walletId && current.address == expectedAddress) { "NEXUS_ACCOUNT_CHANGED" }
+        check(!credentialsDatasource.isExplicitWatchOnly(walletId))
+        val secrets = readSecrets(walletId)
+        val replacement = try {
+            val proof = judge(walletId, secrets)
+            check(proof.canSign && proof.secretSource == StoredSecretsVerdict.SOURCE_MNEMONIC)
+            NexusChildAccounts.replacement(current, checkNotNull(proof.recoveryPhrase), network, algorithm)
+        } finally {
+            secrets.wipe()
+        }
+        return current to replacement
+    }
+
+    override suspend fun selectNexusKey(
+        walletId: String,
+        networkId: WalletNetworkId,
+        expectedAddress: String,
+        algorithm: NexusKeyAlgorithm,
+        previewAddress: String,
+    ) {
+        // A picker can stay open through a policy change. Confirm admission again before committing.
+        if (networkId == WalletNetworkId.TAIRA) tairaPolicy.requireTairaSigning(algorithm)
+        withWalletMutationLocked { snapshot ->
+            check(snapshot.selectedAccount?.substrateAddress == walletId) { "NEXUS_SELECTED_WALLET_CHANGED" }
+            val (current, replacement) = deriveReplacement(walletId, networkId, expectedAddress, algorithm)
+            check(replacement.address == previewAddress) { "NEXUS_ACCOUNT_CHANGED" }
+            val dao = db.walletIdentityDao()
+            // The same process-wide lock guards transaction staging. After staging, the durable
+            // journal must have a terminal status before this account can be replaced.
+            db.withTransaction {
+                WalletRecoveryCapabilityGate.requireUserMutationAllowed()
+                check(!dao.hasActiveDeletionOperation())
+                check(dao.getMigrationJournal(WalletMigrationIds.NETWORK_ACCOUNTS_V1)?.state.let {
+                    it == null || it == "VERIFIED"
+                })
+                val identity = checkNotNull(dao.getWallet(walletId))
+                check(identity.migrationState == "VERIFIED" && identity.secretSource == StoredSecretsVerdict.SOURCE_MNEMONIC &&
+                    identity.derivationVersion == current.derivationVersion)
+                check(dao.getNetworkAccount(walletId, networkId.wireId) == current) { "NEXUS_ACCOUNT_CHANGED" }
+                check(dao.getUnresolvedTransactions().none { it.walletId == walletId && it.networkId == networkId.wireId }) {
+                    "NEXUS_KEY_TRANSFER_PENDING"
+                }
+                dao.upsertNetworkAccount(replacement)
+            }
         }
     }
 

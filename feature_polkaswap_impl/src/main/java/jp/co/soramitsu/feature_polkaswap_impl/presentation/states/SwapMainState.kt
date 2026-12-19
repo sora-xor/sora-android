@@ -27,6 +27,7 @@ import jp.co.soramitsu.common.domain.Market
 import jp.co.soramitsu.common.domain.NetworkFeeUnavailable
 import jp.co.soramitsu.common.presentation.compose.states.ButtonState
 import jp.co.soramitsu.common.presentation.transaction.TransactionResultBadge
+import jp.co.soramitsu.feature_polkaswap_api.domain.model.SwapDetails
 
 data class SwapMainState(
     val tokenFromState: AssetAmountInputState?,
@@ -44,6 +45,8 @@ data class SwapMainState(
     /** Set when the network fee can't be checked; the screen says why and offers Try again. */
     val feeUnavailable: NetworkFeeUnavailable? = null,
     val refreshingAssets: Boolean = false,
+    /** Unformatted quote behind the review, including the exact limit, fee and DEX. */
+    val quote: SwapDetails? = null,
 )
 
 data class SwapDetailsState(

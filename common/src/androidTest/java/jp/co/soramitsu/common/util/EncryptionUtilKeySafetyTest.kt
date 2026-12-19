@@ -6,6 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
 import java.security.KeyStore
 import java.security.KeyStoreException
+import java.util.Base64
 import javax.crypto.BadPaddingException
 import javax.crypto.Cipher
 import javax.crypto.IllegalBlockSizeException
@@ -327,6 +328,71 @@ class EncryptionUtilKeySafetyTest {
         assertArrayEquals(original, key)
         assertEquals(null, wrappedKeyPreferences().getString(SECRET_KEY, null))
         assertFalse(androidKeyStore().containsAlias(KEY_ALIAS))
+    }
+
+    @Test
+    fun emptyPreferenceSentinelsNeverCreateKeys() {
+        val util = EncryptionUtil(context, keyStoreFactory = { throw KeyStoreException("busy") })
+        assertEquals("", util.encryptPreference("prefs_mnemonic", ""))
+        assertEquals("", util.decryptPreference("prefs_mnemonic", ""))
+        assertFalse(androidKeyStore().containsAlias(KEY_ALIAS))
+        assertEquals(null, wrappedKeyPreferences().getString(SECRET_KEY, null))
+    }
+
+    @Test
+    fun preferenceBindingPreservesV2AndRequiresTheExactSlotAndSuffixForV3() {
+        val util = EncryptionUtil(context)
+        val field = "prefs_seed-walletA"
+        val value = "日本語 🔑 \u0000 retained text"
+        val old = util.encrypt(value)
+        assertTrue(old.startsWith("v2:"))
+        val wrapped = wrappedKeyPreferences().getString(SECRET_KEY, null)
+        val current = util.encryptPreference(field, value)
+        assertTrue(current.startsWith("v3:"))
+        assertFalse(current == util.encryptPreference(field, value))
+
+        val reopened = EncryptionUtil(context)
+        for (other in listOf("prefs_seed", "prefs_seed-walletB", "prefs_mnemonic-walletA", "user_pin_code")) {
+            val failure = runCatching { reopened.decryptPreference(other, current) }.exceptionOrNull()
+            assertTrue(failure is WalletDecryptionException)
+        }
+        assertEquals(value, reopened.decryptPreference(field, old))
+        assertEquals(value, reopened.decryptPreference(field, current))
+        assertEquals(wrapped, wrappedKeyPreferences().getString(SECRET_KEY, null))
+    }
+
+    @Test
+    fun boundPreferenceRequiresCanonicalEncodingAndAnIntactTag() {
+        val util = EncryptionUtil(context)
+        val field = "user_pin_code"
+        val record = util.encryptPreference(field, "0123")
+        val encoded = record.removePrefix("v3:")
+        val bytes = Base64.getDecoder().decode(encoded)
+        assertEquals(encoded, Base64.getEncoder().encodeToString(bytes))
+        bytes[bytes.lastIndex] = (bytes.last().toInt() xor 1).toByte()
+        val altered = Base64.getEncoder().encodeToString(bytes)
+        // The whitespace case decodes to the original bytes with a permissive decoder.
+        for (invalid in listOf("v3:", "v3:!", "v3:AA==", "v3: $encoded", "v3:$altered")) {
+            val failure = runCatching { util.decryptPreference(field, invalid) }.exceptionOrNull()
+            assertTrue(failure is WalletDecryptionException)
+        }
+        assertEquals("0123", util.decryptPreference(field, record))
+    }
+
+    @Test
+    fun boundPreferenceNamesAndValuesRequireLosslessUtf8() {
+        val util = EncryptionUtil(context)
+        val name = "prefs_seed-é"
+        val value = "fixture"
+        val record = util.encryptPreference(name, value)
+        assertEquals(value, util.decryptPreference(name, record))
+        val renamed = runCatching { util.decryptPreference("prefs_seed-e\u0301", record) }
+        assertTrue(renamed.exceptionOrNull() is WalletDecryptionException)
+        val invalid = "\uD800"
+        for ((field, text) in listOf(name to invalid, invalid to value)) {
+            val failure = runCatching { util.encryptPreference(field, text) }.exceptionOrNull()
+            assertTrue(failure is WalletEncryptionException)
+        }
     }
 
     @Test

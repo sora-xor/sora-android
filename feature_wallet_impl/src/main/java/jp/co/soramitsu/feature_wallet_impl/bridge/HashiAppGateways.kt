@@ -18,7 +18,6 @@ import jp.co.soramitsu.common.hashi.HashiAvailability
 import jp.co.soramitsu.common.hashi.HashiBridgeContract
 import jp.co.soramitsu.common.hashi.HashiDryRunResult
 import jp.co.soramitsu.common.hashi.HashiRegisteredAsset
-import jp.co.soramitsu.common.hashi.HashiRequestStatus
 import jp.co.soramitsu.common.hashi.HashiRequestStatusValue
 import jp.co.soramitsu.common.hashi.HashiSignerReportSource
 import jp.co.soramitsu.common.hashi.HashiSignerReports
@@ -54,13 +53,10 @@ class AppHashiSoraGateway(
 
     override suspend fun approvedRequest(requestHash: ByteArray): HashiApprovedRequest? = rpc.approvedRequest(requestHash)
 
-    override suspend fun requestStatus(requestHash: ByteArray): HashiRequestStatusValue? {
-        val best = rpc.requestStatusValue(requestHash) ?: return null
-        if (best.status != HashiRequestStatus.FAILED) return best
-        // Failed is final for the wallet: believed only from a finalized block, never from a
-        // best block that a fork can still replace.
-        return rpc.requestStatusValue(requestHash, at = rpc.finalizedHead().first)
-    }
+    override suspend fun requestStatus(requestHash: ByteArray): HashiRequestStatusValue? = rpc.requestStatusValue(requestHash)
+
+    override suspend fun incomingRequest(ethTxHash: ByteArray): Pair<ByteArray, HashiRequestStatusValue?>? =
+        rpc.incomingRequest(ethTxHash)
 
     override suspend fun incomingRequestHash(ethTxHash: ByteArray): ByteArray? = rpc.incomingRequestHash(ethTxHash)
 

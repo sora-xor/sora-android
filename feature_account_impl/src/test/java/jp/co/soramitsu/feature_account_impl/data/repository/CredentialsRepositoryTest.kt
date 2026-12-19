@@ -37,9 +37,8 @@ import jp.co.soramitsu.common.domain.ResponseCode
 import jp.co.soramitsu.common.domain.SoraException
 import jp.co.soramitsu.core_db.WalletRecoveryKind
 import jp.co.soramitsu.core_db.WalletUpgradeBackup
-import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialField
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsDatasource
-import jp.co.soramitsu.feature_account_api.domain.interfaces.StoredCredential
+import jp.co.soramitsu.feature_account_api.domain.interfaces.SigningKeyRead
 import jp.co.soramitsu.feature_account_impl.domain.keys.FakeStoredKeyCrypto
 import jp.co.soramitsu.sora.substrate.runtime.Sora2RuntimeContract
 import jp.co.soramitsu.xcrypto.seed.Mnemonic
@@ -63,7 +62,6 @@ import org.mockito.Mock
 import org.mockito.junit.MockitoJUnitRunner
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
-import org.mockito.kotlin.eq
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
@@ -216,7 +214,7 @@ class CredentialsRepositoryTest {
             val mnmnc = Mnemonic(mnemonic, mnemonic.split(" "), mnemonic.toByteArray())
             every { MnemonicCreator.fromWords(mnemonic) } returns mnmnc
             stubDraftKeypair()
-            whenever(datasource.readStoredCredential(any(), eq(fooaddress)))
+            whenever(datasource.readStoredCredentials(fooaddress))
                 .thenThrow(KeyMaterialUnavailableException("alias missing", transient = false))
 
             val draft = credentialsRepository.draftFromMnemonic(mnemonic, "Restored")
@@ -284,15 +282,14 @@ class CredentialsRepositoryTest {
 
     @Test
     fun `retrieve keypair called`() = runTest {
-        whenever(datasource.retrieveKeys("")).thenReturn(keypair)
+        whenever(datasource.readSigningKey("")).thenReturn(SigningKeyRead(keypair, fromLegacy = false))
         assertEquals(keypair, credentialsRepository.retrieveKeyPair(SoraAccount("", "")))
     }
 
     @Test
     fun `an account without a stored signing key fails with a typed error`() = runTest {
         val account = SoraAccount("no-key-address", "No key")
-        whenever(datasource.retrieveKeys(account.substrateAddress)).thenReturn(null)
-        whenever(datasource.retrieveKeys("")).thenReturn(null)
+        whenever(datasource.readSigningKey(account.substrateAddress)).thenReturn(null)
 
         val error = runCatching { credentialsRepository.retrieveKeyPair(account) }
             .exceptionOrNull()
@@ -346,8 +343,8 @@ class CredentialsRepositoryTest {
             val publicKey = ByteArray(32) { it.toByte() }
             val privateKey = ByteArray(64) { 1 }
             val nonce = ByteArray(32) { 2 }
-            whenever(datasource.retrieveKeys(account.substrateAddress)).thenReturn(null)
-            whenever(datasource.retrieveKeys("")).thenReturn(keypair)
+            whenever(datasource.readSigningKey(account.substrateAddress))
+                .thenReturn(SigningKeyRead(keypair, fromLegacy = true))
             whenever(keypair.publicKey).thenReturn(publicKey)
             whenever(keypair.privateKey).thenReturn(privateKey)
             whenever(keypair.nonce).thenReturn(nonce)

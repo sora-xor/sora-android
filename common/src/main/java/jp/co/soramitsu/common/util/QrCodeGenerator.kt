@@ -22,8 +22,15 @@ package jp.co.soramitsu.common.util
 import android.graphics.Bitmap
 import android.graphics.Color
 import com.google.zxing.BarcodeFormat
+import com.google.zxing.DecodeHintType
 import com.google.zxing.EncodeHintType
 import com.google.zxing.MultiFormatWriter
+import com.google.zxing.ReaderException
+import com.google.zxing.WriterException
+import com.google.zxing.common.BitMatrix
+import com.google.zxing.qrcode.decoder.Decoder
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import com.google.zxing.qrcode.detector.Detector
 
 class QrCodeGenerator(
     private val firstColor: Int,
@@ -33,31 +40,34 @@ class QrCodeGenerator(
         private const val RECEIVE_QR_SCALE_SIZE = 1024
     }
 
-    fun generateQrBitmap(input: String, backgroundColor: Int = Color.WHITE): Bitmap {
-//        val hints = HashMap<EncodeHintType, String>()
-//        hints[EncodeHintType.CHARACTER_SET] = "UTF-8"
-//        val qrCode = Encoder.encode(input, ErrorCorrectionLevel.H, hints)
-//        val byteMatrix = qrCode.matrix
-//        val width = byteMatrix.width + PADDING_SIZE
-//        val height = byteMatrix.height + PADDING_SIZE
-//        val bitmap = androidx.core.graphics.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-//        for (y in 0 until height) {
-//            for (x in 0 until width) {
-//                if (y == 0 || y > byteMatrix.height || x == 0 || x > byteMatrix.width) {
-//                    bitmap.setPixel(x, y, secondColor)
-//                } else {
-//                    bitmap.setPixel(x, y, if (byteMatrix.get(x - PADDING_SIZE / 2, y - PADDING_SIZE / 2).toInt() == 1) firstColor else secondColor)
-//                }
-//            }
-//        }
-//        return Bitmap.createScaledBitmap(bitmap, RECEIVE_QR_SCALE_SIZE, RECEIVE_QR_SCALE_SIZE, false)
-//
-
-        val hints = HashMap<EncodeHintType, String>()
-        hints[EncodeHintType.CHARACTER_SET] = "UTF-8"
-        val result = MultiFormatWriter().encode(
-            input, BarcodeFormat.QR_CODE, RECEIVE_QR_SCALE_SIZE, RECEIVE_QR_SCALE_SIZE, hints
+    // Receive and Request run encoding off the main thread. Some valid QR patterns confuse
+    // the camera detector even before scaling. Keep the original pattern whenever readable.
+    private fun receiveCode(input: String): BitMatrix {
+        fun encode(level: ErrorCorrectionLevel) = MultiFormatWriter().encode(
+            input, BarcodeFormat.QR_CODE, RECEIVE_QR_SCALE_SIZE, RECEIVE_QR_SCALE_SIZE,
+            mapOf(EncodeHintType.CHARACTER_SET to "UTF-8", EncodeHintType.ERROR_CORRECTION to level),
         )
+
+        fun BitMatrix.readsBack(): Boolean = try {
+            val sampled = Detector(this).detect(mapOf(DecodeHintType.TRY_HARDER to true)).bits
+            Decoder().decode(sampled).text == input
+        } catch (_: ReaderException) {
+            false
+        }
+
+        val original = encode(ErrorCorrectionLevel.L)
+        if (original.readsBack()) return original
+        // M changes the pattern and adds redundancy. A large payload may fit only at L.
+        val alternate = try {
+            encode(ErrorCorrectionLevel.M)
+        } catch (_: WriterException) {
+            return original
+        }
+        return if (alternate.readsBack()) alternate else original
+    }
+
+    fun generateQrBitmap(input: String, backgroundColor: Int = Color.WHITE): Bitmap {
+        val result = receiveCode(input)
         val w = result.width
         val h = result.height
         val pixels = IntArray(w * h)

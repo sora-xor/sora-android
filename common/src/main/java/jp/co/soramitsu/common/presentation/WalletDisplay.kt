@@ -7,13 +7,14 @@ import java.time.format.FormatStyle
 import java.util.Locale
 
 enum class WalletIssue {
-    RECOVERY, ADDRESS, AMOUNT, BALANCE, QUOTE, UNAVAILABLE, CONNECTION,
+    RECOVERY, ADDRESS, AMOUNT, BALANCE, BALANCE_UNAVAILABLE, QUOTE, UNAVAILABLE, CONNECTION,
 }
 
 /** Stable categories keep transport and validation details out of the main UI. */
 fun walletIssue(code: String): WalletIssue = when {
     "RECOVERY" in code || "AMBIGUOUS" in code || "ALREADY_SUBMITTED" in code || "HASH_MISMATCH" in code -> WalletIssue.RECOVERY
     "ADDRESS" in code || "RECIPIENT" in code -> WalletIssue.ADDRESS
+    "BALANCE_UNAVAILABLE" in code -> WalletIssue.BALANCE_UNAVAILABLE
     "INSUFFICIENT" in code || "BALANCE" in code -> WalletIssue.BALANCE
     "AMOUNT" in code || "QUANTITY" in code -> WalletIssue.AMOUNT
     "QUOTE" in code || "SLIPPAGE" in code || "STALE" in code -> WalletIssue.QUOTE

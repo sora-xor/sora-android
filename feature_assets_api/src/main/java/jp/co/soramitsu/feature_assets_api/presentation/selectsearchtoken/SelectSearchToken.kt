@@ -49,6 +49,9 @@ import jp.co.soramitsu.ui_core.resources.Dimens
 data class SelectSearchAssetState(
     val list: List<AssetItemCardState>,
     val loading: Boolean = false,
+    val failed: Boolean = false,
+    val appliedFilter: SearchTokenFilter = emptySearchTokenFilter,
+    val ambiguousSymbols: Set<String> = emptySet(),
 )
 
 data class SearchTokenFilter(

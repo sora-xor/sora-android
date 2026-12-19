@@ -11,6 +11,7 @@ interface JsonTypeEncoder {
     )
 
     interface EncryptionKeyGenerator {
+        /** Return a fresh encryption key. The encoder clears it after the synchronous call. */
         fun generate(password: ByteArray): KeyGenerationResult
     }
 
@@ -25,7 +26,14 @@ interface JsonTypeEncoder {
 fun JsonTypeEncoder.encode(
     data: ByteArray,
     password: ByteArray,
-) = encryptor.encrypt(encryptionKeyGenerator.generate(password), data)
+): ByteArray {
+    val key = encryptionKeyGenerator.generate(password)
+    return try {
+        encryptor.encrypt(key, data)
+    } finally {
+        key.encryptionKey.fill(0)
+    }
+}
 
 interface JsonTypeDecoder {
     val encryptionKeyGenerator: EncryptionKeyGenerator
@@ -38,6 +46,7 @@ interface JsonTypeDecoder {
     )
 
     interface EncryptionKeyGenerator {
+        /** Return a fresh secret. The decoder clears it after the synchronous call. */
         fun generate(
             encrypted: ByteArray,
             password: ByteArray,
@@ -55,7 +64,14 @@ interface JsonTypeDecoder {
 fun JsonTypeDecoder.decode(
     encrypted: ByteArray,
     password: ByteArray,
-) = decryptor.decrypt(encryptionKeyGenerator.generate(encrypted, password))
+): ByteArray? {
+    val key = encryptionKeyGenerator.generate(encrypted, password)
+    return try {
+        decryptor.decrypt(key)
+    } finally {
+        key.secret.fill(0)
+    }
+}
 
 interface JsonEncryptionKeyGenerator :
     JsonTypeDecoder.EncryptionKeyGenerator,

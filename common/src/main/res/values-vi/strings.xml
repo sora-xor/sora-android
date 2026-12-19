@@ -78,6 +78,9 @@
   <string name="common_connecting">Đang kết nối…</string>
   <string name="common_continue">Tiếp tục</string>
   <string name="common_copied">Đã sao chép vào bảng tạm</string>
+  <string name="receive_request_title">Yêu cầu SORA2</string>
+  <string name="receive_copy_address">Sao chép địa chỉ</string>
+  <string name="receive_address_copied">Đã sao chép</string>
   <string name="common_create_qr_request">Tạo QR yêu cầu</string>
   <string name="common_currencies">Tiền tệ</string>
   <string name="common_delete">Xóa</string>
@@ -428,7 +431,7 @@
   <string name="wallet_connect_account">Tài khoản</string>
   <string name="wallet_connect_done">Hoàn tất</string>
   <string name="wallet_market_refresh">Làm mới</string>
-  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">Quét mã QR này để gửi cho tôi %s. ID tài khoản của tôi %s:\n%s</string>
+  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">Vui lòng gửi %1$s qua mạng %2$s\n%3$s</string>
   <string name="wallet_receive_xor">Nhận XOR</string>
   <string name="wallet_redeemable">Có thể hoán đổi</string>
   <string name="wallet_scan_qr">Quét mã QR</string>

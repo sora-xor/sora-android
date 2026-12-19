@@ -29,6 +29,7 @@ import jp.co.soramitsu.androidfoundation.coroutine.CoroutineManager
 import jp.co.soramitsu.androidfoundation.fragment.SingleLiveEvent
 import jp.co.soramitsu.androidfoundation.fragment.trigger
 import jp.co.soramitsu.androidfoundation.format.safeCast
+import jp.co.soramitsu.common.account.SoraAccount
 import jp.co.soramitsu.common.domain.Asset
 import jp.co.soramitsu.common.domain.CardHub
 import jp.co.soramitsu.common.domain.CardHubType
@@ -36,11 +37,13 @@ import jp.co.soramitsu.common.domain.fiatSum
 import jp.co.soramitsu.common.domain.fiatSymbol
 import jp.co.soramitsu.common.domain.formatFiatAmount
 import jp.co.soramitsu.common.domain.iconUri
+import jp.co.soramitsu.common.nexus.NexusKeyAlgorithm
 import jp.co.soramitsu.common.nexus.NexusNetworks
 import jp.co.soramitsu.common.nexus.NexusQuantityContract
 import jp.co.soramitsu.common.nexus.WalletNetworkAction
 import jp.co.soramitsu.common.nexus.WalletNetworkChoice
 import jp.co.soramitsu.common.nexus.WalletNetworkChoices
+import jp.co.soramitsu.common.nexus.TairaSigningPolicy
 import jp.co.soramitsu.common.nexus.WalletNetworkId
 import jp.co.soramitsu.common.presentation.SendSound
 import jp.co.soramitsu.common.presentation.WalletIssue
@@ -59,6 +62,7 @@ import jp.co.soramitsu.common_wallet.presentation.compose.states.BackupWalletSta
 import jp.co.soramitsu.common_wallet.presentation.compose.states.CardState
 import jp.co.soramitsu.common_wallet.presentation.compose.states.CardsState
 import jp.co.soramitsu.common_wallet.presentation.compose.states.FavoriteAssetsCardState
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendButton
 import jp.co.soramitsu.common_wallet.presentation.compose.send.SendRecipientModel
 import jp.co.soramitsu.common_wallet.presentation.compose.send.SendRecipientNotice
 import jp.co.soramitsu.common_wallet.presentation.compose.send.SendRecipientRules
@@ -112,6 +116,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.withIndex
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -288,6 +293,8 @@ class CardsHubViewModel @Inject constructor(
     val nexusRecipient = SendRecipientModel(
         avatar = { address -> _nexusSend.value.network?.let { nexusAvatar(it.networkId, address) } },
         onRecipient = ::applyNexusRecipient,
+        // A late form callback must not change the displayed recipient after Review.
+        canEdit = { _nexusSend.value.draftIsOpen() },
     )
     private var nexusSuggestions: Job? = null
     private var nexusSentTo: List<String>? = null
@@ -295,7 +302,8 @@ class CardsHubViewModel @Inject constructor(
     private var nexusSendOperation: Job? = null
     private var nexusSendGeneration = 0L
     private var recipientScan: NexusRecipientScan? = null
-    private var selectedPortfolioWalletId: String? = null
+    private var selectedPortfolioAccount: SoraAccount? = null
+    private val selectedPortfolioWalletId: String? get() = selectedPortfolioAccount?.substrateAddress
 
     init {
         viewModelScope.launch {
@@ -316,7 +324,7 @@ class CardsHubViewModel @Inject constructor(
             assetsInteractor.flowCurSoraAccount()
                 .distinctUntilChanged()
                 .flatMapLatest { account ->
-                    selectedPortfolioWalletId = account.substrateAddress
+                    selectedPortfolioAccount = account
                     _sora2Portfolio.value = Sora2PortfolioBalance(
                         address = account.substrateAddress,
                         xorQuantity = null,
@@ -326,9 +334,16 @@ class CardsHubViewModel @Inject constructor(
                     // the durable transaction coordinator still owns any
                     // already-staged status reconciliation.
                     resetNexusSend()
-                    // The previous wallet's receive page (QR code, address) is not kept.
-                    nexusReceiveLoad?.cancel()
-                    _nexusReceive.value = NexusReceiveUiState()
+                    val receive = _nexusReceive.value
+                    if (receive.walletId != account.substrateAddress) {
+                        nexusReceiveLoad?.cancel()
+                        _nexusReceive.value = NexusReceiveUiState()
+                    } else if (receive.screen.screenStatus == ScreenStatus.READY_TO_RENDER) {
+                        // A rename does not change the QR or restart the destination's address effect.
+                        _nexusReceive.value = receive.copy(
+                            screen = receive.screen.copy(untransformedUserName = account.accountTitle()),
+                        )
+                    }
                     assetsInteractor.subscribeAssetOfAccount(
                         account,
                         SubstrateOptionsProvider.feeAssetId,
@@ -459,6 +474,36 @@ class CardsHubViewModel @Inject constructor(
 
     fun refreshNexusPortfolio() = nexusPortfolioRepository.refresh()
 
+    internal suspend fun tairaSigningPolicy(): TairaSigningPolicy {
+        val result = runCatching {
+            withContext(coroutineManager.io) { nexusPortfolioRepository.tairaSigningPolicy() }
+        }
+        // A retry in Compare keys can detect a change before the asset or Receive page refreshes.
+        val active = _nexusPortfolio.value.firstOrNull {
+            it.networkId == WalletNetworkId.TAIRA && it.keyAlgorithm.isPostQuantum
+        }
+        if (active != null && result.exceptionOrNull() !is CancellationException) {
+            val allowed = result.getOrNull()?.allows(active.keyAlgorithm) == true
+            if (allowed != (active.keyAccessError == null)) refreshNexusPortfolio()
+        }
+        return result.getOrThrow()
+    }
+
+    internal suspend fun previewNexusKey(balance: NexusPortfolioBalance, algorithm: NexusKeyAlgorithm): String {
+        val current = checkNotNull(currentNexusBalance(balance))
+        return withContext(coroutineManager.io) { nexusPortfolioRepository.previewKey(current, algorithm) }
+    }
+
+    internal suspend fun selectNexusKey(
+        balance: NexusPortfolioBalance,
+        algorithm: NexusKeyAlgorithm,
+        previewAddress: String,
+    ) {
+        val current = checkNotNull(currentNexusBalance(balance))
+        check(!nexusTransactionCoordinator.isSending(current.walletId, current.networkId)) { "NEXUS_KEY_TRANSFER_PENDING" }
+        withContext(coroutineManager.io) { nexusPortfolioRepository.selectKey(current, algorithm, previewAddress) }
+    }
+
     fun loadMoreNexusHistory(balance: NexusPortfolioBalance) {
         val current = currentNexusBalance(balance) ?: return
         if (current.historyHasMore) {
@@ -566,6 +611,8 @@ class CardsHubViewModel @Inject constructor(
         nexusSuggestions?.cancel()
         nexusSuggestions = viewModelScope.launch {
             val rows = nexusPresentation.recipients.suggestions(balance.networkId, balance.walletId, sentTo)
+            // A newer history snapshot may already have replaced this read on the same wallet.
+            if (!isActive) return@launch
             val bound = _nexusSend.value.network
             if (bound?.walletId == balance.walletId && bound.networkId == balance.networkId) nexusRecipient.suggest(rows)
         }
@@ -576,6 +623,8 @@ class CardsHubViewModel @Inject constructor(
         val draft = current.editableDraft() ?: return
         invalidateNexusSendOperation()
         _nexusSend.value = draft
+        // The reviewed snapshot stays fixed, but Back must restore the latest balance.
+        followNexusSendChecks()
     }
 
     fun beginNexusRecipientScan(): Boolean {
@@ -638,15 +687,7 @@ class CardsHubViewModel @Inject constructor(
 
     fun prepareNexusSend() {
         val current = _nexusSend.value
-        if (
-            !current.visible ||
-            current.preparing ||
-            current.submitting ||
-            current.submissionNeedsCheck || current.result != null ||
-            current.prepared != null ||
-            // Its checks are still running behind the form, or have failed: the form stays.
-            current.network?.sendAvailable == false
-        ) return
+        if (!current.draftIsOpen() || current.button() != SendButton.Review(true)) return
         val network = current.network
             ?.let(::currentNexusBalance)
             ?.takeIf { it.sendAvailable }
@@ -678,15 +719,15 @@ class CardsHubViewModel @Inject constructor(
                     preparing = false,
                     prepared = prepared,
                 )
-            } catch (error: CancellationException) {
-                throw error
             } catch (error: Throwable) {
+                if (error is CancellationException && !isActive) throw error
                 if (!nexusSendOperationIsCurrent(generation, network)) return@launch
                 _nexusSend.value = _nexusSend.value.copy(
                     preparing = false,
                     prepared = null,
-                    errorCode = error.message ?: "NEXUS_QUOTE_FAILED",
+                    errorCode = if (error is CancellationException) "NEXUS_QUOTE_FAILED" else error.message ?: "NEXUS_QUOTE_FAILED",
                 )
+                followNexusSendChecks()
             } finally {
                 if (generation == nexusSendGeneration) nexusSendOperation = null
             }
@@ -735,11 +776,13 @@ class CardsHubViewModel @Inject constructor(
                     // Reconciliation can update the result after the transfer already succeeded.
                     if (after.stage == NexusSendStage.SUCCEEDED && before.stage != after.stage) sendSound.play()
                 }
-            } catch (error: CancellationException) {
-                throw error
             } catch (error: Throwable) {
+                // A cancelled request with an active screen is ambiguous until checked.
+                // A closed screen and a transfer already handed over keep their own state.
+                if (error is CancellationException && (!isActive || !_nexusSend.value.submitting)) throw error
                 if (!nexusSendIsShown(generation, network, NexusSendStage.SENDING)) return@launch
                 _nexusSend.value = _nexusSend.value.afterSubmissionFailure(error)
+                if (_nexusSend.value.draftIsOpen()) followNexusSendChecks()
             } finally {
                 if (generation == nexusSendGeneration) nexusSendOperation = null
             }
@@ -808,7 +851,8 @@ class CardsHubViewModel @Inject constructor(
         nexusReceiveLoad?.cancel()
         _nexusReceive.value = NexusReceiveUiState(current.walletId, current.networkId, current.address)
         if (currentDestination == NexusRoutes.RECEIVE) updateToolbar()
-        val accountName = _state.value.curAccount.ifBlank { current.networkName }
+        // ML-DSA addresses exceed the capacity of a single QR code. Receive offers full text copying.
+        if (current.keyAlgorithm.isPostQuantum) return
         nexusReceiveLoad = viewModelScope.launch {
             try {
                 val (qrCode, avatar) = withContext(coroutineManager.io) {
@@ -820,7 +864,8 @@ class CardsHubViewModel @Inject constructor(
                     screen = ReceiveTokenByQrScreenState(
                         screenStatus = ScreenStatus.READY_TO_RENDER,
                         untransformedQrBitmap = qrCode,
-                        untransformedUserName = accountName,
+                        // Home cards may still name the previous wallet when its replacement loads.
+                        untransformedUserName = selectedPortfolioAccount?.accountTitle() ?: current.networkName,
                         untransformedAvatarDrawable = avatar,
                         untransformedUserAddress = current.address,
                     ),
@@ -831,7 +876,11 @@ class CardsHubViewModel @Inject constructor(
                 jp.co.soramitsu.common.logger.WalletDiagnostics.recordException(error)
                 if (_nexusReceive.value.isFor(current)) {
                     _nexusReceive.value = _nexusReceive.value.copy(
-                        screen = _nexusReceive.value.screen.copy(screenStatus = ScreenStatus.ERROR),
+                        screen = _nexusReceive.value.screen.copy(
+                            screenStatus = ScreenStatus.ERROR,
+                            untransformedUserName = selectedPortfolioAccount?.accountTitle() ?: current.networkName,
+                            untransformedUserAddress = currentNexusBalance(current)?.address,
+                        ),
                     )
                 }
             }
@@ -839,10 +888,17 @@ class CardsHubViewModel @Inject constructor(
     }
 
     /** Copies the address of the selected wallet's row; [announce] shows "Copied" as SORA2 does. */
-    fun copyNexusAddress(balance: NexusPortfolioBalance, announce: Boolean = true) {
-        val current = currentNexusBalance(balance) ?: return
-        nexusPresentation.copy(current.address)
-        if (announce) copiedToast.trigger()
+    fun copyNexusAddress(balance: NexusPortfolioBalance, announce: Boolean = true): Boolean {
+        val current = currentNexusBalance(balance) ?: return false
+        if (current.keyAccessError != null) return false
+        return try {
+            nexusPresentation.copy(current.address)
+            if (announce) copiedToast.trigger()
+            true
+        } catch (error: RuntimeException) {
+            onError(error)
+            false
+        }
     }
 
     /** Copies a value of a transfer page or review (a hash or an address). */
@@ -855,11 +911,19 @@ class CardsHubViewModel @Inject constructor(
     /** Shares the receive page's QR code with its message, once the page is built. */
     fun shareNexusAddress(balance: NexusPortfolioBalance) {
         val current = currentNexusBalance(balance) ?: return
+        if (current.keyAccessError != null || current.keyAlgorithm.isPostQuantum) return
         val receive = _nexusReceive.value
         val qrCode = receive.screen.untransformedQrBitmap
         if (!receive.isFor(current) || receive.screen.screenStatus != ScreenStatus.READY_TO_RENDER || qrCode == null) return
-        _nexusShare.value = nexusPresentation.shareFile(qrCode) to
-            nexusPresentation.shareMessage(current.networkName, current.address)
+        val share = try {
+            nexusPresentation.shareFile(qrCode) to nexusPresentation.shareMessage(current.networkName, current.address)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            onError(error)
+            return
+        }
+        _nexusShare.value = share
     }
 
     /** The avatar of an address on [network], for Send's recipients. */

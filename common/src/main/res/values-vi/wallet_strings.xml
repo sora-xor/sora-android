@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="common_akkadian">Tiếng Akkad cổ</string>
-    <string name="wallet_transaction_status_unknown">Chưa rõ trạng thái gửi</string>
+    <string name="wallet_transaction_status_unknown">Chưa xác nhận</string>
     <string name="networks_title">Mạng</string>
     <string name="network_history_counterparty">Địa chỉ · %1$s</string>
     <string name="network_history_transaction_hash">Giao dịch · %1$s</string>
@@ -38,7 +38,7 @@
     <string name="wallet_technical_details">Chi tiết kỹ thuật</string>
     <string name="wallet_hide_details">Ẩn chi tiết kỹ thuật</string>
     <string name="wallet_receive_notice">Chỉ gửi tài sản trên %1$s đến địa chỉ này.</string>
-    <string name="wallet_submission_uncertain">Mạng chưa xác nhận kết quả. Kiểm tra Hoạt động trước khi gửi lại để tránh chuyển tiền trùng lặp.</string>
+    <string name="wallet_submission_uncertain">Kiểm tra Hoạt động và không gửi lại.</string>
     <string name="wallet_pending_notice">Yêu cầu chuyển tiền đã được gửi. Trạng thái sẽ cập nhật trong Hoạt động. Không gửi lại khi đang chờ xác nhận.</string>
     <string name="wallet_submission_failed">Chuyển tiền chưa hoàn tất. Kiểm tra Hoạt động trước khi thử lại.</string>
     <string name="wallet_google_explanation">Khôi phục bản sao lưu mã hóa từ Google Drive, hoặc tạo ví có bản sao lưu Google Drive được bảo vệ bằng mật khẩu.</string>

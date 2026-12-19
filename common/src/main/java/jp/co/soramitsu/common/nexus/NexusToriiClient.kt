@@ -10,6 +10,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import jp.co.soramitsu.common.network.requireStrictNexusJsonDocument
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -17,6 +19,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 
@@ -910,7 +915,7 @@ object NexusBalanceValidator {
  * Read-only Torii capability surface used by portfolio presentation and restart recovery.
  * It deliberately omits submission.
  */
-interface NexusToriiReadClient {
+interface NexusToriiReadClient : TairaSigningPolicySource {
     suspend fun getXorBalance(
         network: NexusNetwork,
         accountId: String,
@@ -969,6 +974,44 @@ class NexusToriiClient internal constructor(
     private val connectionFactory: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
 ) : NexusToriiReadClient {
     @Inject constructor(json: Json) : this(json, null)
+
+    override suspend fun tairaSigningPolicy(): TairaSigningPolicy = coroutineScope {
+        val parameters = async { tairaRead(TairaMcpContract.PARAMETERS_TOOL) }
+        val capabilities = async { tairaRead(TairaMcpContract.CAPABILITIES_TOOL) }
+        TairaSigningPolicy.decode(parameters.await(), capabilities.await())
+    }
+
+    private suspend fun tairaRead(
+        tool: String,
+        arguments: JsonObject = JsonObject(emptyMap()),
+        requireFanout: Boolean = false,
+    ): JsonObject {
+        val request = TairaMcpContract.call("wallet-$tool", tool, arguments)
+        val result = mcp(NexusNetworks.taira, request).result
+            ?: throw NexusToriiException("NEXUS_MCP_RESULT_INVALID")
+        return NexusMcpResultContract.validateEmbeddedRoute(
+            result, requireFanout = requireFanout, allowPublicTairaRoute = true,
+        ).getValue("body") as JsonObject
+    }
+
+    // Percent-encoded ML-DSA addresses exceed common HTTP request-line limits. Keep the same
+    // filters, page proofs and fanout checks, but send these addresses in the native MCP body.
+    private suspend fun tairaAccountPage(
+        tool: String,
+        account: String,
+        filter: String,
+        limit: Int,
+        cursor: String?,
+    ): JsonObject {
+        require(cursor == null || NexusToriiRoutes.isValidCursor(cursor)) { "NEXUS_INVALID_CURSOR" }
+        return tairaRead(tool, buildJsonObject {
+            putJsonObject("path") { put("account_id", account) }
+            put("filter", filter)
+            put("limit", limit)
+            cursor?.let { put("cursor", it) }
+            if (tool == TairaMcpContract.ACCOUNT_ASSETS_TOOL) put("include_total", true)
+        }, requireFanout = true)
+    }
 
     suspend fun health(network: NexusNetwork): String {
         NexusNetworks.requireLive(network)
@@ -1294,14 +1337,25 @@ class NexusToriiClient internal constructor(
         NexusNetworks.requireLive(network)
         val account = NexusToriiRoutes.canonicalAccount(network, accountId)
         check(assetDefinitionId == TairaTestnetContract.XOR_ASSET_DEFINITION_ID) { "TAIRA_XOR_ASSET_DEFINITION_MISMATCH" }
-        val body: JsonObject = decode(get(
+        val useMcp = network.id == WalletNetworkId.TAIRA &&
+            IrohaAddressCodec.parseAccount(account, network).algorithm.isPostQuantum
+        // Movement IDs, asset IDs and both parties can all carry long I105 literals. Leave
+        // room for all four within the same 2 MiB response bound used by ordinary accounts.
+        val pageSize = if (useMcp) LONG_ADDRESS_HISTORY_PAGE_SIZE else HISTORY_PAGE_SIZE
+        val body: JsonObject = if (useMcp) {
+            tairaAccountPage(
+                TairaMcpContract.HISTORY_TOOL, account,
+                NexusToriiRoutes.accountHistoryFilter(assetDefinitionId, transactionHash, committedBlockHeight),
+                pageSize, cursor,
+            )
+        } else decode(get(
             NexusToriiRoutes.accountHistory(network, account, assetDefinitionId,
-                limit = HISTORY_PAGE_SIZE, cursor = cursor, transactionHash = transactionHash,
+                limit = pageSize, cursor = cursor, transactionHash = transactionHash,
                 committedBlockHeight = committedBlockHeight),
             requireFanout = true,
         ))
         return NexusAccountHistoryParser.pageBody(body, network, account, assetDefinitionId,
-            HISTORY_PAGE_SIZE, transactionHash, committedBlockHeight)
+            pageSize, transactionHash, committedBlockHeight)
     }
 
     private suspend fun getAllAccountAssets(
@@ -1314,6 +1368,8 @@ class NexusToriiClient internal constructor(
                 "TAIRA_XOR_ASSET_DEFINITION_MISMATCH"
             }
         }
+        val useMcp = network.id == WalletNetworkId.TAIRA &&
+            IrohaAddressCodec.parseAccount(accountId, network).algorithm.isPostQuantum
         val proof = NexusExactAssetPageProof(
             pageSize = NexusToriiRoutes.DEFAULT_PAGE_SIZE,
             maxPages = MAX_PAGES,
@@ -1323,7 +1379,14 @@ class NexusToriiClient internal constructor(
         val cursors = mutableSetOf<String>()
         while (true) {
             val page: NexusAssetBalancePage = if (network.id == WalletNetworkId.TAIRA) {
-                val current: TairaAccountAssetPage = decode(get(
+                val current: TairaAccountAssetPage = if (useMcp) {
+                    val body = tairaAccountPage(
+                        TairaMcpContract.ACCOUNT_ASSETS_TOOL, accountId,
+                        NexusToriiRoutes.accountAssetFilter(assetDefinitionId),
+                        NexusToriiRoutes.DEFAULT_PAGE_SIZE, cursor,
+                    )
+                    json.decodeFromJsonElement(TairaAccountAssetPage.serializer(), body)
+                } else decode(get(
                     NexusToriiRoutes.accountAssetPage(network, accountId, assetDefinitionId,
                         limit = NexusToriiRoutes.DEFAULT_PAGE_SIZE, cursor = cursor),
                     requireFanout = true,
@@ -1548,6 +1611,7 @@ class NexusToriiClient internal constructor(
         const val MAX_MCP_ERROR_MESSAGE_LENGTH = 4_096
         const val MAX_MCP_ERROR_DATA_LENGTH = 16_384
         const val HISTORY_PAGE_SIZE = 100
+        private const val LONG_ADDRESS_HISTORY_PAGE_SIZE = 25
         const val ACCOUNT_TRANSACTION_PAGE_SIZE = 100
         const val MAX_PAGINATED_ITEMS = MAX_PAGES * NexusToriiRoutes.MAX_PAGE_SIZE
         val MCP_ID = Regex("^[A-Za-z0-9._:-]{1,64}$")

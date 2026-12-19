@@ -61,9 +61,14 @@ import jp.co.soramitsu.test_data.TestAccounts
 import jp.co.soramitsu.test_data.TestTokens
 import junit.framework.TestCase.assertEquals
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -200,6 +205,63 @@ class TransactionHistoryRepositoryTest {
         )
         // One indexer read serves the whole search session.
         coVerify(exactly = 1) { polkaswapIndexerClient.getRecentTransactionPeers(account) }
+    }
+
+    @Test
+    fun `overlapping searches for one wallet still share a single contact read`() = runTest {
+        val pending = CompletableDeferred<List<String>>()
+        coEvery { polkaswapIndexerClient.getRecentTransactionPeers("wallet") } coAnswers { pending.await() }
+        val first = async { transactionHistoryRepository.getContacts("wallet", "One") }
+        val next = async { transactionHistoryRepository.getContacts("wallet", "Two") }
+        runCurrent()
+        pending.complete(peersList)
+        assertEquals(setOf("cnPeerOne"), first.await())
+        assertEquals(setOf("cnPeerTwo"), next.await())
+        coVerify(exactly = 1) { polkaswapIndexerClient.getRecentTransactionPeers("wallet") }
+    }
+
+    @Test
+    fun `the next wallet can load contacts while a prior read is still in flight`() = runTest {
+        val pending = CompletableDeferred<List<String>>()
+        coEvery { polkaswapIndexerClient.getRecentTransactionPeers("old") } coAnswers { pending.await() }
+        coEvery { polkaswapIndexerClient.getRecentTransactionPeers("new") } returns listOf("cnNew")
+        val previous = async { transactionHistoryRepository.getContacts("old", "") }
+        runCurrent()
+        val next = async { transactionHistoryRepository.getContacts("new", "") }
+        runCurrent()
+        val ready = next.isCompleted
+        pending.complete(listOf("cnOld"))
+        previous.await()
+        assertEquals(setOf("cnNew"), next.await())
+        org.junit.Assert.assertTrue("A different wallet must not wait for the old one", ready)
+    }
+
+    @Test
+    fun `a read started before a wallet change cannot refill the cleared contact cache`() = runTest {
+        val pending = CompletableDeferred<List<String>>()
+        coEvery { polkaswapIndexerClient.getRecentTransactionPeers("wallet") } coAnswers { pending.await() }
+        val old = async { transactionHistoryRepository.getContacts("wallet", "") }
+        runCurrent()
+        transactionHistoryRepository.onSoraAccountChange()
+        pending.complete(listOf("cnOld"))
+        old.await()
+        coEvery { polkaswapIndexerClient.getRecentTransactionPeers("wallet") } returns listOf("cnNew")
+        assertEquals(setOf("cnNew"), transactionHistoryRepository.getContacts("wallet", ""))
+    }
+
+    @Test
+    fun `a cancelled request that returns late cannot seed the next contact search`() = runTest {
+        val pending = CompletableDeferred<List<String>>()
+        coEvery { polkaswapIndexerClient.getRecentTransactionPeers("wallet") } coAnswers {
+            withContext(NonCancellable) { pending.await() }
+        }
+        val old = async { transactionHistoryRepository.getContacts("wallet", "") }
+        runCurrent()
+        old.cancel()
+        pending.complete(listOf("cnOld"))
+        old.join()
+        coEvery { polkaswapIndexerClient.getRecentTransactionPeers("wallet") } returns listOf("cnNew")
+        assertEquals(setOf("cnNew"), transactionHistoryRepository.getContacts("wallet", ""))
     }
 
     @Test
@@ -829,6 +891,72 @@ class TransactionHistoryRepositoryTest {
 
         assertEquals(true, lastTransactions().single() is Transaction.Sora2Submission)
         assertEquals(emptyList<Transaction>(), lastTransactions(TestTokens.xorToken.id))
+    }
+
+    @Test
+    fun `an older pending journal read cannot rewrite a finalized local receipt`() = runTest {
+        val hash = "0x" + "aa".repeat(32)
+        val wallet = TestAccounts.soraAccount.substrateAddress
+        val pending = pendingSora2(hash).copy(
+            state = Sora2PendingSubmissionLocal.STATE_SUBMITTED_AWAITING_FINALITY,
+            submissionIsAmbiguous = false,
+        )
+        journal(pending)
+        transactionHistoryRepository.saveTransaction(wallet, pendingTransfer(hash))
+        val delayed = CompletableDeferred<Unit>()
+        var calls = 0
+        coEvery { detailsStore.list(wallet) } coAnswers {
+            if (calls++ == 0) delayed.await()
+            emptyList()
+        }
+        val older = async { lastTransactions().single() }
+        runCurrent()
+        assertEquals(1, calls)
+
+        val block = "0x" + "66".repeat(32)
+        journal(pending.copy(
+            state = Sora2PendingSubmissionLocal.STATE_FINALIZED_SUCCESS,
+            terminalBlockNumber = 70,
+            terminalBlockHash = block,
+            terminalFinalizedHeight = 72,
+        ))
+        coEvery { polkaswapIndexerClient.getTransactionQualified(hash) } throws IllegalStateException("offline")
+        val receipt = transactionHistoryRepository.getTransaction(
+            hash, listOf(TestTokens.xorToken, TestTokens.valToken), TestAccounts.soraAccount,
+        ) as Transaction.Transfer
+        assertEquals(TransactionStatus.COMMITTED, receipt.base.status)
+        delayed.complete(Unit)
+        val late = older.await()
+        assertEquals(TransactionStatus.COMMITTED, receipt.base.status)
+        assertEquals(block, receipt.base.blockHash)
+        assertEquals(null, receipt.base.statusDetail)
+        assertEquals(TransactionStatus.COMMITTED, late.base.status)
+        assertEquals(block, late.base.blockHash)
+
+        // The journal may later prune terminal rows before the indexer is reachable.
+        journal()
+        val retained = lastTransactions().single().base
+        assertEquals(TransactionStatus.COMMITTED, retained.status)
+        assertEquals(block, retained.blockHash)
+        assertEquals(null, retained.statusDetail)
+    }
+
+    @Test
+    fun `watcher updates are visible on reread without changing a previously returned row`() = runTest {
+        val hash = "0x" + "bb".repeat(32)
+        journal()
+        transactionHistoryRepository.saveTransaction(TestAccounts.soraAccount.substrateAddress, pendingTransfer(hash))
+        val before = lastTransactions().single() as Transaction.Transfer
+        assertEquals(TransactionStatus.PENDING, before.base.status)
+
+        watchingListener.onChange(hash, false, "failed-block")
+        val after = lastTransactions().single() as Transaction.Transfer
+        assertEquals(TransactionStatus.REJECTED, after.base.status)
+        assertEquals("failed-block", after.base.blockHash)
+        assertEquals(before.amount, after.amount)
+        assertEquals(before.peer, after.peer)
+        assertEquals(TransactionStatus.PENDING, before.base.status)
+        assertEquals(null, before.base.blockHash)
     }
 
     @Test

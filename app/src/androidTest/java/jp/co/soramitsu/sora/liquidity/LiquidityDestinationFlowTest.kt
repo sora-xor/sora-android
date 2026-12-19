@@ -56,9 +56,20 @@ class LiquidityDestinationFlowTest {
     }
     private fun click(text: String) = compose.onNodeWithText(text).performClick()
     @Test fun reviewNavigatesOnlyAfterReviewHandlerAndDoesNotSubmit() {
+        every { vm.onReviewClick() } returns true
         show(); click("Review supply")
         compose.runOnIdle { assertEquals(LiquidityAddRoutes.confirm, nav.currentDestination?.route)
             verify(exactly = 1) { vm.onReviewClick() }; verify(exactly = 0) { vm.onConfirmClick() } }
+    }
+    @Test fun rejectedReviewStaysOnSupplyWithoutSubmitting() {
+        every { vm.onReviewClick() } returns false
+        show()
+        compose.onNodeWithText("Review supply").assertIsEnabled().performClick()
+        compose.runOnIdle {
+            assertEquals(LiquidityAddRoutes.start, nav.currentDestination?.route)
+            verify(exactly = 1) { vm.onReviewClick() }
+            verify(exactly = 0) { vm.onConfirmClick() }
+        }
     }
     @Test fun confirmationShowsExactAmountsAndUsesSeparateHandler() {
         show(LiquidityAddRoutes.confirm)

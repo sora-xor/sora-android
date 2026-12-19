@@ -30,7 +30,7 @@
   <string name="add_liquidity_alert_text">You will earn fees proportional to your share of the pool from liquidity provision.</string>
   <string name="add_liquidity_confirmation_title">Confirm supply</string>
   <string name="add_node_name_already_existing">Node with this name has been added already</string>
-  <string name="amount_error_no_funds">Sorry, you don\' t have enough funds to transfer specified amount.</string>
+  <string name="amount_error_no_funds">Insufficient balance</string>
   <string name="appearance_title">Appearance</string>
   <string name="apr_description">APR in farming denotes the annualized return on investment for participating in DeFi liquidity provision or staking activities.</string>
   <string name="ask_biometry_message">Would you like to use biometry for authentication?</string>
@@ -38,7 +38,7 @@
   <string name="asset_details_liquid_balance">Available balance</string>
   <string name="asset_details_recent_activity">Recent activity</string>
   <string name="asset_details_your_pools">Your %s pools</string>
-  <string name="asset_to_send">Asset to send</string>
+  <string name="asset_to_send">Amount</string>
   <string name="backup_not_enough_space_error">Free space in Google Drive, then retry.</string>
   <string name="backup_now">Back up</string>
   <string name="backup_password_mandatory_reqs_fulfilled">Minimum length met</string>
@@ -80,6 +80,9 @@
   <string name="common_connecting">Connecting…</string>
   <string name="common_continue">Continue</string>
   <string name="common_copied">Copied to Clipboard</string>
+  <string name="receive_request_title">SORA2 request</string>
+  <string name="receive_copy_address">Copy address</string>
+  <string name="receive_address_copied">Copied</string>
   <string name="common_create_qr_request">Create request</string>
   <string name="common_currencies">Tokens</string>
   <string name="common_delete">Delete</string>
@@ -182,7 +185,7 @@
   <string name="common_upload_from_library">Choose photo</string>
   <string name="common_vietnamese">Vietnamese</string>
   <string name="common_yesterday">Yesterday</string>
-  <string name="confirm_sending">Confirm sending</string>
+  <string name="confirm_sending">Review transfer</string>
   <string name="confirn_supply_liquidity_first_provider_warning">You are the first liquidity provider. The ratio of tokens you add will set the price of this pool.</string>
   <string name="copy_to_clipboard">Copy to clipboard</string>
   <string name="create_account_title">Create account</string>
@@ -259,7 +262,7 @@
   <string name="network_fee">Network fee</string>
   <string name="network_fee_unavailable">Try again when connected.</string>
   <string name="network_fee_unavailable_short">Network fee unavailable</string>
-  <string name="network_fee_unreachable">The network fee can\'t be checked because the SORA network can\'t be reached right now. Check your internet connection and try again. Your funds are safe on the blockchain.</string>
+  <string name="network_fee_unreachable">Can’t reach SORA to check the fee. Check your connection and try again.</string>
   <string name="node_details_address_validation_failed">Failed to validate URL (Wrong address)</string>
   <string name="node_details_genesis_validation_failed">The genesis hash of your node is different than the genesis hash of the network</string>
   <string name="node_details_node_already_added" formatted="false">This node is already added: %s\nConnection established with node %s</string>
@@ -298,7 +301,7 @@
   <string name="polkaswap_info_text_6">Once more, please do not continue without reading the %%Polkaswap FAQ%%, %%Polkaswap Memorandum and Terms of Services%%, and %%Privacy Policy%%!</string>
   <string name="polkaswap_info_title">Disclaimer</string>
   <string name="polkaswap_info_title_2">Polkaswap disclaimer</string>
-  <string name="polkaswap_input_estimated">Input is estimated. You will sell maximum %s or the transaction will revert.</string>
+  <string name="polkaswap_input_estimated">The amount you pay is estimated. The swap cancels if it exceeds %s.</string>
   <string name="polkaswap_insufficient_balance">Insufficient %s balance</string>
   <string name="polkaswap_insufficient_liqudity">Insufficient liquidity</string>
   <string name="polkaswap_market">Market</string>
@@ -306,12 +309,12 @@
   <string name="polkaswap_market_tbc_description">TBC — buying only from the Token Bonding Curve (Primary Market). There is a possibility that the price can become unfavorable compared to the XYK pool (Secondary Market), but the value received from the vested rewards might turn out to be much more favorable over time.</string>
   <string name="polkaswap_market_title">Market</string>
   <string name="polkaswap_market_xyk_description">XYK — buying only from the XYK pool (Secondary Market). Traditional XYK pool swap where anyone can buy or sell assets by shifting the market maker’s position on the x*y=k curve.</string>
-  <string name="polkaswap_maximum_sold">Max Sold</string>
+  <string name="polkaswap_maximum_sold">Maximum paid</string>
   <string name="polkaswap_maximum_sold_info">Your transaction will revert if there is a large, unfavorable price movement before it is confirmed.</string>
-  <string name="polkaswap_minimum_received">Min Received</string>
+  <string name="polkaswap_minimum_received">Minimum received</string>
   <string name="polkaswap_minimum_received_info">Your transaction will revert if there is a large, unfavorable price movement before it is confirmed.</string>
   <string name="polkaswap_network_fee_info">Network fee is used to ensure SORA system\'s growth and stable performance.</string>
-  <string name="polkaswap_output_estimated">Output is estimated. You will receive at least %s or the transaction will revert.</string>
+  <string name="polkaswap_output_estimated">The amount you receive is estimated. The swap cancels if it falls below %s.</string>
   <string name="polkaswap_pool_farms_title">Stake your pool share for extra rewards</string>
   <string name="polkaswap_pool_not_created">Pool isn\'t created</string>
   <string name="polkaswap_reward_payout">Rewards payout in</string>
@@ -330,9 +333,9 @@
   <string name="pooled_assets">Pooled assets</string>
   <string name="profile_biometry_title">Biometric unlock</string>
   <string name="qr_code">QR code</string>
-  <string name="receive_tokens">Receive</string>
+  <string name="receive_tokens">SORA2 address</string>
   <string name="received_from_adar">Received from ADAR</string>
-  <string name="recipient_address">Recipient address</string>
+  <string name="recipient_address">Recipient</string>
   <string name="recovery_enter_passphrase_title">Enter your secret Passphrase</string>
   <string name="recovery_enter_seed_title">Enter your secret Raw Seed</string>
   <string name="recovery_input_raw_seed_hint">Raw seed (64 hex digits)</string>
@@ -380,7 +383,7 @@
   <string name="scan_qr_show_my_qr">My QR code</string>
   <string name="search_empty_state">No results</string>
   <string name="search_token_placeholder">Search by Asset ID, Name or Ticker Symbol</string>
-  <string name="select_account_address_1">Search or paste address</string>
+  <string name="select_account_address_1">Name or address</string>
   <string name="select_account_import">Select account to import</string>
   <string name="select_node_add_custom_node">Add Custom Node</string>
   <string name="select_node_custom_node_edit_node">Edit node</string>
@@ -414,7 +417,7 @@
   <string name="status_successful">Successful</string>
   <string name="status_title">Status</string>
   <string name="succesfully_imported_account_title">You have successfully imported an account</string>
-  <string name="swap_confirmation_screen_warning_balance_afterwards_transaction_is_too_small">Ensure that you have %s left after this transaction. Otherwise, you won’t be able to do another transaction.</string>
+  <string name="swap_confirmation_screen_warning_balance_afterwards_transaction_is_too_small">Keep at least %s for your next transaction fee.</string>
   <string name="tabbar_polkaswap_title">Polkaswap</string>
   <string name="transaction_date_1">Date and time</string>
   <string name="transaction_id">Extrinsic hash</string>
@@ -426,12 +429,12 @@
   <string name="wallet_balance_locked">Locked</string>
   <string name="wallet_balance_reserved">Reserved</string>
   <string name="wallet_bonded">Bonded</string>
-  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">Scan this QR to send me %s. My %s Network Account ID:\n%s</string>
+  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">Please send %1$s on %2$s\n%3$s</string>
   <string name="wallet_redeemable">Redeemable</string>
   <string name="wallet_send_existential_warning_message">Your transfer will remove account from blockstore since it will make total balance lower than existential deposit.</string>
   <string name="wallet_title">Wallet</string>
   <string name="wallet_transaction_submitted">Transaction submitted</string>
-  <string name="wallet_transaction_status_unknown">Submission status unknown</string>
+  <string name="wallet_transaction_status_unknown">Unconfirmed</string>
   <string name="wallet_transaction_submitted_1">Transaction\nsubmitted</string>
   <string name="wallet_unbonded">Unbonded</string>
   <string name="wallet_unbonding">Unbonding</string>
@@ -479,7 +482,7 @@
   <string name="wallet_technical_details">Technical details</string>
   <string name="wallet_hide_details">Hide technical details</string>
   <string name="wallet_receive_notice">%1$s assets only.</string>
-  <string name="wallet_submission_uncertain">The network has not confirmed the outcome. Check Activity before sending again to avoid a duplicate transfer.</string>
+  <string name="wallet_submission_uncertain">Check Activity and do not send it again.</string>
   <string name="wallet_pending_notice">Your transfer has been submitted. Its status will update in Activity. Do not send it again while confirmation is pending.</string>
   <string name="wallet_submission_failed">The transfer was not completed. Check Activity before trying again.</string>
   <string name="wallet_google_explanation">Restore or create a password-protected Google Drive backup.</string>
@@ -846,7 +849,7 @@
   <string name="tx_outcome_note_not_reached">SORA couldn\'t connect to the SORA network, so this transaction never left your phone. Nothing was sent and no fee was charged. Check your internet connection and try again.</string>
   <string name="network_fee_needs_app_update">The SORA network was upgraded, and this version of the app can\'t prepare transactions for it yet. Please update the app to send, swap or claim. Your balances still update, and your funds are safe on the blockchain.</string>
   <string name="tx_outcome_not_sent_needs_app_update">The SORA network was upgraded, and this version of the app can\'t prepare transactions for it yet. Nothing was sent and no fee was charged. Please update the app and try again. Your funds are safe on the blockchain.</string>
-  <string name="send_locked_balance_note">%1$s is locked on the network, for example by staking or voting, and can\'t be sent.</string>
+  <string name="send_locked_balance_note">%1$s is locked and unavailable to send.</string>
   <string name="tx_outcome_not_sent_fee_locked">This account can\'t pay the network fee right now, because the XOR it would be paid from is locked on the network, for example by staking or voting. Nothing was sent and no fee was charged.</string>
   <string name="send_fee_locked_hint">Not enough unlocked XOR for the network fee</string>
   <string name="asset_frozen_amount_suffix">· %1$s frozen</string>

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="common_akkadian">Acadiano antigo</string>
-    <string name="wallet_transaction_status_unknown">Estado do envio desconhecido</string>
+    <string name="wallet_transaction_status_unknown">Por confirmar</string>
     <string name="networks_title">Redes</string>
     <string name="network_history_counterparty">Endereço · %1$s</string>
     <string name="network_history_transaction_hash">Transação · %1$s</string>
@@ -40,7 +40,7 @@
     <string name="wallet_technical_details">Detalhes técnicos</string>
     <string name="wallet_hide_details">Ocultar detalhes técnicos</string>
     <string name="wallet_receive_notice">Envie apenas ativos da rede %1$s para este endereço.</string>
-    <string name="wallet_submission_uncertain">A rede ainda não confirmou o resultado. Consulte a atividade antes de reenviar para evitar uma transferência duplicada.</string>
+    <string name="wallet_submission_uncertain">Consulte a Actividade e não volte a enviar.</string>
     <string name="wallet_pending_notice">A transferência foi enviada. O estado será atualizado em Atividade. Não envie novamente enquanto aguarda confirmação.</string>
     <string name="wallet_submission_failed">A transferência não foi concluída. Consulte a atividade antes de tentar novamente.</string>
     <string name="wallet_google_explanation">Restaure um backup criptografado do Google Drive ou crie uma carteira com um backup no Google Drive protegido por senha.</string>

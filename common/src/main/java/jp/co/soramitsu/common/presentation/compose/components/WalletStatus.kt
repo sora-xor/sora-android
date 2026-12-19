@@ -10,6 +10,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.presentation.WalletIssue
+import jp.co.soramitsu.common.nexus.TairaSigningPolicy
 import jp.co.soramitsu.common.presentation.WalletTransactionStatus
 import jp.co.soramitsu.common.presentation.compose.neon.safemode.PendingCheckCard
 import jp.co.soramitsu.common.presentation.walletIssue
@@ -39,6 +40,7 @@ fun WalletErrorMessage(
     onRetry: (() -> Unit)? = null,
     onRecovery: (() -> Unit)? = null,
     textStyle: TextStyle = MaterialTheme.customTypography.paragraphS,
+    balanceUnavailableShown: Boolean = false,
 ) {
     val issue = walletIssue(code)
     if (issue == WalletIssue.RECOVERY) {
@@ -49,15 +51,24 @@ fun WalletErrorMessage(
     }
     var details by remember(code) { mutableStateOf(false) }
     Column(modifier = modifier) {
-        Text(stringResource(when (issue) {
+        val message = when (issue) {
             WalletIssue.RECOVERY -> R.string.safe_mode_pending_check
             WalletIssue.ADDRESS -> R.string.wallet_issue_address
             WalletIssue.AMOUNT -> R.string.wallet_issue_amount
             WalletIssue.BALANCE -> R.string.wallet_issue_balance
+            WalletIssue.BALANCE_UNAVAILABLE -> R.string.balance_unavailable
             WalletIssue.QUOTE -> R.string.wallet_issue_quote
             WalletIssue.UNAVAILABLE -> R.string.wallet_issue_unavailable
             WalletIssue.CONNECTION -> R.string.wallet_issue_connection
-        }), color = MaterialTheme.customColors.statusError, style = textStyle)
+        }
+        if (issue != WalletIssue.BALANCE_UNAVAILABLE || !balanceUnavailableShown) {
+            val explanation = when (code) {
+                TairaSigningPolicy.DENIED -> R.string.nexus_key_denied
+                TairaSigningPolicy.UNAVAILABLE -> R.string.nexus_key_policy_failed
+                else -> message
+            }
+            Text(stringResource(explanation), color = MaterialTheme.customColors.statusError, style = textStyle)
+        }
         if (onRetry != null) {
             TextButton(onClick = onRetry) { Text(stringResource(R.string.wallet_check_again)) }
         }

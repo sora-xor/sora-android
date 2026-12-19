@@ -7,8 +7,10 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import jp.co.soramitsu.common.account.SoraAccount
 import jp.co.soramitsu.common.ethereum.Eip1559Transaction
+import jp.co.soramitsu.common.ethereum.EthAbi
 import jp.co.soramitsu.common.ethereum.EthAddress
 import jp.co.soramitsu.common.ethereum.EthHex
+import jp.co.soramitsu.common.ethereum.SavedEthTransaction
 import jp.co.soramitsu.common.ethereum.SignedEthTransaction
 import jp.co.soramitsu.common.hashi.EthCallRevertedException
 import jp.co.soramitsu.common.hashi.EthFees
@@ -1155,8 +1157,6 @@ class HashiBridgeService(
         val pendingCount = ethereum.pendingNonce(from)
         val usedFloor = usedNonceFloor(record.ethAccount)
         val unsettled = previous?.takeIf { it.state != HashiEthStepState.CONFIRMED }
-        // The nonce of the step signed again is read from its saved bytes' own fields.
-        unsettled?.let(::requireAttemptsMatch)
         val sameNonce = unsettled?.let { old ->
             // Free means: not mined, nothing pending at it (another wallet's payment), not seen used.
             old.nonceValue.takeIf { latestCount <= it && pendingCount <= it && usedFloor <= it && (seenPending ?: BigInteger.ZERO) <= it }
@@ -1354,9 +1354,15 @@ class HashiBridgeService(
      * altered file) is never signed.
      */
     private suspend fun requireStepOfTransfer(record: HashiTransferRecord, step: HashiEthStep): HashiClaimCall? {
+        val claim = if (step.intent == HashiEthIntent.CLAIM && record.direction == HashiDirection.SORA_TO_ETHEREUM) planClaim(record) else null
+        requireStepCall(record, step, claim)
+        requireAttemptsMatch(record, step)
+        return claim
+    }
+
+    private fun requireStepCall(record: HashiTransferRecord, step: HashiEthStep, claim: HashiClaimCall?) {
         val incoming = record.direction == HashiDirection.ETHEREUM_TO_SORA
         val token = EthHex.decodeFixed(record.ethToken, EthAddress.SIZE)
-        val claim = if (step.intent == HashiEthIntent.CLAIM && !incoming) planClaim(record) else null
         val expected: Triple<ByteArray, BigInteger, ByteArray>? = when (step.intent) {
             HashiEthIntent.APPROVE_ZERO -> Triple(token, BigInteger.ZERO, HashiBridgeCalls.approve(HashiBridgeContract.bridge, BigInteger.ZERO))
                 .takeIf { incoming }
@@ -1381,8 +1387,32 @@ class HashiBridgeService(
                     EthHex.decode(step.data).contentEquals(expected.third)
             }.getOrDefault(false)
         if (!same) throw HashiRefusal(HashiRefusal.Reason.NOT_READY, "STEP_NOT_OF_TRANSFER")
-        requireAttemptsMatch(step)
-        return claim
+    }
+
+    // Watching a receipt cannot depend on the original peer signatures still being available.
+    // A claim can gain approvals, but its contract, recipient and request must stay the same.
+    private fun requireSavedStep(record: HashiTransferRecord, step: HashiEthStep) {
+        if (step.intent != HashiEthIntent.CLAIM) requireStepCall(record, step, null)
+        requireAttemptsMatch(record, step)
+    }
+
+    private fun matchesClaim(record: HashiTransferRecord, saved: SavedEthTransaction): Boolean {
+        if (record.direction != HashiDirection.SORA_TO_ETHEREUM || saved.value.signum() != 0) return false
+        val claim = claimProofOf(record)
+        if (!EthAddress.equal(saved.to, claim.contract) || saved.data.size < 4 + 8 * 32) return false
+        val mint = claim.method == HashiClaimCall.Method.MINT_TOKENS_BY_PEERS
+        val selector = saved.data.copyOfRange(0, 4)
+        val asset = when {
+            mint && selector.contentEquals(MINT_SELECTOR) -> ByteArray(12) + HashiBridgeContract.valToken
+            !mint && selector.contentEquals(TOKEN_SELECTOR) -> ByteArray(12) + checkNotNull(claim.token)
+            !mint && selector.contentEquals(ASSET_SELECTOR) -> EthHex.decodeFixed(record.assetId, 32)
+            else -> return false
+        }
+        // For mintTokensByPeers the sender is last and the request is word 4, otherwise word 5.
+        val request = 4 + (if (mint) 3 else 4) * 32
+        return saved.data.copyOfRange(4, 4 + 32).contentEquals(asset) &&
+            saved.data.copyOfRange(4 + 2 * 32, 4 + 3 * 32).contentEquals(ByteArray(12) + claim.recipient) &&
+            saved.data.copyOfRange(request, request + 32).contentEquals(claim.txHash)
     }
 
     /**
@@ -1392,19 +1422,25 @@ class HashiBridgeService(
      * no longer match the saved bytes (a damaged or altered file) could sign a second transaction
      * beside the first instead of one in its place.
      */
-    private fun requireAttemptsMatch(step: HashiEthStep) {
+    private fun requireAttemptsMatch(record: HashiTransferRecord, step: HashiEthStep) {
+        val from = parseAddress(record.ethAccount)
+        fun checked(attempt: HashiEthAttempt): SavedEthTransaction {
+            val tx = Eip1559Transaction.readSigned(EthHex.decode(attempt.raw))
+            require(EthAddress.equal(tx.from, from) && tx.chainId == BigInteger.valueOf(ethereumChainId) && tx.nonce == step.nonceValue)
+            require(tx.hash.contentEquals(EthHex.decodeFixed(attempt.hash, 32)))
+            require(tx.maxPriorityFeePerGas == BigInteger(attempt.maxPriorityFeePerGas) && tx.maxFeePerGas == BigInteger(attempt.maxFeePerGas))
+            if (step.intent == HashiEthIntent.CLAIM) require(matchesClaim(record, tx))
+            return tx
+        }
+
         val same = step.attempts.isNotEmpty() && runCatching {
             val to = EthHex.decodeFixed(step.to, EthAddress.SIZE)
             val value = BigInteger(step.value)
             val data = EthHex.decode(step.data)
             step.attempts.all { attempt ->
-                val saved = Eip1559Transaction.readSigned(EthHex.decode(attempt.raw))
-                saved.chainId == BigInteger.valueOf(ethereumChainId) && saved.nonce == step.nonceValue &&
-                    EthAddress.equal(saved.to, to) && saved.value == value && saved.data.contentEquals(data) &&
-                    saved.maxPriorityFeePerGas == BigInteger(attempt.maxPriorityFeePerGas) &&
-                    saved.maxFeePerGas == BigInteger(attempt.maxFeePerGas) &&
-                    saved.gasLimit == BigInteger(step.gasLimit) &&
-                    saved.hash.contentEquals(EthHex.decodeFixed(attempt.hash, 32))
+                val saved = checked(attempt)
+                EthAddress.equal(saved.to, to) && saved.value == value && saved.data.contentEquals(data) &&
+                    saved.gasLimit == BigInteger(step.gasLimit)
             }
         }.getOrDefault(false)
         // The bytes it was signed in place of are looked up by their hashes: each must be the hash
@@ -1413,11 +1449,9 @@ class HashiBridgeService(
         val earlier = runCatching {
             val to = EthHex.decodeFixed(step.to, EthAddress.SIZE)
             step.superseded.all { attempt ->
-                val saved = Eip1559Transaction.readSigned(EthHex.decode(attempt.raw))
-                saved.chainId == BigInteger.valueOf(ethereumChainId) && saved.nonce == step.nonceValue &&
-                    EthAddress.equal(saved.to, to) && saved.value == BigInteger(step.value) &&
-                    (step.intent == HashiEthIntent.CLAIM || saved.data.contentEquals(EthHex.decode(step.data))) &&
-                    saved.hash.contentEquals(EthHex.decodeFixed(attempt.hash, 32))
+                val saved = checked(attempt)
+                EthAddress.equal(saved.to, to) && saved.value == BigInteger(step.value) &&
+                    (step.intent == HashiEthIntent.CLAIM || saved.data.contentEquals(EthHex.decode(step.data)))
             }
         }.getOrDefault(false)
         if (!same || !earlier) throw HashiRefusal(HashiRefusal.Reason.NOT_READY, "STEP_NOT_OF_TRANSFER")
@@ -1714,12 +1748,13 @@ class HashiBridgeService(
                 val settled = if (record.failure != null) record.copy(failure = null, error = null) else record
                 // Done only when the INCOMING TRANSFER request is Done (spec §8 H); the load
                 // request can be Done while the transfer is still pending.
-                val incoming = settled.incomingRequestHash?.let { EthHex.decodeFixed(it, 32) } ?: sora.incomingRequestHash(depositHash)
-                if (incoming == null) {
-                    settled.copy(state = HashiTransferState.WAITING_SORA)
+                // A cached mapping is for display only. It may have come from a discarded fork.
+                val snapshot = sora.incomingRequest(depositHash)
+                if (snapshot == null) {
+                    settled.copy(state = HashiTransferState.WAITING_SORA, incomingRequestHash = null, requestStatus = null, error = null)
                 } else {
-                    val value = sora.requestStatus(incoming)
-                    val base = settled.copy(incomingRequestHash = EthHex.encode(incoming), requestStatus = value?.status?.wireName)
+                    val (incoming, value) = snapshot
+                    val base = settled.copy(incomingRequestHash = EthHex.encode(incoming), requestStatus = value?.status?.wireName, error = null)
                     when (value?.status) {
                         HashiRequestStatus.DONE -> base.copy(state = HashiTransferState.DONE, error = null, failure = null)
                         HashiRequestStatus.FAILED -> base.copy(
@@ -1762,6 +1797,7 @@ class HashiBridgeService(
      * taken back when no node has them.
      */
     private suspend fun watchStep(record: HashiTransferRecord, step: HashiEthStep): HashiTransferRecord {
+        requireSavedStep(record, step)
         for (attempt in step.everyAttempt.asReversed()) {
             val receipt = ethereum.receipt(EthHex.decodeFixed(attempt.hash, 32)) ?: continue
             val proven = receipt.status == 1 && proves(record, step, receipt)
@@ -1932,6 +1968,7 @@ class HashiBridgeService(
 
     /** [step] confirmed or reverted by a receipt of one of its attempts, else unchanged. Never sends. */
     private suspend fun settleByReceipt(record: HashiTransferRecord, step: HashiEthStep): HashiTransferRecord {
+        requireSavedStep(record, step)
         for (attempt in step.everyAttempt.asReversed()) {
             val receipt = ethereum.receipt(EthHex.decodeFixed(attempt.hash, 32)) ?: continue
             when (belief(record, step, receipt.status == 1 && proves(record, step, receipt), receipt)) {
@@ -1956,6 +1993,7 @@ class HashiBridgeService(
      * back under watch, and nothing new is signed.
      */
     private suspend fun requireNoAttemptMined(record: HashiTransferRecord, step: HashiEthStep) {
+        requireSavedStep(record, step)
         // Newest first; the first live attempt decides (a later read failing must not hide it).
         val live = step.everyAttempt.asReversed().any { attempt ->
             when (val found = ethereum.lookupEverywhere(EthHex.decodeFixed(attempt.hash, 32))) {
@@ -2120,6 +2158,10 @@ class HashiBridgeService(
     }
 
     private companion object {
+        val MINT_SELECTOR = EthAbi.selector("mintTokensByPeers(address,uint256,address,bytes32,uint8[],bytes32[],bytes32[],address)")
+        val TOKEN_SELECTOR = EthAbi.selector("receiveByEthereumAssetAddress(address,uint256,address,address,bytes32,uint8[],bytes32[],bytes32[])")
+        val ASSET_SELECTOR = EthAbi.selector("receiveBySidechainAssetId(bytes32,uint256,address,address,bytes32,uint8[],bytes32[],bytes32[])")
+
         const val MAX_WAIT_POLLS = 150
         const val MAX_INCOMING_ROUNDS = 16
         const val MAX_ALLOWANCE_READS = 5

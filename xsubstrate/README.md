@@ -10,11 +10,21 @@ AAR that used to be vendored in `vendor/soramitsu-maven`.
   (the vendored build's only patch changed dependency coordinates, not sources). The
   generated `BuildConfig.java` of the release is left out; nothing reads it.
 - Two calls that Kotlin 2 rejects are replaced, and the code listed under "Removed sources"
-  is deleted; nothing else differs from the release.
+  is deleted.
   In `ExtrinsicExt.kt`, `toLowerCase()` of a signature's encryption-type name (`Sr25519`,
   `Ed25519`, `Ecdsa`) became `lowercase()`; those names have no I, so the result is the
   same in every locale. In `RpcSocket.kt`, `toUpperCase()` of a log tag became `uppercase()`,
   so a device set to Turkish now logs `CONNECTING` instead of `CONNECTİNG`.
+- The sr25519 PKCS#8 reader checks the fixed 64-byte secret and 32-byte public key
+  boundaries. Header and divider bytes inside either field are preserved. The wire
+  format and the frame parsers for other curves are unchanged.
+- JSON export and import clear owned password bytes, encoded or decrypted frames
+  and derived keys after use. Type coders require fresh key storage and synchronous
+  encryption and decryption. Decrypted fields must be separate from the source frame.
+  These fills do not cover strings, internal crypto buffers or other copies.
+- For sr25519 signing, `SignWrapper.kt` clears the temporary array containing the private
+  key and nonce in a `finally` block, including when the signer throws. It rejects a
+  signature that shares this array. The caller still owns the original key and nonce.
 - It depends on the in-repo `:polkaj-scale` and `:xcrypto`, as the AAR depended on their
   binaries.
 

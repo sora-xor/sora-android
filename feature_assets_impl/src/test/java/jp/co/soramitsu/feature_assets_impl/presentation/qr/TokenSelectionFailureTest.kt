@@ -10,6 +10,7 @@ import io.mockk.verify
 import java.io.IOException
 import java.math.BigDecimal
 import jp.co.soramitsu.androidfoundation.testing.MainCoroutineRule
+import jp.co.soramitsu.common.domain.Asset
 import jp.co.soramitsu.common.logger.WalletDiagnostics
 import jp.co.soramitsu.common.util.NumbersFormatter
 import jp.co.soramitsu.feature_assets_api.domain.AssetsInteractor
@@ -99,5 +100,30 @@ class TokenSelectionFailureTest {
         runCurrent()
 
         verify(exactly = 0) { WalletDiagnostics.recordException(any()) }
+    }
+
+    @Test
+    fun retryReopensOneSubscriptionAndAppliesTheLatestQueryAndAllowedIds() = runTest {
+        val other = TestAssets.valAsset(BigDecimal.ONE)
+        val snapshot = CompletableDeferred<List<Asset>>()
+        every { interactor.subscribeAssetsActiveOfCurAccount() } returnsMany listOf(
+            flow<List<Asset>> { throw IOException("offline") },
+            flow { emit(snapshot.await()) },
+        )
+        val vm = viewModel()
+        runCurrent()
+        assertTrue(vm.state.value.failed)
+        vm.onFilterChange(SearchTokenFilter("XOR", emptyList()))
+        assertTrue(vm.state.value.failed)
+        vm.retry()
+        vm.retry()
+        runCurrent()
+        assertTrue(vm.state.value.loading && !vm.state.value.failed)
+        vm.onFilterChange(SearchTokenFilter("", listOf(other.token.id)))
+        snapshot.complete(listOf(asset, other))
+        runCurrent()
+        assertTrue(!vm.state.value.loading && !vm.state.value.failed)
+        assertEquals(listOf(other.token.id), vm.state.value.list.map { it.tokenId })
+        verify(exactly = 2) { interactor.subscribeAssetsActiveOfCurAccount() }
     }
 }

@@ -27,6 +27,7 @@ import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.addCallback
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -64,6 +65,7 @@ import jp.co.soramitsu.common.domain.DarkThemeManager
 import jp.co.soramitsu.common.presentation.compose.components.AlertDialogContent
 import jp.co.soramitsu.common.presentation.compose.components.ConfirmDialogContent
 import jp.co.soramitsu.common.presentation.compose.components.Toolbar
+import jp.co.soramitsu.common.presentation.compose.components.transactionCanvas
 import jp.co.soramitsu.common.presentation.compose.neon.NeonBackground
 import jp.co.soramitsu.common.presentation.compose.neon.safemode.SelectedAccountSigningHost
 import jp.co.soramitsu.common.presentation.compose.theme.SoraAppTheme
@@ -233,7 +235,11 @@ abstract class SoraBaseFragment<T : BaseViewModel> : Fragment() {
                     }
 
                     Box(Modifier.fillMaxSize()) {
-                        NeonBackground()
+                        if (plainBackground) {
+                            Box(Modifier.fillMaxSize().background(MaterialTheme.transactionCanvas))
+                        } else {
+                            NeonBackground()
+                        }
                         // The page fills the window; the screen itself is one column of readable width in the
                         // middle of it (ui-core's LitLayout), toolbar and all.
                         Scaffold(
@@ -281,6 +287,8 @@ abstract class SoraBaseFragment<T : BaseViewModel> : Fragment() {
             }
         }
     }
+
+    protected open val plainBackground: Boolean = false
 
     open fun backgroundColor() = R.attr.baseBackground
 

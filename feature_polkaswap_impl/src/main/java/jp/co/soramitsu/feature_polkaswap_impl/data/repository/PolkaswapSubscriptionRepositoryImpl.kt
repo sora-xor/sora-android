@@ -248,22 +248,25 @@ class PolkaswapSubscriptionRepositoryImpl @Inject constructor(
     }
 
     override suspend fun getSwapQuote(
-        tokenId1: String,
-        tokenId2: String,
+        tokenFrom: Token,
+        tokenTo: Token,
         amount: BigDecimal,
         swapVariant: WithDesired,
         markets: List<Market>,
-        feeToken: Token,
         dexId: Int,
     ): SwapQuote? {
+        // The RPC accepts the fixed side in atomic units and returns the other side.
+        val fixed = if (swapVariant == WithDesired.INPUT) tokenFrom else tokenTo
+        val quoted = if (swapVariant == WithDesired.INPUT) tokenTo else tokenFrom
+        if (amount.signum() <= 0 || amount.stripTrailingZeros().scale() > fixed.precision) return null
         val response = socketService.executeAsyncMapped(
             request = RuntimeRequest(
                 "liquidityProxy_quote",
                 listOf(
                     dexId,
-                    tokenId1,
-                    tokenId2,
-                    mapBalance(amount, feeToken.precision).toString(),
+                    tokenFrom.id,
+                    tokenTo.id,
+                    mapBalance(amount, fixed.precision).toString(),
                     swapVariant.backString,
                     marketMapper.mapMarketsToStrings(markets),
                     marketMapper.mapMarketsToFilter(markets),
@@ -273,7 +276,7 @@ class PolkaswapSubscriptionRepositoryImpl @Inject constructor(
         ).result
         return response?.let {
             SwapQuote(
-                mapBalance(it.amount, feeToken.precision),
+                mapBalance(it.amount, quoted.precision),
                 it.route,
             )
         }

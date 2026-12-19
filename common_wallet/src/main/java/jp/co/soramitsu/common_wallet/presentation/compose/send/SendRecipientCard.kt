@@ -14,9 +14,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,20 +22,22 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.Divider
 import androidx.compose.material.Icon
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
+import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,6 +52,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -63,15 +64,18 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.nexus.WalletNetworkDirectory
 import jp.co.soramitsu.common.nexus.WalletNetworkId
 import jp.co.soramitsu.common.presentation.compose.AccountIcon
-import jp.co.soramitsu.common.presentation.compose.neon.ContentCard
+import jp.co.soramitsu.common.presentation.compose.components.transactionField
 import jp.co.soramitsu.common.presentation.compose.neon.NeonButton
 import jp.co.soramitsu.common.presentation.compose.neon.NeonVariant
 import jp.co.soramitsu.common.presentation.compose.theme.neon.LocalFx
@@ -80,8 +84,7 @@ import jp.co.soramitsu.common.util.testTagAsId
 import jp.co.soramitsu.ui_core.component.button.properties.Size
 import jp.co.soramitsu.ui_core.component.text.FittedText
 import jp.co.soramitsu.ui_core.lit.Lit
-import jp.co.soramitsu.ui_core.lit.litPad
-import jp.co.soramitsu.ui_core.lit.litWell
+import jp.co.soramitsu.ui_core.lit.NameAndFigures
 import jp.co.soramitsu.ui_core.resources.Dimens
 import jp.co.soramitsu.ui_core.theme.customColors
 import jp.co.soramitsu.ui_core.theme.customTypography
@@ -112,38 +115,64 @@ internal fun SendRecipientCard(
     actions: SendRecipientActions,
     enabled: Boolean,
     switchable: Boolean,
+    compact: Boolean,
     focusRequester: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
     val still = LocalFx.current.reduceMotion
-    ContentCard(modifier = modifier.fillMaxWidth(), innerPadding = PaddingValues(Dimens.x2)) {
-        Column(Modifier.fillMaxWidth()) {
-            Text(
-                text = stringResource(R.string.recipient_address),
-                style = MaterialTheme.customTypography.textXSBold,
-                color = MaterialTheme.customColors.fgSecondary,
-                modifier = Modifier.padding(bottom = Dimens.x1),
-            )
-            AnimatedContent(
-                targetState = state.chosen,
-                transitionSpec = { cardChange(still) },
-                contentKey = { it?.address },
-                label = "Recipient",
-            ) { chosen ->
-                if (chosen != null) {
-                    ChosenRecipient(chosen, enabled, onClear = actions::onClear, onCopy = { actions.onCopy(chosen.address) })
-                } else {
-                    Column(Modifier.fillMaxWidth()) {
-                        RecipientField(state.text, actions, enabled, focusRequester)
-                        RecipientNotice(state.notice, switchable, actions, still)
-                        state.rows.forEachIndexed { index, row ->
-                            RecipientRow(
-                                item = row,
-                                enabled = enabled,
-                                onClick = { actions.onPick(row.address) },
-                                modifier = Modifier
-                                    .padding(top = if (index == 0) Dimens.x1 else 0.dp)
-                                    .testTagAsId("SendRecipientRow$index"),
+    var fieldFocused by remember(state.chosen?.address) { mutableStateOf(false) }
+    Column(modifier.fillMaxWidth().transactionField(fieldFocused && state.chosen == null).padding(vertical = Dimens.x1)) {
+        AnimatedContent(
+            targetState = state.chosen,
+            transitionSpec = { cardChange(still) },
+            contentKey = { it?.address },
+            label = "Recipient",
+        ) { chosen ->
+            if (chosen != null) {
+                ChosenRecipient(
+                    item = chosen,
+                    compact = compact,
+                    enabled = enabled && chosen.address == state.chosen?.address,
+                    onClear = actions::onClear,
+                    onCopy = { actions.onCopy(chosen.address) },
+                )
+            } else {
+                Column(Modifier.fillMaxWidth()) {
+                    val editable = enabled && state.chosen == null
+                    RecipientLabel(Modifier.padding(start = Dimens.x2, top = Dimens.x1_2))
+                    RecipientField(state.text, actions, editable, focusRequester) { fieldFocused = it }
+                    Box(Modifier.padding(horizontal = Dimens.x2)) {
+                        RecipientNotice(state.notice, switchable, editable, actions, still)
+                    }
+                    // Keep the amount in view until someone asks for more matches or starts searching.
+                    var expanded by remember(state.text) { mutableStateOf(false) }
+                    val rows = if (expanded || state.text.isNotBlank()) state.rows else state.rows.take(2)
+                    if (rows.isNotEmpty()) {
+                        Divider(color = MaterialTheme.neon.hairline, modifier = Modifier.padding(horizontal = Dimens.x2))
+                    }
+                    // Compare all suggestions, including rows below Show more.
+                    val abbreviations = state.rows.groupingBy { shortAddress(it.address) }.eachCount()
+                    rows.forEachIndexed { index, row ->
+                        RecipientRow(
+                            item = row,
+                            showFullAddress = abbreviations.getValue(shortAddress(row.address)) > 1,
+                            enabled = editable,
+                            onClick = { actions.onPick(row.address) },
+                            modifier = Modifier
+                                .padding(horizontal = Dimens.x1)
+                                .testTagAsId("SendRecipientRow$index"),
+                        )
+                    }
+                    if (rows.size < state.rows.size) {
+                        TextButton(
+                            enabled = editable,
+                            onClick = { expanded = true },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        ) {
+                            Text(
+                                stringResource(R.string.show_more),
+                                style = MaterialTheme.customTypography.textSBold,
+                                color = MaterialTheme.neon.redText,
                             )
                         }
                     }
@@ -160,7 +189,7 @@ private fun AnimatedContentTransitionScope<*>.cardChange(still: Boolean): Conten
         fadeOut(tween(CARD_MILLIS / 2)) using SizeTransform(clip = true) { _, _ -> tween(CARD_MILLIS) }
 }
 
-private const val CARD_MILLIS = 280
+private const val CARD_MILLIS = 200
 private const val ADDRESS_STEPS = 8
 private const val HINT_STEPS = 6
 
@@ -170,6 +199,7 @@ private fun RecipientField(
     actions: SendRecipientActions,
     enabled: Boolean,
     focusRequester: FocusRequester,
+    onFocusChange: (Boolean) -> Unit,
 ) {
     val clipboard = LocalClipboardManager.current
     val focusManager = LocalFocusManager.current
@@ -180,86 +210,92 @@ private fun RecipientField(
         // Pasted, scanned or cleared: the field shows that. Typing itself is already in it.
         if (text != field.text) field = TextFieldValue(text, TextRange(text.length))
     }
-    Row(
+    // Keep the same editor focused when Paste and Scan move below a narrow field.
+    val empty = field.text.isEmpty()
+    val minimum = with(LocalDensity.current) { 128.dp.roundToPx() }
+    NameAndFigures(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .litWell(radius = Lit.ControlRadius, depth = 2.dp, ruled = true)
-            .then(
-                if (focused) {
-                    Modifier.border(BorderStroke(1.5.dp, MaterialTheme.neon.textSecondary), RoundedCornerShape(Lit.ControlRadius))
-                } else {
-                    Modifier
-                }
-            )
             .padding(start = Dimens.x2, end = Dimens.x1_2),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        BasicTextField(
-            value = field,
-            onValueChange = { changed ->
-                val line = changed.copy(text = changed.text.replace("\n", ""))
-                val edited = line.text != field.text
-                field = line
-                // Moving the cursor is no edit.
-                if (edited) actions.onEdit(line.text)
-            },
-            modifier = Modifier
-                .weight(1f)
-                .testTagAsId("SendRecipientInput")
-                // Spoken while it is empty; what is in it is read out instead.
-                .semantics { if (field.text.isEmpty()) contentDescription = label }
-                .focusRequester(focusRequester)
-                .onFocusChanged {
-                    if (focused && !it.isFocused) actions.onLeave()
-                    focused = it.isFocused
-                }
-                .padding(vertical = Dimens.x2),
-            enabled = enabled,
-            singleLine = true,
-            textStyle = MaterialTheme.customTypography.textM.copy(color = MaterialTheme.customColors.fgPrimary),
-            cursorBrush = SolidColor(MaterialTheme.customColors.fgPrimary),
-            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
-            decorationBox = { input ->
-                Box(contentAlignment = Alignment.CenterStart) {
-                    if (field.text.isEmpty()) {
+        nameFits = { room, _ -> !empty || room >= minimum },
+        lineGap = 0.dp,
+        name = {
+            BasicTextField(
+                value = field,
+                onValueChange = { changed ->
+                    val line = changed.copy(text = changed.text.replace("\n", ""))
+                    val edited = line.text != field.text
+                    field = line
+                    // Moving the cursor is no edit.
+                    if (edited) actions.onEdit(line.text)
+                },
+                modifier = Modifier
+                    .testTagAsId("SendRecipientInput")
+                    // Spoken while it is empty; what is in it is read out instead.
+                    .semantics { if (field.text.isEmpty()) contentDescription = label }
+                    .focusRequester(focusRequester)
+                    .onFocusChanged {
+                        if (focused && !it.isFocused) actions.onLeave()
+                        focused = it.isFocused
+                        onFocusChange(focused)
+                    }
+                    .padding(vertical = Dimens.x2),
+                enabled = enabled,
+                singleLine = true,
+                textStyle = MaterialTheme.customTypography.textM.copy(color = MaterialTheme.customColors.fgPrimary),
+                cursorBrush = SolidColor(MaterialTheme.customColors.fgPrimary),
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                decorationBox = { input ->
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (field.text.isEmpty()) {
+                            FittedText(
+                                text = AnnotatedString(stringResource(R.string.select_account_address_1)),
+                                // The field says what it is itself.
+                                modifier = Modifier.testTagAsId("SendRecipientHint").clearAndSetSemantics { },
+                                style = MaterialTheme.customTypography.textM.copy(
+                                    color = MaterialTheme.customColors.fgSecondary,
+                                    lineBreak = LineBreak.Heading,
+                                ),
+                                maxLines = Int.MAX_VALUE,
+                                steps = HINT_STEPS,
+                            )
+                        }
+                        input()
+                    }
+                },
+            )
+        },
+        figures = {
+            if (empty) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .testTagAsId("SendPaste")
+                            .clip(RoundedCornerShape(Lit.ControlRadius))
+                            .clickable(enabled = enabled, role = Role.Button) {
+                                clipboard.getText()?.text?.takeIf { it.isNotBlank() }?.let(actions::onPaste)
+                            }
+                            .widthIn(min = 48.dp)
+                            .heightIn(min = 48.dp)
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         FittedText(
-                            text = AnnotatedString(stringResource(R.string.select_account_address_1)),
-                            // The field says what it is itself.
-                            modifier = Modifier.testTagAsId("SendRecipientHint").clearAndSetSemantics { },
-                            style = MaterialTheme.customTypography.textM.copy(color = MaterialTheme.customColors.fgSecondary),
-                            steps = HINT_STEPS,
+                            text = AnnotatedString(stringResource(R.string.send_paste)),
+                            style = MaterialTheme.customTypography.textSBold.copy(color = MaterialTheme.neon.redText),
+                            maxLines = Int.MAX_VALUE,
                         )
                     }
-                    input()
+                    FieldIcon(R.drawable.ic_scan_qr, stringResource(R.string.wallet_scan_recipient), "SendScan", enabled, actions::onScan)
                 }
-            },
-        )
-        if (field.text.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .testTagAsId("SendPaste")
-                    .clip(RoundedCornerShape(Lit.ControlRadius))
-                    .clickable(enabled = enabled, role = Role.Button) {
-                        clipboard.getText()?.text?.takeIf { it.isNotBlank() }?.let(actions::onPaste)
-                    }
-                    .heightIn(min = 48.dp)
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = stringResource(R.string.send_paste),
-                    style = MaterialTheme.customTypography.textSBold,
-                    color = MaterialTheme.neon.redText,
-                    maxLines = 1,
-                )
+            } else {
+                FieldIcon(R.drawable.ic_cross_24, stringResource(R.string.common_remove), "SendFieldClear", enabled) { actions.onClear() }
             }
-            FieldIcon(R.drawable.ic_scan_qr, stringResource(R.string.wallet_scan_recipient), "SendScan", enabled, actions::onScan)
-        } else {
-            FieldIcon(R.drawable.ic_cross_24, stringResource(R.string.common_remove), "SendFieldClear", enabled) { actions.onClear() }
-        }
-    }
+        },
+    )
 }
 
 @Composable
@@ -286,6 +322,7 @@ private fun FieldIcon(icon: Int, description: String, tag: String, enabled: Bool
 private fun RecipientNotice(
     notice: SendRecipientNotice?,
     switchable: Boolean,
+    enabled: Boolean,
     actions: SendRecipientActions,
     still: Boolean,
 ) {
@@ -312,9 +349,11 @@ private fun RecipientNotice(
                 )
                 if (switchable) {
                     NeonButton(
-                        modifier = Modifier.testTagAsId("SendSwitchNetwork"),
+                        modifier = Modifier.testTagAsId("SendSwitchNetwork").heightIn(min = 48.dp),
                         size = Size.Small,
-                        variant = NeonVariant.Secondary,
+                        enabled = enabled && shown == notice,
+                        variant = NeonVariant.Tertiary,
+                        maxLines = Int.MAX_VALUE,
                         text = stringResource(R.string.portfolio_send_on, name),
                         onClick = { actions.onSwitchNetwork(shown.network, shown.text) },
                     )
@@ -345,76 +384,155 @@ private fun NoticeText(text: String, modifier: Modifier = Modifier, error: Boole
 )
 
 @Composable
-private fun RecipientRow(item: SendRecipientItem, enabled: Boolean, onClick: () -> Unit, modifier: Modifier) {
+private fun RecipientLabel(modifier: Modifier = Modifier) {
+    FittedText(
+        text = AnnotatedString(stringResource(R.string.recipient_address)),
+        style = MaterialTheme.customTypography.textSBold.copy(color = MaterialTheme.customColors.fgSecondary),
+        modifier = modifier,
+        maxLines = Int.MAX_VALUE,
+    )
+}
+
+@Composable
+private fun RecipientRow(
+    item: SendRecipientItem,
+    showFullAddress: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier,
+) {
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(Lit.ControlRadius))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .heightIn(min = 56.dp)
-            .padding(vertical = Dimens.x1_2),
+            .padding(horizontal = Dimens.x1, vertical = Dimens.x1_2),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AccountIcon(drawable = item.avatar, size = SendRecipientModel.AVATAR_SIZE_DP.dp)
-        RecipientNames(item, Modifier.weight(1f).padding(start = 12.dp))
+        RecipientNames(item, Modifier.weight(1f).padding(start = 12.dp), showFullAddress = showFullAddress)
     }
 }
 
-/** A wallet's name over its short address, or the short address alone. */
+/** An ambiguous abbreviation is never the only way to tell two offered recipients apart. */
 @Composable
-private fun RecipientNames(item: SendRecipientItem, modifier: Modifier = Modifier) {
+private fun RecipientNames(
+    item: SendRecipientItem,
+    modifier: Modifier = Modifier,
+    showFullAddress: Boolean = false,
+    expanded: Boolean = false,
+) {
     Column(modifier) {
         item.name?.let {
             Text(
                 text = it,
                 style = MaterialTheme.customTypography.textMBold,
                 color = MaterialTheme.customColors.fgPrimary,
-                maxLines = 1,
+                maxLines = if (expanded || showFullAddress) Int.MAX_VALUE else 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        // Both ends of it or it says nothing: with larger text it is set smaller, never cut.
+        // The expanded card has a full-width copy target below its name.
+        if (expanded) return@Column
+        if (showFullAddress) {
+            FullAddress(item.address)
+            return@Column
+        }
+        // Wrap the abbreviated address when needed so the suffix remains visible.
+        val addressStyle = if (item.name == null) {
+            MaterialTheme.customTypography.textM.copy(color = MaterialTheme.customColors.fgPrimary)
+        } else {
+            MaterialTheme.customTypography.textXS.copy(color = MaterialTheme.customColors.fgSecondary)
+        }
         FittedText(
             text = AnnotatedString(shortAddress(item.address)),
             modifier = Modifier.semantics { contentDescription = item.address },
-            style = if (item.name == null) {
-                MaterialTheme.customTypography.textM.copy(color = MaterialTheme.customColors.fgPrimary)
-            } else {
-                MaterialTheme.customTypography.textXS.copy(color = MaterialTheme.customColors.fgSecondary)
-            },
+            style = addressStyle.copy(textDirection = TextDirection.Ltr, lineBreak = LineBreak.Heading),
+            maxLines = Int.MAX_VALUE,
             steps = ADDRESS_STEPS,
         )
     }
 }
 
+@Composable
+private fun FullAddress(address: String, modifier: Modifier = Modifier) {
+    Text(
+        address,
+        modifier,
+        style = MaterialTheme.customTypography.paragraphS.copy(
+            fontFamily = FontFamily.Monospace,
+            textDirection = TextDirection.Ltr,
+        ),
+        color = MaterialTheme.customColors.fgPrimary,
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ChosenRecipient(item: SendRecipientItem, enabled: Boolean, onClear: () -> Unit, onCopy: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .testTagAsId("AccountWithIcon")
-            // As before: holding the recipient copies the whole address.
-            .combinedClickable(onClick = {}, onLongClick = onCopy),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        AccountIcon(drawable = item.avatar, size = SendRecipientModel.AVATAR_SIZE_DP.dp)
-        RecipientNames(item, Modifier.weight(1f).padding(horizontal = 12.dp))
-        Box(
-            modifier = Modifier
-                .testTagAsId("SendRecipientClear")
-                .size(48.dp)
-                .clip(CircleShape)
-                .clickable(enabled = enabled, role = Role.Button, onClick = onClear),
-            contentAlignment = Alignment.Center,
+private fun ChosenRecipient(
+    item: SendRecipientItem,
+    compact: Boolean,
+    enabled: Boolean,
+    onClear: () -> Unit,
+    onCopy: () -> Unit,
+) {
+    var expanded by remember(item.address) { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    val copy = stringResource(R.string.copy_to_clipboard)
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = Dimens.x2, end = Dimens.x1_2),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(34.dp).litPad(CircleShape, elevation = 2.dp), contentAlignment = Alignment.Center) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 56.dp)
+                    .testTagAsId("AccountWithIcon")
+                    .combinedClickable(
+                        enabled = enabled,
+                        role = Role.Button,
+                        onClickLabel = stringResource(if (expanded) R.string.common_close else R.string.common_expand),
+                        onClick = {
+                            if (!expanded) focus.clearFocus()
+                            expanded = !expanded
+                        },
+                        onLongClickLabel = copy,
+                        onLongClick = onCopy,
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AccountIcon(drawable = item.avatar, size = SendRecipientModel.AVATAR_SIZE_DP.dp)
+                Column(Modifier.weight(1f).padding(horizontal = Dimens.x1, vertical = Dimens.x1_2)) {
+                    RecipientLabel()
+                    RecipientNames(item, expanded = expanded)
+                }
                 Icon(
-                    painter = painterResource(R.drawable.ic_cross_24),
-                    contentDescription = stringResource(R.string.common_remove),
+                    painterResource(if (expanded) R.drawable.ic_chevron_up_rounded_16 else R.drawable.ic_chevron_down_rounded_16),
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.neon.textSecondary,
+                )
+            }
+            FieldIcon(R.drawable.ic_cross_24, stringResource(R.string.common_remove), "SendRecipientClear", enabled, onClear)
+        }
+        if (expanded) {
+            Divider(Modifier.padding(horizontal = Dimens.x2), color = MaterialTheme.neon.hairline)
+            Row(
+                modifier = Modifier.fillMaxWidth().testTagAsId("SendRecipientCopy")
+                    .clickable(enabled = enabled, role = Role.Button, onClickLabel = copy, onClick = onCopy)
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = if (compact) 10.dp else Dimens.x2, vertical = Dimens.x1),
+                horizontalArrangement = Arrangement.spacedBy(if (compact) Dimens.x1 else 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FullAddress(item.address, Modifier.weight(1f))
+                Icon(
+                    painterResource(R.drawable.ic_copy_24),
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
                     tint = MaterialTheme.neon.redText,
-                    modifier = Modifier.size(18.dp),
                 )
             }
         }

@@ -333,14 +333,19 @@ class FileManagerImpl(private val context: Context) : FileManager {
         fileName: String,
         format: Bitmap.CompressFormat,
         quality: Int
-    ): Uri =
-        File(externalCacheDir, fileName).let {
-            FileOutputStream(it).use { fos ->
-                bitmap.compress(format, quality, fos)
-                fos.flush()
+    ): Uri {
+        // A receiving app may open its URI after another wallet has shared a different QR.
+        val file = File.createTempFile("share-", "-$fileName", File(externalCacheDir))
+        try {
+            FileOutputStream(file).use { output ->
+                if (!bitmap.compress(format, quality, output)) throw IOException("BITMAP_ENCODING_FAILED")
             }
-            FileProvider.getUriForFile(context, OptionsProvider.fileProviderAuthority, it)
+            return FileProvider.getUriForFile(context, OptionsProvider.fileProviderAuthority, file)
+        } catch (error: Throwable) {
+            file.delete()
+            throw error
         }
+    }
 
     override fun writeExternalCacheText(
         fileName: String,

@@ -48,7 +48,10 @@ class TairaSigningClient(
         val body = draft.quoteBody(); val timestamp = now(); val nonce = randomNonce()
         val message = authMessage(body, timestamp, nonce); val signature = sign(message)
         check(TairaTransferCodec.verify(draft.authorityKey, message, signature)) { "TAIRA_AUTH_SIGNATURE_INVALID" }
-        val authority = IrohaAddressCodec.parse(draft.authority, TairaTestnetContract.I105_DISCRIMINANT)
+        val authority = IrohaAddressCodec.parseAccount(draft.authority, NexusNetworks.taira)
+        check(authority.publicKeyHex == TairaTransferCodec.hex(draft.authorityKey)) { "TAIRA_AUTH_KEY_MISMATCH" }
+        val recipient = IrohaAddressCodec.parseAccount(draft.recipient, NexusNetworks.taira)
+        check(recipient.publicKeyHex == TairaTransferCodec.hex(draft.recipientKey)) { "TAIRA_RECIPIENT_KEY_MISMATCH" }
         val data = transport(Request("/v1/fees/quote", body, mapOf(
             "X-Iroha-Account" to authority.canonicalHex,
             "X-Iroha-Signature" to Base64.getEncoder().encodeToString(signature),

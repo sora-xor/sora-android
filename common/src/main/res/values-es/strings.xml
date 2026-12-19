@@ -78,6 +78,9 @@
   <string name="common_connecting">Conectando …</string>
   <string name="common_continue">Seguir</string>
   <string name="common_copied">Copiado al portapapeles</string>
+  <string name="receive_request_title">Solicitud SORA2</string>
+  <string name="receive_copy_address">Copiar dirección</string>
+  <string name="receive_address_copied">Copiada</string>
   <string name="common_create_qr_request">Create QR-request</string>
   <string name="common_currencies">Currencies</string>
   <string name="common_delete">Delete</string>
@@ -429,7 +432,7 @@
   <string name="wallet_connect_account">Cuenta</string>
   <string name="wallet_connect_done">Hecho</string>
   <string name="wallet_market_refresh">Refrescar</string>
-  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">Scan this QR to send me %s. My %s Network Account ID:\n%s</string>
+  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">Por favor, envía %1$s por la red %2$s\n%3$s</string>
   <string name="wallet_receive_xor">Recibir XOR</string>
   <string name="wallet_redeemable">Canjeable</string>
   <string name="wallet_send_existential_warning_message">Su transferencia eliminará la cuenta del blockstore, ya que hará que el saldo total sea menor que el depósito existente</string>

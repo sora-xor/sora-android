@@ -137,6 +137,232 @@ class HashiRpcClientsTest {
         assertTrue(runCatching { client.estimateGas(ByteArray(20), ByteArray(20), ByteArray(4)) }.exceptionOrNull() is EthCallRevertedException)
     }
 
+    private val transaction = ByteArray(32) { 0x4a }
+    private val blockHash = "0x" + "ab".repeat(32)
+    private val log = buildJsonObject {
+        put("address", "0x" + "44".repeat(20))
+        put("topics", JsonArray(listOf(JsonPrimitive("0x" + "12".repeat(32)))))
+        put("data", "0x1234")
+    }
+
+    private fun mined(hash: ByteArray, status: String = "0x1", block: String = "0x10") = buildJsonObject {
+        put("transactionHash", EthHex.encode(hash))
+        put("status", status)
+        put("blockNumber", block)
+        put("blockHash", blockHash)
+        put("logs", JsonArray(listOf(log)))
+    }
+
+    private fun receipts(first: JsonElement, second: JsonElement = first) = Scripted { endpoint, method, params ->
+        when (method) {
+            "eth_chainId" -> "0x1"
+            "eth_getTransactionReceipt" -> {
+                assertEquals(EthHex.encode(transaction), params.single().jsonPrimitive.content)
+                if (endpoint == endpoints.first()) first else second
+            }
+            "eth_getTransactionByHash" -> JsonNull
+            else -> error(method)
+        }
+    }
+
+    @Test
+    fun `response version must be a string and the requested id must be numeric`() {
+        val wrong = listOf(
+            """{"jsonrpc":2.0,"id":7,"result":null}""",
+            """{"jsonrpc":"2.0","id":"7","result":null}""",
+            """{"jsonrpc":"2.0","id":8,"result":null}""",
+            """{"jsonrpc":"1.0","id":7,"result":null}""",
+            """{"jsonrpc":"2.0","id":7}""",
+        )
+        val accepted = wrong.filter { runCatching { HashiJsonRpc.result(it, 7) }.isSuccess }
+        assertEquals(emptyList<String>(), accepted)
+        assertEquals(JsonNull, HashiJsonRpc.result("""{"jsonrpc":"2.0","id":7,"result":null}""", 7))
+    }
+
+    @Test
+    fun `a response cannot report both a result and an RPC error`() {
+        val body = """{"jsonrpc":"2.0","id":7,"result":null,"error":{"code":-32000,"message":"reverted"}}"""
+        assertTrue(runCatching { HashiJsonRpc.result(body, 7) }.exceptionOrNull() is IllegalArgumentException)
+    }
+
+    @Test
+    fun `a result accompanied by a null error is not a valid response`() {
+        val body = """{"jsonrpc":"2.0","id":7,"result":null,"error":null}"""
+        assertTrue(runCatching { HashiJsonRpc.result(body, 7) }.exceptionOrNull() is IllegalArgumentException)
+    }
+
+    @Test
+    fun `an unrelated or malformed transaction cannot count as a pending attempt`() = runBlocking {
+        val correct = JsonPrimitive(EthHex.encode(transaction))
+        val invalid = listOf(
+            JsonObject(emptyMap()),
+            buildJsonObject { put("hash", JsonNull) },
+            buildJsonObject { put("hash", "0x12") },
+            buildJsonObject { put("hash", EthHex.encode(ByteArray(32) { 0x54 })) },
+            buildJsonObject { put("hash", correct); put("blockNumber", "invalid") },
+        )
+        val accepted = invalid.indices.filter { i ->
+            val transport = Scripted { _, method, _ ->
+                when (method) {
+                    "eth_chainId" -> "0x1"
+                    "eth_getTransactionReceipt" -> JsonNull
+                    "eth_getTransactionByHash" -> invalid[i]
+                    else -> error(method)
+                }
+            }
+            runCatching { EthereumRpcClient(transport, endpoints).lookupEverywhere(transaction) }
+                .exceptionOrNull() !is HashiRpcUnavailableException
+        }
+        assertEquals(emptyList<Int>(), accepted)
+    }
+
+    @Test
+    fun `mined receipt must include a matching transaction hash`() = runBlocking {
+        val valid = mined(transaction)
+        val invalid = listOf(
+            JsonObject(valid - "transactionHash"),
+            JsonObject(valid + ("transactionHash" to JsonNull)),
+            mined(ByteArray(32) { 0x2c }),
+            mined(ByteArray(31) { 0x4a }),
+        )
+        val accepted = invalid.indices.filter { i ->
+            runCatching { EthereumRpcClient(receipts(invalid[i]), endpoints).receipt(transaction) }
+                .exceptionOrNull() !is HashiRpcUnavailableException
+        }
+        assertEquals(emptyList<Int>(), accepted)
+    }
+
+    @Test
+    fun `a receipt without its transaction hash falls back to the matching endpoint`() = runBlocking {
+        val transport = receipts(JsonObject(mined(transaction) - "transactionHash"), mined(transaction, block = "0x11"))
+        val receipt = checkNotNull(EthereumRpcClient(transport, endpoints).receipt(transaction))
+        assertArrayEquals(transaction, receipt.transactionHash)
+        assertEquals(BigInteger.valueOf(17), receipt.blockNumber)
+        assertEquals(endpoints, transport.calls.filter { it.second == "eth_getTransactionReceipt" }.map { it.first })
+    }
+
+    @Test
+    fun `the receipt query ignores a response envelope belonging to a different request`() = runBlocking {
+        val queried = mutableListOf<String>()
+        val transport = HashiRpcTransport { endpoint, body ->
+            val request = Json.parseToJsonElement(body).jsonObject
+            val id = request.getValue("id").jsonPrimitive.long
+            val receipt = request.getValue("method").jsonPrimitive.content == "eth_getTransactionReceipt"
+            if (receipt) queried += endpoint
+            buildJsonObject {
+                put("jsonrpc", "2.0")
+                put("id", if (receipt && endpoint == endpoints.first()) id + 1 else id)
+                put("result", if (receipt) mined(transaction) else JsonPrimitive("0x1"))
+            }.toString()
+        }
+        val found = checkNotNull(EthereumRpcClient(transport, endpoints).receipt(transaction))
+        assertEquals(endpoints, queried)
+        assertArrayEquals(transaction, found.transactionHash)
+    }
+
+    @Test
+    fun `an invalid transaction identity cannot mask a healthy reverted receipt`() = runBlocking {
+        val transport = receipts(mined(ByteArray(32) { 0x4b }), mined(transaction, "0x0"))
+        val found = checkNotNull(EthereumRpcClient(transport, endpoints).receipt(transaction))
+        assertArrayEquals(transaction, found.transactionHash)
+        assertEquals(0, found.status)
+    }
+
+    @Test
+    fun `a malformed nonnull receipt cannot hide the matching mined transaction`() = runBlocking {
+        val valid = mined(transaction)
+        fun withMalformedLog(value: JsonElement) = JsonObject(valid + ("logs" to JsonArray(listOf(value))))
+        val invalid = listOf(
+            JsonObject(valid - "blockNumber"),
+            JsonObject(valid + ("blockNumber" to JsonNull)),
+            JsonObject(valid - "status"),
+            mined(transaction, "0x2"),
+            mined(transaction, "0x100000001"),
+            JsonObject(valid - "blockHash"),
+            JsonObject(valid + ("blockHash" to JsonPrimitive("0x12"))),
+            JsonObject(valid - "logs"),
+            JsonObject(valid + ("logs" to JsonNull)),
+            JsonObject(valid + ("logs" to JsonPrimitive("invalid"))),
+            withMalformedLog(JsonPrimitive("invalid")),
+            withMalformedLog(JsonObject(log + ("topics" to JsonArray(listOf(JsonPrimitive("0x01")))))),
+            withMalformedLog(JsonObject(log - "data")),
+            withMalformedLog(JsonObject(log - "topics")),
+            withMalformedLog(JsonObject(log - "address")),
+        )
+        val healthy = mined(transaction, block = "0x11")
+        val failed = invalid.indices.filter { i ->
+            val receipt = EthereumRpcClient(receipts(invalid[i], healthy), endpoints).receipt(transaction)
+            receipt?.blockNumber != BigInteger.valueOf(17)
+        }
+        assertEquals(emptyList<Int>(), failed)
+    }
+
+    @Test
+    fun `transaction lookup applies full receipt validation before narrowing status`() = runBlocking {
+        val valid = mined(transaction)
+        val invalid = listOf(
+            mined(transaction, "0x2"),
+            mined(transaction, "0x100000001"),
+            mined(transaction, "0x100000000"),
+            mined(ByteArray(32) { 0x54 }),
+            JsonObject(valid - "transactionHash"),
+            JsonObject(valid - "blockHash"),
+            JsonObject(valid - "logs"),
+            JsonObject(valid + ("logs" to JsonArray(listOf(JsonObject(log - "topics"))))),
+        )
+        val accepted = invalid.indices.filter { i ->
+            runCatching { EthereumRpcClient(receipts(invalid[i]), endpoints).lookupEverywhere(transaction) }
+                .exceptionOrNull() !is HashiRpcUnavailableException
+        }
+        assertEquals(emptyList<Int>(), accepted)
+    }
+
+    @Test
+    fun `explicit null remains pending and canonical receipts preserve both statuses and the log`() = runBlocking {
+        val transport = receipts(JsonNull, mined(transaction))
+        assertNull(EthereumRpcClient(transport, endpoints).receipt(transaction))
+        assertEquals(1, transport.calls.count { it.second == "eth_getTransactionReceipt" })
+        for (status in 0..1) {
+            val client = EthereumRpcClient(receipts(mined(transaction, "0x$status")), endpoints)
+            val receipt = checkNotNull(client.receipt(transaction))
+            assertEquals(status, receipt.status)
+            assertArrayEquals(transaction, receipt.transactionHash)
+            assertArrayEquals(EthHex.decode(blockHash), receipt.blockHash)
+            assertArrayEquals(EthHex.decode("0x1234"), receipt.logs.single().data)
+            assertEquals(EthTransactionLookup.Mined(status), client.lookupEverywhere(transaction))
+        }
+    }
+
+    @Test
+    fun `a deposit mapping is read from the finalized block and never from the best block`() = runBlocking {
+        val key = HashiSoraStorage.loadToIncomingRequestHashKey(transaction)
+        val finalized = "0x" + "11".repeat(32)
+        val best = "0x" + "22".repeat(32)
+        val calls = mutableListOf<String?>()
+        val client = HashiSoraRpcClient(Scripted { _, method, params ->
+            when (method) {
+                "chain_getFinalizedHead" -> blockHash
+                "chain_getHeader" -> buildJsonObject { put("number", "0x10") }
+                "state_queryStorageAt" -> {
+                    assertEquals(key, params.first().jsonArray.single().jsonPrimitive.content)
+                    val at = params.getOrNull(1)?.jsonPrimitive?.content
+                    calls += at
+                    storageResponse(key, if (at == blockHash) finalized else best)
+                }
+                else -> error(method)
+            }
+        })
+        assertArrayEquals(EthHex.decode(finalized), client.incomingRequestHash(transaction))
+        assertEquals(listOf(blockHash), calls)
+    }
+
+    private fun storageResponse(key: String, value: String, block: String = blockHash) = buildJsonArray {
+        add(buildJsonObject {
+            put("block", block)
+            put("changes", JsonArray(listOf(JsonArray(listOf(JsonPrimitive(key), JsonPrimitive(value))))))
+        })
+    }
+
     @Test
     fun `a transaction is absent only when at least two endpoints answer and none has it`() = runBlocking {
         val hash = ByteArray(32) { 7 }
@@ -156,7 +382,7 @@ class HashiRpcClientsTest {
         assertTrue(runCatching { client.lookupEverywhere(hash) }.exceptionOrNull() is HashiRpcUnavailableException)
         // The lagging one has nothing, the other has it mined.
         a = { null }
-        b = { method -> if (method == "eth_getTransactionReceipt") buildJsonObject { put("status", "0x1"); put("blockNumber", "0x10"); put("logs", JsonArray(emptyList())) } else null }
+        b = { method -> if (method == "eth_getTransactionReceipt") mined(hash, "0x1", "0x10") else null }
         assertEquals(EthTransactionLookup.Mined(1), client.lookupEverywhere(hash))
         // Pending somewhere.
         b = { method -> if (method == "eth_getTransactionByHash") buildJsonObject { put("hash", EthHex.encode(hash)) } else null }
@@ -167,7 +393,7 @@ class HashiRpcClientsTest {
     fun `a status-0 receipt on one endpoint never hides the same transaction pending or mined on another`() = runBlocking {
         val hash = ByteArray(32) { 8 }
         // After a reorganisation a lagging endpoint can still hold the old, reverted receipt.
-        val reverted = buildJsonObject { put("status", "0x0"); put("blockNumber", "0x10"); put("logs", JsonArray(emptyList())) }
+        val reverted = mined(hash, "0x0", "0x10")
         var b: (String) -> Any? = { method -> if (method == "eth_getTransactionByHash") buildJsonObject { put("hash", EthHex.encode(hash)) } else null }
         val transport = Scripted { endpoint, method, _ ->
             when {
@@ -178,7 +404,7 @@ class HashiRpcClientsTest {
         }
         val client = EthereumRpcClient(transport, endpoints)
         assertEquals(EthTransactionLookup.Pending, client.lookupEverywhere(hash))
-        b = { method -> if (method == "eth_getTransactionReceipt") buildJsonObject { put("status", "0x1"); put("blockNumber", "0x11"); put("logs", JsonArray(emptyList())) } else null }
+        b = { method -> if (method == "eth_getTransactionReceipt") mined(hash, "0x1", "0x11") else null }
         assertEquals(EthTransactionLookup.Mined(1), client.lookupEverywhere(hash))
         // Only then does the reverted receipt count.
         b = { null }
@@ -229,12 +455,16 @@ class HashiRpcClientsTest {
                         params[0].jsonPrimitive.content.endsWith("01") -> JsonNull
                         // A receipt without its log list.
                         params[0].jsonPrimitive.content.endsWith("02") ->
-                            buildJsonObject { put("status", "0x1"); put("blockNumber", "0x10"); put("gasUsed", "0x5208"); put("blockHash", block) }
+                            JsonObject(mined(EthHex.decode(params[0].jsonPrimitive.content)) - "logs")
                         // The first endpoint leaves out the block hash: the next one is asked.
                         params[0].jsonPrimitive.content.endsWith("03") && endpoint == endpoints[0] ->
-                            buildJsonObject { put("status", "0x1"); put("blockNumber", "0x10"); put("logs", JsonArray(emptyList())) }
+                            JsonObject(mined(EthHex.decode(params[0].jsonPrimitive.content)) - "blockHash")
                         else -> buildJsonObject {
-                            put("status", "0x1"); put("blockNumber", "0x10"); put("gasUsed", "0x5208"); put("logs", JsonArray(emptyList()))
+                            put("transactionHash", params[0])
+                            put("status", "0x1")
+                            put("blockNumber", "0x10")
+                            put("gasUsed", "0x5208")
+                            put("logs", JsonArray(emptyList()))
                             put("blockHash", block)
                         }
                     }
@@ -392,6 +622,8 @@ class HashiRpcClientsTest {
     private fun soraClient(values: Map<String, String?>, fail: Boolean = false) = HashiSoraRpcClient(
         Scripted { _, method, params ->
             if (fail) return@Scripted IOException("down")
+            if (method == "chain_getFinalizedHead") return@Scripted blockHash
+            if (method == "chain_getHeader") return@Scripted buildJsonObject { put("number", "0x10") }
             check(method == "state_queryStorageAt")
             val keys = params[0].jsonArray.map { it.jsonPrimitive.content }
             buildJsonArray {

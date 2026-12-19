@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="common_akkadian">Muinaisakkadi</string>
-    <string name="wallet_transaction_status_unknown">Lähetyksen tila tuntematon</string>
+    <string name="wallet_transaction_status_unknown">Vahvistamaton</string>
     <string name="networks_title">Verkot</string>
     <string name="network_history_counterparty">Osoite · %1$s</string>
     <string name="network_history_transaction_hash">Tapahtuma · %1$s</string>
@@ -42,7 +42,7 @@
     <string name="wallet_technical_details">Tekniset tiedot</string>
     <string name="wallet_hide_details">Piilota tekniset tiedot</string>
     <string name="wallet_receive_notice">Lähetä tähän osoitteeseen vain verkon %1$s varoja.</string>
-    <string name="wallet_submission_uncertain">Verkko ei ole vahvistanut lopputulosta. Tarkista tapahtumat ennen uutta lähetystä, jotta et tee samaa siirtoa kahdesti.</string>
+    <string name="wallet_submission_uncertain">Tarkista Activity-välilehti äläkä lähetä uudelleen.</string>
     <string name="wallet_pending_notice">Siirtosi on lähetetty. Sen tila päivittyy tapahtumiin. Älä lähetä sitä uudelleen vahvistuksen ollessa kesken.</string>
     <string name="wallet_submission_failed">Siirto ei valmistunut. Tarkista tapahtumat ennen uutta yritystä.</string>
     <string name="wallet_google_explanation">Palauta salattu varmuuskopio Google Drivesta tai luo lompakko, jonka Google Drive -varmuuskopio suojataan salasanalla.</string>

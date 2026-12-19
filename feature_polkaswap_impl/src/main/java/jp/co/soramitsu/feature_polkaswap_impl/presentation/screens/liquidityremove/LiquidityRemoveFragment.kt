@@ -150,8 +150,7 @@ class LiquidityRemoveFragment : SoraBaseFragment<LiquidityRemoveViewModel>() {
                     navController.navigate(LiquidityRemoveRoutes.slippage)
                 }
                 val onReview: () -> Unit = {
-                    viewModel.onReviewClick()
-                    navController.navigate(LiquidityRemoveRoutes.confirm)
+                    if (viewModel.onReviewClick()) navController.navigate(LiquidityRemoveRoutes.confirm)
                 }
                 LiquidityRemoveScreen(
                     state = viewModel.removeState,

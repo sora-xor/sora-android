@@ -2,6 +2,7 @@ package jp.co.soramitsu.feature_wallet_impl.presentation.cardshub
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -104,15 +105,22 @@ private fun NavBackStackEntry.network(): WalletNetworkId? =
  * place: the page has nothing to show and closes.
  */
 @Composable
-private fun rememberPageBalance(hub: CardsHubViewModel, entry: NavBackStackEntry): NexusPortfolioBalance? {
+private fun rememberPageBalance(
+    hub: CardsHubViewModel,
+    entry: NavBackStackEntry,
+    followsKey: Boolean = false,
+): NexusPortfolioBalance? {
     val balances by hub.nexusPortfolio.collectAsStateWithLifecycle()
     val sora2 by hub.sora2Portfolio.collectAsStateWithLifecycle()
     val network = entry.network()
     val rows = balances.filter { it.walletId == sora2?.address && it.networkId == network }
+    // Asset and Receive follow a signing key change within one wallet. A transaction
+    // detail stays bound to its original address even when another key is selected.
+    fun identity(row: NexusPortfolioBalance) = if (followsKey) row.walletId else pageIdentity(row)
     val opened: String = rememberSaveable {
-        rows.singleOrNull()?.takeIf(hub::isCurrentNexusBalance)?.let(::pageIdentity).orEmpty()
+        rows.singleOrNull()?.takeIf(hub::isCurrentNexusBalance)?.let(::identity).orEmpty()
     }
-    return rows.firstOrNull { opened.isNotEmpty() && pageIdentity(it) == opened }
+    return rows.firstOrNull { opened.isNotEmpty() && identity(it) == opened }
         ?.takeIf(hub::isCurrentNexusBalance)
 }
 
@@ -125,7 +133,7 @@ private fun NexusAssetDestination(
     navController: NavHostController,
     scrollState: ScrollState,
 ) {
-    val balance = rememberPageBalance(hub, entry)
+    val balance = rememberPageBalance(hub, entry, followsKey = true)
     CloseWhenGone(balance == null, entry, navController)
     FollowNexusSend(hub, entry, navController)
     StartAtTop(scrollState)
@@ -147,6 +155,7 @@ private fun NexusAssetDestination(
         onAddressClick = { hub.copyNexusAddress(balance) },
         onOpenExplorer = { if (hub.isCurrentNexusBalance(balance)) uriHandler.openUri(balance.explorerBaseUrl) },
         onRecovery = hub::onBackupBannerClick,
+        keySettings = { NexusKeyPicker(balance, hub::previewNexusKey, hub::selectNexusKey, hub::tairaSigningPolicy) },
     )
 }
 
@@ -157,21 +166,28 @@ private fun NexusReceiveDestination(
     navController: NavHostController,
     scrollState: ScrollState,
 ) {
-    val balance = rememberPageBalance(hub, entry)
+    val balance = rememberPageBalance(hub, entry, followsKey = true)
     CloseWhenGone(balance == null, entry, navController)
     StartAtTop(scrollState)
     val receive by hub.nexusReceive.collectAsStateWithLifecycle()
     balance ?: return
     LaunchedEffect(balance.walletId, balance.networkId, balance.address) { hub.loadNexusReceive(balance) }
-    NexusReceiveScreen(
-        balance = balance,
-        // Never another address's QR code while this one's is made.
-        state = receive.takeIf { it.isFor(balance) }?.screen ?: NexusReceiveUiState().screen,
-        scrollState = scrollState,
-        onCopy = { hub.copyNexusAddress(balance) },
-        onShare = { hub.shareNexusAddress(balance) },
-        onRetry = { hub.loadNexusReceive(balance) },
-    )
+    Column {
+        NexusKeyPicker(balance, hub::previewNexusKey, hub::selectNexusKey, hub::tairaSigningPolicy)
+        NexusReceiveScreen(
+            balance = balance,
+            // Never another address's QR code while this one's is made.
+            state = receive.takeIf { it.isFor(balance) }?.screen ?: NexusReceiveUiState().screen,
+            scrollState = scrollState,
+            onCopy = { address: String ->
+                address == balance.address && hub.copyNexusAddress(balance, announce = balance.keyAlgorithm.isPostQuantum)
+            },
+            onShare = { hub.shareNexusAddress(balance) },
+            onRetry = {
+                if (balance.keyAccessError != null) hub.refreshNexusPortfolio() else hub.loadNexusReceive(balance)
+            },
+        )
+    }
 }
 
 @Composable

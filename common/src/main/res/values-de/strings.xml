@@ -78,6 +78,9 @@
   <string name="common_connecting">Verbinden…</string>
   <string name="common_continue">Fortsetzen</string>
   <string name="common_copied">In die Zwischenablage kopiert</string>
+  <string name="receive_request_title">SORA2-Anfrage</string>
+  <string name="receive_copy_address">Adresse kopieren</string>
+  <string name="receive_address_copied">Kopiert</string>
   <string name="common_create_qr_request">Create QR-request</string>
   <string name="common_currencies">Currencies</string>
   <string name="common_delete">Delete</string>
@@ -423,7 +426,7 @@
   <string name="wallet_balance_reserved">Reserviert</string>
   <string name="wallet_bonded">Zugeordnet</string>
   <string name="wallet_connect_done">Erledigt</string>
-  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">Scanne diesen QR, um mir %s zu senden. Meine %s-Netzwerk-Konto-ID:\n%s</string>
+  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">Bitte sende %1$s über %2$s\n%3$s</string>
   <string name="wallet_receive_xor">XOR empfangen</string>
   <string name="wallet_redeemable">Einlösbar</string>
   <string name="wallet_send_existential_warning_message">Durch diesen Transfer wird das Konto aus dem Blockstore entfernt, da der Restbetrag niedriger sein wird als das notwendige existenzielle Guthaben.</string>

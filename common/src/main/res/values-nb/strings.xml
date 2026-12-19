@@ -78,6 +78,9 @@
   <string name="common_connecting">Kobler til…</string>
   <string name="common_continue">Fortsett</string>
   <string name="common_copied">Kopiert til utklippstavlen</string>
+  <string name="receive_request_title">SORA2-forespørsel</string>
+  <string name="receive_copy_address">Kopier adresse</string>
+  <string name="receive_address_copied">Kopiert</string>
   <string name="common_create_qr_request">Create QR-request</string>
   <string name="common_currencies">Currencies</string>
   <string name="common_delete">Delete</string>
@@ -423,7 +426,7 @@
   <string name="wallet_balance_reserved">Reservert</string>
   <string name="wallet_bonded">Bundet</string>
   <string name="wallet_connect_done">Ferdig</string>
-  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">Scan this QR to send me %s. My %s Network Account ID:\n%s</string>
+  <string name="wallet_qr_share_message_empty_template_v2" formatted="false">Vennligst send %1$s på %2$s\n%3$s</string>
   <string name="wallet_receive_xor">Motta XOR</string>
   <string name="wallet_redeemable">Innløsbar</string>
   <string name="wallet_send_existential_warning_message">Overføringen din fjerner kontoen fra blockstore da den vil gjøre totalbeløpet lavere enn minste tillatte innskudd</string>
