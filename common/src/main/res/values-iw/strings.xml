@@ -162,7 +162,6 @@
   <string name="common_scan_qr">סרוק QR</string>
   <string name="common_search_pools">חפש מאגרים</string>
   <string name="common_sec">שנ\'</string>
-  <string name="common_select_asset">בחר נכס</string>
   <string name="common_select_email_app_title">בחר אפליקציית דואר אלקטרוני</string>
   <string name="common_select_node">בחר צומת רשת</string>
   <string name="common_send">שלח</string>
@@ -406,6 +405,8 @@
   <string name="settings_accounts">חשבונות</string>
   <string name="settings_crypto_accounts">חשבונות קריפטו</string>
   <string name="settings_header_app">הגדרות אפליקציה</string>
+  <string name="settings_sounds">צלילים</string>
+  <string name="settings_send_sound">צליל שליחה</string>
   <string name="settings_information_title">מידע</string>
   <string name="settings_invite_title">הזמן חברים והרווח</string>
   <string name="settings_login_title">כניסה ואבטחה</string>

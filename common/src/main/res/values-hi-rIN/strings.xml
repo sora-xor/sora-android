@@ -162,7 +162,6 @@
   <string name="common_scan_qr">QR स्कैन करें</string>
   <string name="common_search_pools">पूल खोजें</string>
   <string name="common_sec">सेकंड</string>
-  <string name="common_select_asset">संपत्ति का चयन करें</string>
   <string name="common_select_email_app_title">ईमेल ऐप का चयन करें</string>
   <string name="common_select_node">नोड का चयन करें</string>
   <string name="common_send">भेजें</string>
@@ -404,6 +403,8 @@
   <string name="settings_accounts">खातों</string>
   <string name="settings_crypto_accounts">क्रिप्टो खाते</string>
   <string name="settings_header_app">एप्लिकेशन सेटिंग</string>
+  <string name="settings_sounds">ध्वनियाँ</string>
+  <string name="settings_send_sound">भेजने की ध्वनि</string>
   <string name="settings_information_title">सूचना</string>
   <string name="settings_invite_title">दोस्तों को आमंत्रित करें और कमाएं</string>
   <string name="settings_login_title">लॉगिन और सुरक्षा</string>

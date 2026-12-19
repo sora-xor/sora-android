@@ -75,6 +75,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.get
 import jp.co.soramitsu.androidfoundation.format.TextValue
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.domain.AssetAmountInputState
@@ -278,9 +279,9 @@ fun ReceiveTokenByQrScreen(
 /** The top-left finder starts one dark module wide along its diagonal, after the quiet zone. */
 private fun Bitmap.qrModulePixels(): Int? {
     if (width != height || width < 21 || config == Bitmap.Config.HARDWARE) return null
-    val background = getPixel(0, 0)
-    val edge = (1 until width / 4).firstOrNull { getPixel(it, it) != background } ?: return null
-    val inner = (edge + 1 until width / 4).firstOrNull { getPixel(it, it) == background } ?: return null
+    val background = this[0, 0]
+    val edge = (1 until width / 4).firstOrNull { this[it, it] != background } ?: return null
+    val inner = (edge + 1 until width / 4).firstOrNull { this[it, it] == background } ?: return null
     return inner - edge
 }
 

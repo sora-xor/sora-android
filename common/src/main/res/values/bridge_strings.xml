@@ -37,7 +37,7 @@
     <string name="hashi_bridge_speed_up">Speed up</string>
     <string name="hashi_bridge_try_again">Try again</string>
     <string name="hashi_bridge_error_amount">Enter a valid amount</string>
-    <string name="hashi_bridge_error_decimals">Up to %d decimal places</string>
+    <string name="hashi_bridge_error_decimals">Decimal places: up to %d</string>
     <string name="hashi_bridge_error_fee_balance">Not enough XOR for the fee</string>
     <string name="hashi_bridge_error_eth_gas">Not enough ETH for gas</string>
     <string name="hashi_bridge_error_recipient">Invalid Ethereum address</string>

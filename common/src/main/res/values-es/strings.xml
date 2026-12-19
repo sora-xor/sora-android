@@ -162,7 +162,6 @@
   <string name="common_scan_qr">Escanear QR</string>
   <string name="common_search_pools">Buscar Par de liquidez</string>
   <string name="common_sec">segundo</string>
-  <string name="common_select_asset">Escoja un activo</string>
   <string name="common_select_email_app_title">Selecciona la aplicación de correo electrónico</string>
   <string name="common_select_node">Seleccionar Nodo</string>
   <string name="common_send">Enviar</string>
@@ -405,6 +404,8 @@
   <string name="settings_accounts">Accounts</string>
   <string name="settings_crypto_accounts">Cuentas Cripto</string>
   <string name="settings_header_app">App settings</string>
+  <string name="settings_sounds">Sonidos</string>
+  <string name="settings_send_sound">Sonido de envío</string>
   <string name="settings_information_title">Informaciòn</string>
   <string name="settings_invite_title">Invita amigos &amp; gana</string>
   <string name="settings_login_title">Inicio de sesión y seguridad</string>

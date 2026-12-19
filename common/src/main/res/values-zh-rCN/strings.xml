@@ -162,7 +162,6 @@
   <string name="common_scan_qr">扫描二维码</string>
   <string name="common_search_pools">搜索流动池</string>
   <string name="common_sec">秒</string>
-  <string name="common_select_asset">选择一个资产</string>
   <string name="common_select_email_app_title">选择电子邮件应用</string>
   <string name="common_select_node">选择节点</string>
   <string name="common_send">发送</string>
@@ -403,6 +402,8 @@
   <string name="settings_accounts">账户</string>
   <string name="settings_crypto_accounts">加密账户</string>
   <string name="settings_header_app">应用设置</string>
+  <string name="settings_sounds">声音</string>
+  <string name="settings_send_sound">发送提示音</string>
   <string name="settings_information_title">信息</string>
   <string name="settings_invite_title">邀请朋友并获得收益</string>
   <string name="settings_login_title">登录 &amp; 安全</string>

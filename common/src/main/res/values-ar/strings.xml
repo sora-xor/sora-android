@@ -162,7 +162,6 @@
   <string name="common_scan_qr">مسح QR</string>
   <string name="common_search_pools">الأحواض الممكنة</string>
   <string name="common_sec">ثانية</string>
-  <string name="common_select_asset">اختر عملة</string>
   <string name="common_select_email_app_title">اختيار تطبيق البريد الإلكتروني</string>
   <string name="common_select_node">حدد العقدة</string>
   <string name="common_send">إرسال</string>
@@ -409,6 +408,8 @@
   <string name="settings_accounts">الحسابات</string>
   <string name="settings_crypto_accounts">حسابات التشفير</string>
   <string name="settings_header_app">إعدادات التطبيق</string>
+  <string name="settings_sounds">الأصوات</string>
+  <string name="settings_send_sound">صوت الإرسال</string>
   <string name="settings_information_title">معلومة</string>
   <string name="settings_invite_title">قم بدعوة الأصدقاء واكسب</string>
   <string name="settings_login_title">تسجيل الدخول والأمان</string>

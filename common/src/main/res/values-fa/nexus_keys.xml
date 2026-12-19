@@ -1,0 +1,25 @@
+<resources>
+    <string name="nexus_key_title">کلید امضا</string>
+    <string name="nexus_key_compare">مقایسه کلیدها</string>
+    <string name="nexus_key_active">در حال استفاده</string>
+    <string name="nexus_key_unavailable">در دسترس نیست</string>
+    <string name="nexus_key_checking">در حال بررسی کلیدهای ML-DSA مورد پذیرش Taira…</string>
+    <string name="nexus_key_admission">برخی کلیدهای ML-DSA در دسترس نیستند. پیش از استفاده از کلید، هم Taira و هم گره آن باید آن را بپذیرند.</string>
+    <string name="nexus_key_denied">Taira یا گره آن این کلید را نمی‌پذیرد. پیش از ارسال یا دریافت، یک کلید پشتیبانی‌شده انتخاب کنید.</string>
+    <string name="nexus_key_policy_failed">بررسی کلیدهای ML-DSA مورد پذیرش Taira ممکن نشد. اتصال خود را بررسی و دوباره تلاش کنید.</string>
+    <string name="nexus_key_use">استفاده از %1$s</string>
+    <string name="nexus_key_scope">هر کلید در %1$s نشانی جداگانه‌ای دارد. با تغییر کلید، دارایی‌ها و تاریخچه در نشانی قبلی می‌مانند. برای دیدن دوباره آن‌ها به کلید قبلی برگردید.</string>
+    <string name="nexus_key_restore">هنگام بازیابی این کیف پول، از همان عبارت بازیابی استفاده کنید و در این شبکه همان نوع کلید را انتخاب کنید.</string>
+    <string name="nexus_key_ed">پیش‌فرض برای استفاده روزمره. امضاهای فشرده، کدهای QR و IrohaConnect. بدون محافظت پساکوانتومی.</string>
+    <string name="nexus_key_secp">امضاهای فشرده ECDSA برای برنامه‌هایی که به این منحنی نیاز دارند. از کدهای QR پشتیبانی می‌کند. بدون IrohaConnect و محافظت پساکوانتومی.</string>
+    <string name="nexus_key_ml65">امضاهای پساکوانتومی با داده کمتر از ML-DSA-87. نشانی‌های طولانی پشتیبانی برنامه‌ها را محدود می‌کنند.</string>
+    <string name="nexus_key_ml87">دسته امنیت پساکوانتومی بالاتر از ML-DSA-65. بزرگ‌ترین امضاها و طولانی‌ترین نشانی‌ها.</string>
+    <string name="nexus_key_sizes">کلید عمومی %1$,d بایتی · امضای %2$,d بایتی</string>
+    <string name="nexus_key_text_only">این نشانی برای یک کد QR بیش از حد طولانی است. آن را به‌صورت متن کپی کنید. IrohaConnect به Ed25519 نیاز دارد.</string>
+    <string name="nexus_key_show_full">نمایش نشانی کامل</string>
+    <string name="nexus_key_hide_full">کوتاه کردن نشانی</string>
+    <string name="nexus_key_pending">پیش از تغییر کلید، صبر کنید تا انتقال‌های در انتظار در این شبکه کامل شوند.</string>
+    <string name="nexus_key_legacy">این کیف پول نمی‌تواند نشانی فعلی را از عبارت بازیابی استاندارد دوباره بسازد. برای حفظ دسترسی، کلید باید بدون تغییر بماند.</string>
+    <string name="nexus_key_error">بررسی نشانی جدید ممکن نشد. کیف پول انتخاب‌شده را بررسی و دوباره تلاش کنید.</string>
+    <string name="nexus_key_connect">IrohaConnect به Ed25519 نیاز دارد. این شبکه را در کیف پول خود باز کنید و کلید امضای آن را به Ed25519 تغییر دهید تا متصل شوید.</string>
+</resources>

@@ -162,7 +162,6 @@
   <string name="common_scan_qr">Imbas QR</string>
   <string name="common_search_pools">Kolam carian</string>
   <string name="common_sec">saat</string>
-  <string name="common_select_asset">Pilih aset</string>
   <string name="common_select_email_app_title">Pilih aplikasi e-mel</string>
   <string name="common_select_node">Pilih Nod</string>
   <string name="common_send">Hantar</string>
@@ -404,6 +403,8 @@
   <string name="settings_accounts">Akaun</string>
   <string name="settings_crypto_accounts">Akaun Crypto</string>
   <string name="settings_header_app">Seting aplikasi</string>
+  <string name="settings_sounds">Bunyi</string>
+  <string name="settings_send_sound">Bunyi penghantaran</string>
   <string name="settings_information_title">Maklumat</string>
   <string name="settings_invite_title">Jemput Rakan &amp; Peroleh</string>
   <string name="settings_login_title">Log Masuk &amp; Keselamatan</string>

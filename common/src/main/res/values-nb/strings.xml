@@ -162,7 +162,6 @@
   <string name="common_scan_qr">Scan QR</string>
   <string name="common_search_pools">Search pools</string>
   <string name="common_sec">sek</string>
-  <string name="common_select_asset">Velg aktivum</string>
   <string name="common_select_email_app_title">Velg e-post app</string>
   <string name="common_select_node">Select Node</string>
   <string name="common_send">Send</string>
@@ -401,6 +400,8 @@
   <string name="settings_accounts">Accounts</string>
   <string name="settings_crypto_accounts">Crypto Accounts</string>
   <string name="settings_header_app">App settings</string>
+  <string name="settings_sounds">Lyder</string>
+  <string name="settings_send_sound">Sendelyd</string>
   <string name="settings_information_title">Information</string>
   <string name="settings_invite_title">Invite Friends &amp; Earn</string>
   <string name="settings_login_title">Login &amp; Security</string>

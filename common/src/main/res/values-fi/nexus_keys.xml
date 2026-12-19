@@ -1,0 +1,25 @@
+<resources>
+    <string name="nexus_key_title">Allekirjoitusavain</string>
+    <string name="nexus_key_compare">Vertaa avaimia</string>
+    <string name="nexus_key_active">Käytössä</string>
+    <string name="nexus_key_unavailable">Ei käytettävissä</string>
+    <string name="nexus_key_checking">Tarkistetaan, mitä ML-DSA-avaimia Taira hyväksyy…</string>
+    <string name="nexus_key_admission">Osa ML-DSA-avaimista ei ole käytettävissä. Sekä Tairan että sen solmun on hyväksyttävä avain, ennen kuin voit käyttää sitä.</string>
+    <string name="nexus_key_denied">Taira tai sen solmu ei hyväksy tätä avainta. Valitse tuettu avain ennen lähettämistä tai vastaanottamista.</string>
+    <string name="nexus_key_policy_failed">Ei voitu tarkistaa, mitä ML-DSA-avaimia Taira hyväksyy. Tarkista yhteys ja yritä uudelleen.</string>
+    <string name="nexus_key_use">Käytä avainta %1$s</string>
+    <string name="nexus_key_scope">Jokaisella avaimella on oma osoite verkossa %1$s. Vaihdon jälkeen varat ja historia jäävät vanhaan osoitteeseen. Vaihda takaisin nähdäksesi ne uudelleen.</string>
+    <string name="nexus_key_restore">Kun palautat tämän lompakon, käytä samaa palautuslausetta ja valitse tässä verkossa sama avaintyyppi.</string>
+    <string name="nexus_key_ed">Oletus päivittäiseen käyttöön. Pienikokoiset allekirjoitukset, QR-koodit ja IrohaConnect. Ei jälkikvanttisuojausta.</string>
+    <string name="nexus_key_secp">Pienikokoiset ECDSA-allekirjoitukset sovelluksille, jotka vaativat tämän käyrän. Tukee QR-koodeja. IrohaConnect ja jälkikvanttisuojaus eivät ole käytettävissä.</string>
+    <string name="nexus_key_ml65">Jälkikvanttiallekirjoitukset, joissa on vähemmän dataa kuin ML-DSA-87. Pitkät osoitteet rajoittavat sovellustukea.</string>
+    <string name="nexus_key_ml87">Korkeampi jälkikvanttiturvallisuusluokka kuin ML-DSA-65. Suurimmat allekirjoitukset ja pisimmät osoitteet.</string>
+    <string name="nexus_key_sizes">Julkinen avain %1$,d tavua · allekirjoitus %2$,d tavua</string>
+    <string name="nexus_key_text_only">Tämä osoite on liian pitkä yhteen QR-koodiin. Kopioi se tekstinä. IrohaConnect edellyttää avainta Ed25519.</string>
+    <string name="nexus_key_show_full">Näytä koko osoite</string>
+    <string name="nexus_key_hide_full">Lyhennä osoite</string>
+    <string name="nexus_key_pending">Odota, että tämän verkon keskeneräiset siirrot valmistuvat, ennen kuin vaihdat avainta.</string>
+    <string name="nexus_key_legacy">Tämä lompakko ei voi luoda nykyistä osoitetta uudelleen tavallisesta palautuslauseesta. Jotta pääsy säilyy, avaimen on pysyttävä samana.</string>
+    <string name="nexus_key_error">Uutta osoitetta ei voitu vahvistaa. Tarkista valittu lompakko ja yritä uudelleen.</string>
+    <string name="nexus_key_connect">IrohaConnect edellyttää avainta Ed25519. Avaa tämä verkko lompakossa ja vaihda sen allekirjoitusavaimeksi Ed25519, jotta voit muodostaa yhteyden.</string>
+</resources>

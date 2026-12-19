@@ -162,7 +162,6 @@
   <string name="common_scan_qr">Scanner code QR</string>
   <string name="common_search_pools">Rechercher des pools</string>
   <string name="common_sec">sec</string>
-  <string name="common_select_asset">Sélectionner un actif</string>
   <string name="common_select_email_app_title">Sélectionnez l\'application de messagerie</string>
   <string name="common_select_node">Sélectionnez le nœud</string>
   <string name="common_send">Envoyer</string>
@@ -406,6 +405,8 @@
   <string name="settings_accounts">Comptes</string>
   <string name="settings_crypto_accounts">Comptes crypto</string>
   <string name="settings_header_app">Paramètres de l\'application</string>
+  <string name="settings_sounds">Sons</string>
+  <string name="settings_send_sound">Son d\'envoi</string>
   <string name="settings_information_title">Informations</string>
   <string name="settings_invite_title">Invitez des amis et Gagnez des jetons</string>
   <string name="settings_login_title">Connexion et Sécurité</string>
