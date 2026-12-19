@@ -123,10 +123,14 @@ class QrPresentationFlowTest {
         runCurrent()
         vm.onRequestAmountChange(BigDecimal("4"))
         vm.onRequestAmountChange(BigDecimal.ZERO)
+        // The editor keeps the zero, so "0." is not rewritten to "0" while the user types.
+        assertEquals(BigDecimal.ZERO, vm.requestTokenScreenState.value.assetAmountInputState!!.amount)
+        assertTrue(vm.requestTokenScreenState.value.isCreateQRRequestEnabled)
         vm.onLoadRequestConfirmScreenDataAgainClick()
         runCurrent()
         vm.onShareQrCodeInRequestConfirmScreen()
         coVerify { qr.createQrInput(firstAddress, any(), any(), assets.value[1].token.id, null) }
+        assertEquals(null, vm.requestTokenConfirmScreenState.value.assetAmountInputState?.amount)
         assertEquals("Please send ${assets.value[1].token.symbol} on SORA2\n$firstAddress", vm.shareQrCodeEvent.value?.second)
     }
 
@@ -255,7 +259,8 @@ class QrPresentationFlowTest {
         vm.onRequestAmountChange(BigDecimal.ZERO)
         val cleared = vm.requestTokenScreenState.value
         assertTrue(cleared.isCreateQRRequestEnabled)
-        assertNull(cleared.assetAmountInputState!!.amount)
+        // The editor keeps the zero it sent; the request below still has no amount.
+        assertEquals(BigDecimal.ZERO, cleared.assetAmountInputState!!.amount)
         assertEquals("", cleared.assetAmountInputState.amountFiat)
         vm.onLoadRequestConfirmScreenDataAgainClick()
         runCurrent()

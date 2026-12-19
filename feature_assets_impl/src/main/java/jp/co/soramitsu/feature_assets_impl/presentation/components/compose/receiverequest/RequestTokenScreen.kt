@@ -102,7 +102,7 @@ data class RequestTokenScreenState(
             return screenStatus == ScreenStatus.READY_TO_RENDER &&
                 !untransformedUserAddress.isNullOrBlank() &&
                 untransformedAvatarDrawable != null &&
-                !input.error && (amount == null ||
+                !input.error && (amount == null || amount.signum() == 0 ||
                     (amount.signum() > 0 && exactInput(amount, input.token.precision) != null))
         }
 }

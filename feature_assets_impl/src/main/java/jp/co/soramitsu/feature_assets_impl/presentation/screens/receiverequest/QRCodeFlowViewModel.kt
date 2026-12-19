@@ -364,13 +364,14 @@ class QRCodeFlowViewModel @Inject constructor(
     private fun AssetAmountInputState.withRequestAmount(value: BigDecimal?): AssetAmountInputState {
         // Never round a request to fit a different token. Keep blank, amount-free requests valid.
         val negative = value != null && value.signum() < 0
-        // The amount editor emits zero when its last digit is deleted.
+        // The amount editor emits zero when its last digit is deleted. A zero request has no amount.
         val draft = value?.takeUnless { it.signum() == 0 }
         val exact = exactInput(draft, token.precision)
         val incompatible = draft != null && exact == null
         return copy(
             // Keep a rejected draft editable. Only a validated amount may reach confirmation.
-            amount = exact ?: draft,
+            // Keep a typed zero too: replacing it with null makes the editor rewrite "0." as "0".
+            amount = exact ?: draft ?: value,
             amountFiat = if (negative) "" else transactionFiat(token, exact, numbersFormatter),
             error = negative || incompatible,
             errorHint = when {
@@ -507,7 +508,11 @@ class QRCodeFlowViewModel @Inject constructor(
             )
             return
         }
-        confirmationDraft = request.assetAmountInputState
+        // Zero stays in the editor only. The request itself has no amount.
+        val requested = request.assetAmountInputState.let { input ->
+            if (input.amount?.signum() == 0) input.copy(amount = null) else input
+        }
+        confirmationDraft = requested
         confirmationLoad = viewModelScope.launch(coroutineManager.io) {
             var verifiedAddress: String? = null
             try {
@@ -518,8 +523,8 @@ class QRCodeFlowViewModel @Inject constructor(
                         userAddress = request.untransformedUserAddress,
                         userPublicKey = userPublicKey,
                         userName = request.untransformedUserName,
-                        tokenId = request.assetAmountInputState.token.id,
-                        amount = request.assetAmountInputState.amount?.toPlainString(),
+                        tokenId = requested.token.id,
+                        amount = requested.amount?.toPlainString(),
                     )
                 )
                 val state = RequestTokenConfirmScreenState(
@@ -528,7 +533,7 @@ class QRCodeFlowViewModel @Inject constructor(
                     untransformedUserName = request.untransformedUserName,
                     untransformedAvatarDrawable = request.untransformedAvatarDrawable,
                     untransformedUserAddress = request.untransformedUserAddress,
-                    assetAmountInputState = request.assetAmountInputState.copy(enabled = false, readOnly = true),
+                    assetAmountInputState = requested.copy(enabled = false, readOnly = true),
                 )
                 withContext(coroutineManager.main) { _requestTokenConfirmScreenState.value = state }
             } catch (cancelled: CancellationException) {
