@@ -28,12 +28,12 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
-import java.util.Date
 import javax.inject.Inject
 import jp.co.soramitsu.feature_account_api.domain.PhoneScreenLock
 import jp.co.soramitsu.feature_account_api.domain.ScreenLockConfirmation
 import jp.co.soramitsu.feature_account_api.domain.ScreenLockConfirmationRequiredException
 import jp.co.soramitsu.feature_account_api.domain.WalletPinLockedException
+import jp.co.soramitsu.feature_account_api.domain.WalletPinVerifier
 import javax.crypto.Cipher
 import jp.co.soramitsu.common.security.BiometricUnlockGate
 import jp.co.soramitsu.androidfoundation.coroutine.CoroutineManager
@@ -162,11 +162,7 @@ class PinCodeViewModel @Inject constructor(
         viewModelScope.launch {
             triesUsed = interactor.retrieveTriesUsed()
             timerStartedTimeStamp = interactor.retrieveTimerStartedTimestamp()
-
-            if (timerStartedTimeStamp > 0L) {
-                startTimer()
-
-            }
+            startTimer()
         }
 
         viewModelScope.launch {
@@ -189,10 +185,15 @@ class PinCodeViewModel @Inject constructor(
     }
 
     private fun startTimer() {
+        // Another confirmation may have cleared the timer since we read the count.
+        // Only the verifier or repair flow can start a persisted lock.
+        val currentTime = System.currentTimeMillis()
+        val time = WalletPinVerifier.remainingMillis(triesUsed, timerStartedTimeStamp, currentTime)
+        if (time == 0L) return
         buttonsDisabled = true
         biometricGate.cancel()
         showFingerPrintEventLiveData.value = false
-        createIdleTimer().start()
+        createIdleTimer(time).start()
     }
 
     /**
@@ -1014,25 +1015,7 @@ class PinCodeViewModel @Inject constructor(
         mainRouter.popBackStackToAccountList()
     }
 
-    private fun getMillisFromCounter(counter: Int): Long {
-        return when (counter) {
-            3 -> 1
-            4 -> 5
-            5 -> 15
-            in 6..Int.MAX_VALUE -> 30
-            else -> 0
-        } * 60 * 1000L
-    }
-
-    private fun createIdleTimer(): CountDownTimer {
-        val currentTime = Date().time
-        val time = if (timerStartedTimeStamp == 0L) {
-            viewModelScope.launch { interactor.saveTimerStartedTimestamp(currentTime) }
-            getMillisFromCounter(triesUsed)
-        } else {
-            getMillisFromCounter(triesUsed) - (currentTime - timerStartedTimeStamp)
-        }
-
+    private fun createIdleTimer(time: Long): CountDownTimer {
         return object : CountDownTimer(time, 1000) {
             override fun onTick(millisUntilFinished: Long) {
                 val allSecondsLeft = millisUntilFinished / 1000

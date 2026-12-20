@@ -19,8 +19,12 @@ class Eip1559Transaction(
     val value: BigInteger,
     data: ByteArray,
 ) {
+    // Neither a constructor argument nor a value returned to a caller may change
+    // the bytes between the signing hash and the final serialization.
     val to: ByteArray = to.copyOf()
+        get() = field.copyOf()
     val data: ByteArray = data.copyOf()
+        get() = field.copyOf()
 
     init {
         require(chainId > 0) { "ETH_TX_CHAIN_INVALID" }
@@ -123,21 +127,32 @@ class Eip1559Transaction(
 
 /** The fields of a saved signed transaction that say what it does (see [Eip1559Transaction.readSigned]). */
 class SavedEthTransaction(
-    val from: ByteArray,
+    from: ByteArray,
     val chainId: BigInteger,
     val nonce: BigInteger,
     val maxPriorityFeePerGas: BigInteger,
     val maxFeePerGas: BigInteger,
     val gasLimit: BigInteger,
-    val to: ByteArray,
+    to: ByteArray,
     val value: BigInteger,
-    val data: ByteArray,
-    val hash: ByteArray,
-)
+    data: ByteArray,
+    hash: ByteArray,
+) {
+    val from: ByteArray = from.copyOf()
+        get() = field.copyOf()
+    val to: ByteArray = to.copyOf()
+        get() = field.copyOf()
+    val data: ByteArray = data.copyOf()
+        get() = field.copyOf()
+    val hash: ByteArray = hash.copyOf()
+        get() = field.copyOf()
+}
 
 class SignedEthTransaction(raw: ByteArray, hash: ByteArray, val signature: EthSignature) {
     val raw: ByteArray = raw.copyOf()
+        get() = field.copyOf()
     val hash: ByteArray = hash.copyOf()
+        get() = field.copyOf()
     val rawHex: String get() = EthHex.encode(raw)
     val hashHex: String get() = EthHex.encode(hash)
 }

@@ -22,6 +22,7 @@ package jp.co.soramitsu.feature_main_impl.domain
 import jp.co.soramitsu.androidfoundation.testing.MainCoroutineRule
 import jp.co.soramitsu.common.account.IrohaData
 import jp.co.soramitsu.common.account.SoraAccount
+import jp.co.soramitsu.common.io.FileManager
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsRepository
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserRepository
 import jp.co.soramitsu.feature_account_api.domain.model.RetainedWallet
@@ -45,6 +46,8 @@ import org.mockito.Mock
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
+import org.mockito.ArgumentMatchers.anyString
 import org.mockito.kotlin.anyOrNull
 import org.mockito.junit.MockitoJUnitRunner
 
@@ -64,6 +67,9 @@ class PinCodeInteractorTest {
     @Mock
     private lateinit var walletRepository: WalletRepository
 
+    @Mock
+    private lateinit var fileManager: FileManager
+
     private lateinit var interactor: PinCodeInteractor
     private val pin = "123456"
 
@@ -72,7 +78,7 @@ class PinCodeInteractorTest {
         given(userRepository.retrievePin()).willReturn(pin)
         given(userRepository.retrievePinTriesUsed()).willReturn(0)
         given(userRepository.retrieveTimerStartedTimestamp()).willReturn(0L)
-        interactor = PinCodeInteractor(userRepository, credentialsRepository, walletRepository)
+        interactor = PinCodeInteractor(userRepository, credentialsRepository, walletRepository, fileManager)
     }
 
     @Test
@@ -146,6 +152,58 @@ class PinCodeInteractorTest {
 
         assertEquals(result, interactor.confirmAndExecuteWalletDeletion(preview))
         verify(userRepository).confirmAndExecuteWalletDeletion(preview)
+    }
+
+    @Test
+    fun `a removal deletes the exported JSON files that can hold a removed account`() = runTest {
+        val preview = deletionPreview()
+        val result = WalletDeletionResult(WalletDeletionScope.ALL, "")
+        given(userRepository.confirmAndExecuteWalletDeletion(preview)).willReturn(result)
+        given(userRepository.soraAccountsList()).willReturn(emptyList())
+
+        assertEquals(result, interactor.confirmAndExecuteWalletDeletion(preview))
+
+        // Its own export and the batch export stay in the shared cache otherwise.
+        verify(fileManager).deleteExternalCacheFile("address.json")
+        verify(fileManager).deleteExternalCacheFile("batch_exported_sora_accounts.json")
+    }
+
+    @Test
+    fun `an export file that cannot be deleted never fails the removal`() = runTest {
+        val preview = deletionPreview()
+        val result = WalletDeletionResult(WalletDeletionScope.ALL, "")
+        given(userRepository.confirmAndExecuteWalletDeletion(preview)).willReturn(result)
+        given(userRepository.soraAccountsList()).willReturn(emptyList())
+        given(fileManager.deleteExternalCacheFile(anyString()))
+            .willThrow(SecurityException("EXTERNAL_STORAGE_UNAVAILABLE"))
+
+        assertEquals(result, interactor.confirmAndExecuteWalletDeletion(preview))
+        verify(fileManager).deleteExternalCacheFile("batch_exported_sora_accounts.json")
+    }
+
+    @Test
+    fun `an account that is still listed after the removal keeps its export files`() = runTest {
+        val preview = deletionPreview()
+        val result = WalletDeletionResult(WalletDeletionScope.ALL, "")
+        given(userRepository.confirmAndExecuteWalletDeletion(preview)).willReturn(result)
+        // The call came back but the account was not removed.
+        given(userRepository.soraAccountsList()).willReturn(listOf(SoraAccount("address", "Wallet")))
+
+        assertEquals(result, interactor.confirmAndExecuteWalletDeletion(preview))
+
+        verifyNoInteractions(fileManager)
+    }
+
+    @Test
+    fun `a removal that fails deletes no export file`() = runTest {
+        val preview = deletionPreview()
+        given(userRepository.confirmAndExecuteWalletDeletion(preview))
+            .willThrow(IllegalStateException("WALLET_DELETION_PREVIEW_STALE"))
+
+        val error = runCatching { interactor.confirmAndExecuteWalletDeletion(preview) }.exceptionOrNull()
+
+        assertTrue(error is IllegalStateException)
+        verifyNoInteractions(fileManager)
     }
 
     @Test

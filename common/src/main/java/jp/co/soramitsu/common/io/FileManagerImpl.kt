@@ -361,4 +361,18 @@ class FileManagerImpl(private val context: Context) : FileManager {
             FileProvider.getUriForFile(context, OptionsProvider.fileProviderAuthority, it)
         }
     }
+
+    override fun deleteExternalCacheFile(fileName: String): Boolean {
+        require(fileName.isNotBlank() && fileName == File(fileName).name) {
+            "INVALID_EXTERNAL_CACHE_FILE_NAME"
+        }
+        val path = File(externalCacheDir, fileName).toPath()
+        if (
+            !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) ||
+            Files.isSymbolicLink(path)
+        ) {
+            return false
+        }
+        return Files.deleteIfExists(path)
+    }
 }

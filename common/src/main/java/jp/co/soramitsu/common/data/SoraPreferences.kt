@@ -22,6 +22,7 @@ package jp.co.soramitsu.common.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.SharedPreferencesMigration
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -294,6 +295,14 @@ class SoraPreferences(
         }
     }
 
+    /** Writes [intField] and [longField] in one edit: both are saved or neither is. */
+    suspend fun putIntAndLong(intField: String, intValue: Int, longField: String, longValue: Long) {
+        dataStore.edit {
+            it[intPreferencesKey(intField)] = intValue
+            it[longPreferencesKey(longField)] = longValue
+        }
+    }
+
     suspend fun getFloat(field: String, defaultValue: Float): Float =
         dataStore.data.map {
             it[floatPreferencesKey(field)] ?: defaultValue
@@ -506,12 +515,38 @@ class SoraPreferences(
                     preferences[
                         stringPreferencesKey(WalletPreferenceKeys.CURRENT_ACCOUNT_ADDRESS)
                     ] = selectedAddress
+                    markReleaseEraSetOfRemovedOwner(preferences, removedWalletIds)
                 }
                 check(preferences.walletState().hash() == expectedAfterHash) {
                     "WALLET_DELETION_PREFERENCES_RESULT_MISMATCH"
                 }
             }
         }
+    }
+
+    /**
+     * Part of a removal edit that keeps the release-era (unsuffixed) key set while its recorded
+     * owner is one of [removedWalletIds] (the set could not be proven to be that account's, for
+     * example a read-only account): the PIN that stays must not bring the removed account back
+     * from it. From now on only its own recovery phrase does, as after "Remove all accounts".
+     * Only the marker is written; earlier marks are kept.
+     */
+    private fun markReleaseEraSetOfRemovedOwner(
+        preferences: MutablePreferences,
+        removedWalletIds: Set<String>,
+    ) {
+        val owner = preferences[stringPreferencesKey(WalletPreferenceKeys.LEGACY_ADDRESS)]
+        if (owner.isNullOrBlank() || owner !in removedWalletIds) return
+        val releaseEraKept = preferences.asMap().keys.any { key ->
+            WalletPreferenceKeys.retainedKeySetId(key.name) ==
+                WalletPreferenceKeys.RETAINED_UNSUFFIXED_ID
+        }
+        if (!releaseEraKept) return
+        val marker = stringPreferencesKey(WalletPreferenceKeys.RETAINED_NEEDS_PHRASE)
+        preferences[marker] = WalletPreferenceKeys.encodeRetainedNeedsPhrase(
+            WalletPreferenceKeys.decodeRetainedNeedsPhrase(preferences[marker]) +
+                WalletPreferenceKeys.RETAINED_UNSUFFIXED_ID
+        )
     }
 
     suspend fun walletDeletionPreferencesMatch(

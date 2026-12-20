@@ -54,8 +54,12 @@ class PhoneScreenLock(
     /** Taken by a save that is still writing; it counts for nothing else meanwhile. */
     private var reserved: ScreenLockConfirmation? = null
 
-    /** True when the phone has a screen lock the system prompt can ask for. */
-    fun isSet(): Boolean = runCatching(deviceSecure).getOrDefault(false)
+    /**
+     * True when the phone has a screen lock the system prompt can ask for. Throws when the phone
+     * cannot say right now: that is never taken as "no screen lock", which would let a new PIN
+     * replace an unreadable one without the prompt. The caller asks again later.
+     */
+    fun isSet(): Boolean = deviceSecure()
 
     /**
      * The system prompt just reported success. Called from its success callback and from

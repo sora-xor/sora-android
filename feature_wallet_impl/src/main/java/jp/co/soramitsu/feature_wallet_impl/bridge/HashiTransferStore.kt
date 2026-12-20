@@ -117,7 +117,8 @@ class FileHashiTransferStore(private val directory: File) : HashiTransferStore {
     }
 
     override suspend fun get(wallet: String, id: String): HashiTransferRecord? = mutex.withLock {
-        state(wallet).value.transfers.firstOrNull { it.id == id }
+        // Only this account's own records: put() files every record under its own wallet.
+        state(wallet).value.transfers.firstOrNull { it.id == id && it.wallet == wallet }
     }
 
     /**
@@ -144,8 +145,13 @@ class FileHashiTransferStore(private val directory: File) : HashiTransferStore {
                     return@forEach
                 }
                 val wallet = loaded.transfers.firstOrNull()?.wallet
-                if (wallet != null && fileOf(wallet) == file && wallet !in cache) {
-                    cache[wallet] = MutableStateFlow(loaded)
+                val own = wallet?.takeIf { fileOf(it) == file && loaded.transfers.all { record -> record.wallet == it } }
+                if (own != null) {
+                    if (own !in cache) cache[own] = MutableStateFlow(loaded)
+                } else if (loaded.transfers.any { !it.state.isFinal }) {
+                    // Readable, but not where the app writes this account's transfers (a renamed or
+                    // altered file): its open steps and nonces would be missed. Counted as unreadable.
+                    unreadable += 1
                 }
             }
             unreadableFiles = unreadable

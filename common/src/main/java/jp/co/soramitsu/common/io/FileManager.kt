@@ -55,5 +55,10 @@ interface FileManager {
     fun writeInternalFile(fileName: String, content: String)
     fun writeExternalCacheBitmap(bitmap: Bitmap, fileName: String, format: Bitmap.CompressFormat, quality: Int): Uri
     fun writeExternalCacheText(fileName: String, body: String): Uri
+    /**
+     * Deletes a file [writeExternalCacheText] wrote: only a regular, non-symlink entry with
+     * exactly this basename. False when there was none.
+     */
+    fun deleteExternalCacheFile(fileName: String): Boolean
     val logStorageDir: String
 }

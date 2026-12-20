@@ -4,7 +4,6 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.math.BigDecimal
-import java.math.RoundingMode
 import javax.inject.Inject
 import jp.co.soramitsu.androidfoundation.fragment.trigger
 import jp.co.soramitsu.androidfoundation.phone.BasicClipboardManager
@@ -241,26 +240,35 @@ class HashiBridgeViewModel @Inject constructor(
     fun onMax() {
         val asset = resolved ?: return
         val generation = selectionGeneration
+        val inputs = inputGeneration
+        val direction = _state.value.direction
+        fun current(): Boolean = generation == selectionGeneration && inputs == inputGeneration &&
+            !_state.value.quoting && !_state.value.sending && _state.value.confirm == null
+
         viewModelScope.launch {
-            val value = if (_state.value.direction == HashiDirection.SORA_TO_ETHEREUM) {
-                val transferable = assetsInteractor.getAssetOrThrow(asset.assetId).balance.transferable
-                val spendable = if (asset.assetId == HashiBridgeContract.XOR_ASSET_ID) {
-                    transferable.subtract(XOR_FEE_RESERVE)
+            try {
+                val value = if (direction == HashiDirection.SORA_TO_ETHEREUM) {
+                    val transferable = assetsInteractor.getAssetOrThrow(asset.assetId).balance.transferable
+                    val spendable = if (asset.assetId == HashiBridgeContract.XOR_ASSET_ID) {
+                        transferable.subtract(XOR_FEE_RESERVE)
+                    } else {
+                        transferable
+                    }
+                    service.maximumOutgoing(spendable, asset)
                 } else {
-                    transferable
+                    val address = _state.value.ethereumAccount ?: return@launch
+                    val maximum = service.maximumIncoming(checkNotNull(account), asset, address)
+                    HashiAmounts.fromUnits(maximum, asset.ethDecimals)
                 }
-                spendable.setScale(HashiAmounts.outgoingScale(asset), RoundingMode.DOWN).takeIf { it.signum() > 0 }
-            } else {
-                _state.value.ethereumAccount?.let { address ->
-                    runCatching {
-                        // Ether pays its own gas: Max leaves the deposit's gas in the account.
-                        val reserve = if (asset.isNativeEther) service.etherDepositReserve(checkNotNull(account)) else java.math.BigInteger.ZERO
-                        service.tokenBalance(asset, address).subtract(reserve)
-                    }.getOrNull()?.takeIf { it.signum() > 0 }?.let { HashiAmounts.fromUnits(it, asset.ethDecimals) }
-                }
+                // A late balance or denominator must not replace a newer edit or confirmation.
+                if (current()) onAmount(value.stripTrailingZeros())
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                if (!current()) return@launch
+                val refusal = error as? HashiRefusal ?: HashiRefusal(HashiRefusal.Reason.READ_FAILED)
+                _state.update { it.copy(notice = texts.refusal(refusal, scaleOf(asset))) }
             }
-            // A balance read for a token or direction that is no longer chosen is dropped.
-            if (value != null && generation == selectionGeneration) onAmount(value.stripTrailingZeros())
         }
     }
 

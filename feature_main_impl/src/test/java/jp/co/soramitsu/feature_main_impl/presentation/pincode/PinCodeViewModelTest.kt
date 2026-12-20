@@ -946,6 +946,19 @@ class PinCodeViewModelTest {
         }
 
     @Test
+    fun `a biometric failure never starts a missing PIN timer from a stale count`() = runTest {
+        // Another confirmation can clear the lock between the count and timestamp reads.
+        given(interactor.retrieveTriesUsed()).willReturn(3)
+        given(interactor.retrieveTimerStartedTimestamp()).willReturn(0L)
+
+        pinCodeViewModel.onAuthenticationFailed()
+        advanceUntilIdle()
+
+        verify(interactor, never()).saveTimerStartedTimestamp(org.mockito.ArgumentMatchers.anyLong())
+        verify(biometricGate, never()).cancel()
+    }
+
+    @Test
     fun `typed PIN with CUSTOM_NODE action returns to node details`() =
         runTest {
             pinCodeViewModel.startAuth(PinCodeAction.CUSTOM_NODE)

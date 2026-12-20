@@ -264,9 +264,15 @@ class UserRepositoryTest {
 
     /** The phone's screen lock as the repository sees it; off unless a test turns it on. */
     private var phoneHasScreenLock = false
+
+    /** Thrown by the phone when the repository asks whether a screen lock is set; none if null. */
+    private var screenLockQueryFailure: Throwable? = null
     private var elapsedMillis = 1_000_000L
     private val phoneScreenLock = PhoneScreenLock(
-        deviceSecure = { phoneHasScreenLock },
+        deviceSecure = {
+            screenLockQueryFailure?.let { throw it }
+            phoneHasScreenLock
+        },
         elapsedMillis = { elapsedMillis },
     )
 
@@ -901,6 +907,34 @@ class UserRepositoryTest {
 
         coVerify(exactly = 2) { userDatasource.savePin("123456") }
     }
+
+    @Test
+    fun `a screen lock query that fails never lets a new PIN over an unreadable one skip it`() =
+        runTest {
+            phoneHasScreenLock = true
+            screenLockQueryFailure = SecurityException("KEYGUARD_SERVICE_UNAVAILABLE")
+            coEvery { userDatasource.retrievePin() } throws WalletDecryptionException("PIN_UNREADABLE")
+            coEvery { userDatasource.savePin(any()) } returns Unit
+
+            // Not known is not "no screen lock": the PIN screen keeps asking and tries again.
+            val asked = runCatching { userRepository.newPinNeedsScreenLock() }
+            assertTrue(
+                "a failed screen lock query was answered ${asked.getOrNull()}",
+                asked.exceptionOrNull() is SecurityException,
+            )
+            val saved = runCatching { userRepository.savePin("123456") }.exceptionOrNull()
+            assertTrue(
+                "a new PIN was saved while the screen lock could not be asked about",
+                saved is SecurityException,
+            )
+            coVerify(exactly = 0) { userDatasource.savePin(any()) }
+
+            // Once the phone answers again its owner passes the prompt and sets the new PIN.
+            screenLockQueryFailure = null
+            assertTrue(userRepository.newPinNeedsScreenLock())
+            userRepository.savePin("123456", phoneScreenLock.confirmed())
+            coVerify(exactly = 1) { userDatasource.savePin("123456") }
+        }
 
     @Test
     fun `without accounts an unreadable PIN guards nothing and a new one is saved`() = runTest {

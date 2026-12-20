@@ -1643,8 +1643,10 @@ class UserRepositoryImpl(
      * that set is proven to belong to a verified target: `prefs_address_pure` names the target,
      * its keys decrypt and derive exactly that address (or it holds no secret value at all, just
      * the address). A read-only target, an unreadable set or a set whose keys derive another
-     * address is kept; it stays on the device as a retained key set ("Restore wallets found on
-     * this phone" adopts it after proving it derives the address).
+     * address is kept; it stays on the device as a retained key set. When its recorded owner is
+     * removed, the same removal edit marks it as needing its own recovery phrase
+     * (`SoraPreferences.commitWalletDeletion`): the PIN that stays does not bring the removed
+     * account back, its phrase, raw seed or backup file does.
      */
     private suspend fun releaseEraSetRemovableWith(targetIds: Set<String>): Boolean = try {
         val owner = credentialsDatasource.getAddress()
@@ -1940,6 +1942,10 @@ class UserRepositoryImpl(
 
     override suspend fun saveTimerStartedTimestamp(timestamp: Long) {
         userDatasource.saveTimerStartedTimestamp(timestamp)
+    }
+
+    override suspend fun savePinTriesAndTimerStarted(triesUsed: Int, timestamp: Long) {
+        userDatasource.savePinTriesAndTimerStarted(triesUsed, timestamp)
     }
 
     override suspend fun retrievePinTriesUsed(): Int = userDatasource.retrievePinTriesUsed()

@@ -78,6 +78,44 @@ class FileHashiTransferStoreTest {
     }
 
     @Test
+    fun `a readable file under another name with an open transfer keeps the store incomplete`() = runBlocking {
+        val directory = File(folder.root, "hashi-bridge")
+        val first = FileHashiTransferStore(directory)
+        first.put(record("a"))
+        first.put(record("c", wallet = "cnB"))
+        val fileB = directory.listFiles()!!.single { file -> file.readText().contains("\"cnB\"") }
+        // Renamed (or copied in by hand): readable, but not where the app keeps cnB's transfers.
+        check(fileB.renameTo(File(directory, "0".repeat(32) + ".json")))
+
+        val reopened = FileHashiTransferStore(directory)
+        assertEquals(listOf("a"), reopened.openTransfers().map { it.id })
+        // Its open claim (and the nonce it holds) would be missed: nothing new may be signed.
+        assertFalse(reopened.isComplete())
+    }
+
+    @Test
+    fun `a renamed file holding only finished transfers does not block the store`() = runBlocking {
+        val directory = File(folder.root, "hashi-bridge")
+        val first = FileHashiTransferStore(directory)
+        first.put(record("c", wallet = "cnB").copy(state = HashiTransferState.DONE))
+        val fileB = directory.listFiles()!!.single()
+        check(fileB.renameTo(File(directory, "0".repeat(32) + ".json")))
+        assertTrue(FileHashiTransferStore(directory).isComplete())
+    }
+
+    @Test
+    fun `an account's file answers only that account's own transfers`() = runBlocking {
+        val directory = File(folder.root, "hashi-bridge")
+        val first = FileHashiTransferStore(directory)
+        first.put(record("a"))
+        val fileA = directory.listFiles()!!.single()
+        // An altered file: another account's transfer written into cnA's file.
+        fileA.writeText(fileA.readText().replace("\"id\":\"a\",\"wallet\":\"cnA\"", "\"id\":\"a\",\"wallet\":\"cnB\""))
+        check(fileA.readText().contains("\"cnB\""))
+        assertNull(FileHashiTransferStore(directory).get("cnA", "a"))
+    }
+
+    @Test
     fun `a save whose caller is cancelled right after the file is written still reaches memory`() {
         val directory = File(folder.root, "hashi-bridge")
         val store = FileHashiTransferStore(directory)

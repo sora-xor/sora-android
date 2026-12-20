@@ -104,6 +104,50 @@ class SavedEthereumTransactionTest {
     }
 
     @Test
+    fun `destination and calldata cannot change after the signing preimage is read`() {
+        val to = ByteArray(20) { 1 }
+        val data = byteArrayOf(2, 3)
+        val tx = Eip1559Transaction(1, zero, one, one, BigInteger.valueOf(21_000), to, zero, data)
+        val input = tx.unsignedSerialized()
+        to.fill(0)
+        data.fill(0)
+        tx.to.fill(0)
+        tx.data.fill(0)
+        assertArrayEquals(input, tx.unsignedSerialized())
+        val saved = Eip1559Transaction.readSigned(tx.sign(EthHex.toFixed(one, 32)).raw)
+        assertArrayEquals(ByteArray(20) { 1 }, saved.to)
+        assertArrayEquals(byteArrayOf(2, 3), saved.data)
+    }
+
+    @Test
+    fun `reading a signed transaction cannot change its wire bytes or digest`() {
+        val signed = transaction.sign(EthHex.toFixed(one, 32))
+        val raw = signed.rawHex
+        val hash = signed.hashHex
+        signed.raw.fill(0)
+        signed.hash.fill(0)
+        assertEquals(raw, signed.rawHex)
+        assertEquals(hash, signed.hashHex)
+        assertArrayEquals(signed.hash, Eip1559Transaction.readSigned(signed.raw).hash)
+    }
+
+    @Test
+    fun `recovered sender and saved payment bytes remain bound to the hash`() {
+        val tx = Eip1559Transaction(1, zero, one, one, BigInteger.valueOf(21_000), ByteArray(20) { 1 }, zero, byteArrayOf(2))
+        val signed = tx.sign(EthHex.toFixed(one, 32))
+        val saved = Eip1559Transaction.readSigned(signed.raw)
+        val expected = Eip1559Transaction.readSigned(signed.raw)
+        saved.from.fill(0)
+        saved.to.fill(0)
+        saved.data.fill(0)
+        saved.hash.fill(0)
+        assertArrayEquals(expected.from, saved.from)
+        assertArrayEquals(expected.to, saved.to)
+        assertArrayEquals(expected.data, saved.data)
+        assertArrayEquals(signed.hash, saved.hash)
+    }
+
+    @Test
     fun `signed bytes round trip with the expected sender and hash`() {
         for (scalar in listOf(one, BigInteger.TWO, order - one)) {
             val key = EthHex.toFixed(scalar, 32)

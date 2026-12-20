@@ -161,6 +161,75 @@ class SoraPreferencesRemoveAllTest {
     }
 
     @Test
+    fun `removing the account that owns a kept release-era set marks that set in the same edit`() =
+        runBlocking {
+            // The release-era set could not be proven to be the removed account's (for example
+            // the account was read-only), so the removal keeps it. The PIN that stays must not
+            // bring the removed account back from it: only its own recovery phrase does.
+            val prefs = preferences()
+            prefs.storeKeySet("cnRemoved", "removed")
+            val kept = prefs.storeKeySet("cnKept", "kept")
+            val releaseEra = prefs.storeKeySet("", "release-era")
+            prefs.putString(WalletPreferenceKeys.LEGACY_ADDRESS, "cnRemoved")
+            prefs.putString(WalletPreferenceKeys.CURRENT_ACCOUNT_ADDRESS, "cnRemoved")
+            prefs.putString(WalletPreferenceKeys.PIN_CODE, "pin-ciphertext")
+            val strings = WalletPreferenceKeys.scopedStringKeys("cnRemoved").toSet()
+            val flags = WalletPreferenceKeys.scopedBooleanKeys("cnRemoved").toSet()
+            val hashes = prefs.previewWalletDeletion(strings, flags, "cnKept", clearAll = false)
+
+            // The journal applies the same edit again after a crash: it changes nothing.
+            repeat(2) {
+                prefs.commitWalletDeletion(
+                    strings, flags, "cnKept", false, hashes.before, hashes.after, setOf("cnRemoved"),
+                )
+                assertTrue(prefs.walletDeletionPreferencesMatch(strings, flags, "cnKept", false, hashes.after))
+            }
+
+            assertEquals(
+                "the kept release-era set of the removed account is not marked",
+                setOf(WalletPreferenceKeys.RETAINED_UNSUFFIXED_ID),
+                prefs.retainedKeySetsNeedingPhrase(),
+            )
+            // No key value is changed, moved or removed because of the mark.
+            (kept + releaseEra).forEach { (key, value) -> assertEquals(value, prefs.getString(key)) }
+            assertEquals("cnRemoved", prefs.getString(WalletPreferenceKeys.LEGACY_ADDRESS))
+            assertEquals("pin-ciphertext", prefs.getString(WalletPreferenceKeys.PIN_CODE))
+        }
+
+    @Test
+    fun `removing an account marks no release-era set it does not own or that goes with it`() =
+        runBlocking {
+            val prefs = preferences()
+            prefs.storeKeySet("cnRemoved", "removed")
+            prefs.storeKeySet("cnKept", "kept")
+            prefs.storeKeySet("", "release-era")
+            // The release-era set is the account's that stays: the PIN still protects it.
+            prefs.putString(WalletPreferenceKeys.LEGACY_ADDRESS, "cnKept")
+            prefs.putString(WalletPreferenceKeys.CURRENT_ACCOUNT_ADDRESS, "cnRemoved")
+            val strings = WalletPreferenceKeys.scopedStringKeys("cnRemoved").toSet()
+            val flags = WalletPreferenceKeys.scopedBooleanKeys("cnRemoved").toSet()
+            var hashes = prefs.previewWalletDeletion(strings, flags, "cnKept", clearAll = false)
+            prefs.commitWalletDeletion(
+                strings, flags, "cnKept", false, hashes.before, hashes.after, setOf("cnRemoved"),
+            )
+            assertEquals(emptySet<String>(), prefs.retainedKeySetsNeedingPhrase())
+
+            // The release-era set proven to be the removed account's is removed with it.
+            prefs.storeKeySet("cnOther", "other")
+            prefs.putString(WalletPreferenceKeys.LEGACY_ADDRESS, "cnKept")
+            val withReleaseEra = WalletPreferenceKeys.scopedStringKeys("cnKept").toSet() +
+                WalletPreferenceKeys.legacyUnsuffixedStringKeys
+            val keptFlags = WalletPreferenceKeys.scopedBooleanKeys("cnKept").toSet()
+            prefs.putString(WalletPreferenceKeys.CURRENT_ACCOUNT_ADDRESS, "cnKept")
+            hashes = prefs.previewWalletDeletion(withReleaseEra, keptFlags, "cnOther", clearAll = false)
+            prefs.commitWalletDeletion(
+                withReleaseEra, keptFlags, "cnOther", false, hashes.before, hashes.after, setOf("cnKept"),
+            )
+            assertEquals(emptySet<String>(), prefs.retainedKeySetsNeedingPhrase())
+            assertEquals("", prefs.getString(WalletPreferenceKeys.LEGACY_ADDRESS))
+        }
+
+    @Test
     fun `key sets that are not an account's are marked without touching a key value`() = runBlocking {
         // What UserRepositoryImpl.savePin asks for when a PIN is set for the first time.
         val prefs = preferences()

@@ -1,6 +1,7 @@
 package jp.co.soramitsu.feature_wallet_impl.bridge
 
 import java.math.BigInteger
+import jp.co.soramitsu.common.hashi.HashiAssetKind
 import kotlinx.serialization.Serializable
 
 /** One bridge transfer as the wallet remembers it (spec §5), per SORA account. */
@@ -61,6 +62,8 @@ data class HashiTransferRecord(
     val confirmations: Int = 0,
     val createdAt: Long,
     val updatedAt: Long,
+    /** Registration reviewed on the confirmation sheet. Absent on transfers from earlier clients. */
+    val assetKind: HashiAssetKind? = null,
 ) {
     val soraUnits: BigInteger get() = BigInteger(soraAmount)
     val ethUnits: BigInteger get() = BigInteger(ethAmount)

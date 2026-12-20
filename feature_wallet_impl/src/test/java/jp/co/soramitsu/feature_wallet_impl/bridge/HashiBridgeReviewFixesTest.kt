@@ -5,13 +5,18 @@ import java.math.BigDecimal
 import java.math.BigInteger
 import jp.co.soramitsu.common.ethereum.EthHex
 import jp.co.soramitsu.common.hashi.HashiApprovedRequest
+import jp.co.soramitsu.common.hashi.HashiAssetKind
 import jp.co.soramitsu.common.hashi.HashiBridgeCalls
 import jp.co.soramitsu.common.hashi.HashiBridgeContract
 import jp.co.soramitsu.common.hashi.HashiCurrency
 import jp.co.soramitsu.common.hashi.HashiPeerSignature
+import jp.co.soramitsu.common.hashi.HashiRegisteredAsset
 import jp.co.soramitsu.common.hashi.HashiRequestStatus
 import jp.co.soramitsu.xsubstrate.ss58.SS58Encoder.toAccountId
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -37,6 +42,70 @@ class HashiBridgeReviewFixesTest {
     private val requestHash = ByteArray(32) { 0x11 }
     private val destination: ByteArray get() = testAccount.substrateAddress.toAccountId()
     private val million = BigInteger.valueOf(1_000_000)
+
+    @Test
+    fun `duplicate registrations cannot resolve into a quote`() = runBlocking {
+        val service = appStart()
+        sora.registered.add(sora.registered.single { it.assetId == USDT_ID })
+        assertFalse(service.isRegistered(USDT_ID))
+        assertNull(service.resolveAsset(USDT_ID))
+    }
+
+    @Test
+    fun `a changed registration kind blocks deposits and legacy records still decode`() = runBlocking {
+        val service = appStart()
+        val id = HashiBridgeContract.VAL_ASSET_ID
+        val quote = service.quoteIncoming(testAccount, id, BigDecimal.ONE)
+        val original = sora.registered.single { it.assetId == id }
+        val replacement = HashiRegisteredAsset(HashiAssetKind.SIDECHAIN, id, 18, HashiBridgeContract.valToken, 18)
+        // The token, decimals, amount and admission are identical. Only the kind changed.
+        ethereum.accepted += EthHex.encode(HashiBridgeContract.valToken)
+        sora.registered.remove(original)
+        sora.registered.add(replacement)
+        assertEquals(HashiRefusal.Reason.NOT_BRIDGEABLE, refusal { service.startIncoming(testAccount, quote, "VAL") }?.reason)
+        val saved = store.transfers(testAccount.substrateAddress).single()
+        assertEquals(HashiAssetKind.SIDECHAIN_OWNED, saved.assetKind)
+        assertTrue(ethereum.sent.isEmpty())
+        assertEquals(HashiRefusal.Reason.NOT_BRIDGEABLE, refusal { appStart().quoteContinueIncoming(testAccount, saved.id) }?.reason)
+
+        val codec = HashiTransferRecord.serializer()
+        val encoded = Json.encodeToJsonElement(codec, saved).jsonObject
+        assertEquals(saved, Json.decodeFromJsonElement(codec, encoded))
+        val legacy = Json.decodeFromJsonElement(codec, JsonObject(encoded - "assetKind"))
+        assertNull(legacy.assetKind)
+        sora.registered.remove(replacement)
+        sora.registered.add(original)
+        store.put(legacy)
+        assertTrue(appStart().quoteContinueIncoming(testAccount, legacy.id).needsApprove)
+    }
+
+    @Test
+    fun `incoming Max quotes the largest whole TBCD deposit at the current denomination`() = runBlocking {
+        val service = appStart()
+        val id = HashiBridgeContract.TBCD_ASSET_ID
+        val token = ByteArray(20) { 0x12 }
+        ethereum.sidechainTokens[id] = token
+        ethereum.decimals[EthHex.encode(token)] = 18
+        val asset = checkNotNull(service.resolveAsset(id))
+        val factor = BigInteger.TEN.pow(38)
+        ethereum.tokenBalances[EthHex.encode(token) + EthHex.encode(TestEthAccount.address)] = factor.add(BigInteger.ONE)
+        val maximum = service.maximumIncoming(testAccount, asset, TestEthAccount.ADDRESS)
+        assertEquals(factor, maximum)
+        assertEquals(BigInteger.ONE, service.quoteIncoming(testAccount, id, BigDecimal(maximum, 18)).soraAmount)
+        sora.factors[id] = factor.shiftLeft(1)
+        assertEquals(BigInteger.ZERO, service.maximumIncoming(testAccount, asset, TestEthAccount.ADDRESS))
+    }
+
+    @Test
+    fun `incoming Max reserves native gas before finding the largest deposit`() = runBlocking {
+        val service = appStart()
+        val asset = checkNotNull(service.resolveAsset(HashiBridgeContract.ETH_ASSET_ID))
+        val reserve = service.etherDepositReserve(testAccount)
+        ethereum.balances[EthHex.encode(TestEthAccount.address)] = reserve.add(BigInteger.ONE)
+        assertEquals(BigInteger.ONE, service.maximumIncoming(testAccount, asset, TestEthAccount.ADDRESS))
+        ethereum.balances[EthHex.encode(TestEthAccount.address)] = reserve.subtract(BigInteger.ONE)
+        assertEquals(BigInteger.ZERO, service.maximumIncoming(testAccount, asset, TestEthAccount.ADDRESS))
+    }
 
     private suspend fun saved(id: String) = checkNotNull(store.get(testAccount.substrateAddress, id))
 
@@ -203,6 +272,46 @@ class HashiBridgeReviewFixesTest {
     }
 
     @Test
+    fun `a deposit's PIN signs no reset to 0 after its grant`() = runBlocking {
+        val service = appStart()
+        // The sheet: a smaller allowance is left, so a reset to 0, the approval and the deposit.
+        ethereum.allowance = BigInteger.ONE
+        val quote = service.quoteIncoming(testAccount, USDT_ID, BigDecimal.ONE)
+        assertTrue(quote.needsApprove && quote.needsApproveZero)
+        // Someone else resets it before the PIN: the run reads 0 and signs the grant first.
+        ethereum.staleAllowances.add(BigInteger.ZERO)
+        // The grant is mined; afterwards the allowance reads as 1 again (another wallet on the
+        // same phrase, or a node that is behind). A reset now would undo the grant.
+        ethereum.onSend = { _ -> ethereum.confirm(store.history.last().ethSteps.last().latest.hash, emptyList()) }
+        assertEquals(HashiRefusal.Reason.COST_CHANGED, refusal { service.startIncoming(testAccount, quote, "USDT") }?.reason)
+        assertEquals("only the grant was signed", 1, accounts.derivations)
+        assertEquals(1, ethereum.sent.size)
+        val record = store.transfers(testAccount.substrateAddress).single()
+        assertEquals(listOf(HashiEthIntent.APPROVE), record.ethSteps.map { it.intent })
+    }
+
+    @Test
+    fun `a speed-up whose transfer cannot be read back after signing sends nothing`() = runBlocking {
+        // Reads of the saved transfer fail once its new signature is made (the file went away or
+        // stopped decoding): the speed-up is never rebuilt from the copy read before signing.
+        var signed = false
+        val vanishing = object : HashiTransferStore by store {
+            override suspend fun get(wallet: String, id: String) = if (signed) null else store.get(wallet, id)
+        }
+        val service = HashiBridgeService(
+            sora, ethereum, accounts, vanishing, { clock }, { "t${++ids}" }, pollIntervalMillis = 0, backgroundMonitoring = false,
+        )
+        val deposit = service.broadcastDeposit()
+        val sentBefore = ethereum.sent.toList()
+        val quote = service.quoteSpeedUp(testAccount, deposit.id)
+        accounts.beforeKey = { signed = true }
+        assertEquals(HashiRefusal.Reason.NOT_READY, refusal { service.speedUp(testAccount, deposit.id, quote) }?.reason)
+        signed = false
+        assertEquals(sentBefore, ethereum.sent)
+        assertEquals(1, saved(deposit.id).step(HashiEthIntent.DEPOSIT)!!.attempts.size)
+    }
+
+    @Test
     fun `a receipt from a block the chain dropped never moves a deposit on`() = runBlocking {
         val service = appStart()
         val deposit = service.broadcastDeposit()
@@ -227,6 +336,18 @@ class HashiBridgeReviewFixesTest {
     }
 
     // --- The payout is the one the sheet showed (A-h) ---------------------------------------------
+
+    @Test
+    fun `a replacement token with the same decimals invalidates an outgoing quote before signing`() = runBlocking {
+        val service = appStart()
+        val quote = service.quoteOutgoing(testAccount, USDT_ID, BigDecimal.ONE, recipient)
+        val original = sora.registered.single { it.assetId == USDT_ID }
+        sora.registered.remove(original)
+        sora.registered.add(HashiRegisteredAsset(original.kind, USDT_ID, 18, ByteArray(20) { 0x12 }, 6))
+        assertEquals(HashiRefusal.Reason.NOT_BRIDGEABLE, refusal { service.sendOutgoing(testAccount, quote, "USDT") }?.reason)
+        assertTrue(sora.signed.isEmpty())
+        assertTrue(sora.submitted.isEmpty())
+    }
 
     @Test
     fun `a withdrawal is not signed when the payout its sheet showed changed before the PIN`() = runBlocking {

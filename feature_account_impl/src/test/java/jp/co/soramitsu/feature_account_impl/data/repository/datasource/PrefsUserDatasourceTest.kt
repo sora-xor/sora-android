@@ -200,6 +200,13 @@ class PrefsUserDatasourceTest {
     }
 
     @Test
+    fun `a locking wrong entry saves its count and lock start in one edit`() = runTest {
+        prefsUserDatasource.savePinTriesAndTimerStarted(3, 5L)
+
+        verify(soraPreferences).putIntAndLong("key_pin_tries", 3, "key_pin_start_timestamp", 5L)
+    }
+
+    @Test
     fun `resetPinTriesUsed called`() = runTest {
         val key = "key_pin_tries"
 

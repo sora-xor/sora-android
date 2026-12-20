@@ -32,7 +32,6 @@ import jp.co.soramitsu.common.hashi.HashiReceiptProof
 import jp.co.soramitsu.common.hashi.HashiRegisteredAsset
 import jp.co.soramitsu.common.hashi.HashiRequestStatus
 import jp.co.soramitsu.common.hashi.HashiRpcErrorException
-import jp.co.soramitsu.common.hashi.HashiSoraCalls
 import jp.co.soramitsu.xsubstrate.ss58.SS58Encoder.toAccountId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -243,22 +242,24 @@ class HashiBridgeService(
     suspend fun registeredAssets(): List<HashiRegisteredAsset> =
         registered ?: sora.registeredAssets().also { registered = it }
 
-    suspend fun isRegistered(assetId: String): Boolean = registeredAssets().any { it.assetId == assetId.lowercase() }
+    suspend fun isRegistered(assetId: String): Boolean = registeredAssets().singleOrNull { it.assetId == assetId.lowercase() } != null
 
     /**
      * The asset as both chains know it, or null when it cannot cross: no ERC-20 for a SORA-native
-     * asset, or an owned asset whose ERC-20 decimals differ from its SORA precision (the pallet
-     * does not convert owned amounts, so they would arrive mis-scaled).
+     * asset, or an owned asset whose ERC-20 decimals differ from its SORA precision.
+     * The pallet does not convert incoming owned amounts, so they would arrive mis-scaled.
      */
     suspend fun resolveAsset(assetId: String): HashiBridgeAsset? {
         val id = assetId.lowercase()
         if (resolved.containsKey(id)) return resolved[id]
-        val registration = registeredAssets().firstOrNull { it.assetId == id }
-        if (registration == null) {
-            resolved[id] = null
-            return null
-        }
-        val asset = when (registration.kind) {
+        val asset = registeredAssets().singleOrNull { it.assetId == id }?.let { resolveRegistration(it) }
+        resolved[id] = asset
+        return asset
+    }
+
+    private suspend fun resolveRegistration(registration: HashiRegisteredAsset): HashiBridgeAsset? {
+        val id = registration.assetId
+        return when (registration.kind) {
             HashiAssetKind.THISCHAIN -> ethereum.sidechainToken(EthHex.decode(id))?.let { token ->
                 val decimals = ethereum.decimals(token)
                 if (decimals == registration.soraPrecision) {
@@ -282,13 +283,44 @@ class HashiBridgeService(
                 }
             }
         }
-        resolved[id] = asset
-        return asset
+    }
+
+    /** Check the current registration without relying on the cached asset used by the form. */
+    private suspend fun requireCurrentAsset(
+        id: String,
+        precision: Int,
+        token: ByteArray,
+        decimals: Int,
+        kind: HashiAssetKind? = null,
+    ): HashiBridgeAsset {
+        val registrations = sora.registeredAssets()
+        val current = registrations.singleOrNull { it.assetId == id }?.let { resolveRegistration(it) }
+        if (current == null || (kind != null && current.kind != kind) || current.soraPrecision != precision ||
+            current.ethDecimals != decimals || !EthAddress.equal(current.ethToken, token)
+        ) {
+            registered = null
+            resolved.remove(id)
+            throw HashiRefusal(HashiRefusal.Reason.NOT_BRIDGEABLE)
+        }
+        return current
+    }
+
+    suspend fun maximumOutgoing(spendable: BigDecimal, asset: HashiBridgeAsset): BigDecimal {
+        val units = spendable.movePointRight(asset.soraPrecision).toBigInteger()
+        val maximum = HashiAmounts.maximumOutgoing(units, asset, sora.denominationFactor(asset.assetId))
+        return HashiAmounts.fromUnits(maximum, asset.soraPrecision)
     }
 
     suspend fun tokenBalance(asset: HashiBridgeAsset, owner: String): BigInteger {
         val address = parseAddress(owner)
         return if (asset.isNativeEther) ethereum.balance(address) else ethereum.tokenBalance(asset.ethToken, address)
+    }
+
+    /** Max uses the same denomination and precision checks as the incoming quote. */
+    suspend fun maximumIncoming(account: SoraAccount, asset: HashiBridgeAsset, owner: String): BigInteger {
+        val reserve = if (asset.isNativeEther) etherDepositReserve(account) else BigInteger.ZERO
+        val spendable = tokenBalance(asset, owner).subtract(reserve)
+        return HashiAmounts.maximumIncoming(spendable, asset, sora.denominationFactor(asset.assetId))
     }
 
     /**
@@ -325,7 +357,8 @@ class HashiBridgeService(
         requireNoUnresolvedSubmission(account.substrateAddress)
         val asset = resolveAsset(assetId) ?: throw HashiRefusal(HashiRefusal.Reason.NOT_BRIDGEABLE)
         val ethAccount = accounts.address(account) ?: throw HashiRefusal(HashiRefusal.Reason.NO_ETHEREUM_ACCOUNT)
-        val soraAmount = outgoingUnits(amount, asset)
+        val factor = sora.denominationFactor(asset.assetId)
+        val soraAmount = outgoingUnits(amount, asset, factor)
         val to = EthAddress.parse(recipient) ?: throw HashiRefusal(HashiRefusal.Reason.RECIPIENT_INVALID)
         if (EthAddress.equal(to, EthAddress.ZERO)) throw HashiRefusal(HashiRefusal.Reason.RECIPIENT_INVALID)
         // Bridge pays Ether with transfer() (2300 gas): a contract recipient could lose it.
@@ -338,7 +371,6 @@ class HashiBridgeService(
         if (!isXor && fee > sora.transferable(account, HashiBridgeContract.XOR_ASSET_ID)) {
             throw HashiRefusal(HashiRefusal.Reason.INSUFFICIENT_FEE_BALANCE)
         }
-        val factor = sora.denominationFactor(asset.assetId)
         val ethAmount = HashiAmounts.expectedEthAmount(soraAmount, asset, factor)
         if (asset.kind == HashiAssetKind.SIDECHAIN) {
             if (sora.lockedAssets(EthHex.decode(asset.assetId)) < soraAmount) {
@@ -410,11 +442,13 @@ class HashiBridgeService(
         // Derived again after the PIN, not taken from the cache: the claim will need this
         // account's key, so an address of a phrase the wallet no longer has must not be used.
         val ethAccount = accounts.verifiedAddress(account) ?: throw HashiRefusal(HashiRefusal.Reason.NO_ETHEREUM_ACCOUNT)
-        check(HashiSoraCalls.isU128(quote.soraAmount)) { "HASHI_AMOUNT_RANGE_INVALID" }
+        val asset = quote.asset
+        requireCurrentAsset(asset.assetId, asset.soraPrecision, asset.ethToken, asset.ethDecimals, asset.kind)
         // The sheet showed what arrives on Ethereum at the denomination read for the quote. SORA
         // converts at the denomination of the block that takes the transfer: read again right
         // before the signature, a changed one means another payout than the person confirmed.
-        val payoutNow = HashiAmounts.expectedEthAmount(quote.soraAmount, quote.asset, sora.denominationFactor(quote.asset.assetId))
+        val payoutNow = HashiAmounts.outgoingPayout(quote.soraAmount, asset, sora.denominationFactor(asset.assetId))
+            ?: throw HashiRefusal(HashiRefusal.Reason.AMOUNT_INVALID)
         if (payoutNow != quote.ethAmount) throw HashiRefusal(HashiRefusal.Reason.PAYOUT_CHANGED)
         val prepared = sora.signTransfer(account, quote.asset.assetId, quote.recipient, quote.soraAmount)
         val record = HashiTransferRecord(
@@ -422,6 +456,7 @@ class HashiBridgeService(
             wallet = account.substrateAddress,
             direction = HashiDirection.SORA_TO_ETHEREUM,
             assetId = quote.asset.assetId,
+            assetKind = quote.asset.kind,
             symbol = symbol,
             soraPrecision = quote.asset.soraPrecision,
             ethDecimals = quote.asset.ethDecimals,
@@ -620,7 +655,9 @@ class HashiBridgeService(
     }
 
     private suspend fun planClaim(record: HashiTransferRecord): HashiClaimCall {
-        val asset = resolveAsset(record.assetId) ?: throw HashiRefusal(HashiRefusal.Reason.NOT_BRIDGEABLE)
+        val asset = requireCurrentAsset(
+            record.assetId, record.soraPrecision, EthHex.decodeFixed(record.ethToken, EthAddress.SIZE), record.ethDecimals, record.assetKind,
+        )
         val requestHash = EthHex.decodeFixed(checkNotNull(record.requestHash), 32)
         val request = sora.approvedRequest(requestHash) ?: throw HashiRefusal(HashiRefusal.Reason.NOT_READY)
         // SORA converted the amount at the denomination of the block that took the transfer. An
@@ -649,16 +686,8 @@ class HashiBridgeService(
         val factor = sora.denominationFactor(asset.assetId)
         if (amount.signum() <= 0) throw HashiRefusal(HashiRefusal.Reason.AMOUNT_INVALID)
         if (HashiAmounts.decimalsOf(amount) > asset.ethDecimals) throw HashiRefusal(HashiRefusal.Reason.TOO_MANY_DECIMALS)
-        val ethAmount = HashiAmounts.incomingUnits(amount, asset, factor) ?: throw HashiRefusal(HashiRefusal.Reason.AMOUNT_INVALID)
-        val soraAmount = checkNotNull(HashiAmounts.incomingSoraAmount(ethAmount, asset, factor))
-        // The pallet keeps balances in u128: a larger credit would fail on SORA after the
-        // Ethereum side already took the tokens.
-        // The pallet keeps balances in u128: it divides the Ethereum amount by the denomination
-        // factor and that must fit u128 before it converts the precision (InvalidAmount after
-        // the Ethereum side already took the tokens otherwise).
-        if (!HashiSoraCalls.isU128(ethAmount.divide(factor)) || !HashiSoraCalls.isU128(soraAmount)) {
-            throw HashiRefusal(HashiRefusal.Reason.AMOUNT_INVALID)
-        }
+        val (ethAmount, soraAmount) = HashiAmounts.incomingAmounts(amount, asset, factor)
+            ?: throw HashiRefusal(HashiRefusal.Reason.AMOUNT_INVALID)
         requireIncomingAccepted(asset, soraAmount)
         val ethBalance = ethereum.balance(from)
         val baseFee = ethereum.baseFee()
@@ -706,34 +735,14 @@ class HashiBridgeService(
         }
     }
 
-    /** The asset exactly as the person confirmed it: the token and decimals saved in [record]. */
-    private fun assetOf(record: HashiTransferRecord, kind: HashiAssetKind): HashiBridgeAsset = HashiBridgeAsset(
-        kind, record.assetId, record.soraPrecision, EthHex.decodeFixed(record.ethToken, EthAddress.SIZE), record.ethDecimals,
-    )
-
-    /**
-     * [requireIncomingAccepted] for a saved deposit, against what both chains say now (read
-     * again, not from this session's cache): the asset is registered with the same kind, token,
-     * decimals and precision the person confirmed, and the saved Ethereum amount still credits
-     * exactly the saved SORA amount (the denomination can change). Returns the confirmed asset.
-     */
+    /** Recheck the saved token, both precisions and the exact credit before each new step. */
     private suspend fun requireIncomingStillCredited(record: HashiTransferRecord): HashiBridgeAsset {
-        val registration = sora.registeredAssets().firstOrNull { it.assetId == record.assetId }
-            ?: throw HashiRefusal(HashiRefusal.Reason.NOT_BRIDGEABLE)
-        val asset = assetOf(record, registration.kind)
-        val registeredToken = registration.ethToken
-        val sameToken = when (registration.kind) {
-            // A SORA-native asset's ERC-20 and its decimals come from the bridge contract.
-            HashiAssetKind.THISCHAIN -> ethereum.sidechainToken(EthHex.decode(record.assetId))?.let { token ->
-                EthAddress.equal(token, asset.ethToken) && ethereum.decimals(token) == record.ethDecimals
-            } == true
-            else -> registeredToken != null && EthAddress.equal(registeredToken, asset.ethToken) &&
-                registration.ethDecimals == record.ethDecimals
-        }
-        if (!sameToken || registration.soraPrecision != record.soraPrecision) throw HashiRefusal(HashiRefusal.Reason.NOT_BRIDGEABLE)
+        val asset = requireCurrentAsset(
+            record.assetId, record.soraPrecision, EthHex.decodeFixed(record.ethToken, EthAddress.SIZE), record.ethDecimals, record.assetKind,
+        )
         val factor = sora.denominationFactor(record.assetId)
         val credited = HashiAmounts.incomingSoraAmount(record.ethUnits, asset, factor)
-        if (credited == null || credited != record.soraUnits || !HashiSoraCalls.isU128(record.ethUnits.divide(factor))) {
+        if (credited != record.soraUnits) {
             throw HashiRefusal(HashiRefusal.Reason.NOT_BRIDGEABLE, "CREDIT_CHANGED")
         }
         requireIncomingAccepted(asset, record.soraUnits)
@@ -767,6 +776,7 @@ class HashiBridgeService(
             wallet = account.substrateAddress,
             direction = HashiDirection.ETHEREUM_TO_SORA,
             assetId = quote.asset.assetId,
+            assetKind = quote.asset.kind,
             symbol = symbol,
             soraPrecision = quote.asset.soraPrecision,
             ethDecimals = quote.asset.ethDecimals,
@@ -1004,6 +1014,10 @@ class HashiBridgeService(
             }
             if (intent !in allowed) throw HashiRefusal(HashiRefusal.Reason.COST_CHANGED, "APPROVAL_NOT_ON_SHEET")
             allowed -= intent
+            // A reset to 0 comes before the grant, never after it: once the grant is signed, an
+            // allowance that later reads as some other nonzero amount was changed by someone else
+            // (or by a lagging node), and resetting it would undo the grant. The sheet is shown again.
+            if (intent == HashiEthIntent.APPROVE) allowed -= HashiEthIntent.APPROVE_ZERO
             val approved = if (intent == HashiEthIntent.APPROVE_ZERO) BigInteger.ZERO else amount
             record = signAndBroadcast(
                 account, record, intent, asset.ethToken, BigInteger.ZERO,
@@ -1121,7 +1135,9 @@ class HashiBridgeService(
         /** The account's pending count a quote read before (a claim's): never gone back below. */
         seenPending: BigInteger?,
     ): Triple<HashiTransferRecord, HashiEthStep, SignedEthTransaction>? {
-        val record = store.get(start.wallet, start.id) ?: start
+        // Every transfer is saved before anything is signed for it; one that cannot be read back
+        // now is not signed for from an older copy.
+        val record = store.get(start.wallet, start.id) ?: throw HashiRefusal(HashiRefusal.Reason.NOT_READY)
         // Another confirmation of the same sheet was taken first: this one signs nothing.
         if (signedBefore != null && record.signedHashes != signedBefore) {
             throw HashiRefusal(HashiRefusal.Reason.EARLIER_TRANSACTION_PENDING)
@@ -1223,7 +1239,7 @@ class HashiBridgeService(
         // what was signed for it cannot have changed, every signature is made under this lock.
         var added = false
         val saved = try {
-            transition(record) { stored ->
+            transition(record, requireStored = true) { stored ->
                 // Finished meanwhile (another page found the claim paid): nothing is added.
                 if (stored.state.isFinal) return@transition stored
                 added = true
@@ -1523,7 +1539,7 @@ class HashiBridgeService(
             var added: HashiEthStep? = null
             reserve(signed.hashHex)
             val saved = try {
-                transition(record) { stored ->
+                transition(record, requireStored = true) { stored ->
                     val inStore = stored.stepLike(step)
                     if (inStore == null || !inStore.state.isOpen || inStore.latest.hash != quote.replaces ||
                         stored.confirmations != quote.confirmationsBefore
@@ -2047,9 +2063,18 @@ class HashiBridgeService(
      * a network call goes through here, so a slower call can never put back an older copy over
      * what the monitor found meanwhile (a mined step, a new attempt).
      */
-    private suspend fun transition(record: HashiTransferRecord, change: (HashiTransferRecord) -> HashiTransferRecord): HashiTransferRecord =
+    /**
+     * [change] applied to [record] as it is saved now. With [requireStored] (a new signature is being
+     * added) a transfer that cannot be read back is refused instead of rewritten from [record].
+     */
+    private suspend fun transition(
+        record: HashiTransferRecord,
+        requireStored: Boolean = false,
+        change: (HashiTransferRecord) -> HashiTransferRecord,
+    ): HashiTransferRecord =
         mutex.withLock {
-            val current = store.get(record.wallet, record.id) ?: record
+            val current = store.get(record.wallet, record.id)
+                ?: if (requireStored) throw HashiRefusal(HashiRefusal.Reason.NOT_READY) else record
             val next = change(current)
             if (next == current) current else saveUnlocked(next)
         }
@@ -2139,12 +2164,10 @@ class HashiBridgeService(
         if (!availability.newTransfersAllowed) throw HashiRefusal(HashiRefusal.Reason.PAUSED, availability.blocks.joinToString())
     }
 
-    private fun outgoingUnits(amount: BigDecimal, asset: HashiBridgeAsset): BigInteger {
+    private fun outgoingUnits(amount: BigDecimal, asset: HashiBridgeAsset, factor: BigInteger): BigInteger {
         if (amount.signum() <= 0) throw HashiRefusal(HashiRefusal.Reason.AMOUNT_INVALID)
         if (HashiAmounts.decimalsOf(amount) > HashiAmounts.outgoingScale(asset)) throw HashiRefusal(HashiRefusal.Reason.TOO_MANY_DECIMALS)
-        val units = HashiAmounts.outgoingUnits(amount, asset) ?: throw HashiRefusal(HashiRefusal.Reason.AMOUNT_INVALID)
-        if (!HashiSoraCalls.isU128(units)) throw HashiRefusal(HashiRefusal.Reason.AMOUNT_INVALID)
-        return units
+        return HashiAmounts.outgoingUnits(amount, asset, factor) ?: throw HashiRefusal(HashiRefusal.Reason.AMOUNT_INVALID)
     }
 
     private fun parseAddress(address: String): ByteArray = EthAddress.parse(address) ?: error("HASHI_ADDRESS_INVALID")

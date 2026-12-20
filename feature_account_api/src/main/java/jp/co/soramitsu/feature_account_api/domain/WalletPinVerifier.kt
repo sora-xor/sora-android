@@ -14,10 +14,7 @@ class WalletPinVerifier @Inject constructor(private val repository: UserReposito
     suspend fun verify(pin: String): Boolean = WalletMutationCoordinator.withLock {
         val tries = repository.retrievePinTriesUsed().coerceAtLeast(0)
         val started = repository.retrieveTimerStartedTimestamp()
-        val duration = lockMillis(tries)
-        val remaining = if (started > 0) {
-            (duration - (now() - started)).coerceIn(0, duration)
-        } else 0
+        val remaining = remainingMillis(tries, started, now())
         if (remaining > 0) throw WalletPinLockedException(remaining)
         val stored = repository.retrievePin()
         // With no PIN there is nothing to guess, so this is not a failed attempt. Counting it
@@ -28,18 +25,31 @@ class WalletPinVerifier @Inject constructor(private val repository: UserReposito
             repository.resetTimerStartedTimestamp()
             true
         } else {
-            val next = (tries.toLong() + 1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-            repository.savePinTriesUsed(next)
+            val next = nextTries(tries)
             val lock = lockMillis(next)
             if (lock > 0) {
-                repository.saveTimerStartedTimestamp(now())
+                // The count and the lock's start are saved in one edit: a stop between two
+                // saves would leave the count without the start the lock timer runs from.
+                repository.savePinTriesAndTimerStarted(next, now().coerceAtLeast(1L))
                 throw WalletPinLockedException(lock)
             }
+            repository.savePinTriesUsed(next)
             false
         }
     }
 
     companion object {
+        /** Shared by unlock, signature approval and wallet repair. Saturate before adding. */
+        fun nextTries(stored: Int): Int = stored.coerceIn(0, Int.MAX_VALUE - 1) + 1
+
+        /** Subtract only ordered positive times. A clock rollback leaves at most one lock period. */
+        fun remainingMillis(tries: Int, started: Long, now: Long): Long {
+            if (started <= 0L) return 0L
+            val duration = lockMillis(tries)
+            if (now <= started) return duration
+            return (duration - (now - started)).coerceAtLeast(0L)
+        }
+
         fun lockMillis(tries: Int): Long = when {
             tries >= 6 -> 30 * 60_000L
             tries == 5 -> 15 * 60_000L

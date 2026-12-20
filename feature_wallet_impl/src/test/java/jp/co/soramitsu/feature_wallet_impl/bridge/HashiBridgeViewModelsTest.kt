@@ -107,6 +107,37 @@ class HashiBridgeViewModelsTest {
     }
 
     @Test
+    fun `a failed Max balance read leaves the typed amount intact`() = runTest {
+        val viewModel = bridgeViewModel()
+        advanceUntilIdle()
+        viewModel.onAmount(BigDecimal.ONE)
+        coEvery { assets.getAssetOrThrow(USDT_ID) } throws java.io.IOException("offline")
+        viewModel.onMax()
+        advanceUntilIdle()
+        assertEquals(BigDecimal.ONE, viewModel.state.value.input?.amount)
+        assertEquals("s${R.string.hashi_bridge_error_read}", viewModel.state.value.notice)
+    }
+
+    @Test
+    fun `Max ignores a late balance after an edit and propagates cancellation without an error`() = runTest {
+        val viewModel = bridgeViewModel()
+        advanceUntilIdle()
+        val balance = kotlinx.coroutines.CompletableDeferred<Asset>()
+        coEvery { assets.getAssetOrThrow(USDT_ID) } coAnswers { balance.await() }
+        viewModel.onMax()
+        advanceUntilIdle()
+        viewModel.onAmount(BigDecimal.ONE)
+        balance.complete(Asset(usdt, false, 0, createAssetBalance(BigDecimal.TEN), true))
+        advanceUntilIdle()
+        assertEquals(BigDecimal.ONE, viewModel.state.value.input?.amount)
+        coEvery { assets.getAssetOrThrow(USDT_ID) } throws kotlinx.coroutines.CancellationException("cancelled")
+        viewModel.onMax()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.notice)
+        assertEquals(BigDecimal.ONE, viewModel.state.value.input?.amount)
+    }
+
+    @Test
     fun `a failed status read is unreadable, not open`() = runTest {
         val failing = object : HashiSoraGateway by sora {
             override suspend fun availability() = throw java.io.IOException("offline")

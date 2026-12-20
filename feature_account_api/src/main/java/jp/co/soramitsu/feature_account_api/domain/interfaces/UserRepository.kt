@@ -176,6 +176,13 @@ interface UserRepository {
 
     suspend fun saveTimerStartedTimestamp(timestamp: Long)
 
+    /**
+     * Saves a wrong-entry count that locks PIN entry together with the start of that lock, in
+     * one preferences edit. A stop between two separate saves could leave the count without its
+     * start time, and the PIN screen starts its timer only from a start time.
+     */
+    suspend fun savePinTriesAndTimerStarted(triesUsed: Int, timestamp: Long)
+
     suspend fun retrievePinTriesUsed(): Int
 
     suspend fun retrieveTimerStartedTimestamp(): Long

@@ -67,6 +67,9 @@ interface UserDatasource {
 
     suspend fun saveTimerStartedTimestamp(timer: Long)
 
+    /** Saves the wrong-entry count and the start of the lock it begins in one edit. */
+    suspend fun savePinTriesAndTimerStarted(triesUsed: Int, timer: Long)
+
     suspend fun retrievePinTriesUsed(): Int
 
     suspend fun retrieveTimerStartedTimestamp(): Long

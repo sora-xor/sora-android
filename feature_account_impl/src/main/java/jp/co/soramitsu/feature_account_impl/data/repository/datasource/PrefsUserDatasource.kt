@@ -136,6 +136,10 @@ class PrefsUserDatasource(
         soraPreferences.putLong(KEY_PIN_START_TIMESTAMP, timer)
     }
 
+    override suspend fun savePinTriesAndTimerStarted(triesUsed: Int, timer: Long) {
+        soraPreferences.putIntAndLong(KEY_PIN_TRIES, triesUsed, KEY_PIN_START_TIMESTAMP, timer)
+    }
+
     override suspend fun retrievePinTriesUsed(): Int {
         return soraPreferences.getInt(KEY_PIN_TRIES, 0)
     }

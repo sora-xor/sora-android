@@ -23,10 +23,12 @@ import javax.inject.Inject
 import jp.co.soramitsu.feature_account_api.domain.ScreenLockConfirmation
 import jp.co.soramitsu.feature_account_api.domain.WalletPinVerifier
 import jp.co.soramitsu.common.account.RecoveryPhrase
+import jp.co.soramitsu.common.io.FileManager
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsRepository
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserRepository
 import jp.co.soramitsu.feature_account_api.domain.model.WalletDeletionPreview
 import jp.co.soramitsu.feature_account_api.domain.model.WalletDeletionResult
+import jp.co.soramitsu.feature_account_api.domain.model.WalletJsonExport
 import jp.co.soramitsu.feature_wallet_api.domain.interfaces.WalletRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -71,6 +73,7 @@ class PinCodeInteractor @Inject constructor(
     private val userRepository: UserRepository,
     private val credentialsRepository: CredentialsRepository,
     private val walletRepository: WalletRepository,
+    private val fileManager: FileManager,
     private val pinVerifier: WalletPinVerifier = WalletPinVerifier(userRepository),
 ) {
 
@@ -107,8 +110,41 @@ class PinCodeInteractor @Inject constructor(
 
     suspend fun confirmAndExecuteWalletDeletion(
         preview: WalletDeletionPreview,
-    ): WalletDeletionResult =
-        userRepository.confirmAndExecuteWalletDeletion(preview)
+    ): WalletDeletionResult {
+        val result = userRepository.confirmAndExecuteWalletDeletion(preview)
+        deleteJsonExportsOfRemoved(preview.targets.map { it.walletId })
+        return result
+    }
+
+    /**
+     * The encrypted JSON exports that can hold a removed account stay in the app's shared
+     * cache after it is shared; they would bring it back with the file's password. Deleted
+     * after the removal and only for the [targets] that are no longer listed, so a removal
+     * that did not happen leaves every file. Best effort: nothing here fails the removal.
+     */
+    private suspend fun deleteJsonExportsOfRemoved(targets: List<String>) {
+        val removed = try {
+            val listed = userRepository.soraAccountsList().map { it.substrateAddress }.toSet()
+            targets.filter { it !in listed }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Throwable) {
+            // Whether they are gone is not known: the files stay.
+            return
+        }
+        if (removed.isEmpty()) return
+        withContext(Dispatchers.IO) {
+            WalletJsonExport.fileNamesHolding(removed).forEach { name ->
+                try {
+                    fileManager.deleteExternalCacheFile(name)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Throwable) {
+                    // The removal is done; the cache entry is the system's to clear.
+                }
+            }
+        }
+    }
 
     suspend fun walletDeletionFailureCode(): String? =
         userRepository.walletDeletionFailureCode()

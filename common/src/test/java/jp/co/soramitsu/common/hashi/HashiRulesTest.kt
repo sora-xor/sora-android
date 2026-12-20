@@ -65,6 +65,22 @@ class HashiRulesTest {
     }
 
     @Test
+    fun `owned outgoing amount converts precision like the pallet`() {
+        // A SidechainOwned asset with 18 decimals on SORA and 6 on Ethereum (none is live today;
+        // VAL is 18/18). The pallet converts it like a Sidechain asset but skips NonZeroDust.
+        val owned = HashiBridgeAsset(HashiAssetKind.SIDECHAIN_OWNED, "0x" + "03".repeat(32), 18, ByteArray(20) { 7 }, 6)
+        assertEquals(BigInteger("1234567"), HashiAmounts.expectedEthAmount(BigInteger("1234567000000000000"), owned, BigInteger.ONE))
+        assertEquals(6, HashiAmounts.outgoingScale(owned))
+        assertEquals(BigInteger.TEN.pow(12), HashiAmounts.outgoingStep(owned))
+        // Digits the pallet would drop are refused, never sent.
+        assertNull(HashiAmounts.outgoingUnits(BigDecimal("1.2345671"), owned))
+        assertTrue(HashiAmounts.hasOutgoingDust(BigInteger("1234567891234567891"), owned))
+        // VAL is unchanged.
+        assertEquals(BigInteger.valueOf(5), HashiAmounts.expectedEthAmount(BigInteger.valueOf(5), valAsset, BigInteger.ONE))
+        assertEquals(18, HashiAmounts.outgoingScale(valAsset))
+    }
+
+    @Test
     fun `owned assets multiply by the denomination factor and divide it back on deposit`() {
         val factor = BigInteger.TEN.pow(38)
         assertEquals(factor.multiply(BigInteger.valueOf(5)), HashiAmounts.expectedEthAmount(BigInteger.valueOf(5), tbcd, factor))
@@ -72,6 +88,51 @@ class HashiRulesTest {
         assertNull(HashiAmounts.incomingSoraAmount(BigInteger.TEN.pow(18), tbcd, factor))
         assertEquals(BigInteger.valueOf(3), HashiAmounts.incomingSoraAmount(factor.multiply(BigInteger.valueOf(3)), tbcd, factor))
         assertNull(HashiAmounts.incomingUnits(BigDecimal("1"), tbcd, factor))
+    }
+
+    @Test
+    fun `incoming Max keeps only exact denomination and precision steps`() {
+        val factor = BigInteger.TEN.pow(38)
+        assertEquals(factor, HashiAmounts.maximumIncoming(factor.add(BigInteger.ONE), tbcd, factor))
+        assertEquals(BigInteger.ZERO, HashiAmounts.maximumIncoming(factor.subtract(BigInteger.ONE), tbcd, factor))
+        assertEquals(BigInteger.ZERO, HashiAmounts.maximumIncoming(BigInteger.ONE.negate(), ether, BigInteger.ONE))
+        assertEquals(BigInteger.ZERO, HashiAmounts.maximumIncoming(BigInteger.ZERO, valAsset, BigInteger.ONE))
+        val step = BigInteger.valueOf(3_000_000)
+        assertEquals(step, HashiAmounts.maximumIncoming(BigInteger.valueOf(5_999_999), highDecimals, BigInteger.valueOf(3)))
+        assertEquals(BigInteger.ONE, HashiAmounts.incomingSoraAmount(step, highDecimals, BigInteger.valueOf(3)))
+    }
+
+    @Test
+    fun `incoming Max respects u128 before and after precision conversion`() {
+        val limit = BigInteger.ONE.shiftLeft(128).subtract(BigInteger.ONE)
+        val huge = BigInteger.ONE.shiftLeft(256).subtract(BigInteger.ONE)
+        val factor = BigInteger.TEN.pow(38)
+        assertNull(HashiAmounts.incomingSoraAmount(huge.add(BigInteger.ONE), tbcd, huge.add(BigInteger.ONE)))
+        assertEquals(huge, HashiAmounts.maximumIncoming(huge.shiftLeft(1), tbcd, huge))
+        assertEquals(limit.multiply(factor), HashiAmounts.maximumIncoming(huge, tbcd, factor))
+        assertEquals(limit, HashiAmounts.maximumIncoming(huge, valAsset, BigInteger.ONE))
+        val step = BigInteger.TEN.pow(6)
+        assertEquals(limit.divide(step).multiply(step), HashiAmounts.maximumIncoming(huge, highDecimals, BigInteger.ONE))
+        val maxUsdt = HashiAmounts.maximumIncoming(huge, usdt, BigInteger.ONE)
+        assertEquals(limit.divide(BigInteger.TEN.pow(12)), maxUsdt)
+        assertTrue(HashiSoraCalls.isU128(checkNotNull(HashiAmounts.incomingSoraAmount(maxUsdt, usdt, BigInteger.ONE))))
+        assertNull(HashiAmounts.incomingSoraAmount(maxUsdt.add(BigInteger.ONE), usdt, BigInteger.ONE))
+        val over = limit.divide(step).add(BigInteger.ONE).multiply(step)
+        assertNull(HashiAmounts.incomingSoraAmount(over, highDecimals, BigInteger.ONE))
+        assertNull(HashiAmounts.incomingUnits(BigDecimal(over, highDecimals.ethDecimals), highDecimals, BigInteger.ONE))
+    }
+
+    @Test
+    fun `outgoing Max and typed amounts fit u128 and the converted uint256 payout`() {
+        val limit = BigInteger.ONE.shiftLeft(128).subtract(BigInteger.ONE)
+        val wide = HashiBridgeAsset(HashiAssetKind.SIDECHAIN, usdt.assetId, 0, ByteArray(20) { 9 }, 77)
+        assertEquals(BigInteger.ONE, HashiAmounts.maximumOutgoing(limit, wide, BigInteger.ONE))
+        assertEquals(BigInteger.ZERO, HashiAmounts.maximumOutgoing(limit, wide, BigInteger.valueOf(2)))
+        assertEquals(BigInteger.ONE, HashiAmounts.outgoingUnits(BigDecimal.ONE, wide))
+        assertNull(HashiAmounts.outgoingUnits(BigDecimal("2"), wide))
+        assertNull(HashiAmounts.outgoingUnits(BigDecimal.ONE, wide, BigInteger.valueOf(2)))
+        assertEquals(limit, HashiAmounts.maximumOutgoing(limit.add(BigInteger.ONE), valAsset, BigInteger.ONE))
+        assertNull(HashiAmounts.outgoingUnits(BigDecimal(limit.add(BigInteger.ONE), valAsset.soraPrecision), valAsset))
     }
 
     @Test
