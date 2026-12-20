@@ -38,6 +38,7 @@ import jp.co.soramitsu.androidfoundation.testing.MainCoroutineRule
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.account.RecoveryPhrase
 import jp.co.soramitsu.common.account.SoraAccount
+import jp.co.soramitsu.common.io.FileManager
 import jp.co.soramitsu.common.account.WalletRecoveryCapabilityGate
 import jp.co.soramitsu.common.data.WalletPreferenceIntegrity
 import jp.co.soramitsu.common.domain.CardHubType
@@ -164,6 +165,9 @@ class UserRepositoryTest {
     private lateinit var userRepository: UserRepositoryImpl
     private var removalListeners = emptySet<WalletRemovalListener>()
 
+    @MockK
+    lateinit var fileManager: FileManager
+
     private val soraAccount = SoraAccount("a", "n")
 
     @Before
@@ -257,6 +261,7 @@ class UserRepositoryTest {
             runtimeManager,
             userRepositorySr25519Crypto,
             phoneScreenLock,
+            fileManager,
             { removalListeners },
             tairaPolicy = TairaSigningPolicySource { policy },
         )
@@ -1196,6 +1201,7 @@ class UserRepositoryTest {
             runtimeManager,
             userRepositorySr25519Crypto,
             phoneScreenLock,
+            fileManager,
             bridgeTransfersInFlight = WalletBridgeTransfersInFlight { wallets ->
                 asked += wallets
                 inFlight.also { if (it < 0) throw IllegalStateException("HASHI_STORE_UNREADABLE") }
@@ -2000,7 +2006,24 @@ class UserRepositoryTest {
         verifyRemovalNotification(emptySet())
     }
 
-    private suspend fun verifyRemovalNotification(survivors: Set<String>) {
+    @Test fun `cancellation during export cleanup retains the journal until retry`() = runTest {
+        verifyRemovalNotification(emptySet(), interruptCleanup = true)
+    }
+
+    @Test fun `an inaccessible single export does not block batch cleanup or removal`() = runTest {
+        verifyRemovalNotification(emptySet(), inaccessible = true)
+    }
+
+    @Test fun `recovery does not clear exports for targets still listed on this phone`() = runTest {
+        verifyRemovalNotification(setOf("selected", "forgotten"), stillListed = true)
+    }
+
+    private suspend fun verifyRemovalNotification(
+        survivors: Set<String>,
+        interruptCleanup: Boolean = false,
+        inaccessible: Boolean = false,
+        stillListed: Boolean = false,
+    ) {
         val targets = setOf("forgotten")
         val forgetAll = survivors.isEmpty()
         val selectedAfter = survivors.firstOrNull().orEmpty()
@@ -2034,6 +2057,17 @@ class UserRepositoryTest {
         coEvery { accountDao.getAccounts() } returns survivors.map { SoraAccountLocal(it, it) }
         var preferenceCommits = 0
         val notifications = mutableListOf<Set<String>>()
+        val deleted = mutableListOf<String>()
+        val expected = listOf("forgotten.json", "batch_exported_sora_accounts.json")
+        every { fileManager.deleteExternalCacheFile(any()) } answers {
+            val name = firstArg<String>()
+            assertTrue(active != null)
+            assertEquals(notifications.size, preferenceCommits)
+            deleted += name
+            if (interruptCleanup && deleted.size == 1) throw CancellationException("stopped during cleanup")
+            if (inaccessible && name == "forgotten.json") throw SecurityException("cache unavailable")
+            true
+        }
         coEvery {
             credentialsDatasource.commitWalletDeletionPreferences(
                 targets, selectedAfter, forgetAll, forgetAll, operation.beforePreferencesHash, operation.afterPreferencesHash,
@@ -2048,16 +2082,27 @@ class UserRepositoryTest {
         })
         coEvery { walletIdentityDao.deleteDeletionOperation(operation.operationId) } answers {
             assertEquals(survivors, notifications.last())
+            if (stillListed) assertTrue(deleted.isEmpty()) else assertEquals(expected, deleted.takeLast(2))
             if (!forgetAll && notifications.size == 1) throw CancellationException("interrupted before journal removal")
             active = null
             1
         }
-        if (!forgetAll) {
+        val retry = !forgetAll || interruptCleanup
+        if (retry) {
             assertTrue(runCatching { userRepository.resumePendingWalletDeletion() }.exceptionOrNull() is CancellationException)
             assertEquals(listOf(survivors), notifications)
+            assertTrue(active != null)
+            val firstPass = when {
+                stillListed -> emptyList()
+                interruptCleanup -> expected.take(1)
+                else -> expected
+            }
+            assertEquals(firstPass, deleted)
         }
+        val previous = deleted.toList()
         userRepository.resumePendingWalletDeletion()
-        assertEquals(if (forgetAll) listOf(survivors) else listOf(survivors, survivors), notifications)
+        assertEquals(if (stillListed) emptyList() else previous + expected, deleted)
+        assertEquals(if (retry) listOf(survivors, survivors) else listOf(survivors), notifications)
         assertEquals(null, active)
     }
 

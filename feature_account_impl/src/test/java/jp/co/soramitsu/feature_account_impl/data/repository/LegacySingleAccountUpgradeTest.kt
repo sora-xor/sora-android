@@ -104,7 +104,7 @@ class LegacySingleAccountUpgradeTest {
             }
         }
         val repository = UserRepositoryImpl(user, credentials, db, coroutineManager,
-            mockk(), runtime, crypto, PhoneScreenLock({ false }, { 0L }))
+            mockk(), runtime, crypto, PhoneScreenLock({ false }, { 0L }), mockk())
         val result = runCatching { repository.getCurSoraAccount() }
         if (validSignature && scopedCopy != ScopedCopy.ANOTHER_KEY) {
             assertTrue(result.exceptionOrNull()?.toString(), result.isSuccess)

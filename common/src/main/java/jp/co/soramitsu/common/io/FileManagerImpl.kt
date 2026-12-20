@@ -35,6 +35,7 @@ import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
+import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
 import jp.co.soramitsu.common.domain.OptionsProvider
 
@@ -59,9 +60,9 @@ class FileManagerImpl(private val context: Context) : FileManager {
     /**
      * /sdcard/Android/data/{package}/cache/
      */
-    private val externalCacheDir: String by lazy {
-        context.externalCacheDir?.absolutePath ?: internalCacheDir
-    }
+    // A temporary outage must not pin all later cleanup to the fallback.
+    private val externalCacheDir: String
+        get() = context.externalCacheDir?.absolutePath ?: internalCacheDir
 
     /**
      * ONLY in debug mode
@@ -351,28 +352,52 @@ class FileManagerImpl(private val context: Context) : FileManager {
         fileName: String,
         body: String
     ): Uri {
-        return File(externalCacheDir, fileName).let {
-            if (it.exists()) {
-                it.delete()
-            }
-
-            it.createNewFile()
-            it.appendText(body)
-            FileProvider.getUriForFile(context, OptionsProvider.fileProviderAuthority, it)
-        }
+        val file = writeSharedText(File(externalCacheDir), fileName, body)
+        return FileProvider.getUriForFile(context, OptionsProvider.fileProviderAuthority, file)
     }
 
-    override fun deleteExternalCacheFile(fileName: String): Boolean {
-        require(fileName.isNotBlank() && fileName == File(fileName).name) {
-            "INVALID_EXTERNAL_CACHE_FILE_NAME"
+    override fun deleteExternalCacheFile(fileName: String): Boolean =
+        deleteSharedCopies(internalCacheDir, { externalCacheDir }) { directory ->
+            deleteSharedText(File(directory), fileName)
         }
-        val path = File(externalCacheDir, fileName).toPath()
-        if (
-            !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) ||
-            Files.isSymbolicLink(path)
-        ) {
-            return false
-        }
-        return Files.deleteIfExists(path)
+}
+
+// A previous launch may have used the internal fallback. A failure there
+// must not prevent a cleanup attempt in the current external directory.
+internal inline fun deleteSharedCopies(
+    fallback: String,
+    currentDirectory: () -> String,
+    delete: (String) -> Boolean,
+): Boolean {
+    val internal: Boolean
+    val external: Boolean
+    try {
+        internal = delete(fallback)
+    } finally {
+        val current = currentDirectory()
+        external = current != fallback && delete(current)
     }
+    return internal || external
+}
+
+private fun sharedTextFile(directory: File, fileName: String): File {
+    require(fileName.isNotBlank() && fileName != "." && fileName != ".." && fileName == File(fileName).name) {
+        "INVALID_EXTERNAL_CACHE_FILE_NAME"
+    }
+    return File(directory, fileName)
+}
+
+internal fun writeSharedText(directory: File, fileName: String, body: String): File {
+    val target = sharedTextFile(directory, fileName)
+    val path = target.toPath()
+    if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) Files.delete(path)
+    // Never append a new backup to an entry that could not be removed.
+    Files.write(path, body.toByteArray(Charsets.UTF_8), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+    return target
+}
+
+internal fun deleteSharedText(directory: File, fileName: String): Boolean {
+    val path = sharedTextFile(directory, fileName).toPath()
+    if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return false
+    return Files.deleteIfExists(path)
 }

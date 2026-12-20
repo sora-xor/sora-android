@@ -33,6 +33,7 @@ import javax.inject.Singleton
 import jp.co.soramitsu.androidfoundation.coroutine.CoroutineManager
 import jp.co.soramitsu.common.data.EncryptedPreferences
 import jp.co.soramitsu.common.data.SoraPreferences
+import jp.co.soramitsu.common.io.FileManager
 import jp.co.soramitsu.common.nexus.NexusToriiClient
 import jp.co.soramitsu.common.resourses.LanguagesHolder
 import jp.co.soramitsu.core_db.AppDatabase
@@ -63,6 +64,7 @@ class AccountFeatureModule {
         sora2AddressCodec: Sora2AddressCodec,
         userRepositorySr25519Crypto: UserRepositorySr25519Crypto,
         phoneScreenLock: PhoneScreenLock,
+        fileManager: FileManager,
         removalListeners: Provider<Set<@JvmSuppressWildcards WalletRemovalListener>>,
         bridgeTransfersInFlight: WalletBridgeTransfersInFlight,
         torii: NexusToriiClient,
@@ -76,6 +78,7 @@ class AccountFeatureModule {
             sora2AddressCodec,
             userRepositorySr25519Crypto,
             phoneScreenLock,
+            fileManager,
             removalListeners,
             bridgeTransfersInFlight,
             torii,
@@ -90,7 +93,8 @@ class AccountFeatureModule {
     fun providePhoneScreenLock(@ApplicationContext context: Context): PhoneScreenLock =
         PhoneScreenLock(
             deviceSecure = {
-                context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
+                // No service means the lock state is unknown. Only Keyguard can report false.
+                checkNotNull(context.getSystemService(KeyguardManager::class.java)).isDeviceSecure
             },
             elapsedMillis = SystemClock::elapsedRealtime,
         )

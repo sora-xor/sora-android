@@ -48,7 +48,7 @@ class CredentialInspectionTest {
         val credentials = object : CredentialsDatasource by source {
             override suspend fun isExplicitWatchOnly(suffixAddress: String): Boolean = throw InspectionComplete()
         }
-        val repository = UserRepositoryImpl(mockk(), credentials, db, coroutines, mockk(), codec, mockk(), mockk())
+        val repository = UserRepositoryImpl(mockk(), credentials, db, coroutines, mockk(), codec, mockk(), mockk(), mockk())
         return runCatching { repository.insertSoraAccount(account, true) }.exceptionOrNull()
     }
 

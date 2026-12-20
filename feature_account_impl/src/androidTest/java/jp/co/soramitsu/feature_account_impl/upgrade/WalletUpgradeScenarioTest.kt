@@ -3514,6 +3514,7 @@ class WalletUpgradeScenarioTest {
                 codec,
                 UserRepositorySr25519Crypto(),
                 PhoneScreenLock({ false }, { 0L }),
+                mockk(relaxed = true),
             )
         }
         private val migrationManager by lazy {

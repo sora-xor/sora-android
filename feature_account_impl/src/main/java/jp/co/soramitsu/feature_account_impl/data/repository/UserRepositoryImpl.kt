@@ -28,6 +28,7 @@ import jp.co.soramitsu.common.account.Sora2AddressCodec
 import jp.co.soramitsu.common.account.WalletMutationCoordinator
 import jp.co.soramitsu.common.account.WalletRecoveryCapabilityGate
 import jp.co.soramitsu.common.domain.CardHubType
+import jp.co.soramitsu.common.io.FileManager
 import jp.co.soramitsu.common.nexus.NexusKeyAlgorithm
 import jp.co.soramitsu.common.nexus.TairaSigningPolicy
 import jp.co.soramitsu.common.nexus.TairaSigningPolicySource
@@ -73,6 +74,7 @@ import jp.co.soramitsu.feature_account_api.domain.model.WalletDeletionPreview
 import jp.co.soramitsu.feature_account_api.domain.model.WalletDeletionResult
 import jp.co.soramitsu.feature_account_api.domain.model.WalletDeletionScope
 import jp.co.soramitsu.feature_account_api.domain.model.WalletDeletionTarget
+import jp.co.soramitsu.feature_account_api.domain.model.WalletJsonExport
 import jp.co.soramitsu.feature_account_api.domain.model.WalletMutationSnapshot
 import jp.co.soramitsu.feature_account_impl.domain.keys.BackupMatch
 import jp.co.soramitsu.feature_account_impl.domain.keys.NexusChildAccounts
@@ -102,6 +104,8 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -142,6 +146,7 @@ class UserRepositoryImpl(
     private val sora2AddressCodec: Sora2AddressCodec,
     private val userRepositorySr25519Crypto: UserRepositorySr25519Crypto,
     private val phoneScreenLock: PhoneScreenLock,
+    private val fileManager: FileManager,
     private val removalListeners: Provider<Set<@JvmSuppressWildcards WalletRemovalListener>> = Provider { emptySet() },
     private val bridgeTransfersInFlight: WalletBridgeTransfersInFlight = WalletBridgeTransfersInFlight { 0 },
     private val tairaPolicy: TairaSigningPolicySource = TairaSigningPolicySource { error(TairaSigningPolicy.UNAVAILABLE) },
@@ -1507,10 +1512,8 @@ class UserRepositoryImpl(
     ) {
         // Invalidate cached writers before the final preference edit and selection publication.
         val listeners = removalListeners.get()
-        if (listeners.isNotEmpty()) {
-            val remainingIds = walletAccounts().mapTo(mutableSetOf(), SoraAccountLocal::substrateAddress)
-            for (listener in listeners) listener.walletsRemoved(remainingIds)
-        }
+        val remainingIds = walletAccounts().mapTo(mutableSetOf(), SoraAccountLocal::substrateAddress)
+        for (listener in listeners) listener.walletsRemoved(remainingIds.toSet())
         // Reapplying the atomic edit makes a crash after DataStore publication but before the
         // Room phase update or journal deletion deterministic and idempotent.
         commitDeletionPreferences(
@@ -1531,10 +1534,28 @@ class UserRepositoryImpl(
                         "WALLET_DELETION_REPLACEMENT_MISSING"
                     )
             }
+        // Keep the journal until cleanup has run. A cancellation or process stop retries
+        // the same names on recovery, before another export can acquire the wallet lock.
+        deleteJsonExportsOfRemoved(targets - remainingIds)
         deletionRequire(
             db.walletIdentityDao().deleteDeletionOperation(operation.operationId) == 1,
             "WALLET_DELETION_COMPLETION_MISMATCH",
         )
+    }
+
+    private suspend fun deleteJsonExportsOfRemoved(removed: Set<String>) {
+        if (removed.isEmpty()) return
+        withContext(Dispatchers.IO) {
+            WalletJsonExport.fileNamesHolding(removed).forEach { name ->
+                try {
+                    fileManager.deleteExternalCacheFile(name)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    // Cache cleanup is best effort. Still attempt every other export.
+                }
+            }
+        }
     }
 
     private suspend fun walletDeletionSnapshotHash(

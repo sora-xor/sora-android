@@ -329,7 +329,7 @@ class MigrationManagerProductionPathQualificationTest {
             val journalBefore = database.walletIdentityDao().getMigrationJournal(WalletMigrationIds.NETWORK_ACCOUNTS_V1)
             val userRepository = UserRepositoryImpl(userDatasource, credentialsDatasource, database,
                 coroutineManager, LanguagesHolder(), codec, UserRepositorySr25519Crypto(),
-                PhoneScreenLock({ false }, { 0L }))
+                PhoneScreenLock({ false }, { 0L }), mockk(relaxed = true))
             awaitRepositoryInitialization(repositoryJob, initializationFailure)
             assertNull(initializationFailure.get())
             assertEquals(SoraAccount(PINNED_TWELVE_WORD_ADDRESS, PRE_MULTIACCOUNT_NAME), userRepository.getCurSoraAccount())
@@ -580,6 +580,7 @@ class MigrationManagerProductionPathQualificationTest {
                 sora2AddressCodec = sora2AddressCodec,
                 userRepositorySr25519Crypto = UserRepositorySr25519Crypto(),
                 phoneScreenLock = PhoneScreenLock({ false }, { 0L }),
+                fileManager = mockk(relaxed = true),
             )
             verify(exactly = 1) { coroutineManager.applicationScope }
             awaitRepositoryInitialization(

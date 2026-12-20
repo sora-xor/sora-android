@@ -40,6 +40,7 @@ import io.mockk.junit4.MockKRule
 import io.mockk.mockk
 import jp.co.soramitsu.androidfoundation.testing.MainCoroutineRule
 import jp.co.soramitsu.common.account.SoraAccount
+import jp.co.soramitsu.common.account.WalletMutationCoordinator
 import jp.co.soramitsu.common.io.FileManager
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsRepository
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserRepository
@@ -48,6 +49,9 @@ import jp.co.soramitsu.feature_wallet_api.domain.interfaces.WalletRepository
 import jp.co.soramitsu.sora.substrate.runtime.RuntimeManager
 import jp.co.soramitsu.xsubstrate.encrypt.keypair.substrate.Sr25519Keypair
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -1448,6 +1452,52 @@ class MultiaccountInteractorTest {
         coEvery { credentialsRepository.retrieveKeyPair(soraAccount) } returns keypair
         val result = multiaccountInteractor.getKeypair(address)
         assertEquals(keypair, result)
+    }
+
+    @Test
+    fun `empty selection never overwrites an existing batch export`() = runTest {
+        val error = runCatching { multiaccountInteractor.getJsonFileUri(emptyList(), "password") }.exceptionOrNull()
+        assertTrue(error is IllegalArgumentException)
+        coVerify(exactly = 0) { fileManager.writeExternalCacheText(any(), any()) }
+    }
+
+    @Test
+    fun `the export filename follows the encoded accounts across a caller edit`() = runTest {
+        val selection = mutableListOf("chosen")
+        val chosen = SoraAccount("chosen", "Account")
+        coEvery { userRepository.getSoraAccount("chosen") } returns chosen
+        coEvery { credentialsRepository.generateJson(listOf(chosen), "password") } answers {
+            selection[0] = "other"
+            "encrypted"
+        }
+        multiaccountInteractor.getJsonFileUri(selection, "password")
+        coVerify { fileManager.writeExternalCacheText("chosen.json", "encrypted") }
+    }
+
+    @Test
+    fun `removal cannot finish between export encoding and cache publication`() = runTest {
+        val chosen = SoraAccount("chosen", "Account")
+        val encoding = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        coEvery { userRepository.getSoraAccount("chosen") } returns chosen
+        coEvery { credentialsRepository.generateJson(listOf(chosen), "password") } coAnswers {
+            encoding.complete(Unit)
+            release.await()
+            "encrypted"
+        }
+        val published = CompletableDeferred<Unit>()
+        coEvery { fileManager.writeExternalCacheText("chosen.json", "encrypted") } answers {
+            published.complete(Unit)
+            uri
+        }
+        val export = async { multiaccountInteractor.getJsonFileUri(listOf("chosen"), "password") }
+        encoding.await()
+        val removal = async(start = CoroutineStart.UNDISPATCHED) {
+            WalletMutationCoordinator.withLock { published.isCompleted }
+        }
+        release.complete(Unit)
+        export.await()
+        assertTrue(removal.await())
     }
 
     @Test

@@ -778,25 +778,33 @@ class MultiaccountInteractor @Inject constructor(
      * every chosen account or it is not made: one account ends in `ACCOUNT_KEYS_NOT_EXPORTABLE`,
      * several in [AccountsNotExportableException], which names the accounts to leave out.
      */
-    suspend fun getJsonFileUri(addresses: List<String>, password: String): Uri = keyWork {
-        val accounts = addresses.map { userRepository.getSoraAccount(it) }
+    suspend fun getJsonFileUri(addresses: List<String>, password: String): Uri {
+        val selected = addresses.toList()
+        require(selected.isNotEmpty()) { "NO_ACCOUNTS_SELECTED" }
+        return keyWork {
+            // Serialize lookup through publication with removal, including a resumed removal.
+            WalletMutationCoordinator.withLock {
+                val accounts = selected.map { userRepository.getSoraAccount(it) }
 
-        val json = try {
-            credentialsRepository.generateJson(accounts, password)
-        } catch (error: SoraException) {
-            if (
-                accounts.size > 1 &&
-                error.errorResponseCode == ResponseCode.ACCOUNT_KEYS_NOT_EXPORTABLE
-            ) {
-                // Which ones: asked only now that the export was refused. Reads only.
-                val refused = accounts.filterNot {
-                    credentialsRepository.retrieveBackupMaterial(it).canSign
+                val json = try {
+                    credentialsRepository.generateJson(accounts, password)
+                } catch (error: SoraException) {
+                    if (
+                        accounts.size > 1 &&
+                        error.errorResponseCode == ResponseCode.ACCOUNT_KEYS_NOT_EXPORTABLE
+                    ) {
+                        // Which ones: asked only now that the export was refused. Reads only.
+                        val refused = accounts.filterNot {
+                            credentialsRepository.retrieveBackupMaterial(it).canSign
+                        }
+                        if (refused.isNotEmpty()) throw AccountsNotExportableException(refused)
+                    }
+                    throw error
                 }
-                if (refused.isNotEmpty()) throw AccountsNotExportableException(refused)
+                val fileName = WalletJsonExport.fileName(accounts.map { it.substrateAddress })
+                fileManager.writeExternalCacheText(fileName, json)
             }
-            throw error
         }
-        fileManager.writeExternalCacheText(WalletJsonExport.fileName(addresses), json)
     }
 
     suspend fun generateSubstrateJsonString(accounts: List<SoraAccount>, password: String) =
