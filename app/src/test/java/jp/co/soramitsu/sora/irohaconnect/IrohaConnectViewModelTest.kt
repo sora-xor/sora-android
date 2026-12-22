@@ -7,6 +7,7 @@ import jp.co.soramitsu.common.account.SoraAccount
 import jp.co.soramitsu.common.irohaconnect.*
 import jp.co.soramitsu.common.nexus.IrohaKeyDerivation
 import jp.co.soramitsu.common.nexus.NexusNetworks
+import jp.co.soramitsu.common.nexus.TairaTestnetContract
 import jp.co.soramitsu.core_db.AppDatabase
 import jp.co.soramitsu.core_db.dao.WalletIdentityDao
 import jp.co.soramitsu.core_db.model.*
@@ -49,7 +50,7 @@ class IrohaConnectViewModelTest {
         derived = IrohaKeyDerivation.derive(mnemonic, NexusNetworks.taira)
         appKeys = IrohaConnectCrypto.ephemeralX25519()
         val nonce = ByteArray(16) { (it + 1).toByte() }
-        val networkID = "hash:82531CE8EAE8BFF6BEECA4698BFD13A3BC8BEC5F0EE0D23D428C97FC17AB0F3B#3E94"
+        val networkID = TairaTestnetContract.NETWORK_LITERAL
         val sid = IrohaConnectCrypto.blake2b256("iroha-connect|sid|".toByteArray() + IrohaNetworkId.parse(networkID) + appKeys.publicKey + nonce)
         fun q(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
         uri = "irohaconnect://connect?sid=${IrohaConnectEncoding.base64Url(sid)}&network_id=${q(networkID)}" +
@@ -78,6 +79,7 @@ class IrohaConnectViewModelTest {
         coEvery { user.retrievePin() } returns "123456"
         coEvery { user.retrievePinTriesUsed() } answers { tries }
         coEvery { user.retrieveTimerStartedTimestamp() } answers { timer }
+        coEvery { user.retrieveTimerStartedElapsed() } returns -1L
         coEvery { user.savePinTriesUsed(any()) } coAnswers { tries = firstArg() }
         coEvery { user.saveTimerStartedTimestamp(any()) } coAnswers { timer = firstArg() }
         coEvery { user.resetTriesUsed() } coAnswers { tries = 0 }

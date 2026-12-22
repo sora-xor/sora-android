@@ -589,7 +589,9 @@ class AssetsRepositoryImpl @Inject constructor(
                 } ?: local.free)
             }
         }
-        db.assetDao().insertAssets(updated)
+        // Without new balances only the missing rows are added: [locals] may be older than what a
+        // refresh saved meanwhile.
+        if (updateBalance) db.assetDao().saveBalances(updated) else db.assetDao().insertMissingAssets(updated)
         return updated
     }
 

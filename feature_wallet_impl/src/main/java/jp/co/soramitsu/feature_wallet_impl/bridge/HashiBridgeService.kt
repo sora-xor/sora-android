@@ -660,12 +660,9 @@ class HashiBridgeService(
         )
         val requestHash = EthHex.decodeFixed(checkNotNull(record.requestHash), 32)
         val request = sora.approvedRequest(requestHash) ?: throw HashiRefusal(HashiRefusal.Reason.NOT_READY)
-        // SORA converted the amount at the denomination of the block that took the transfer. An
-        // approval of exactly the Ethereum amount the person confirmed (saved with the transfer)
-        // stays claimable after the denomination changes (and needs no denomination read); any
-        // other amount must match today's.
-        val expected = record.ethUnits.takeIf { it == request.amount }
-            ?: HashiAmounts.expectedEthAmount(record.soraUnits, asset, sora.denominationFactor(asset.assetId))
+        val expected = HashiClaimPlanner.expectedAmount(record.assetId, request.amount, record.ethUnits) {
+            HashiAmounts.expectedEthAmount(record.soraUnits, asset, sora.denominationFactor(asset.assetId))
+        }
         return try {
             HashiClaimPlanner.plan(asset, request, parseAddress(record.recipient), expected)
         } catch (mismatch: HashiClaimAmountMismatchException) {
@@ -690,27 +687,44 @@ class HashiBridgeService(
             ?: throw HashiRefusal(HashiRefusal.Reason.AMOUNT_INVALID)
         requireIncomingAccepted(asset, soraAmount)
         val ethBalance = ethereum.balance(from)
-        val baseFee = ethereum.baseFee()
-        val priority = ethereum.priorityFee()
-        var gas = BigInteger.ZERO
+        val destination = account.substrateAddress.toAccountId()
         var needsApproveZero = false
         var needsApprove = false
-        if (asset.isNativeEther) {
-            gas = etherDepositGas(from, ethAmount, account.substrateAddress.toAccountId())
-            val fees = HashiEthereumPolicy.fees(baseFee, priority, gas)
+        val cost = if (asset.isNativeEther) {
+            val fees = HashiEthereumPolicy.fees(ethereum.baseFee(), ethereum.priorityFee(), etherDepositGas(from, ethAmount, destination))
             if (ethBalance < ethAmount.add(fees.maximumCost)) throw HashiRefusal(HashiRefusal.Reason.INSUFFICIENT_BALANCE)
+            fees.maximumCost
         } else {
             if (ethereum.tokenBalance(asset.ethToken, from) < ethAmount) throw HashiRefusal(HashiRefusal.Reason.INSUFFICIENT_BALANCE)
             val allowance = ethereum.allowance(asset.ethToken, from, HashiBridgeContract.bridge)
             needsApprove = allowance < ethAmount
             needsApproveZero = needsApprove && allowance.signum() > 0
-            if (needsApproveZero) gas = gas.add(HashiBridgeContract.GAS_APPROVE)
-            if (needsApprove) gas = gas.add(HashiBridgeContract.GAS_APPROVE)
-            gas = gas.add(HashiBridgeContract.GAS_SEND_ERC20_TO_SIDECHAIN)
+            tokenDepositFees(from, asset.ethToken, ethAmount, destination, allowance).maximumCost
         }
-        val estimate = HashiEthereumPolicy.fees(baseFee, priority, gas).maximumCost
-        if (ethBalance < estimate) throw HashiRefusal(HashiRefusal.Reason.INSUFFICIENT_ETH_FOR_GAS)
-        return IncomingQuote(asset, ethAmount, soraAmount, needsApproveZero, needsApprove, estimate)
+        if (ethBalance < cost) throw HashiRefusal(HashiRefusal.Reason.INSUFFICIENT_ETH_FOR_GAS)
+        return IncomingQuote(asset, ethAmount, soraAmount, needsApproveZero, needsApprove, cost)
+    }
+
+    /**
+     * What the steps a token deposit still needs under [allowance] can cost at most. The deposit alone is
+     * estimated now, so a refusal shows before the PIN. After an approval it can only be bounded
+     * ([HashiEthereumPolicy.feesWithApprovals]): too low a figure would let the approval be paid for and
+     * then refuse the deposit.
+     */
+    private suspend fun tokenDepositFees(
+        from: ByteArray,
+        token: ByteArray,
+        amount: BigInteger,
+        destination: ByteArray,
+        allowance: BigInteger,
+    ): EthFees {
+        if (allowance >= amount) {
+            return fees(from, HashiBridgeContract.bridge, HashiBridgeCalls.sendErc20ToSidechain(destination, amount, token), BigInteger.ZERO)
+        }
+        val reset = allowance.signum() > 0
+        val first = HashiBridgeCalls.approve(HashiBridgeContract.bridge, if (reset) BigInteger.ZERO else amount)
+        val approval = estimate(from, token, first, BigInteger.ZERO)
+        return HashiEthereumPolicy.feesWithApprovals(ethereum.baseFee(), ethereum.priorityFee(), if (reset) 2 else 1, approval)
     }
 
     /**
@@ -819,30 +833,20 @@ class HashiBridgeService(
         val asset = requireIncomingStillCredited(record)
         val from = parseAddress(record.ethAccount)
         requireNoOpenEthereumStep(record.ethAccount)
-        val baseFee = ethereum.baseFee()
-        val priority = ethereum.priorityFee()
         val balance = ethereum.balance(from)
         val destination = EthHex.decodeFixed(record.recipient, 32)
         var needsApprove = false
         var needsApproveZero = false
         val cost = if (asset.isNativeEther) {
-            val fees = HashiEthereumPolicy.fees(baseFee, priority, etherDepositGas(from, record.ethUnits, destination))
+            val fees = HashiEthereumPolicy.fees(ethereum.baseFee(), ethereum.priorityFee(), etherDepositGas(from, record.ethUnits, destination))
             if (balance < record.ethUnits.add(fees.maximumCost)) throw HashiRefusal(HashiRefusal.Reason.INSUFFICIENT_BALANCE)
             fees.maximumCost
         } else {
             if (ethereum.tokenBalance(asset.ethToken, from) < record.ethUnits) throw HashiRefusal(HashiRefusal.Reason.INSUFFICIENT_BALANCE)
             val allowance = ethereum.allowance(asset.ethToken, from, HashiBridgeContract.bridge)
-            if (allowance >= record.ethUnits) {
-                // Only the deposit is left and the chain can price it now (a revert shows here).
-                fees(from, HashiBridgeContract.bridge, HashiBridgeCalls.sendErc20ToSidechain(destination, record.ethUnits, asset.ethToken), BigInteger.ZERO)
-                    .maximumCost
-            } else {
-                needsApprove = true
-                needsApproveZero = allowance.signum() > 0
-                var gas = HashiBridgeContract.GAS_APPROVE.add(HashiBridgeContract.GAS_SEND_ERC20_TO_SIDECHAIN)
-                if (allowance.signum() > 0) gas = gas.add(HashiBridgeContract.GAS_APPROVE)
-                HashiEthereumPolicy.fees(baseFee, priority, gas).maximumCost
-            }
+            needsApprove = allowance < record.ethUnits
+            needsApproveZero = needsApprove && allowance.signum() > 0
+            tokenDepositFees(from, asset.ethToken, record.ethUnits, destination, allowance).maximumCost
         }
         if (balance < cost) throw HashiRefusal(HashiRefusal.Reason.INSUFFICIENT_ETH_FOR_GAS)
         return IncomingStepsQuote(cost, record.signedHashes, record.confirmations, needsApproveZero, needsApprove)
@@ -995,11 +999,18 @@ class HashiBridgeService(
                 )
             }
             val intent = if (allowance.signum() > 0) HashiEthIntent.APPROVE_ZERO else HashiEthIntent.APPROVE
-            if (record.step(intent)?.state == HashiEthStepState.CONFIRMED && !approveAgain) {
+            val mined = record.step(intent)?.state == HashiEthStepState.CONFIRMED
+            if (mined && !approveAgain) {
                 // This approval is mined but the node that answered does not show its allowance
                 // yet (endpoints can be a block apart). Read again before concluding anything.
                 allowanceReads += 1
-                if (allowanceReads > MAX_ALLOWANCE_READS) {
+                if (allowanceReads <= MAX_ALLOWANCE_READS) {
+                    delay(pollIntervalMillis)
+                    return@repeat
+                }
+                // One of an earlier confirmation that is no longer there: another deposit of the
+                // token used it, or it was withdrawn. The sheet named it again, so it is signed again.
+                if (intent !in allowed) {
                     // Onto the transfer as saved now: a step the monitor found meanwhile stays.
                     return transition(record) { current ->
                         if (current.state.isFinal || current.ethSteps.any { it.state.isOpen }) {
@@ -1009,8 +1020,6 @@ class HashiBridgeService(
                         }
                     }
                 }
-                delay(pollIntervalMillis)
-                return@repeat
             }
             if (intent !in allowed) throw HashiRefusal(HashiRefusal.Reason.COST_CHANGED, "APPROVAL_NOT_ON_SHEET")
             allowed -= intent
@@ -1023,7 +1032,7 @@ class HashiBridgeService(
                 account, record, intent, asset.ethToken, BigInteger.ZERO,
                 HashiBridgeCalls.approve(HashiBridgeContract.bridge, approved), null,
                 if (intent == HashiEthIntent.APPROVE_ZERO) HashiTransferState.APPROVE_ZERO_SUBMITTED else HashiTransferState.APPROVE_SUBMITTED,
-                repeatConfirmed = approveAgain,
+                repeatConfirmed = approveAgain || mined,
             )
             approveAgain = false
             allowanceReads = 0
@@ -1064,20 +1073,23 @@ class HashiBridgeService(
 
     /** The fees of the call at today's prices, and the base fee they were made from. */
     private suspend fun feesNow(from: ByteArray, to: ByteArray, data: ByteArray, value: BigInteger): Pair<EthFees, BigInteger> {
-        val estimate = try {
-            ethereum.estimateGas(from, to, data, value)
-        } catch (revert: EthCallRevertedException) {
-            throw HashiRefusal(HashiRefusal.Reason.CALL_REVERTED, revert.reason)
-        } catch (error: HashiRpcErrorException) {
-            // The node cannot price the call because the account lacks the Ether for it: that is
-            // what the person is told, not "could not read".
-            if (error.message.contains("insufficient funds", ignoreCase = true)) {
-                throw HashiRefusal(HashiRefusal.Reason.INSUFFICIENT_ETH_FOR_GAS)
-            }
-            throw error
-        }
+        val estimate = estimate(from, to, data, value)
         val baseFee = ethereum.baseFee()
         return HashiEthereumPolicy.fees(baseFee, ethereum.priorityFee(), estimate) to baseFee
+    }
+
+    /** The gas of the call as the chain estimates it now. */
+    private suspend fun estimate(from: ByteArray, to: ByteArray, data: ByteArray, value: BigInteger): BigInteger = try {
+        ethereum.estimateGas(from, to, data, value)
+    } catch (revert: EthCallRevertedException) {
+        throw HashiRefusal(HashiRefusal.Reason.CALL_REVERTED, revert.reason)
+    } catch (error: HashiRpcErrorException) {
+        // The node cannot price the call because the account lacks the Ether for it: that is
+        // what the person is told, not "could not read".
+        if (error.message.contains("insufficient funds", ignoreCase = true)) {
+            throw HashiRefusal(HashiRefusal.Reason.INSUFFICIENT_ETH_FOR_GAS)
+        }
+        throw error
     }
 
     private suspend fun signAndBroadcast(
@@ -2186,7 +2198,8 @@ class HashiBridgeService(
         val ASSET_SELECTOR = EthAbi.selector("receiveBySidechainAssetId(bytes32,uint256,address,address,bytes32,uint8[],bytes32[],bytes32[])")
 
         const val MAX_WAIT_POLLS = 150
-        const val MAX_INCOMING_ROUNDS = 16
+        // For each of two approvals: MAX_ALLOWANCE_READS waits and its signature. Then the waits again and the deposit.
+        const val MAX_INCOMING_ROUNDS = 18
         const val MAX_ALLOWANCE_READS = 5
         /** Ten minutes: an endpoint whose transaction index lags must not make a mined step look replaced. */
         const val REPLACED_AFTER_MILLIS = 10 * 60_000L

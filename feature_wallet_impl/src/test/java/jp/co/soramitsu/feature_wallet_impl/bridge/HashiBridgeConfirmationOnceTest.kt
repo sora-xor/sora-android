@@ -230,6 +230,46 @@ class HashiBridgeConfirmationOnceTest {
     }
 
     @Test
+    fun `a TBCD withdrawal pays what SORA approved, however often the denomination changed since`() = runBlocking {
+        val id = HashiBridgeContract.TBCD_ASSET_ID
+        val token = ByteArray(20) { 0x12 }
+        ethereum.sidechainTokens[id] = token
+        ethereum.decimals[EthHex.encode(token)] = 18
+        val one = BigInteger.TEN.pow(18)
+        sora.factors[id] = BigInteger.TWO
+        sora.requestHash = requestHash
+        val sent = service.sendOutgoing(testAccount, service.quoteOutgoing(testAccount, id, BigDecimal.ONE, recipient), "TBCD")
+        assertEquals(one * BigInteger.TWO, sent.ethUnits)
+        // SORA took the transfer at three, and the denomination is ten by now: the approval is
+        // neither the confirmed amount nor today's, and the contract never pays another one.
+        val approved = one * BigInteger.valueOf(3)
+        fun approveTbcd(amount: BigInteger) {
+            sora.approved[EthHex.encode(requestHash)] = HashiApprovedRequest(
+                currency = HashiCurrency.AssetId(EthHex.decode(id)),
+                amount = amount,
+                to = EthHex.decode(recipient),
+                from = testAccount.substrateAddress.toAccountId().copyOf(20),
+                txHash = requestHash,
+                signatures = listOf(HashiPeerSignature(ByteArray(32) { 1 }, ByteArray(32) { 2 }, 0)),
+            )
+        }
+        sora.factors[id] = BigInteger.TEN
+        sora.status(requestHash, HashiRequestStatus.APPROVALS_READY)
+        // An approval of nothing pays nothing: not worth the gas.
+        approveTbcd(BigInteger.ZERO)
+        assertEquals(HashiTransferState.READY_TO_CLAIM, service.refresh(testAccount, sent.id)!!.state)
+        assertEquals(HashiRefusal.Reason.AMOUNT_MISMATCH, refusal { service.quoteClaim(testAccount, sent.id) })
+
+        approveTbcd(approved)
+        val quote = service.quoteClaim(testAccount, sent.id)
+        assertEquals("the sheet shows the amount that is paid", approved, quote.claim.amount)
+        val claimed = service.sendClaim(testAccount, sent.id, quote)
+        assertEquals(HashiTransferState.CLAIM_SUBMITTED, claimed.state)
+        assertEquals(null, claimed.approvedAmountMismatch)
+        assertEquals(1, ethereum.sent.distinct().size)
+    }
+
+    @Test
     fun `a refusal because the bridge status could not be read says so`() {
         val texts = HashiTexts(mockk<ResourceManager> { every { getString(any()) } answers { "s${firstArg<Int>()}" } }, NumbersFormatter())
         val paused = "s${jp.co.soramitsu.common.R.string.hashi_bridge_paused}"

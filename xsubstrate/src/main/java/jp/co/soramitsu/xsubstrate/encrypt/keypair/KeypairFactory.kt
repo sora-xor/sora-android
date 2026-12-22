@@ -12,4 +12,7 @@ internal interface KeypairFactory<K : Keypair> {
         parent: K,
         junction: Junction,
     ): K
+
+    /** Overwrites a key that was only a step on the way to its child. */
+    fun discard(keypair: K) = Unit
 }

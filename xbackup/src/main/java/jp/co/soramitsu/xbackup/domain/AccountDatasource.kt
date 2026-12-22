@@ -18,4 +18,10 @@ interface AccountDatasource {
     suspend fun removeFileId(address: String)
 
     suspend fun removeAllFields()
+
+    /** Replaces every known file ID by [fileIds] (address to ID) in one edit. */
+    suspend fun replaceAll(fileIds: Map<String, String>)
+
+    /** Forgets the file IDs of every address outside [addresses]. */
+    suspend fun retainOnly(addresses: Set<String>)
 }

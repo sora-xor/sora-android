@@ -27,6 +27,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import dagger.multibindings.IntoSet
 import dagger.multibindings.Multibinds
 import javax.inject.Provider
 import javax.inject.Singleton
@@ -48,6 +49,8 @@ import jp.co.soramitsu.feature_account_impl.data.repository.UserRepositorySr2551
 import jp.co.soramitsu.feature_account_impl.data.repository.datasource.PrefsUserDatasource
 import jp.co.soramitsu.common.account.Sora2AddressCodec
 import jp.co.soramitsu.common.account.SelectedAccountSigningSource
+import jp.co.soramitsu.common.backup.CloudBackupProvider
+import kotlinx.coroutines.CancellationException
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -106,6 +109,20 @@ class AccountFeatureModule {
         userRepository: UserRepository,
     ): SelectedAccountSigningSource =
         SelectedAccountSigningSource { userRepository.flowSelectedAccountSigning() }
+
+    /** A removed account's Drive file ID goes with it. The backup in Drive stays. */
+    @Provides
+    @IntoSet
+    fun provideBackupFilesRemovalListener(cloudBackup: CloudBackupProvider): WalletRemovalListener =
+        WalletRemovalListener { remaining ->
+            try {
+                cloudBackup.serviceOrNull()?.retainAccounts(remaining)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // Only known file IDs: the next listing or removal replaces them.
+            }
+        }
 
     @Provides
     @Singleton

@@ -206,9 +206,10 @@ class PoolSubscriptionsContractTest {
         assertTrue(subject.isPairPresentedInNetwork(xor, valId, owner).first())
         assertFalse(subject.isPairPresentedInNetwork(xor, valId, owner).first())
     }
-    @Test fun `ordinary pair presence lookup failure retains unavailable fallback`() = runTest {
+    @Test fun `a pair presence lookup that failed is not a pair without a pool`() = runTest {
         coEvery { api.getPoolReserveAccount(xor, any()) } throws IllegalStateException("offline")
-        assertFalse(subject.isPairPresentedInNetwork(xor, valId, owner).first())
+        try { val answer = subject.isPairPresentedInNetwork(xor, valId, owner).first(); fail("Answered $answer") }
+        catch (failure: IllegalStateException) { assertEquals("offline", failure.message) }
     }
     @Test fun `cancelled pair presence lookup propagates cancellation`() = runTest {
         coEvery { api.getPoolReserveAccount(xor, any()) } throws CancellationException("screen closed")

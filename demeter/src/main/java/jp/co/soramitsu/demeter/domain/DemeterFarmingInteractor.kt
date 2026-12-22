@@ -27,6 +27,7 @@ import jp.co.soramitsu.common.util.StringTriple
 import jp.co.soramitsu.demeter.data.DemeterFarmingRepository
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsRepository
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserRepository
+import jp.co.soramitsu.feature_account_api.domain.interfaces.withKeyPair
 import jp.co.soramitsu.feature_assets_api.data.AssetsRepository
 import jp.co.soramitsu.feature_blockexplorer_api.data.TransactionHistoryRepository
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.DemeterType
@@ -113,25 +114,26 @@ internal class DemeterFarmingInteractorImpl(
         confirmedDuplicate: Boolean,
     ): TransactionOutcome {
         val curAcc = userRepository.getCurSoraAccount()
-        val keypair = credentialsRepository.retrieveKeyPair(curAcc)
-        val outcome = sora2TransactionOutcome {
-            demeterFarmingRepository.depositDemeterFarm(
-                curAcc.substrateAddress,
-                keypair,
-                ids.first,
-                ids.second,
-                ids.third,
-                true,
-                amount,
-                Sora2SubmissionActivity.demeter(
-                    kind = Sora2SubmissionActivity.Kind.DEMETER_STAKE,
-                    baseTokenId = ids.first,
-                    targetTokenId = ids.second,
-                    rewardTokenId = ids.third,
-                    amount = amount,
-                    fee = networkFee,
-                ).copy(duplicateConfirmed = confirmedDuplicate),
-            )
+        val outcome = credentialsRepository.withKeyPair(curAcc) { keypair ->
+            sora2TransactionOutcome {
+                demeterFarmingRepository.depositDemeterFarm(
+                    curAcc.substrateAddress,
+                    keypair,
+                    ids.first,
+                    ids.second,
+                    ids.third,
+                    true,
+                    amount,
+                    Sora2SubmissionActivity.demeter(
+                        kind = Sora2SubmissionActivity.Kind.DEMETER_STAKE,
+                        baseTokenId = ids.first,
+                        targetTokenId = ids.second,
+                        rewardTokenId = ids.third,
+                        amount = amount,
+                        fee = networkFee,
+                    ).copy(duplicateConfirmed = confirmedDuplicate),
+                )
+            }
         }
         saveToActivityBestEffort(curAcc.substrateAddress) {
             transactionBuilder.buildDemeterStaking(
@@ -172,25 +174,26 @@ internal class DemeterFarmingInteractorImpl(
         confirmedDuplicate: Boolean,
     ): TransactionOutcome {
         val curAcc = userRepository.getCurSoraAccount()
-        val keypair = credentialsRepository.retrieveKeyPair(curAcc)
-        val outcome = sora2TransactionOutcome {
-            demeterFarmingRepository.withdrawDemeterFarm(
-                curAcc.substrateAddress,
-                keypair,
-                ids.first,
-                ids.second,
-                ids.third,
-                true,
-                amount,
-                Sora2SubmissionActivity.demeter(
-                    kind = Sora2SubmissionActivity.Kind.DEMETER_UNSTAKE,
-                    baseTokenId = ids.first,
-                    targetTokenId = ids.second,
-                    rewardTokenId = ids.third,
-                    amount = amount,
-                    fee = networkFee,
-                ).copy(duplicateConfirmed = confirmedDuplicate),
-            )
+        val outcome = credentialsRepository.withKeyPair(curAcc) { keypair ->
+            sora2TransactionOutcome {
+                demeterFarmingRepository.withdrawDemeterFarm(
+                    curAcc.substrateAddress,
+                    keypair,
+                    ids.first,
+                    ids.second,
+                    ids.third,
+                    true,
+                    amount,
+                    Sora2SubmissionActivity.demeter(
+                        kind = Sora2SubmissionActivity.Kind.DEMETER_UNSTAKE,
+                        baseTokenId = ids.first,
+                        targetTokenId = ids.second,
+                        rewardTokenId = ids.third,
+                        amount = amount,
+                        fee = networkFee,
+                    ).copy(duplicateConfirmed = confirmedDuplicate),
+                )
+            }
         }
         saveToActivityBestEffort(curAcc.substrateAddress) {
             transactionBuilder.buildDemeterStaking(
@@ -231,24 +234,25 @@ internal class DemeterFarmingInteractorImpl(
         confirmedDuplicate: Boolean,
     ): TransactionOutcome {
         val curAcc = userRepository.getCurSoraAccount()
-        val keypair = credentialsRepository.retrieveKeyPair(curAcc)
-        val outcome = sora2TransactionOutcome {
-            demeterFarmingRepository.claimDemeterRewards(
-                curAcc.substrateAddress,
-                keypair,
-                ids.first,
-                ids.second,
-                ids.third,
-                true,
-                Sora2SubmissionActivity.demeter(
-                    kind = Sora2SubmissionActivity.Kind.DEMETER_CLAIM,
-                    baseTokenId = ids.first,
-                    targetTokenId = ids.second,
-                    rewardTokenId = ids.third,
-                    amount = amount,
-                    fee = networkFee,
-                ).copy(duplicateConfirmed = confirmedDuplicate),
-            )
+        val outcome = credentialsRepository.withKeyPair(curAcc) { keypair ->
+            sora2TransactionOutcome {
+                demeterFarmingRepository.claimDemeterRewards(
+                    curAcc.substrateAddress,
+                    keypair,
+                    ids.first,
+                    ids.second,
+                    ids.third,
+                    true,
+                    Sora2SubmissionActivity.demeter(
+                        kind = Sora2SubmissionActivity.Kind.DEMETER_CLAIM,
+                        baseTokenId = ids.first,
+                        targetTokenId = ids.second,
+                        rewardTokenId = ids.third,
+                        amount = amount,
+                        fee = networkFee,
+                    ).copy(duplicateConfirmed = confirmedDuplicate),
+                )
+            }
         }
         saveToActivityBestEffort(curAcc.substrateAddress) {
             transactionBuilder.buildDemeterRewards(

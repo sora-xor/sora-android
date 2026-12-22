@@ -21,6 +21,9 @@ import jp.co.soramitsu.feature_main_api.launcher.MainRouter
 import jp.co.soramitsu.feature_multiaccount_impl.domain.MultiaccountInteractor
 import jp.co.soramitsu.feature_multiaccount_impl.presentation.export_account.account_details.AccountDetailsViewModel
 import jp.co.soramitsu.xbackup.BackupService
+import jp.co.soramitsu.xbackup.domain.exceptions.DecodingException
+import jp.co.soramitsu.xbackup.domain.exceptions.InsufficientFilePermissions
+import jp.co.soramitsu.xbackup.domain.exceptions.UnauthorizedException
 import jp.co.soramitsu.xbackup.domain.models.BackupAccountType
 import jp.co.soramitsu.xbackup.domain.models.DecryptedBackupAccount
 import kotlinx.coroutines.CancellationException
@@ -176,6 +179,30 @@ class AccountBackupFlowContractTest {
         assertFalse(vm.createBackupPasswordState.value!!.isLoading)
         assertEquals(R.string.wallet_cloud_backup_failed, vm.errorFromResourceLiveData.value!!.second)
         assertNull(vm.navigationPop.value)
+    }
+    @Test fun `every failure the Drive library reports is shown and none ends the app`() = runTest {
+        fun assertReported(vm: AccountDetailsViewModel) {
+            assertFalse(vm.accountDetailsScreenState.value!!.isBackupLoading)
+            assertEquals(R.string.wallet_cloud_backup_failed, vm.errorFromResourceLiveData.value!!.second)
+        }
+        for (failure in listOf(UnauthorizedException(), InsufficientFilePermissions(Exception("403")), DecodingException())) {
+            val saving = viewModel(); openForm(saving); ready(saving)
+            coEvery { backup.saveBackupAccount(any(), any()) } throws failure
+            saving.onBackupPasswordClicked(); runCurrent()
+            assertFalse(saving.createBackupPasswordState.value!!.isLoading); assertReported(saving)
+
+            coEvery { backup.isAccountBackedUp(any()) } returns true
+            val deleting = viewModel(); runCurrent(); coEvery { backup.deleteBackupAccount(any()) } throws failure
+            deleting.deleteGoogleBackup(); runCurrent(); confirmPin(deleting); assertReported(deleting)
+
+            val signedIn = viewModel(); runCurrent(); coEvery { backup.isAccountBackedUp(any()) } throws failure
+            signedIn.onSuccessfulGoogleSignin(); runCurrent(); confirmPin(signedIn); assertReported(signedIn)
+
+            coEvery { backup.isAccountBackedUp(any()) } returns true
+            val starting = viewModel(); runCurrent(); coEvery { backup.authorize(launcher) } throws failure
+            starting.onBackupClicked(launcher); runCurrent(); confirmPin(starting); assertReported(starting)
+            coEvery { backup.authorize(launcher) } returns true
+        }
     }
     @Test fun `cancelled backup clears progress without reporting a failure`() = runTest {
         val vm = viewModel(); openForm(vm); ready(vm)

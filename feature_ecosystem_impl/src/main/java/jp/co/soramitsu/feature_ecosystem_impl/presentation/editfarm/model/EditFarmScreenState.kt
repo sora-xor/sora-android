@@ -31,5 +31,7 @@ data class EditFarmScreenState(
     val networkFee: String,
     val isButtonLoading: Boolean = false,
     val isButtonActive: Boolean = false,
-    val isCardLoading: Boolean = true
+    val isCardLoading: Boolean = true,
+    /** The largest share the slider gives: everything, or what an ended farm already holds. */
+    val sliderMaximum: Float = 1f,
 )

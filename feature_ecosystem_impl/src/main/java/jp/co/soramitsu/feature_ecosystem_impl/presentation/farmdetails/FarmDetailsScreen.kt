@@ -88,7 +88,7 @@ internal fun FarmDetailsScreen(
             modifier = Modifier.padding(bottom = Dimens.x1_2),
             color = Color.Transparent
         )
-        if (!state.hasSupplyInPool) {
+        if (!state.hasSupplyInPool && !state.isRemoved) {
             SupplyLiquidity(
                 state = state,
                 onSupplyClicked = onSupplyClicked
@@ -234,7 +234,7 @@ private fun FarmCard(state: FarmDetailsState, onStartStakingClicked: () -> Unit,
                         size = Size.Large,
                         order = Order.PRIMARY,
                         text = stringResource(id = R.string.start_staking),
-                        enabled = state.hasSupplyInPool,
+                        enabled = state.hasSupplyInPool && !state.isRemoved,
                         onClick = onStartStakingClicked
                     )
                 } else {

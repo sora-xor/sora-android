@@ -187,7 +187,7 @@ class RemoveLiquidityViewModelTest {
         given(poolsInteractor.subscribePoolCacheOfCurAccount(XOR_ASSET.token.id, VAL_ASSET.token.id))
             .willReturn(poolUpdates)
         doSuspendableAnswer { submitted.await() }.whenever(poolsInteractor)
-            .removeLiquidity(any(), any(), any(), any(), any(), any(), any())
+            .removeLiquidity(any(), any(), any(), any(), any(), any(), any(), any(), any())
         setUpViewModel()
         advanceUntilIdle()
         viewModel.onAmount1Change(BigDecimal("0.5"))
@@ -213,7 +213,7 @@ class RemoveLiquidityViewModelTest {
         advanceUntilIdle()
 
         verify(poolsInteractor, times(1))
-            .removeLiquidity(any(), any(), any(), any(), any(), any(), any())
+            .removeLiquidity(any(), any(), any(), any(), any(), any(), any(), any(), any())
         verify(assetsRouter, times(1))
             .showTxResult("removal-hash", TransactionScreen.REMOVE_LIQUIDITY)
         assertFalse(viewModel.removeState.confirm.btnState.loading)
@@ -338,7 +338,7 @@ class RemoveLiquidityViewModelTest {
                 any(),
                 any(),
                 any(),
-                any(),
+                any(), any(), any(),
                 any(),
                 eq(confirmedDuplicate),
             )
@@ -360,7 +360,7 @@ class RemoveLiquidityViewModelTest {
         assertFalse(viewModel.onReviewClick())
         confirm()
         advanceUntilIdle()
-        verify(poolsInteractor, never()).removeLiquidity(any(), any(), any(), any(), any(), any(), any())
+        verify(poolsInteractor, never()).removeLiquidity(any(), any(), any(), any(), any(), any(), any(), any(), any())
         val two = one + one
         viewModel.onAmount1Change(two)
         advanceUntilIdle()
@@ -369,7 +369,7 @@ class RemoveLiquidityViewModelTest {
         confirm()
         advanceUntilIdle()
         val minimum = org.mockito.kotlin.argumentCaptor<BigDecimal>()
-        verify(poolsInteractor).removeLiquidity(any(), any(), any(), minimum.capture(), any(), any(), eq(false))
+        verify(poolsInteractor).removeLiquidity(any(), any(), any(), minimum.capture(), any(), any(), any(), any(), eq(false))
         assertEquals(0, BigDecimal("0.00000000000000000199").compareTo(minimum.firstValue))
     }
 
@@ -383,7 +383,7 @@ class RemoveLiquidityViewModelTest {
             confirm()
         }
         advanceUntilIdle()
-        verify(poolsInteractor, never()).removeLiquidity(any(), any(), any(), any(), any(), any(), any())
+        verify(poolsInteractor, never()).removeLiquidity(any(), any(), any(), any(), any(), any(), any(), any(), any())
         viewModel.slippageChanged(0.5)
         assertTrue(viewModel.removeState.btnState.enabled)
     }
@@ -395,7 +395,7 @@ class RemoveLiquidityViewModelTest {
         assertFalse(viewModel.onReviewClick())
         confirm()
         advanceUntilIdle()
-        verify(poolsInteractor, never()).removeLiquidity(any(), any(), any(), any(), any(), any(), any())
+        verify(poolsInteractor, never()).removeLiquidity(any(), any(), any(), any(), any(), any(), any(), any(), any())
     }
 
     @Test fun oneUnitLessThanAllCannotBurnTheEntireProviderBalance() = runTest {
@@ -406,7 +406,7 @@ class RemoveLiquidityViewModelTest {
         confirm()
         advanceUntilIdle()
         val marker = org.mockito.kotlin.argumentCaptor<BigDecimal>()
-        verify(poolsInteractor).removeLiquidity(any(), any(), marker.capture(), any(), any(), any(), eq(false))
+        verify(poolsInteractor).removeLiquidity(any(), any(), marker.capture(), any(), any(), any(), any(), any(), eq(false))
         assertEquals(0, BigDecimal("9.999999999999999990").compareTo(marker.firstValue))
     }
 
@@ -424,8 +424,51 @@ class RemoveLiquidityViewModelTest {
         confirm()
         advanceUntilIdle()
         val marker = org.mockito.kotlin.argumentCaptor<BigDecimal>()
-        verify(poolsInteractor).removeLiquidity(any(), any(), marker.capture(), any(), any(), eq(NETWORK_FEE), eq(false))
+        verify(poolsInteractor).removeLiquidity(any(), any(), marker.capture(), any(), any(), any(), any(), eq(NETWORK_FEE), eq(false))
         assertEquals(0, (BigDecimal.TEN - farmed).compareTo(marker.firstValue))
+    }
+
+    @Test fun theAmountsOnTheReviewAreTheOnesHandedToActivity() = runTest {
+        readyToConfirm()
+        answers(false) { TransactionOutcome.Confirmed(txHash, "0xblock") }
+        val shown = viewModel.removeState.assetState1!!.amount!! to viewModel.removeState.assetState2!!.amount!!
+        confirm()
+        advanceUntilIdle()
+        val minimum = org.mockito.kotlin.argumentCaptor<BigDecimal>()
+        val first = org.mockito.kotlin.argumentCaptor<BigDecimal>()
+        val second = org.mockito.kotlin.argumentCaptor<BigDecimal>()
+        verify(poolsInteractor).removeLiquidity(
+            any(), any(), any(), minimum.capture(), any(), first.capture(), second.capture(), any(), eq(false),
+        )
+        assertEquals(0, shown.first.compareTo(first.firstValue))
+        assertEquals(0, shown.second.compareTo(second.firstValue))
+        // The least the pool may pay is signed, and is not what the person is told was withdrawn.
+        assertTrue(minimum.firstValue < first.firstValue)
+    }
+
+    @Test fun aFailedFarmReadKeepsRemovalOffAndTryAgainReadsItOnceMore() = runTest {
+        listOf(
+            R.string.tx_outcome_pool_unavailable_title, R.string.tx_outcome_pool_unavailable,
+            R.string.common_try_again, R.string.common_close,
+        ).forEach { given(resourceManager.getString(it)).willReturn("text-$it") }
+        var offline = true
+        given(demeterFarmingInteractor.getFarmedPools()).willAnswer {
+            if (offline) throw java.io.IOException("socket closed") else emptyList<Any>()
+        }
+        setUpViewModel()
+        advanceUntilIdle()
+        viewModel.onPercentClick(100)
+        advanceUntilIdle()
+        assertFalse(viewModel.removeState.btnState.enabled)
+        val notice = checkNotNull(viewModel.confirmDialogLiveData.value)
+        assertEquals("text-${R.string.tx_outcome_pool_unavailable}", notice.message)
+
+        offline = false
+        notice.onConfirm()
+        advanceUntilIdle()
+        viewModel.onPercentClick(100)
+        advanceUntilIdle()
+        assertTrue(viewModel.removeState.btnState.enabled)
     }
 
     @Test fun enteringTheSameValueAfterAPercentChoiceUpdatesBothAmounts() = runTest {
@@ -453,7 +496,7 @@ class RemoveLiquidityViewModelTest {
         assertFalse(confirmButton().enabled)
         confirm()
         advanceUntilIdle()
-        verify(poolsInteractor, never()).removeLiquidity(any(), any(), any(), any(), any(), any(), any())
+        verify(poolsInteractor, never()).removeLiquidity(any(), any(), any(), any(), any(), any(), any(), any(), any())
         assertTrue(confirmButton().enabled)
         assertTrue(viewModel.removeState.assetState2!!.amount!!.equalTo(BigDecimal("0.25")))
     }
@@ -535,7 +578,7 @@ class RemoveLiquidityViewModelTest {
         advanceUntilIdle()
         prompt.onConfirm()
         runCurrent()
-        verify(poolsInteractor, never()).removeLiquidity(any(), any(), any(), any(), any(), any(), eq(true))
+        verify(poolsInteractor, never()).removeLiquidity(any(), any(), any(), any(), any(), any(), any(), any(), eq(true))
     }
 
     private fun stubOutcomeTexts() {
@@ -820,7 +863,7 @@ class RemoveLiquidityViewModelTest {
         val result = kotlinx.coroutines.CompletableDeferred<TransactionOutcome>()
         var sent = 0
         given(
-            poolsInteractor.removeLiquidity(any(), any(), any(), any(), any(), any(), eq(false))
+            poolsInteractor.removeLiquidity(any(), any(), any(), any(), any(), any(), any(), any(), eq(false))
         ).willSuspendableAnswer {
             sent += 1
             result.await()

@@ -55,6 +55,9 @@ interface Sora2SubmissionDetailsStore {
         transactionHashes: Set<String>,
         createdBefore: Long,
     )
+
+    /** Drops the details of every wallet outside [walletIds]. */
+    suspend fun retainWallets(walletIds: Set<String>)
 }
 
 /**
@@ -114,6 +117,10 @@ class FileSora2SubmissionDetailsStore(
                 it.createdAt < createdBefore &&
                 it.transactionHash !in transactionHashes
         }
+    }
+
+    override suspend fun retainWallets(walletIds: Set<String>) = mutate { entries ->
+        entries.values.removeAll { it.walletId !in walletIds }
     }
 
     private suspend fun update(
@@ -188,8 +195,7 @@ class FileSora2SubmissionDetailsStore(
     }
 
     private fun pruneLocked(entries: LinkedHashMap<String, Sora2SubmissionDetails>) {
-        // By then the indexer has long listed the transaction itself. This also clears the
-        // entries of an account that was removed from the app and is never read again.
+        // By then the indexer has long listed the transaction itself.
         val oldest = now() - MAXIMUM_AGE_MILLIS
         entries.values.removeAll { it.createdAt < oldest }
         if (entries.size <= MAXIMUM_ENTRIES) return

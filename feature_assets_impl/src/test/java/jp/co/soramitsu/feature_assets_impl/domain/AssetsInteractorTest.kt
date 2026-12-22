@@ -114,7 +114,7 @@ class AssetsInteractorTest {
 
     @Test
     fun `just transfer`() = runTest {
-        val kp = Sr25519Keypair(ByteArray(32), ByteArray(32), ByteArray(32))
+        val kp = Sr25519Keypair(ByteArray(32) { 1 }, ByteArray(32) { 2 }, ByteArray(32) { 3 })
         coEvery { credentialsRepository.retrieveKeyPair(soraAccount) } returns kp
         coEvery {
             assetsRepository.transfer(
@@ -129,6 +129,7 @@ class AssetsInteractorTest {
             Result.success(""),
             interactor.transfer("to", TestTokens.xorToken, BigDecimal.ONE)
         )
+        Assert.assertTrue("The signing key was not wiped", (kp.privateKey + kp.nonce).all { it == 0.toByte() })
     }
 
     @Test

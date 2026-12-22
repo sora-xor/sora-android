@@ -567,7 +567,7 @@
     <string name="account_removal_stays_other_accounts">Tus otras cuentas, tu PIN y tus ajustes.</string>
     <string name="account_removal_stays_found_wallets_count">Claves de monederos que ninguna cuenta usa: %1$s encontradas en este teléfono. No se eliminan. Después, cada monedero solo se podrá restaurar aquí con su propia frase de recuperación.</string>
     <string name="account_removal_stays_found_wallets">Las claves de monederos que ninguna cuenta usa, si hay alguna guardada en este teléfono. No se eliminan. Después, cada monedero solo se podrá restaurar aquí con su propia frase de recuperación.</string>
-    <string name="account_removal_stays_copies">Las copias de seguridad cifradas de los datos del monedero que SORA pueda haber creado en este teléfono durante una actualización o reparación. Eliminar una cuenta no las borra. Solo se borran del teléfono cuando se desinstala SORA.</string>
+    <string name="account_removal_stays_copies">Las copias de seguridad cifradas de los datos del monedero que SORA pueda haber creado en este teléfono durante una actualización, una reparación o la eliminación de una cuenta. Eliminar una cuenta no las borra. Solo se borran del teléfono cuando se desinstala SORA.</string>
     <string name="account_removal_written_down">Ya lo he anotado</string>
     <string name="account_removal_reveal_first">Toca la parte oculta de arriba para mostrarla. Después podrás marcar esta casilla.</string>
     <string name="account_removal_understood_no_backup">Entiendo que este teléfono no podrá recuperar esta cuenta</string>

@@ -239,7 +239,8 @@ class PinCodeInteractor @Inject constructor(
 
     suspend fun retrieveTriesUsed() = userRepository.retrievePinTriesUsed()
 
-    suspend fun retrieveTimerStartedTimestamp() = userRepository.retrieveTimerStartedTimestamp()
+    /** What is left of the current PIN lock, 0 when PIN entry is open. */
+    suspend fun pinLockRemainingMillis(): Long = pinVerifier.lockRemainingMillis()
 
     suspend fun resetTriesUsed() {
         userRepository.resetTriesUsed()

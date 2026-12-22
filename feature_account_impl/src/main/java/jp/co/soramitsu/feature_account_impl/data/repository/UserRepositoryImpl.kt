@@ -1196,7 +1196,7 @@ class UserRepositoryImpl(
                 },
             )
         }
-        resumePendingWalletDeletionLocked()
+        resumePendingWalletDeletionLocked(confirming = true)
         WalletDeletionResult(
             scope = preview.scope,
             selectedAfter = preview.selectedAfter,
@@ -1231,13 +1231,26 @@ class UserRepositoryImpl(
         }
     }
 
-    private suspend fun resumePendingWalletDeletionLocked() {
+    /**
+     * Finishes a removal that was begun. While it is only confirmed nothing has been removed, so
+     * one that cannot go on (the wallet changed meanwhile) is cancelled and every account stays;
+     * the person who just confirmed it ([confirming]) is told. Once the database part is done a
+     * failure is recorded instead, and startup shows the recovery screen.
+     */
+    private suspend fun resumePendingWalletDeletionLocked(confirming: Boolean = false) {
         var activeOperation = db.walletIdentityDao().getActiveDeletionOperation()
         while (activeOperation != null) {
-            activeOperation.failureCode?.let { failureCode ->
-                throw WalletDeletionInvariantException(failureCode)
-            }
             val operationId = activeOperation.operationId
+            val nothingRemoved = activeOperation.phase == WalletDeletionContract.PHASE_CONFIRMED
+            val recordedFailure = activeOperation.failureCode
+            if (recordedFailure != null) {
+                // Earlier versions recorded a failure in this phase too.
+                if (!nothingRemoved || !cancelConfirmedDeletion(operationId)) {
+                    throw WalletDeletionInvariantException(recordedFailure)
+                }
+                activeOperation = db.walletIdentityDao().getActiveDeletionOperation()
+                continue
+            }
             try {
                 val targets = loadAndValidateDeletionTargets(activeOperation)
                 when (activeOperation.phase) {
@@ -1254,6 +1267,11 @@ class UserRepositoryImpl(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: WalletDeletionInvariantException) {
+                if (nothingRemoved && cancelConfirmedDeletion(operationId)) {
+                    if (confirming) throw error
+                    activeOperation = db.walletIdentityDao().getActiveDeletionOperation()
+                    continue
+                }
                 runCatching {
                     db.walletIdentityDao().recordDeletionFailure(
                         operationId = operationId,
@@ -1266,6 +1284,10 @@ class UserRepositoryImpl(
             activeOperation = db.walletIdentityDao().getActiveDeletionOperation()
         }
     }
+
+    /** False when the removal is past the phase in which nothing has been removed. */
+    private suspend fun cancelConfirmedDeletion(operationId: String): Boolean =
+        db.walletIdentityDao().cancelConfirmedDeletionOperation(operationId) == 1
 
     private suspend fun resumePendingWalletDeletionIfAllowed() {
         if (WalletRecoveryCapabilityGate.mayResumeWalletDeletion()) {
@@ -1905,6 +1927,25 @@ class UserRepositoryImpl(
     private val claimFlagLock = Mutex()
 
     /**
+     * Writes claim flags of [soraAccount]. They are part of the wallet preferences a removal is
+     * bound to, so they are written under the wallet lock (always taken before [claimFlagLock]),
+     * and not at all for an account that is gone or while a removal is unfinished: a check that
+     * answers late would bring back values of a removed account or stop the removal. The answer
+     * is only a cached one; the next unlock asks the network again.
+     */
+    private suspend fun writeClaimFlags(soraAccount: SoraAccount, write: suspend () -> Unit) =
+        mutex.withLock {
+            claimFlagLock.withLock {
+                if (
+                    db.walletIdentityDao().getActiveDeletionOperation() == null &&
+                    db.accountDao().getAccount(soraAccount.substrateAddress) != null
+                ) {
+                    write()
+                }
+            }
+        }
+
+    /**
      * Accounts whose claim the network confirmed in this process. A confirmation also stores the
      * flag as checked and done, so a later start reads that answer and never asks the network:
      * only a check that was already running here can be older than the confirmation.
@@ -1912,17 +1953,18 @@ class UserRepositoryImpl(
     private val confirmedClaims = mutableSetOf<String>()
 
     override suspend fun saveNeedsMigration(it: Boolean, soraAccount: SoraAccount) {
-        claimFlagLock.withLock {
+        writeClaimFlags(soraAccount) {
             // A claim the network confirmed stays done: the claim check started at unlock may
             // have read "pending" just before the confirmation and only answer now.
-            if (it && soraAccount.substrateAddress in confirmedClaims) return
-            userDatasource.saveNeedsMigration(it, soraAccount.substrateAddress)
+            if (!it || soraAccount.substrateAddress !in confirmedClaims) {
+                userDatasource.saveNeedsMigration(it, soraAccount.substrateAddress)
+            }
         }
     }
 
     override suspend fun markClaimConfirmed(soraAccount: SoraAccount) {
-        claimFlagLock.withLock {
-            confirmedClaims += soraAccount.substrateAddress
+        claimFlagLock.withLock { confirmedClaims += soraAccount.substrateAddress }
+        writeClaimFlags(soraAccount) {
             userDatasource.saveNeedsMigration(false, soraAccount.substrateAddress)
             userDatasource.saveIsMigrationFetched(true, soraAccount.substrateAddress)
         }
@@ -1941,7 +1983,9 @@ class UserRepositoryImpl(
             .distinctUntilChanged()
 
     override suspend fun saveIsMigrationFetched(it: Boolean, soraAccount: SoraAccount) {
-        userDatasource.saveIsMigrationFetched(it, soraAccount.substrateAddress)
+        writeClaimFlags(soraAccount) {
+            userDatasource.saveIsMigrationFetched(it, soraAccount.substrateAddress)
+        }
     }
 
     override suspend fun isMigrationFetched(soraAccount: SoraAccount): Boolean {
@@ -1965,14 +2009,17 @@ class UserRepositoryImpl(
         userDatasource.saveTimerStartedTimestamp(timestamp)
     }
 
-    override suspend fun savePinTriesAndTimerStarted(triesUsed: Int, timestamp: Long) {
-        userDatasource.savePinTriesAndTimerStarted(triesUsed, timestamp)
+    override suspend fun savePinTriesAndTimerStarted(triesUsed: Int, timestamp: Long, elapsed: Long) {
+        userDatasource.savePinTriesAndTimerStarted(triesUsed, timestamp, elapsed)
     }
 
     override suspend fun retrievePinTriesUsed(): Int = userDatasource.retrievePinTriesUsed()
 
     override suspend fun retrieveTimerStartedTimestamp(): Long =
         userDatasource.retrieveTimerStartedTimestamp()
+
+    override suspend fun retrieveTimerStartedElapsed(): Long =
+        userDatasource.retrieveTimerStartedElapsed()
 
     override suspend fun resetTimerStartedTimestamp() {
         userDatasource.resetTimerStartedTimestamp()

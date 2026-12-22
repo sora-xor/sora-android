@@ -72,6 +72,7 @@ class PinCodeInteractorTest {
         given(userRepository.retrievePin()).willReturn(pin)
         given(userRepository.retrievePinTriesUsed()).willReturn(0)
         given(userRepository.retrieveTimerStartedTimestamp()).willReturn(0L)
+        given(userRepository.retrieveTimerStartedElapsed()).willReturn(-1L)
         interactor = PinCodeInteractor(userRepository, credentialsRepository, walletRepository)
     }
 
@@ -306,11 +307,12 @@ class PinCodeInteractorTest {
     }
 
     @Test
-    fun `retrieveTimerStartedTimestamp called`() = runTest {
-        val timestamp = 1L
-        given(userRepository.retrieveTimerStartedTimestamp()).willReturn(timestamp)
+    fun `the remaining PIN lock is the verifier's`() = runTest {
+        given(userRepository.retrievePinTriesUsed()).willReturn(3)
+        given(userRepository.retrieveTimerStartedTimestamp()).willReturn(System.currentTimeMillis())
+        given(userRepository.retrieveTimerStartedElapsed()).willReturn(-1L)
 
-        assertEquals(timestamp, interactor.retrieveTimerStartedTimestamp())
+        assertTrue(interactor.pinLockRemainingMillis() in 1L..60_000L)
     }
 
     // ---- What is shown before an account is removed -------------------------------------------

@@ -9,17 +9,18 @@ package jp.co.soramitsu.xbackup.domain.exceptions
 
 import android.content.Intent
 
-class UnauthorizedException(e: Exception? = null) : Throwable(e)
+// Exceptions, not bare Throwables: a caller that handles any failure handles these too.
+class UnauthorizedException(e: Exception? = null) : Exception(e)
 
-class DecryptionException(e: Exception? = null) : Throwable(e)
+class DecryptionException(e: Exception? = null) : Exception(e)
 
-class DecodingException(e: Exception? = null) : Throwable(e)
+class DecodingException(e: Exception? = null) : Exception(e)
 
 /** Google needs the user to grant Drive access again: launch [intent], then retry. */
-class AuthConsentException(val intent: Intent, cause: Throwable? = null) : Throwable(cause)
+class AuthConsentException(val intent: Intent, cause: Throwable? = null) : Exception(cause)
 
-class FileNotFoundException(e: Exception) : Throwable(e)
+class FileNotFoundException(e: Exception) : Exception(e)
 
-class StorageQuotaExceeded(e: Exception) : Throwable(e)
+class StorageQuotaExceeded(e: Exception) : Exception(e)
 
-class InsufficientFilePermissions(e: Exception) : Throwable(e)
+class InsufficientFilePermissions(e: Exception) : Exception(e)

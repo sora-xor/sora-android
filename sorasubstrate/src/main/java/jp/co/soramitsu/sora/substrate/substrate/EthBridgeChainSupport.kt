@@ -51,18 +51,20 @@ class EthBridgeChainSupport @Inject constructor(
 
     /** Names module errors (`Pallet.Error`) from the current runtime's metadata. */
     suspend fun moduleErrorNamer(): (Int, Int) -> String? {
-        val metadata = runtimeManager.getRuntimeSnapshot().metadata
-        return { moduleIndex, errorIndex ->
-            metadata.modules.values.firstOrNull { it.index.toInt() == moduleIndex }?.let { module ->
-                module.errors.values.elementAtOrNull(errorIndex)?.name?.let { "${module.name}.$it" }
-            }
-        }
+        val snapshot = runtimeManager.getRuntimeSnapshot()
+        return { module, error -> snapshot.moduleErrorName(module, error) }
     }
 
     private companion object {
         const val EVENTS = "Events"
     }
 }
+
+/** `Pallet.Error` of a module error, or null when the metadata does not have it. */
+internal fun RuntimeSnapshot.moduleErrorName(moduleIndex: Int, errorIndex: Int): String? =
+    metadata.modules.values.firstOrNull { it.index.toInt() == moduleIndex }?.let { module ->
+        module.errors.values.elementAtOrNull(errorIndex)?.name?.let { "${module.name}.$it" }
+    }
 
 internal object EthBridgeEvents {
 

@@ -156,6 +156,17 @@ class GoogleDriveStorageTest {
     }
 
     @Test
+    fun `an upload answered without a file id is not a saved backup`() = runTest {
+        val file = File.createTempFile("backup", ".json")
+        for (answer in listOf("""{"id":""}""", """{"id":" "}""", "{}")) {
+            val drive = FakeDrive { if (it.method == "GET") ok("""{"files":[{"id":"folder1"}]}""") else ok(answer) }
+            val storage = GoogleDriveStorage(FakeAccounts(), FakeTokens(), drive, "https://drive.test")
+            expect<DriveApiException> { storage.saveFile(dummyContext(), "cnA.json", "Alice", file) }
+        }
+        file.delete()
+    }
+
+    @Test
     fun `a rejected token is dropped and the request tried once more`() = runTest {
         var calls = 0
         val drive = FakeDrive { if (calls++ == 0) DriveResponse(401, ByteArray(0)) else ok("""{"files":[]}""") }

@@ -40,11 +40,32 @@ class HashiClaimAmountMismatchException(val expected: BigInteger, val approved: 
  * - `AssetId` → Bridge `receiveBySidechainAssetId`; the id must be the saved `Thischain` asset
  *
  * The request hash and network are checked when the answer is parsed. Here: the amount must equal
- * [expectedAmount] (computed from the saved SORA amount), `to` must be the saved, non-zero
- * recipient. Amount, to, from, txHash, r and s are passed exactly as SORA approved them; v is
- * normalised to 27/28. The decommissioned legacy XOR master is never a target.
+ * the expected one ([expectedAmount]), `to` must be the saved, non-zero recipient. Amount, to,
+ * from, txHash, r and s are passed exactly as SORA approved them; v is normalised to 27/28. The
+ * decommissioned legacy XOR master is never a target.
  */
 object HashiClaimPlanner {
+
+    /**
+     * The amount SORA must have approved for a transfer confirmed for [confirmed].
+     *
+     * SORA converts the amount at the denomination of the block that takes the transfer, and the
+     * contract pays what was approved, never another amount. Only TBCD has a denomination. It can
+     * change more than once after the confirmation, so an approval need match neither [confirmed]
+     * nor the amount [today]. Refusing it would strand the withdrawal for good: it is taken, and
+     * the claim's sheet shows it beside the confirmed amount before the PIN. For every other asset
+     * an approval of another amount is refused.
+     */
+    inline fun expectedAmount(
+        assetId: String,
+        approved: BigInteger,
+        confirmed: BigInteger,
+        today: () -> BigInteger,
+    ): BigInteger = when {
+        approved == confirmed -> confirmed
+        assetId == HashiBridgeContract.TBCD_ASSET_ID && approved.signum() > 0 -> approved
+        else -> today()
+    }
 
     fun plan(
         asset: HashiBridgeAsset,

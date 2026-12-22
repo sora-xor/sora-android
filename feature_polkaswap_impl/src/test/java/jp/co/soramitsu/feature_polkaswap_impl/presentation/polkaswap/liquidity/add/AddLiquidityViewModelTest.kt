@@ -265,6 +265,41 @@ class AddLiquidityViewModelTest {
         assertTrue(viewModel.addState.value.btnState.enabled)
     }
 
+    private suspend fun TestScope.supplyScreenWithFee(fee: String) {
+        given(poolsInteractor.calcLiquidityDetails(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+            .willReturn(LIQUIDITY_DETAILS.copy(networkFee = BigDecimal(fee)))
+        given(poolsInteractor.isPairEnabled(XOR_ASSET.token.id, VAL_ASSET.token.id))
+            .willReturn(flowOf(true))
+        given(poolsInteractor.isPairPresentedInNetwork(XOR_ASSET.token.id, VAL_ASSET.token.id))
+            .willReturn(flowOf(true))
+        setUpViewModel(VAL_ASSET.token.id)
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `Max before the first estimate leaves the fee and can be supplied`() = runTest {
+        supplyScreenWithFee("0.1")
+
+        viewModel.optionSelected(100)
+        advanceUntilIdle()
+
+        assertEquals(0, BigDecimal("0.9").compareTo(viewModel.addState.value.assetState1!!.amount))
+        assertEquals("Supply", viewModel.addState.value.btnState.text)
+        assertTrue(viewModel.addState.value.btnState.enabled)
+    }
+
+    @Test
+    fun `an amount typed after Max is not changed when the estimate brings the fee`() = runTest {
+        supplyScreenWithFee("0.1")
+
+        viewModel.optionSelected(100)
+        viewModel.onAmount1Change(BigDecimal("0.95"))
+        advanceUntilIdle()
+
+        assertEquals(0, BigDecimal("0.95").compareTo(viewModel.addState.value.assetState1!!.amount))
+        assertFalse(viewModel.addState.value.btnState.enabled)
+    }
+
     @Test
     fun `maximum XOR amount is zero and disabled when the fee exceeds the balance`() = runTest {
         given(poolsInteractor.calcLiquidityDetails(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
@@ -547,6 +582,49 @@ class AddLiquidityViewModelTest {
             eq(LIQUIDITY_DATA.secondReserves),
             any(), any(), any(), any(), any(), any(), any(),
         )
+    }
+
+    @Test
+    fun `a pair whose pool could not be looked up is not supplied as a new or a known one`() = runTest {
+        // The reserves came from the cache; whether the pair has a pool is asked of the network.
+        expectedReportedErrors = 1
+        given(poolsInteractor.isPairEnabled(XOR_ASSET.token.id, VAL_ASSET.token.id))
+            .willReturn(flowOf(true))
+        given(poolsInteractor.isPairPresentedInNetwork(XOR_ASSET.token.id, VAL_ASSET.token.id))
+            .willReturn(kotlinx.coroutines.flow.flow { throw java.io.IOException("socket closed") })
+        listOf(
+            R.string.tx_outcome_pool_unavailable_title,
+            R.string.tx_outcome_pool_unavailable,
+            R.string.common_try_again,
+            R.string.common_close,
+        ).forEach { id ->
+            given(resourceManager.getString(id)).willReturn("text-$id")
+        }
+        setUpViewModel(VAL_ASSET.token.id)
+        advanceUntilIdle()
+        viewModel.onAmount1Change(BigDecimal.ONE)
+        viewModel.onAmount2Change(BigDecimal.ONE)
+        advanceUntilIdle()
+
+        assertFalse(viewModel.addState.value.btnState.enabled)
+        verify(poolsInteractor, never()).calcLiquidityDetails(
+            any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+        )
+        viewModel.onConfirmClick()
+        advanceUntilIdle()
+        verify(poolsInteractor, never()).observeAddLiquidity(
+            any(), any(), any(), any(), any(), any(), any(), any(),
+        )
+
+        // Try again asks for the pool once more.
+        given(poolsInteractor.isPairPresentedInNetwork(XOR_ASSET.token.id, VAL_ASSET.token.id))
+            .willReturn(flowOf(true))
+        given(poolsInteractor.getLiquidityData(eq(XOR_ASSET.token), eq(VAL_ASSET.token), any(), any()))
+            .willReturn(LIQUIDITY_DATA)
+        checkNotNull(viewModel.confirmDialogLiveData.value).onConfirm()
+        advanceUntilIdle()
+        assertEquals("Supply", viewModel.addState.value.btnState.text)
+        assertTrue(viewModel.addState.value.btnState.enabled)
     }
 
     @Test

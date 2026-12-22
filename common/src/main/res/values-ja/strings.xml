@@ -566,7 +566,7 @@
   <string name="account_removal_stays_other_accounts">他のアカウント、PIN、設定。</string>
   <string name="account_removal_stays_found_wallets_count">どのアカウントにも使われていないウォレットの鍵: この端末に%1$s件あります。これらは削除されません。この操作の後は、それぞれのリカバリーフレーズがなければこの端末で復元できません。</string>
   <string name="account_removal_stays_found_wallets">どのアカウントにも使われていないウォレットの鍵（この端末に保存されている場合）。これらは削除されません。この操作の後は、それぞれのリカバリーフレーズがなければこの端末で復元できません。</string>
-  <string name="account_removal_stays_copies">アップデートや修復の際にSORAがこの端末に作成した可能性のある、ウォレットデータの暗号化された安全用コピー。アカウントを削除しても、これらは消去されません。SORA自体をアンインストールしたときにのみ、端末から消えます。</string>
+  <string name="account_removal_stays_copies">アップデートや修復、アカウント削除の際にSORAがこの端末に作成した可能性のある、ウォレットデータの暗号化された安全用コピー。アカウントを削除しても、これらは消去されません。SORA自体をアンインストールしたときにのみ、端末から消えます。</string>
   <string name="account_removal_written_down">書き留めました</string>
   <string name="account_removal_reveal_first">上の隠されている部分をタップして表示してください。表示した後にチェックできます。</string>
   <string name="account_removal_understood_no_backup">この端末ではこのアカウントを元に戻せないことを理解しました</string>

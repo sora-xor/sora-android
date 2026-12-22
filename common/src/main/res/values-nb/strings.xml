@@ -562,7 +562,7 @@
     <string name="account_removal_stays_other_accounts">De andre kontoene dine, PIN-koden og innstillingene.</string>
     <string name="account_removal_stays_found_wallets_count">Lommeboknøkler som ingen konto bruker: %1$s funnet på telefonen. De fjernes ikke. Etterpå kan hver lommebok bare gjenopprettes her med sin egen gjenopprettingsfrase.</string>
     <string name="account_removal_stays_found_wallets">Lommeboknøkler som ingen konto bruker, hvis noen er lagret på telefonen. De fjernes ikke. Etterpå kan hver lommebok bare gjenopprettes her med sin egen gjenopprettingsfrase.</string>
-    <string name="account_removal_stays_copies">Krypterte sikkerhetskopier av lommebokdata som SORA kan ha laget på telefonen under en oppdatering eller reparasjon. De slettes ikke når du fjerner en konto. De forsvinner fra telefonen først når SORA avinstalleres.</string>
+    <string name="account_removal_stays_copies">Krypterte sikkerhetskopier av lommebokdata som SORA kan ha laget på telefonen under en oppdatering, en reparasjon eller fjerning av en konto. De slettes ikke når du fjerner en konto. De forsvinner fra telefonen først når SORA avinstalleres.</string>
     <string name="account_removal_written_down">Jeg har skrevet det ned</string>
     <string name="account_removal_reveal_first">Trykk på den skjulte delen ovenfor for å vise den. Du kan krysse av når den har blitt vist.</string>
     <string name="account_removal_understood_no_backup">Jeg forstår at denne telefonen ikke kan hente kontoen tilbake</string>

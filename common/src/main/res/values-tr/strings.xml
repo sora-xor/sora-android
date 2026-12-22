@@ -564,7 +564,7 @@
     <string name="account_removal_stays_other_accounts">Diğer hesaplarınız, PIN’iniz ve ayarlarınız.</string>
     <string name="account_removal_stays_found_wallets_count">Hiçbir hesabın kullanmadığı cüzdan anahtarları: bu telefonda %1$s bulundu. Bunlar kaldırılmaz. Bundan sonra her biri yalnızca kendi kurtarma ifadesiyle burada geri yüklenebilir.</string>
     <string name="account_removal_stays_found_wallets">Bu telefonda varsa hiçbir hesabın kullanmadığı cüzdan anahtarları. Bunlar kaldırılmaz. Bundan sonra her biri yalnızca kendi kurtarma ifadesiyle burada geri yüklenebilir.</string>
-    <string name="account_removal_stays_copies">SORA’nın güncelleme veya onarım sırasında bu telefonda oluşturmuş olabileceği şifrelenmiş cüzdan verisi güvenlik kopyaları. Hesabı kaldırmak bunları silmez. Yalnızca SORA uygulaması kaldırıldığında telefondan silinirler.</string>
+    <string name="account_removal_stays_copies">SORA’nın güncelleme, onarım veya hesap kaldırma sırasında bu telefonda oluşturmuş olabileceği şifrelenmiş cüzdan verisi güvenlik kopyaları. Hesabı kaldırmak bunları silmez. Yalnızca SORA uygulaması kaldırıldığında telefondan silinirler.</string>
     <string name="account_removal_written_down">Bir yere yazdım</string>
     <string name="account_removal_reveal_first">Göstermek için yukarıdaki gizli bölüme dokunun. Gösterildikten sonra bunu işaretleyebilirsiniz.</string>
     <string name="account_removal_understood_no_backup">Bu telefonun bu hesabı geri getiremeyeceğini anlıyorum</string>

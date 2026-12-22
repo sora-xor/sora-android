@@ -148,8 +148,12 @@ class LiquidityAddViewModel @AssistedInject constructor(
 
     private val amount1Flow = MutableStateFlow(BigDecimal.ZERO)
 
-    private var pairEnabled: Boolean = true
-    private var pairPresented: Boolean = true
+    /**
+     * What the network says of the chosen pair, null until it was read. A failed read leaves them
+     * null: nothing is estimated or signed as if the pair had a pool, or had none.
+     */
+    private var pairEnabled: Boolean? = null
+    private var pairPresented: Boolean? = null
 
     /**
      * The reserves of the chosen pair are known (from the local cache or from the network; zero
@@ -159,6 +163,15 @@ class LiquidityAddViewModel @AssistedInject constructor(
      * also simply take long, for example while the connection is being restored.
      */
     private var reservesReady = false
+
+    private val poolKnown: Boolean
+        get() = reservesReady && pairEnabled != null && pairPresented != null
+
+    /**
+     * A share of the XOR balance taken before the network fee was known, with its side. The fee is
+     * left out of it as soon as the first estimate brings it.
+     */
+    private var shareBeforeFee: Pair<WithDesired, Int>? = null
 
     /**
      * True from a tapped Confirm until it is known that nothing reached the network, so the
@@ -444,8 +457,8 @@ class LiquidityAddViewModel @AssistedInject constructor(
                 resourceManager.getString(R.string.common_enter_amount) to false
             }
 
-            // Still being read: Supply is shown and stays off until the reserves are there.
-            !reservesReady -> {
+            // Still being read: Supply is shown and stays off until the pool is known.
+            !poolKnown -> {
                 resourceManager.getString(R.string.common_supply) to false
             }
 
@@ -476,7 +489,7 @@ class LiquidityAddViewModel @AssistedInject constructor(
         // Every trade in the pool asks for a new estimate. Confirm waits for it, rather than
         // answering a tap in that second with "Not sent".
         val estimating = !estimateReady() && state.estimateUnavailable == null &&
-            reservesReady && validDeposits()
+            poolKnown && validDeposits()
         _addState.value = state.copy(
             btnState = state.btnState.copy(
                 text = text,
@@ -514,11 +527,13 @@ class LiquidityAddViewModel @AssistedInject constructor(
             return
         }
         // Nothing is estimated against reserves that were never read.
-        if (!reservesReady) return
+        val enabled = pairEnabled
+        val presented = pairPresented
+        if (!reservesReady || enabled == null || presented == null) return
 
         // On existing pairs only the edited side is known until the pool ratio is applied.
         val fixed = if (desired == WithDesired.INPUT) tokenFrom else tokenTo
-        if (!validDeposit(basedAmount, fixed.precision) || (!pairPresented && !validDeposits())) {
+        if (!validDeposit(basedAmount, fixed.precision) || (!presented && !validDeposits())) {
             clearEstimate()
             return
         }
@@ -536,8 +551,8 @@ class LiquidityAddViewModel @AssistedInject constructor(
                 targetAmount,
                 desired,
                 _stateSlippage.value,
-                pairEnabled,
-                pairPresented
+                enabled,
+                presented
             )
 
             if (version != estimateVersion) return
@@ -580,6 +595,7 @@ class LiquidityAddViewModel @AssistedInject constructor(
             liquidityDetails = details
             estimatedAmounts = amountFrom to amountTo
             clearEstimateNotice()
+            settleShare()
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (t: Throwable) {
@@ -587,6 +603,15 @@ class LiquidityAddViewModel @AssistedInject constructor(
         } finally {
             if (version == estimateVersion) setButtonLoading(false)
         }
+    }
+
+    /** Leaves the fee, now that it is known, out of a share of XOR that was taken before it was. */
+    private fun settleShare() {
+        val (side, percent) = shareBeforeFee ?: return
+        shareBeforeFee = null
+        val amount = shareAmount(side, percent) ?: return
+        // A balance the fee does not fit in is said by the button; it is no amount of zero.
+        if (amount.signum() > 0 && networkFee.signum() > 0) enterAmount(side, amount)
     }
 
     /** True when the amounts on screen are the ones the last successful estimate was made for. */
@@ -849,6 +874,9 @@ class LiquidityAddViewModel @AssistedInject constructor(
         liquidityData = LiquidityData()
         reservesReady = false
         reservesUnavailable = false
+        pairEnabled = null
+        pairPresented = null
+        shareBeforeFee = null
         // An estimate belongs to the pair it was made for.
         clearEstimate()
     }
@@ -859,7 +887,7 @@ class LiquidityAddViewModel @AssistedInject constructor(
         ) {
             pairEnabledJob = poolsInteractor.isPairEnabled(tokenFromId, tokenToId)
                 .catch {
-                    onError(it)
+                    onReservesUnavailable(it)
                 }
                 .distinctUntilChanged()
                 .onEach {
@@ -874,7 +902,7 @@ class LiquidityAddViewModel @AssistedInject constructor(
         ) {
             pairPresentedJob = poolsInteractor.isPairPresentedInNetwork(tokenFromId, tokenToId)
                 .catch {
-                    onError(it)
+                    onReservesUnavailable(it)
                 }
                 .distinctUntilChanged()
                 .onEach {
@@ -931,7 +959,9 @@ class LiquidityAddViewModel @AssistedInject constructor(
 
         val fetched = try {
             withContext(coroutineManager.io) {
-                poolsInteractor.getLiquidityData(tokenFrom, tokenTo, pairEnabled, pairPresented)
+                poolsInteractor.getLiquidityData(
+                    tokenFrom, tokenTo, pairEnabled != false, pairPresented != false,
+                )
             }
         } catch (cancellation: CancellationException) {
             throw cancellation
@@ -967,12 +997,16 @@ class LiquidityAddViewModel @AssistedInject constructor(
         )
     }
 
-    /** Try again on the pool notice: reads the reserves of the chosen pair once more. */
+    /** Try again on the pool notice: reads what failed of the chosen pair once more. */
     private fun retryReserves() {
         viewModelScope.launch {
             guarded {
                 setButtonLoading(true)
                 try {
+                    val from = addToken1
+                    val to = addToken2
+                    // Starts only the reads that ended.
+                    if (from != null && to != null) subscribePoolChanges(from, to)
                     fetchLiquidityData()
                 } finally {
                     setButtonLoading(false)
@@ -1011,6 +1045,7 @@ class LiquidityAddViewModel @AssistedInject constructor(
             ),
         )
         amountFrom = value
+        shareBeforeFee = null
         desired = WithDesired.INPUT
         focused = desired
         amount1Flow.value = value
@@ -1028,6 +1063,7 @@ class LiquidityAddViewModel @AssistedInject constructor(
             )
         )
         amountTo = value
+        shareBeforeFee = null
         desired = WithDesired.OUTPUT
         focused = desired
         requestEstimate()
@@ -1043,16 +1079,27 @@ class LiquidityAddViewModel @AssistedInject constructor(
 
     fun optionSelected(percent: Int) {
         if (percent !in 0..100) return
+        val side = focused
+        val amount = shareAmount(side, percent) ?: return
+        enterAmount(side, amount)
+        val token = if (side == WithDesired.INPUT) addToken1 else addToken2
+        if (token == SubstrateOptionsProvider.feeAssetId && networkFee.isZero()) shareBeforeFee = side to percent
+    }
+
+    /** [percent] of what can be supplied: the fee is paid from the same balance when that is XOR. */
+    private fun shareAmount(side: WithDesired, percent: Int): BigDecimal? {
         val state = _addState.value
-        val first = focused == WithDesired.INPUT
-        val token = (if (first) state.assetState1 else state.assetState2)?.token ?: return
+        val first = side == WithDesired.INPUT
+        val token = (if (first) state.assetState1 else state.assetState2)?.token ?: return null
         val balance = if (first) balance1 else balance2
         val available = if (token.id == SubstrateOptionsProvider.feeAssetId) {
             (balance - networkFee).max(BigDecimal.ZERO)
         } else balance
-        val amount = PolkaswapFormulas.calculateAmountByPercentage(available, percent.toDouble(), token.precision)
-        if (first) onAmount1Change(amount) else onAmount2Change(amount)
+        return PolkaswapFormulas.calculateAmountByPercentage(available, percent.toDouble(), token.precision)
     }
+
+    private fun enterAmount(side: WithDesired, amount: BigDecimal) =
+        if (side == WithDesired.INPUT) onAmount1Change(amount) else onAmount2Change(amount)
 
     fun onConfirmClick() = confirmAddLiquidity(confirmedDuplicate = false)
 
@@ -1077,7 +1124,9 @@ class LiquidityAddViewModel @AssistedInject constructor(
         val state1 = _addState.value.assetState1 ?: return
         val state2 = _addState.value.assetState2 ?: return
         // Never sign amounts that were not checked against the pool's reserves.
-        if (!reservesReady || !estimateReady()) {
+        val enabled = pairEnabled
+        val presented = pairPresented
+        if (!reservesReady || enabled == null || presented == null || !estimateReady()) {
             showAmountsNotChecked()
             return
         }
@@ -1085,8 +1134,6 @@ class LiquidityAddViewModel @AssistedInject constructor(
         val reviewedVersion = estimateVersion
         val from = amountFrom
         val to = amountTo
-        val enabled = pairEnabled
-        val presented = pairPresented
         val slippage = _stateSlippage.value
         confirmLocked = true
         viewModelScope.launch {

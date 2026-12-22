@@ -36,6 +36,7 @@ import jp.co.soramitsu.common.util.mapBalance
 import jp.co.soramitsu.common_wallet.data.XorAssetBalance
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsRepository
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserRepository
+import jp.co.soramitsu.feature_account_api.domain.interfaces.withKeyPair
 import jp.co.soramitsu.feature_assets_api.data.AssetsRepository
 import jp.co.soramitsu.feature_assets_api.domain.AssetsInteractor
 import jp.co.soramitsu.feature_blockexplorer_api.data.TransactionHistoryRepository
@@ -264,8 +265,9 @@ class AssetsInteractorImpl constructor(
 
     override suspend fun transfer(to: String, token: Token, amount: BigDecimal): Result<String> {
         val soraAccount = userRepository.getCurSoraAccount()
-        val keypair = credentialsRepository.retrieveKeyPair(soraAccount)
-        return assetsRepository.transfer(keypair, soraAccount.substrateAddress, to, token, amount)
+        return credentialsRepository.withKeyPair(soraAccount) { keypair ->
+            assetsRepository.transfer(keypair, soraAccount.substrateAddress, to, token, amount)
+        }
     }
 
     override suspend fun updateAssetPositions(assetPositions: Map<String, Int>) {
@@ -326,8 +328,9 @@ class AssetsInteractorImpl constructor(
     }
 
     private suspend fun addFakeBalance(soraAccount: SoraAccount) {
-        val keypair = credentialsRepository.retrieveKeyPair(soraAccount)
         val assetsIds = AssetHolder.getIds().subList(0, AssetHolder.getIds().lastIndex)
-        return assetsRepository.addFakeBalance(keypair, soraAccount, assetsIds)
+        credentialsRepository.withKeyPair(soraAccount) { keypair ->
+            assetsRepository.addFakeBalance(keypair, soraAccount, assetsIds)
+        }
     }
 }

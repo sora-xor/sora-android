@@ -569,7 +569,7 @@
     <string name="account_removal_stays_other_accounts">Vos autres comptes, votre PIN et vos paramètres.</string>
     <string name="account_removal_stays_found_wallets_count">Clés de portefeuille qu’aucun compte n’utilise : %1$s trouvées sur ce téléphone. Elles ne sont pas supprimées. Ensuite, chaque portefeuille ne pourra être restauré ici qu’avec sa propre phrase de récupération.</string>
     <string name="account_removal_stays_found_wallets">Les clés de portefeuille qu’aucun compte n’utilise, si ce téléphone en contient. Elles ne sont pas supprimées. Ensuite, chaque portefeuille ne pourra être restauré ici qu’avec sa propre phrase de récupération.</string>
-    <string name="account_removal_stays_copies">Les copies de sécurité chiffrées des données du portefeuille que SORA a pu créer sur ce téléphone lors d’une mise à jour ou d’une réparation. Supprimer un compte ne les efface pas. Elles ne quittent le téléphone que lorsque SORA est désinstallé.</string>
+    <string name="account_removal_stays_copies">Les copies de sécurité chiffrées des données du portefeuille que SORA a pu créer sur ce téléphone lors d’une mise à jour, d’une réparation ou de la suppression d’un compte. Supprimer un compte ne les efface pas. Elles ne quittent le téléphone que lorsque SORA est désinstallé.</string>
     <string name="account_removal_written_down">Je l’ai noté</string>
     <string name="account_removal_reveal_first">Touchez la partie masquée ci-dessus pour l’afficher. Vous pourrez ensuite cocher cette case.</string>
     <string name="account_removal_understood_no_backup">Je comprends que ce téléphone ne pourra pas récupérer ce compte</string>

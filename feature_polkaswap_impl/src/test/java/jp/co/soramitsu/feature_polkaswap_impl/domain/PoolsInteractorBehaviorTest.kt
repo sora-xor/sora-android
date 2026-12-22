@@ -33,7 +33,7 @@ class PoolsInteractorBehaviorTest {
     private val extrinsic = mockk<PolkaswapExtrinsicRepository>()
     private val assets = mockk<AssetsRepository>()
     private val builder = mockk<TransactionBuilder>()
-    private val keys = mockk<Sr25519Keypair>()
+    private val keys = Sr25519Keypair(ByteArray(32) { 1 }, ByteArray(32) { 2 }, ByteArray(32) { 3 })
     private val tx = mockk<Transaction.Liquidity>()
     private val wallet = SoraAccount("owner", "Main")
     private val selection = MutableStateFlow(wallet)
@@ -184,17 +184,39 @@ class PoolsInteractorBehaviorTest {
     @Test fun `withdrawal preserves exact minima and leaves duplicate consent unset`() = runTest {
         val activity = slot<Sora2SubmissionActivity>(); val marker = BigDecimal("0.123456789012345678")
         coEvery { extrinsic.observeRemoveLiquidity("owner", keys, xor, valToken, marker, amount1, amount2, capture(activity)) } returns ExtrinsicSubmitStatus(true, "withdraw-hash", "block")
-        assertEquals(TransactionOutcome.Confirmed("withdraw-hash", "block"), subject.removeLiquidity(xor, valToken, marker, amount1, amount2, fee, false))
+        // The signed minima are lower than the amounts of the review, and Activity lists the review.
+        val shown1 = amount1 + BigDecimal("0.5"); val shown2 = amount2 + BigDecimal("0.25")
+        assertEquals(TransactionOutcome.Confirmed("withdraw-hash", "block"), subject.removeLiquidity(xor, valToken, marker, amount1, amount2, shown1, shown2, fee, false))
         assertFalse(activity.captured.duplicateConfirmed)
-        assertEquals(listOf(amount1.toPlainString(), amount2.toPlainString()), activity.captured.amounts)
-        verify { builder.buildLiquidity("withdraw-hash", "block", fee, TransactionStatus.PENDING, any(), xor, valToken, amount1, amount2, TransactionLiquidityType.WITHDRAW) }
+        assertEquals(listOf(shown1.toPlainString(), shown2.toPlainString()), activity.captured.amounts)
+        verify { builder.buildLiquidity("withdraw-hash", "block", fee, TransactionStatus.PENDING, any(), xor, valToken, shown1, shown2, TransactionLiquidityType.WITHDRAW) }
         verify(exactly = 1) { history.saveTransaction("owner", tx) }
     }
     @Test fun `activity storage failure does not rewrite a confirmed withdrawal`() = runTest {
         coEvery { extrinsic.observeRemoveLiquidity(any(), any(), any(), any(), any(), any(), any(), any()) } returns ExtrinsicSubmitStatus(true, "hash", "block")
         every { history.saveTransaction(any(), any()) } throws IllegalStateException("storage unavailable")
-        assertEquals(TransactionOutcome.Confirmed("hash", "block"), subject.removeLiquidity(xor, valToken, BigDecimal.ONE, amount1, amount2, fee, false))
+        assertEquals(TransactionOutcome.Confirmed("hash", "block"), subject.removeLiquidity(xor, valToken, BigDecimal.ONE, amount1, amount2, amount1, amount2, fee, false))
     }
+    @Test fun `the signing key is wiped after signing and when signing fails`() = runTest {
+        val handed = mutableListOf<Sr25519Keypair>()
+        coEvery { credentials.retrieveKeyPair(wallet) } answers {
+            Sr25519Keypair(ByteArray(32) { 1 }, ByteArray(32) { 2 }, ByteArray(32) { 3 }).also { handed += it }
+        }
+        coEvery { extrinsic.observeAddLiquidity(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            assertFalse(handed.last().isWiped())
+            ExtrinsicSubmitStatus(true, "hash", "block")
+        }
+        coEvery { extrinsic.observeRemoveLiquidity(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            assertFalse(handed.last().isWiped())
+            throw IllegalStateException("refused")
+        }
+        subject.observeAddLiquidity(xor, valToken, amount1, amount2, true, true, 0.5, false)
+        assertTrue("after adding", handed.last().isWiped())
+        assertTrue(runCatching { subject.removeLiquidity(xor, valToken, BigDecimal.ONE, amount1, amount2, amount1, amount2, fee, false) }.isFailure)
+        assertTrue("after a failed removal", handed.last().isWiped())
+        assertEquals(2, handed.size)
+    }
+    private fun Sr25519Keypair.isWiped() = (privateKey + nonce).all { it == 0.toByte() }
     @Test fun `locked account cannot submit or create a pending transaction`() = runTest {
         coEvery { credentials.retrieveKeyPair(wallet) } throws IllegalStateException("locked")
         try { subject.observeAddLiquidity(xor, valToken, amount1, amount2, true, true, 0.5, false); fail("Locked account must fail") } catch (_: IllegalStateException) { }

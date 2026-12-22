@@ -31,7 +31,7 @@ class ReferralFlowContractTest {
     private val credentials = mockk<CredentialsRepository>()
     private val runtime = mockk<RuntimeManager>()
     private val history = mockk<TransactionHistoryRepository>(relaxed = true)
-    private val keys = mockk<Sr25519Keypair>()
+    private val keys = Sr25519Keypair(ByteArray(32) { 1 }, ByteArray(32) { 2 }, ByteArray(32) { 3 })
     private var selected = SoraAccount("owner", "Main")
     private val token = Token(SubstrateOptionsProvider.feeAssetId, "XOR", "SORA", 18, false, null, 1.0, 0.0, "$")
     private val fee = BigDecimal("0.0007")
@@ -152,6 +152,39 @@ class ReferralFlowContractTest {
         every { history.saveTransaction(any(), any()) } throws IllegalStateException("storage unavailable")
         assertEquals(TransactionOutcome.Confirmed("set", "block"), subject.observeSetReferrer(target))
     }
+    @Test fun `the signing key is wiped after signing, a failure and a changed review`() = runTest {
+        val handed = mutableListOf<List<ByteArray>>()
+        coEvery { credentials.retrieveKeyPair(any()) } answers {
+            signingKey(handed)
+        }
+        coEvery { repo.observeBond(any(), any(), any(), any(), any(), any()) } answers {
+            assertEquals(false, handed.last().isWiped())
+            ExtrinsicSubmitStatus(true, "bond", "block")
+        }
+        coEvery { repo.observeSetReferrer(any(), any(), any(), any(), any()) } answers {
+            assertEquals(false, handed.last().isWiped())
+            throw IllegalStateException("refused")
+        }
+        subject.observeBond(review)
+        assertTrue("after a bond", handed.last().isWiped())
+        assertTrue(runCatching { subject.observeSetReferrer(target) }.isFailure)
+        assertTrue("after a failure", handed.last().isWiped())
+        coEvery { credentials.retrieveKeyPair(any()) } answers {
+            selected = SoraAccount("other", "Other")
+            signingKey(handed)
+        }
+        rejectChanged { subject.observeUnbond(review) }
+        assertTrue("after a changed review", handed.last().isWiped())
+        assertEquals(3, handed.size)
+    }
+    /** A key whose private parts are noted in [handed]. */
+    private fun signingKey(handed: MutableList<List<ByteArray>>): Sr25519Keypair {
+        val private = ByteArray(32) { 1 }
+        val nonce = ByteArray(32) { 3 }
+        handed += listOf(private, nonce)
+        return Sr25519Keypair(private, ByteArray(32) { 2 }, nonce)
+    }
+    private fun List<ByteArray>.isWiped() = all { part -> part.all { it == 0.toByte() } }
     @Test fun `cancelled credentials do not submit or create an activity`() = runTest {
         coEvery { credentials.retrieveKeyPair(any()) } throws CancellationException("closed")
         try { subject.observeBond(review); fail("Cancellation must propagate") } catch (_: CancellationException) { }

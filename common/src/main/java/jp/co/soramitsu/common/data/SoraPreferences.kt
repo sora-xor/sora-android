@@ -194,6 +194,13 @@ class SoraPreferences(
         }
     }
 
+    /** Clears [fields] in one edit: all are gone or none is. */
+    suspend fun clear(fields: Collection<String>) {
+        dataStore.edit {
+            fields.forEach { field -> it.remove(stringPreferencesKey(field)) }
+        }
+    }
+
     suspend fun getOrPutInt(field: String, value: Int): Int =
         dataStore.data.map {
             val key = intPreferencesKey(field)
@@ -295,11 +302,11 @@ class SoraPreferences(
         }
     }
 
-    /** Writes [intField] and [longField] in one edit: both are saved or neither is. */
-    suspend fun putIntAndLong(intField: String, intValue: Int, longField: String, longValue: Long) {
+    /** Writes [intField] and [longs] in one edit: all are saved or none is. */
+    suspend fun putIntAndLongs(intField: String, intValue: Int, longs: Map<String, Long>) {
         dataStore.edit {
             it[intPreferencesKey(intField)] = intValue
-            it[longPreferencesKey(longField)] = longValue
+            longs.forEach { (field, value) -> it[longPreferencesKey(field)] = value }
         }
     }
 

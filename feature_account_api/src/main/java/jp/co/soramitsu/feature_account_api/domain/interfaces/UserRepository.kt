@@ -179,13 +179,17 @@ interface UserRepository {
     /**
      * Saves a wrong-entry count that locks PIN entry together with the start of that lock, in
      * one preferences edit. A stop between two separate saves could leave the count without its
-     * start time, and the PIN screen starts its timer only from a start time.
+     * start time, and the PIN screen starts its timer only from a start time. [timestamp] is the
+     * clock and [elapsed] the phone's uptime at that start (see pinLockRemaining).
      */
-    suspend fun savePinTriesAndTimerStarted(triesUsed: Int, timestamp: Long)
+    suspend fun savePinTriesAndTimerStarted(triesUsed: Int, timestamp: Long, elapsed: Long)
 
     suspend fun retrievePinTriesUsed(): Int
 
     suspend fun retrieveTimerStartedTimestamp(): Long
+
+    /** The uptime at the start of the lock, or PIN_LOCK_NO_ELAPSED for a start saved without it. */
+    suspend fun retrieveTimerStartedElapsed(): Long
 
     suspend fun resetTriesUsed()
 

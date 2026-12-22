@@ -777,6 +777,65 @@ class SwapViewModelTest {
         )
     }
 
+    @Test
+    fun `markets that could not be read are not a pool that does not exist`() = runTest {
+        val poolUpdates = MutableSharedFlow<String>()
+        given(resourceManager.getString(R.string.tx_outcome_quote_unavailable)).willReturn("Price unavailable")
+        var offline = true
+        given(swapInteractor.fetchAvailableSources(TestTokens.valToken.id, TestTokens.xorToken.id))
+            .willAnswer { if (offline) throw java.io.IOException("socket closed") else emptySet<Market>() }
+        initViewModel(
+            xorBalance = BigDecimal("100"),
+            valBalance = BigDecimal("100"),
+            firstTokenId = TestTokens.valToken.id,
+            secondTokenId = TestTokens.xorToken.id,
+            poolUpdates = poolUpdates,
+        )
+        advanceUntilIdle()
+        assertEquals("Enter amount", viewModel.swapMainState.value.swapButtonState.text)
+        viewModel.onFromAmountChange(BigDecimal.ONE)
+        advanceUntilIdle()
+        assertEquals("Price unavailable", viewModel.swapMainState.value.swapButtonState.text)
+        assertFalse(viewModel.swapMainState.value.swapButtonState.enabled)
+        assertFalse(viewModel.swapMainState.value.swapButtonState.loading)
+
+        // The next block asks again. An answer without markets is a pool that does not exist.
+        offline = false
+        poolUpdates.emit("next block")
+        advanceUntilIdle()
+        assertEquals("Pool not created", viewModel.swapMainState.value.swapButtonState.text)
+    }
+
+    @Test
+    fun `Max pressed before the fee is known leaves the fee when it arrives`() = runTest {
+        feeFailure = BoundedHttpTextException("BOUNDED_HTTP_IO")
+        initViewModel(xorBalance = 100.toBigDecimal(), secondTokenId = TestTokens.valToken.id)
+        advanceUntilIdle()
+        viewModel.fromInputPercentClicked(100)
+        advanceUntilIdle()
+        assertEquals(0, BigDecimal(100).compareTo(viewModel.swapMainState.value.tokenFromState?.amount))
+
+        feeFailure = null
+        viewModel.onRetryFee()
+        advanceUntilIdle()
+        assertEquals(0, BigDecimal(90).compareTo(viewModel.swapMainState.value.tokenFromState?.amount))
+    }
+
+    @Test
+    fun `an amount typed after Max is not changed when the fee arrives`() = runTest {
+        feeFailure = BoundedHttpTextException("BOUNDED_HTTP_IO")
+        initViewModel(xorBalance = 100.toBigDecimal(), secondTokenId = TestTokens.valToken.id)
+        advanceUntilIdle()
+        viewModel.fromInputPercentClicked(100)
+        viewModel.onFromAmountChange(BigDecimal(95))
+        advanceUntilIdle()
+
+        feeFailure = null
+        viewModel.onRetryFee()
+        advanceUntilIdle()
+        assertEquals(0, BigDecimal(95).compareTo(viewModel.swapMainState.value.tokenFromState?.amount))
+    }
+
     // --- audit A5: one truthful result for every outcome of Confirm -------------------------
 
     private val txHash = "0x" + "ab".repeat(32)

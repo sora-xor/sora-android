@@ -5,6 +5,7 @@ import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import jp.co.soramitsu.common.nexus.NexusNetwork
 import jp.co.soramitsu.common.nexus.NexusNetworks
+import jp.co.soramitsu.common.nexus.TairaTestnetContract
 
 data class IrohaConnectLaunch(
     val sid: ByteArray,
@@ -72,8 +73,6 @@ object IrohaConnectUri {
         "token",
         "relay",
     )
-    private const val TAIRA_NETWORK_ID =
-        "hash:82531CE8EAE8BFF6BEECA4698BFD13A3BC8BEC5F0EE0D23D428C97FC17AB0F3B#3E94"
 
     fun parse(value: String): IrohaConnectLaunch {
         if (value.length > MAX_LINK_CHARACTERS) fail(IrohaConnectUriError.INVALID_URI, "IrohaConnect link is too long")
@@ -181,7 +180,7 @@ object IrohaConnectUri {
 
     private fun resolveNetwork(networkIdLiteral: String, rawNode: String): NexusNetwork {
         val network = when (networkIdLiteral) {
-            TAIRA_NETWORK_ID -> NexusNetworks.taira
+            TairaTestnetContract.NETWORK_LITERAL -> NexusNetworks.taira
             else -> fail(
                 IrohaConnectUriError.NETWORK_MISMATCH,
                 "This wallet does not have a verified account for that Iroha network",

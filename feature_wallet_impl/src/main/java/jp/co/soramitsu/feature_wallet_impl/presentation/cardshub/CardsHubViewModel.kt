@@ -432,8 +432,15 @@ class CardsHubViewModel @Inject constructor(
                                         // answers, so a slow or unreachable node cannot hold back
                                         // every card on the home.
                                         emit(cardHub to (favorites to emptyList<DemeterFarmingPool>()))
-                                        val farms =
+                                        val farms = try {
                                             demeterFarmingInteractor.getFarmedPools() ?: emptyList()
+                                        } catch (cancellation: CancellationException) {
+                                            throw cancellation
+                                        } catch (failure: Exception) {
+                                            // Only the reward icons are missing without it.
+                                            jp.co.soramitsu.common.logger.WalletDiagnostics.recordException(failure)
+                                            emptyList()
+                                        }
                                         emit(cardHub to (favorites to farms))
                                     }
                             }

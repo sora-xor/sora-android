@@ -563,7 +563,7 @@
     <string name="account_removal_stays_other_accounts">Akun lain, PIN, dan pengaturan Anda.</string>
     <string name="account_removal_stays_found_wallets_count">Kunci dompet yang tidak digunakan akun mana pun: %1$s ditemukan di ponsel ini. Kunci tersebut tidak dihapus. Setelah ini, masing-masing hanya dapat dipulihkan di sini dengan frasa pemulihannya sendiri.</string>
     <string name="account_removal_stays_found_wallets">Kunci dompet yang tidak digunakan akun mana pun, jika tersimpan di ponsel ini. Kunci tersebut tidak dihapus. Setelah ini, masing-masing hanya dapat dipulihkan di sini dengan frasa pemulihannya sendiri.</string>
-    <string name="account_removal_stays_copies">Salinan pengaman data dompet terenkripsi yang mungkin dibuat SORA di ponsel ini saat pembaruan atau perbaikan. Menghapus akun tidak menghapusnya. Salinan tersebut hanya hilang dari ponsel saat SORA sendiri dihapus.</string>
+    <string name="account_removal_stays_copies">Salinan pengaman data dompet terenkripsi yang mungkin dibuat SORA di ponsel ini saat pembaruan, perbaikan, atau penghapusan akun. Menghapus akun tidak menghapusnya. Salinan tersebut hanya hilang dari ponsel saat SORA sendiri dihapus.</string>
     <string name="account_removal_written_down">Saya sudah mencatatnya</string>
     <string name="account_removal_reveal_first">Ketuk bagian tersembunyi di atas untuk menampilkannya. Anda dapat mencentang ini setelah bagian itu ditampilkan.</string>
     <string name="account_removal_understood_no_backup">Saya memahami bahwa ponsel ini tidak dapat memulihkan akun ini</string>

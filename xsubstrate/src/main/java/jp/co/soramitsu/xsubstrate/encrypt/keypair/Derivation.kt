@@ -10,6 +10,10 @@ internal fun <K : Keypair> KeypairFactory<K>.generate(
     val parentKeypair = deriveFromSeed(seed)
 
     return junctions.fold(parentKeypair) { currentKeypair, junction ->
-        deriveChild(currentKeypair, junction)
+        try {
+            deriveChild(currentKeypair, junction)
+        } finally {
+            discard(currentKeypair)
+        }
     }
 }

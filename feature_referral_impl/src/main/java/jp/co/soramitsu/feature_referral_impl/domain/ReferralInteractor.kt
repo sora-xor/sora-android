@@ -29,6 +29,7 @@ import jp.co.soramitsu.common.util.ext.truncateUserAddress
 import jp.co.soramitsu.common.util.mapBalance
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsRepository
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserRepository
+import jp.co.soramitsu.feature_account_api.domain.interfaces.withKeyPair
 import jp.co.soramitsu.feature_assets_api.data.AssetsRepository
 import jp.co.soramitsu.feature_blockexplorer_api.data.TransactionHistoryRepository
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.Transaction
@@ -147,8 +148,6 @@ class ReferralInteractor @Inject constructor(
             fee.compareTo(review.fee) != 0 || selectedAddress() != owner
         ) throw ReferralReviewChanged()
 
-        val keypair = credentialsRepository.retrieveKeyPair(soraAccount)
-        if (selectedAddress() != owner) throw ReferralReviewChanged()
         val amount = review.amount
         val activity = Sora2SubmissionActivity.referralBond(
             bond = bond,
@@ -156,11 +155,14 @@ class ReferralInteractor @Inject constructor(
             amount = amount,
             fee = fee,
         ).copy(duplicateConfirmed = confirmedDuplicate)
-        val outcome = sora2TransactionOutcome {
-            if (bond) {
-                referralRepository.observeBond(keypair, owner, amount, token, fee, activity)
-            } else {
-                referralRepository.observeUnbond(keypair, owner, amount, token, fee, activity)
+        val outcome = credentialsRepository.withKeyPair(soraAccount) { keypair ->
+            if (selectedAddress() != owner) throw ReferralReviewChanged()
+            sora2TransactionOutcome {
+                if (bond) {
+                    referralRepository.observeBond(keypair, owner, amount, token, fee, activity)
+                } else {
+                    referralRepository.observeUnbond(keypair, owner, amount, token, fee, activity)
+                }
             }
         }
         saveToActivityBestEffort(owner) {
@@ -184,19 +186,20 @@ class ReferralInteractor @Inject constructor(
         if (feeToken.id != SubstrateOptionsProvider.feeAssetId || selectedAddress() != target.owner) {
             throw ReferralReviewChanged()
         }
-        val keypair = credentialsRepository.retrieveKeyPair(soraAccount)
-        if (selectedAddress() != target.owner) throw ReferralReviewChanged()
-        val outcome = sora2TransactionOutcome {
-            referralRepository.observeSetReferrer(
-                keypair,
-                soraAccount.substrateAddress,
-                referrer,
-                feeToken,
-                Sora2SubmissionActivity.referralSetReferrer(
-                    tokenId = feeToken.id,
-                    referrer = referrer,
-                ).copy(duplicateConfirmed = confirmedDuplicate),
-            )
+        val outcome = credentialsRepository.withKeyPair(soraAccount) { keypair ->
+            if (selectedAddress() != target.owner) throw ReferralReviewChanged()
+            sora2TransactionOutcome {
+                referralRepository.observeSetReferrer(
+                    keypair,
+                    soraAccount.substrateAddress,
+                    referrer,
+                    feeToken,
+                    Sora2SubmissionActivity.referralSetReferrer(
+                        tokenId = feeToken.id,
+                        referrer = referrer,
+                    ).copy(duplicateConfirmed = confirmedDuplicate),
+                )
+            }
         }
         saveToActivityBestEffort(soraAccount.substrateAddress) {
             Transaction.ReferralSetReferrer(

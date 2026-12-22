@@ -4257,7 +4257,7 @@ class WalletUpgradeBackupTest {
     }
 
     @Test
-    fun confirmedDeletionRequiresExactPreviewedPreferenceFingerprint() {
+    fun confirmedDeletionThatCannotGoOnNeverBlocksStartup() {
         createCurrentDatabase(
             listOf(
                 SoraAccountLocal(WALLET_ID, "Primary"),
@@ -4284,10 +4284,21 @@ class WalletUpgradeBackupTest {
                 )
                 .commit()
         )
-        val result = WalletUpgradeBackup.prepare(context)
-        assertTrue(result.isFailure)
+        // Nothing was removed: the repository cancels it and every account opens.
+        assertTrue(WalletUpgradeBackup.prepare(context).isSuccess)
+        assertEquals(null, WalletUpgradeBackup.blockingFailure())
+
+        // The same for a failure an earlier version recorded in this phase, but in no later one.
+        updateCurrentDatabase(
+            "UPDATE walletDeletionOperations SET failureCode = 'WALLET_DELETION_PREFERENCES_CHANGED'"
+        )
+        assertTrue(WalletUpgradeBackup.prepare(context).isSuccess)
+        updateCurrentDatabase(
+            "UPDATE walletDeletionOperations SET phase = 'DATABASE_COMMITTED'"
+        )
+        assertTrue(WalletUpgradeBackup.prepare(context).isFailure)
         assertEquals(
-            "WALLET_DELETION_PREFERENCES_MISMATCH",
+            "WALLET_DELETION_RECOVERY_REQUIRED",
             WalletUpgradeBackup.blockingFailure()?.code,
         )
     }

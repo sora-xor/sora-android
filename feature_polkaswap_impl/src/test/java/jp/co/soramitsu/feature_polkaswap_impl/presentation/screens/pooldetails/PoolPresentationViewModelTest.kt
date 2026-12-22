@@ -80,6 +80,26 @@ class PoolPresentationViewModelTest {
         assertEquals(listOf(Triple("xor", "val", "pswap"), Triple("xor", "val", "deo")), vm.detailsState.availableDemeterFarms!!.map { it.ids })
         assertEquals(listOf("1", "2"), vm.detailsState.availableDemeterFarms!!.map { it.number })
     }
+    @Test fun `an ended farm is not offered but a stake in it opens from the pool`() = runTest {
+        val open = DemeterFarmingBasicPool(token("xor"), token("val"), token("deo"), 12.5, BigDecimal("1000"), 0.1)
+        coEvery { farms.getFarmedBasicPools() } returns listOf(open, open.copy(tokenReward = token("pswap"), isRemoved = true))
+        coEvery { farms.getFarmedPools() } returns listOf(farm("pswap", "5"))
+        val vm = details()
+        assertEquals(listOf(Triple("xor", "val", "deo")), vm.detailsState.availableDemeterFarms!!.map { it.ids })
+        assertEquals(Triple("xor", "val", "pswap"), vm.detailsState.demeterPools!!.single().ids)
+    }
+    @Test fun `farms that could not be read leave the pool and its actions`() = runTest {
+        coEvery { farms.getFarmedBasicPools() } throws java.io.IOException("socket closed")
+        val vm = details()
+        assertEquals("2 XOR", vm.detailsState.pooled1)
+        assertTrue(vm.detailsState.addEnabled); assertTrue(vm.detailsState.removeEnabled)
+        assertTrue(vm.detailsState.availableDemeterFarms.isNullOrEmpty())
+        // The next change of the pool reads them again.
+        val open = DemeterFarmingBasicPool(token("xor"), token("val"), token("deo"), 12.5, BigDecimal("1000"), 0.1)
+        coEvery { farms.getFarmedBasicPools() } returns listOf(open)
+        flow.value = CommonPoolData(basic(), user().copy(poolProvidersBalance = BigDecimal("5"))); runCurrent()
+        assertEquals(1, vm.detailsState.availableDemeterFarms!!.size)
+    }
     @Test fun `fully staked pool disables removal and shows each user farm`() = runTest {
         coEvery { farms.getFarmedPools() } returns listOf(farm("pswap", "10"))
         val vm = details()

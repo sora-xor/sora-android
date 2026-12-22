@@ -471,9 +471,19 @@ class OnboardingCloudFlowTest {
         assertEquals(R.string.backup_not_enough_space_error, vm.errorFromResourceLiveData.value!!.second)
         assertFalse(wiped); coVerify(exactly = 0) { interactor.createUserFromDraft(any()) }
     }
+    @Test fun savingNewWalletReportsRevokedDriveAccessWithoutCommitting() = runTest {
+        for (failure in listOf(UnauthorizedException(), InsufficientFilePermissions(Exception("403")))) {
+            val vm = viewModel(); prepare(vm); ready(vm)
+            coEvery { backup.saveBackupAccount(any(), any()) } throws failure
+            vm.onSetBackupPasswordClicked(activity); runCurrent()
+            assertEquals(R.string.wallet_cloud_backup_failed, vm.errorFromResourceLiveData.value!!.second)
+            assertFalse(vm.createBackupPasswordState.value!!.isLoading)
+        }
+        assertFalse(wiped); coVerify(exactly = 0) { interactor.createUserFromDraft(any()) }
+    }
     @Test fun downloadFailureMatrixDoesNotImportOrDiscardSelectedAccount() = runTest {
         val vm = viewModel(); select(vm); val consent = consentFailure()
-        for (failure in listOf(DecryptionException(), DecodingException(), IllegalArgumentException("corrupt"), SocketException("offline"), SocketTimeoutException("timeout"), consent)) {
+        for (failure in listOf(UnauthorizedException(), InsufficientFilePermissions(Exception("403")), DecryptionException(), DecodingException(), IllegalArgumentException("corrupt"), SocketException("offline"), SocketTimeoutException("timeout"), consent)) {
             coEvery { backup.importBackupAccount(any(), any()) } throws failure
             vm.onImportContinueClicked(nav); runCurrent()
             assertFalse(vm.importAccountPasswordState.value!!.isLoading)

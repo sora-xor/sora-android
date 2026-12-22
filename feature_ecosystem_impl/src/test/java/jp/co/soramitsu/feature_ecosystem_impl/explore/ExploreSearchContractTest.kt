@@ -69,6 +69,12 @@ class ExploreSearchContractTest {
         assertTrue(vm.state.value.pools.isEmpty()); assertTrue(vm.state.value.ecoSystemTokensState!!.topTokens.isEmpty())
         assertEquals("pswap", vm.state.value.farms.single().ids.third)
     }
+    @Test fun `a farm that ended is not found and does not count in the ranks`() = runTest {
+        coEvery { farms.getFarmedBasicPools() } returns listOf(farm("val", "deo").copy(isRemoved = true), farm("val", "pswap"))
+        val vm = screen(); vm.onToolbarSearch("val"); advanceUntilIdle()
+        val farm = vm.state.value.farms.single()
+        assertEquals("pswap", farm.ids.third); assertEquals("1", farm.number)
+    }
     @Test fun `clearing search restores discovery state without another repository read`() = runTest {
         val vm = screen(); vm.onToolbarSearch("val"); advanceUntilIdle(); vm.onToolbarSearch(""); advanceUntilIdle()
         assertEquals(ExploreScreenState(), vm.state.value)

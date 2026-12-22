@@ -45,6 +45,25 @@ class SoraPreferencesRemoveAllTest {
         return values
     }
 
+    @Test
+    fun `the PIN lock is saved in one edit, outside the wallet hash, and goes with the PIN`() = runBlocking {
+        val preferences = preferences()
+        preferences.storeKeySet("cnA", "a")
+        val before = preferences.previewWalletDeletion(emptySet(), emptySet(), "cnA", clearAll = false).before
+        preferences.putIntAndLongs("tries", 3, mapOf("start" to 5L, "elapsed" to 7L))
+        assertEquals(
+            before,
+            preferences.previewWalletDeletion(emptySet(), emptySet(), "cnA", clearAll = false).before,
+        )
+        assertEquals(listOf(3L, 5L, 7L), listOf(preferences.getInt("tries", 0).toLong(),
+            preferences.getLong("start", 0), preferences.getLong("elapsed", -1)))
+        preferences.clear(listOf("start", "elapsed"))
+        assertEquals(listOf(0L, -1L), listOf(preferences.getLong("start", 0), preferences.getLong("elapsed", -1)))
+        preferences.putIntAndLongs("tries", 3, mapOf("start" to 5L, "elapsed" to 7L))
+        preferences.removeAll("cnA")
+        assertEquals(-1L, preferences.getLong("elapsed", -1))
+    }
+
     private suspend fun SoraPreferences.removeAll(vararg accounts: String) {
         val stringFields = accounts.flatMap(WalletPreferenceKeys::scopedStringKeys).toSet()
         val booleanFields = accounts.flatMap(WalletPreferenceKeys::scopedBooleanKeys).toSet()

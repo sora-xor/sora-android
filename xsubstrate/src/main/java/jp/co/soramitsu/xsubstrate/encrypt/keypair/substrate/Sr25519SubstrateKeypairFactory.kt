@@ -12,52 +12,52 @@ class Sr25519Keypair(
     val nonce: ByteArray,
 ) : Keypair
 
-@Suppress("MagicNumber")
-internal object Sr25519SubstrateKeypairFactory : KeypairFactory<Sr25519Keypair> {
-    override fun deriveFromSeed(seed: ByteArray): Sr25519Keypair {
-        val keypairBytes = Sr25519JNI.keypairFromSeed(seed)
+/** Overwrites the private parts of [keypair]: nothing can be signed with it afterwards. */
+fun wipeKeypair(keypair: Sr25519Keypair) {
+    keypair.privateKey.fill(0)
+    keypair.nonce.fill(0)
+}
 
-        return decodeSr25519Keypair(keypairBytes)
-    }
+internal object Sr25519SubstrateKeypairFactory : KeypairFactory<Sr25519Keypair> {
+    override fun deriveFromSeed(seed: ByteArray): Sr25519Keypair =
+        takeKeypair(Sr25519JNI.keypairFromSeed(seed))
 
     override fun deriveChild(
         parent: Sr25519Keypair,
         junction: Junction,
-    ): Sr25519Keypair {
-        return when (junction.type) {
-            JunctionType.SOFT -> deriveSr25519SoftKeypair(junction.chaincode, parent)
-            JunctionType.HARD -> deriveSr25519HardKeypair(junction.chaincode, parent)
+    ): Sr25519Keypair = withKeypairBytes(parent) { keypair ->
+        when (junction.type) {
+            JunctionType.SOFT -> Sr25519JNI.deriveKeypairSoft(keypair, junction.chaincode)
+            JunctionType.HARD -> Sr25519JNI.deriveKeypairHard(keypair, junction.chaincode)
         }
     }
 
-    private fun deriveSr25519SoftKeypair(
-        chaincode: ByteArray,
-        previousKeypair: Sr25519Keypair,
-    ): Sr25519Keypair {
-        val keypair = previousKeypair.privateKey + previousKeypair.nonce + previousKeypair.publicKey
-        val newKeypairbytes = Sr25519JNI.deriveKeypairSoft(keypair, chaincode)
+    override fun discard(keypair: Sr25519Keypair) = wipeKeypair(keypair)
 
-        return decodeSr25519Keypair(newKeypairbytes)
+    /** Gives [derive] the library's form of [keypair], a copy that is overwritten afterwards. */
+    internal fun withKeypairBytes(keypair: Sr25519Keypair, derive: (ByteArray) -> ByteArray): Sr25519Keypair {
+        val (key, nonce, public) = listOf(keypair.privateKey, keypair.nonce, keypair.publicKey)
+        val bytes = ByteArray(key.size + nonce.size + public.size)
+        return try {
+            key.copyInto(bytes)
+            nonce.copyInto(bytes, key.size)
+            public.copyInto(bytes, key.size + nonce.size)
+            takeKeypair(derive(bytes))
+        } finally {
+            bytes.fill(0)
+        }
     }
 
-    private fun deriveSr25519HardKeypair(
-        chaincode: ByteArray,
-        previousKeypair: Sr25519Keypair,
-    ): Sr25519Keypair {
-        val keypair = previousKeypair.privateKey + previousKeypair.nonce + previousKeypair.publicKey
-        val newKeypairbytes = Sr25519JNI.deriveKeypairHard(keypair, chaincode)
-
-        return decodeSr25519Keypair(newKeypairbytes)
-    }
-
-    private fun decodeSr25519Keypair(bytes: ByteArray): Sr25519Keypair {
-        val privateKey = bytes.copyOfRange(0, 32)
-        val nonce = bytes.copyOfRange(32, 64)
-        val publicKey = bytes.copyOfRange(64, bytes.size)
-        return Sr25519Keypair(
-            privateKey,
-            publicKey,
-            nonce,
+    /** Splits what the library returned and overwrites it: the parts are the only copy left. */
+    internal fun takeKeypair(bytes: ByteArray): Sr25519Keypair = try {
+        Sr25519Keypair(
+            privateKey = bytes.copyOfRange(0, PART_SIZE),
+            publicKey = bytes.copyOfRange(PART_SIZE + PART_SIZE, bytes.size),
+            nonce = bytes.copyOfRange(PART_SIZE, PART_SIZE + PART_SIZE),
         )
+    } finally {
+        bytes.fill(0)
     }
+
+    private const val PART_SIZE = 32
 }

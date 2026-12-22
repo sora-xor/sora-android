@@ -47,7 +47,7 @@ internal class AllDemeterViewModel @Inject constructor(
         viewModelScope.launch {
             guarded {
                 _farmsLiveData.value = AllFarmsState(
-                    demeterFarmingInteractor.getFarmedBasicPools().mapIndexed { index, farm ->
+                    demeterFarmingInteractor.getFarmedBasicPools().filterNot { it.isRemoved }.mapIndexed { index, farm ->
                         BasicFarmListItemState(
                             StringTriple(farm.tokenBase.id, farm.tokenTarget.id, farm.tokenReward.id),
                             number = (index + 1).toString(),

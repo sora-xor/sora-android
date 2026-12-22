@@ -123,7 +123,7 @@ class PinCodeViewModelTest {
         given(interactor.isBiometryEnabled()).willReturn(true)
         given(interactor.needsMigration()).willReturn(false)
         given(interactor.retrieveTriesUsed()).willReturn(0)
-        given(interactor.retrieveTimerStartedTimestamp()).willReturn(0)
+        given(interactor.pinLockRemainingMillis()).willReturn(0)
 
         pinCodeViewModel =
             PinCodeViewModel(
@@ -949,7 +949,7 @@ class PinCodeViewModelTest {
     fun `a biometric failure never starts a missing PIN timer from a stale count`() = runTest {
         // Another confirmation can clear the lock between the count and timestamp reads.
         given(interactor.retrieveTriesUsed()).willReturn(3)
-        given(interactor.retrieveTimerStartedTimestamp()).willReturn(0L)
+        given(interactor.pinLockRemainingMillis()).willReturn(0L)
 
         pinCodeViewModel.onAuthenticationFailed()
         advanceUntilIdle()

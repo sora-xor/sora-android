@@ -106,5 +106,12 @@ class DriveHttpAndPreferencesTest {
 
         datasource.removeAllFields()
         assertEquals("", datasource.getFileId("b"))
+
+        datasource.saveFileId("stale", "f0")
+        datasource.replaceAll(mapOf("a" to "f1", "b" to "f2"))
+        assertEquals(listOf("", "f1", "f2"), listOf("stale", "a", "b").map { datasource.getFileId(it) })
+        datasource.retainOnly(setOf("b", "c"))
+        assertEquals(listOf("", "f2"), listOf("a", "b").map { datasource.getFileId(it) })
+        datasource.removeAllFields()
     }
 }

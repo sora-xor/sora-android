@@ -33,7 +33,6 @@ import jp.co.soramitsu.feature_account_api.domain.PhoneScreenLock
 import jp.co.soramitsu.feature_account_api.domain.ScreenLockConfirmation
 import jp.co.soramitsu.feature_account_api.domain.ScreenLockConfirmationRequiredException
 import jp.co.soramitsu.feature_account_api.domain.WalletPinLockedException
-import jp.co.soramitsu.feature_account_api.domain.WalletPinVerifier
 import javax.crypto.Cipher
 import jp.co.soramitsu.common.security.BiometricUnlockGate
 import jp.co.soramitsu.androidfoundation.coroutine.CoroutineManager
@@ -93,7 +92,6 @@ class PinCodeViewModel @Inject constructor(
     private var isChanging = false
     private var triesUsed = 0
     private var buttonsDisabled = false
-    private var timerStartedTimeStamp = 0L
 
     private var pinSetupAwaitingBiometry = false
     private var inputedCode = ""
@@ -161,8 +159,7 @@ class PinCodeViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             triesUsed = interactor.retrieveTriesUsed()
-            timerStartedTimeStamp = interactor.retrieveTimerStartedTimestamp()
-            startTimer()
+            startTimer(interactor.pinLockRemainingMillis())
         }
 
         viewModelScope.launch {
@@ -184,11 +181,9 @@ class PinCodeViewModel @Inject constructor(
         }
     }
 
-    private fun startTimer() {
+    private fun startTimer(time: Long) {
         // Another confirmation may have cleared the timer since we read the count.
         // Only the verifier or repair flow can start a persisted lock.
-        val currentTime = System.currentTimeMillis()
-        val time = WalletPinVerifier.remainingMillis(triesUsed, timerStartedTimeStamp, currentTime)
         if (time == 0L) return
         buttonsDisabled = true
         biometricGate.cancel()
@@ -504,8 +499,7 @@ class PinCodeViewModel @Inject constructor(
             inputedCode = ""
             state = state.copy(checkedDotsCount = 0, isBackButtonVisible = false)
             triesUsed = interactor.retrieveTriesUsed()
-            timerStartedTimeStamp = interactor.retrieveTimerStartedTimestamp()
-            startTimer()
+            startTimer(interactor.pinLockRemainingMillis())
             return
         } catch (error: Throwable) {
             // Only the trace section is closed here; the error goes on exactly as before.
@@ -645,10 +639,9 @@ class PinCodeViewModel @Inject constructor(
             // The verifier owns the persisted budget; this screen never overwrites another
             // flow's failures with a stale in-memory count.
             triesUsed = interactor.retrieveTriesUsed()
-            timerStartedTimeStamp = interactor.retrieveTimerStartedTimestamp()
 
             if (triesUsed >= 3) {
-                startTimer()
+                startTimer(interactor.pinLockRemainingMillis())
             } else {
                 if (triesUsed == 2) {
                     snackBarLiveData.value =

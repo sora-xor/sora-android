@@ -48,4 +48,6 @@ dependencies {
     implementation(libs.webSocketLibDep)
     implementation(libs.svgDep)
     implementation(libs.coroutineDep)
+
+    testImplementation(libs.junitDep)
 }

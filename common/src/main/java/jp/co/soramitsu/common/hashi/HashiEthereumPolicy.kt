@@ -19,9 +19,30 @@ object HashiEthereumPolicy {
      * + priority`, `gasLimit = estimate × 1.2` (rounded up).
      */
     fun fees(baseFee: BigInteger, suggestedPriority: BigInteger, gasEstimate: BigInteger): EthFees {
-        require(baseFee.signum() >= 0 && suggestedPriority.signum() >= 0 && gasEstimate.signum() > 0) { "ETH_FEES_INVALID" }
+        require(gasEstimate.signum() > 0) { "ETH_FEES_INVALID" }
+        return priced(baseFee, suggestedPriority, gasLimit(gasEstimate))
+    }
+
+    /**
+     * The most that [approvals] token approvals and the deposit after them take, for their sheet. Only the
+     * first approval can be estimated before any is mined ([approvalEstimate]); it counts for each of them,
+     * never below the web app's figure. The deposit counts with twice the web app's figure: its own estimate,
+     * made once the approval is mined and paid for, must still fit.
+     */
+    fun feesWithApprovals(baseFee: BigInteger, suggestedPriority: BigInteger, approvals: Int, approvalEstimate: BigInteger): EthFees {
+        require(approvals > 0 && approvalEstimate.signum() > 0) { "ETH_FEES_INVALID" }
+        val approval = gasLimit(approvalEstimate.max(HashiBridgeContract.GAS_APPROVE))
+        val deposit = gasLimit(HashiBridgeContract.GAS_SEND_ERC20_TO_SIDECHAIN.shiftLeft(1))
+        return priced(baseFee, suggestedPriority, approval.multiply(BigInteger.valueOf(approvals.toLong())).add(deposit))
+    }
+
+    /** estimate × 1.2, rounded up. */
+    private fun gasLimit(estimate: BigInteger): BigInteger =
+        estimate.multiply(BigInteger.valueOf(12)).add(BigInteger.valueOf(9)).divide(BigInteger.TEN)
+
+    private fun priced(baseFee: BigInteger, suggestedPriority: BigInteger, gasLimit: BigInteger): EthFees {
+        require(baseFee.signum() >= 0 && suggestedPriority.signum() >= 0) { "ETH_FEES_INVALID" }
         val priority = suggestedPriority.min(HashiBridgeContract.MAX_PRIORITY_FEE_PER_GAS)
-        val gasLimit = gasEstimate.multiply(BigInteger.valueOf(12)).add(BigInteger.valueOf(9)).divide(BigInteger.TEN)
         return EthFees(priority, baseFee.shiftLeft(1).add(priority), gasLimit)
     }
 

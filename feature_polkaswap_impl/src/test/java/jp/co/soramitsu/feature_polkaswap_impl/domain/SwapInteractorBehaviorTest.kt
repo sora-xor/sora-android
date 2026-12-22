@@ -30,7 +30,7 @@ class SwapInteractorBehaviorTest {
     private val extrinsic = mockk<PolkaswapExtrinsicRepository>()
     private val subscription = mockk<PolkaswapSubscriptionRepository>()
     private val builder = mockk<TransactionBuilder>()
-    private val keys = mockk<Sr25519Keypair>()
+    private val keys = Sr25519Keypair(ByteArray(32) { 1 }, ByteArray(32) { 2 }, ByteArray(32) { 3 })
     private val transaction = mockk<Transaction.Swap>()
     private val wallet = SoraAccount("owner", "Main")
     private fun token(id: String) = Token(id, id.uppercase(), id.uppercase(), 18, true, null, 1.0, 0.0, "$")
@@ -94,6 +94,18 @@ class SwapInteractorBehaviorTest {
         assertTrue(failure is IllegalStateException)
         assertEquals(fee, subject.fetchSwapNetworkFee(xor))
         assertEquals(fee, subject.fetchSwapNetworkFee(xor))
+        coVerify(exactly = 3) { extrinsic.calcSwapNetworkFee(xor, "owner") }
+    }
+
+    @Test fun `opening the screen again reads the fee of the current runtime and quotes use it`() = runTest {
+        discover()
+        coEvery { subscription.getSwapQuote(any(), any(), any(), any(), any(), any()) } returns SwapQuote(BigDecimal("25"))
+        coEvery { extrinsic.calcSwapNetworkFee(xor, "owner") } returnsMany listOf(fee, BigDecimal("0.02"))
+        assertEquals(fee, subject.fetchSwapNetworkFee(xor))
+        assertEquals(fee, checkNotNull(quote()).networkFee)
+        assertEquals(BigDecimal("0.02"), subject.fetchSwapNetworkFee(xor))
+        assertEquals(BigDecimal("0.02"), checkNotNull(quote()).networkFee)
+        assertEquals(BigDecimal("0.02"), checkNotNull(quote()).networkFee)
         coVerify(exactly = 2) { extrinsic.calcSwapNetworkFee(xor, "owner") }
     }
 
@@ -175,8 +187,11 @@ class SwapInteractorBehaviorTest {
         assertEquals(xor, check(from = xor, feeBalance = "2"))
         assertEquals(xor, check(feeBalance = "0"))
         assertNull(check(feeBalance = "0", to = xor))
-        assertEquals(xor, check(feeBalance = "0", to = xor, output = "1", desired = WithDesired.OUTPUT))
         assertNull(check(feeBalance = "0", to = xor, output = "2", desired = WithDesired.OUTPUT))
+        // The fee is 1. An output that is exactly the fee pays it; one unit less does not.
+        val unit = BigDecimal("0.000000000000000001")
+        assertNull(check(feeBalance = "0", to = xor, output = "1", desired = WithDesired.OUTPUT))
+        assertEquals(xor, check(feeBalance = "0", to = xor, output = (BigDecimal.ONE - unit).toPlainString(), desired = WithDesired.OUTPUT))
         assertNull(check())
     }
 
@@ -197,6 +212,7 @@ class SwapInteractorBehaviorTest {
         assertEquals(TransactionOutcome.Confirmed("hash", "block"), outcome)
         assertTrue(subject.observeSwap().first())
         assertEquals(listOf("2.01", "4.03"), activity.captured.amounts)
+        assertTrue("The signing key was not wiped", (keys.privateKey + keys.nonce).all { it == 0.toByte() })
         assertTrue(activity.captured.duplicateConfirmed)
         verify { builder.buildSwap("hash", "block", fee, TransactionStatus.PENDING, any(), xor, valToken, BigDecimal("2.01"), BigDecimal("4.03"), Market.SMART) }
         verify { history.saveTransaction("owner", transaction) }

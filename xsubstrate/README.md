@@ -25,6 +25,8 @@ AAR that used to be vendored in `vendor/soramitsu-maven`.
 - For sr25519 signing, `SignWrapper.kt` clears the temporary array containing the private
   key and nonce in a `finally` block, including when the signer throws. It rejects a
   signature that shares this array. The caller still owns the original key and nonce.
+- Deriving an sr25519 key overwrites the packed copies passed to and returned by the native
+  library, and every key on the way to the last junction. The derived bytes are unchanged.
 - It depends on the in-repo `:polkaj-scale` and `:xcrypto`, as the AAR depended on their
   binaries.
 

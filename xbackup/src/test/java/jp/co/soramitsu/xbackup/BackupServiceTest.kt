@@ -15,6 +15,7 @@ import jp.co.soramitsu.xbackup.domain.AccountDatasource
 import jp.co.soramitsu.xbackup.domain.AccountJsonMapper
 import jp.co.soramitsu.xbackup.domain.BackupAccountCrypto
 import jp.co.soramitsu.xbackup.domain.Storage
+import jp.co.soramitsu.xbackup.domain.exceptions.DecryptionException
 import jp.co.soramitsu.xbackup.domain.exceptions.FileNotFoundException
 import jp.co.soramitsu.xbackup.domain.exceptions.StorageQuotaExceeded
 import jp.co.soramitsu.xbackup.domain.models.BackupAccountMeta
@@ -39,7 +40,10 @@ class BackupServiceTest {
         var webFiles = listOf<FileMeta>()
         var signedIn = true
         var saveError: Throwable? = null
+        var listError: Throwable? = null
+        var contentError: Throwable? = null
         var deleteError: Throwable? = null
+        var damagesUploads = false
         var deletedAll = false
         var loggedOut = false
         val uploaded = mutableListOf<File>()
@@ -51,20 +55,25 @@ class BackupServiceTest {
             uploaded += file
             saveError?.let { throw it }
             val id = "file${nextId++}"
-            files[id] = StoredFile(name, description, file.readText())
+            files[id] = StoredFile(name, description, file.readText().dropLast(if (damagesUploads) 1 else 0))
             return id
         }
 
-        override suspend fun getFileContent(context: Context, fileId: String) = files.getValue(fileId).content
+        override suspend fun getFileContent(context: Context, fileId: String): String {
+            contentError?.let { throw it }
+            return (files[fileId] ?: throw FileNotFoundException(Exception("404"))).content
+        }
 
-        override suspend fun getListOfFileHeads(context: Context) =
-            files.map { (id, file) -> FileMeta(fileName = file.name, description = file.description, fileId = id) }
+        override suspend fun getListOfFileHeads(context: Context): List<FileMeta> {
+            listError?.let { throw it }
+            return files.map { (id, file) -> FileMeta(fileName = file.name, description = file.description, fileId = id) }
+        }
 
         override suspend fun getWebListOfFileHeads(context: Context) = webFiles
 
         override suspend fun deleteFile(context: Context, fileId: String) {
             deleteError?.let { throw it }
-            files.remove(fileId)
+            files.remove(fileId) ?: throw FileNotFoundException(Exception("404"))
         }
 
         override suspend fun deleteAllFiles(context: Context) {
@@ -91,6 +100,15 @@ class BackupServiceTest {
         }
 
         override suspend fun removeAllFields() = ids.clear()
+
+        override suspend fun replaceAll(fileIds: Map<String, String>) {
+            ids.clear()
+            ids += fileIds
+        }
+
+        override suspend fun retainOnly(addresses: Set<String>) {
+            ids.keys.retainAll(addresses)
+        }
     }
 
     private val storage = FakeStorage()
@@ -195,14 +213,13 @@ class BackupServiceTest {
         assertFalse(service.isAccountBackedUp("a"))
 
         datasource.ids["b"] = "gone"
-        storage.deleteError = FileNotFoundException(Exception("404"))
         val error = runCatching { service.deleteBackupAccount("b") }.exceptionOrNull()
         assertTrue(error is FileNotFoundException)
         assertFalse(service.isAccountBackedUp("b"))
     }
 
     @Test
-    fun `deleting everything and logging out forget all file ids`() = runTest {
+    fun `deleting everything forgets all file ids and logging out none`() = runTest {
         datasource.ids["a"] = "f1"
         service.deleteAllAccounts()
         assertTrue(storage.deletedAll)
@@ -211,7 +228,142 @@ class BackupServiceTest {
         datasource.ids["b"] = "f2"
         service.logout()
         assertTrue(storage.loggedOut)
-        assertTrue(datasource.ids.isEmpty())
+        // The files are still in Drive: the account must not look as if it had no backup.
+        assertTrue(service.isAccountBackedUp("b"))
+    }
+
+    @Test
+    fun `saving again leaves one file, and only once Drive gives the new one back`() = runTest {
+        service.saveBackupAccount(account, "old password")
+        storage.contentError = java.net.SocketException("offline")
+        service.saveBackupAccount(account, "new password")
+        // The new file could not be read back: nothing is deleted.
+        assertEquals(setOf("file1", "file2"), storage.files.keys)
+
+        storage.contentError = null
+        storage.files["other"] = StoredFile("cnOther.json", "Other", "{}")
+        service.saveBackupAccount(account, "newest password")
+        assertEquals(setOf("file3", "other"), storage.files.keys)
+        assertEquals("file3", datasource.ids[account.address])
+        assertEquals(account, service.importBackupAccount(account.address, "newest password"))
+    }
+
+    @Test
+    fun `an older file stays when Drive gives the new one back changed`() = runTest {
+        service.saveBackupAccount(account, "old password")
+        storage.damagesUploads = true
+        service.saveBackupAccount(account, "new password")
+        assertEquals(setOf("file1", "file2"), storage.files.keys)
+        assertEquals(account, service.importBackupAccount(account.address, "old password"))
+    }
+
+    @Test
+    fun `an older file with the phrase stays when the new one has none`() = runTest {
+        service.saveBackupAccount(account, "old password")
+        storage.files["unreadable"] = StoredFile("${account.address}.json", "Main", "not a backup")
+        val jsonOnly = account.copy(
+            mnemonicPhrase = null,
+            json = Json(substrateJson = "{}"),
+            backupAccountType = listOf(BackupAccountType.JSON),
+        )
+        service.saveBackupAccount(jsonOnly, "new password")
+        assertEquals(setOf("file1", "unreadable", "file2"), storage.files.keys)
+        // The JSON form alone opens with any password, so it does not hide the older file.
+        assertEquals(jsonOnly.json, service.importBackupAccount(account.address, "new password").json)
+        assertEquals(account, service.importBackupAccount(account.address, "old password"))
+
+        // The next full backup replaces both.
+        service.saveBackupAccount(
+            account.copy(json = Json(substrateJson = "{}"), backupAccountType = listOf(BackupAccountType.PASSPHRASE, BackupAccountType.JSON)),
+            "newest password",
+        )
+        assertEquals(setOf("unreadable", "file3"), storage.files.keys)
+    }
+
+    @Test
+    fun `older files that cannot be deleted do not fail the save`() = runTest {
+        service.saveBackupAccount(account, "old password")
+        storage.deleteError = IllegalStateException("500")
+        service.saveBackupAccount(account, "new password")
+        assertEquals("file2", datasource.ids[account.address])
+        assertEquals(setOf("file1", "file2"), storage.files.keys)
+    }
+
+    @Test
+    fun `deleting a backup deletes every file of the account`() = runTest {
+        storage.files["f1"] = StoredFile("a.json", "A", "{}")
+        storage.files["f2"] = StoredFile("a.json", "A", "{}")
+        storage.files["f3"] = StoredFile("b.json", "B", "{}")
+        datasource.ids += mapOf("a" to "f2", "b" to "f3")
+
+        service.deleteBackupAccount("a")
+
+        assertEquals(setOf("f3"), storage.files.keys)
+        assertEquals(mapOf("b" to "f3"), datasource.ids)
+    }
+
+    @Test
+    fun `a restore tries every file of the account`() = runTest {
+        service.saveBackupAccount(account, "old password")
+        val old = storage.files.getValue("file1")
+        storage.files.clear()
+        service.saveBackupAccount(account, "new password")
+        // What earlier versions left: both files, and either may be the known one.
+        storage.files["old"] = old
+        assertEquals(listOf(account.address), service.getBackupAccounts().map { it.address })
+
+        assertEquals(account, service.importBackupAccount(account.address, "old password"))
+        assertEquals("old", datasource.ids[account.address])
+        assertEquals(account, service.importBackupAccount(account.address, "new password"))
+        val wrong = runCatching { service.importBackupAccount(account.address, "wrong") }.exceptionOrNull()
+        assertTrue("$wrong", wrong is DecryptionException)
+
+        // The known file is gone from Drive (deleted on another phone).
+        datasource.ids[account.address] = "gone"
+        assertEquals(account, service.importBackupAccount(account.address, "old password"))
+        storage.files.clear()
+        val gone = runCatching { service.importBackupAccount(account.address, "old password") }.exceptionOrNull()
+        assertTrue("$gone", gone is FileNotFoundException)
+    }
+
+    @Test
+    fun `a restore looks past a JSON-only file for one the password opens`() = runTest {
+        val jsonOnly = account.copy(
+            mnemonicPhrase = null,
+            json = Json(substrateJson = "{}"),
+            backupAccountType = listOf(BackupAccountType.JSON),
+        )
+        service.saveBackupAccount(account, "this password")
+        val phraseFile = storage.files.getValue("file1")
+        storage.files.clear()
+        service.saveBackupAccount(jsonOnly, "another password")
+        storage.files["phrase"] = phraseFile
+        assertEquals(listOf("file2", "phrase"), storage.files.keys.toList())
+        datasource.ids[account.address] = "gone"
+
+        assertEquals(account, service.importBackupAccount(account.address, "this password"))
+        assertEquals("phrase", datasource.ids[account.address])
+
+        // With nothing else to offer, the JSON-only file is returned and remembered.
+        storage.files.remove("phrase")
+        datasource.ids[account.address] = "gone"
+        assertEquals(jsonOnly.json, service.importBackupAccount(account.address, "another password").json)
+        assertEquals("file2", datasource.ids[account.address])
+    }
+
+    @Test
+    fun `a listing that fails keeps the known file ids`() = runTest {
+        datasource.ids["a"] = "f1"
+        storage.listError = java.net.SocketException("offline")
+        assertTrue(runCatching { service.getBackupAccounts() }.isFailure)
+        assertTrue(service.isAccountBackedUp("a"))
+    }
+
+    @Test
+    fun `accounts no longer on the phone are forgotten and the others kept`() = runTest {
+        datasource.ids += mapOf("kept" to "f1", "removed" to "f2")
+        service.retainAccounts(setOf("kept", "without backup"))
+        assertEquals(mapOf("kept" to "f1"), datasource.ids)
     }
 
     @Test

@@ -195,6 +195,7 @@ internal class GoogleDriveStorage(
 
     private fun id(response: DriveResponse): String =
         json.parseToJsonElement(String(response.body, Charsets.UTF_8)).jsonObject["id"]?.jsonPrimitive?.contentOrNull
+            ?.takeIf(String::isNotBlank)
             ?: throw DriveApiException(response.code, listOf("missingId"))
 
     /** error.errors[].reason of a Drive error body. */

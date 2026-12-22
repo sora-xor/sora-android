@@ -467,6 +467,12 @@ interface WalletIdentityDao {
     @Query("delete from walletDeletionOperations where operationId = :operationId")
     suspend fun deleteDeletionOperation(operationId: String): Int
 
+    /** Cancels a removal that has not removed anything yet; a later phase is never cancelled. */
+    @Query(
+        "delete from walletDeletionOperations where operationId = :operationId and phase = 'CONFIRMED'"
+    )
+    suspend fun cancelConfirmedDeletionOperation(operationId: String): Int
+
     @Query(
         """
         select count(*) from pendingNetworkTransactions

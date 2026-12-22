@@ -30,7 +30,7 @@ class DemeterFarmingInteractorTest {
     private val history = mockk<TransactionHistoryRepository>(relaxed = true)
     private val builder = mockk<TransactionBuilder>()
     private val credentials = mockk<CredentialsRepository>()
-    private val keys = mockk<Sr25519Keypair>()
+    private val keys = Sr25519Keypair(ByteArray(32) { 1 }, ByteArray(32) { 2 }, ByteArray(32) { 3 })
     private val transaction = mockk<Transaction.DemeterFarming>()
     private val wallet = SoraAccount("wallet-address", "My wallet")
     private val ids = Triple("xor", "val", "pswap")
@@ -116,6 +116,39 @@ class DemeterFarmingInteractorTest {
         coEvery { history.saveTransaction(any(), any()) } throws IllegalStateException("database unavailable")
         assertEquals(TransactionOutcome.Confirmed("tx-hash", "block-hash"), subject.depositDemeterFarming(ids, amount, fee))
     }
+    @Test fun `the signing key is wiped after signing and when signing fails`() = runTest {
+        val handed = mutableListOf<List<ByteArray>>()
+        coEvery { credentials.retrieveKeyPair(wallet) } answers {
+            signingKey(handed)
+        }
+        coEvery { repo.depositDemeterFarm(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            assertFalse(handed.last().isWiped())
+            ExtrinsicSubmitStatus(true, "tx-hash", "block-hash")
+        }
+        coEvery { repo.withdrawDemeterFarm(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            assertFalse(handed.last().isWiped())
+            throw IllegalStateException("refused")
+        }
+        coEvery { repo.claimDemeterRewards(any(), any(), any(), any(), any(), any(), any()) } answers {
+            assertFalse(handed.last().isWiped())
+            throw CancellationException("screen closed")
+        }
+        subject.depositDemeterFarming(ids, amount, fee)
+        assertTrue("after a deposit", handed.last().isWiped())
+        assertTrue(runCatching { subject.withdrawDemeterFarming(ids, amount, fee) }.isFailure)
+        assertTrue("after a failed withdrawal", handed.last().isWiped())
+        assertTrue(runCatching { subject.claimDemeterRewards(ids, amount, fee) }.isFailure)
+        assertTrue("after a cancelled claim", handed.last().isWiped())
+        assertEquals(3, handed.size)
+    }
+    /** A key whose private parts are noted in [handed]. */
+    private fun signingKey(handed: MutableList<List<ByteArray>>): Sr25519Keypair {
+        val private = ByteArray(32) { 1 }
+        val nonce = ByteArray(32) { 3 }
+        handed += listOf(private, nonce)
+        return Sr25519Keypair(private, ByteArray(32) { 2 }, nonce)
+    }
+    private fun List<ByteArray>.isWiped() = all { part -> part.all { it == 0.toByte() } }
     @Test fun `failure before submission cannot create a pending activity row`() = runTest {
         coEvery { credentials.retrieveKeyPair(wallet) } throws IllegalStateException("wallet locked")
         try { subject.depositDemeterFarming(ids, amount, fee); fail("Locked wallet must not submit") } catch (_: IllegalStateException) { }

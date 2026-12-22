@@ -23,7 +23,18 @@ interface JsonContentEncoder {
 fun JsonContentEncoder.encode(
     keypair: Keypair,
     seed: ByteArray?,
-) = checksumEncoder.encode(secretEncoder.encode(keypair, seed))
+): ByteArray {
+    val values = secretEncoder.encode(keypair, seed)
+    return try {
+        checksumEncoder.encode(values)
+    } finally {
+        // Some encoders hand back the caller's own arrays: only the copies are wiped.
+        values.wipeExcept(seed, keypair.privateKey, keypair.publicKey)
+    }
+}
+
+private fun List<ByteArray>.wipeExcept(vararg kept: ByteArray?) =
+    filter { value -> kept.none { it === value } }.forEach { it.fill(0) }
 
 interface JsonContentDecoder {
     val checksumDecoder: ChecksumDecoder
@@ -48,7 +59,16 @@ interface JsonContentDecoder {
     }
 }
 
-fun JsonContentDecoder.decode(data: ByteArray) = secretDecoder.decode(checksumDecoder.decode(data))
+fun JsonContentDecoder.decode(data: ByteArray): JsonContentDecoder.SecretDecoder.DecodedSecret {
+    val values = checksumDecoder.decode(data)
+    var decoded: JsonContentDecoder.SecretDecoder.DecodedSecret? = null
+    return try {
+        secretDecoder.decode(values).also { decoded = it }
+    } finally {
+        // Some decoders return the slices themselves as the key: those stay with the caller.
+        values.wipeExcept(decoded?.seed, decoded?.keypair?.privateKey, decoded?.keypair?.publicKey)
+    }
+}
 
 interface JsonChecksumCoder :
     JsonContentEncoder.ChecksumEncoder,

@@ -3,6 +3,7 @@ package jp.co.soramitsu.sora.irohaconnect
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import jp.co.soramitsu.common.irohaconnect.*
 import jp.co.soramitsu.common.nexus.NexusNetworks
+import jp.co.soramitsu.common.nexus.TairaTestnetContract
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -11,7 +12,7 @@ import java.net.URLEncoder
 /** Launch admission on the Android runtime, without constructing a relay or account session. */
 @RunWith(AndroidJUnit4::class)
 class IrohaConnectLinkAdmissionTest {
-    private val network = "hash:82531CE8EAE8BFF6BEECA4698BFD13A3BC8BEC5F0EE0D23D428C97FC17AB0F3B#3E94"
+    private val network = TairaTestnetContract.NETWORK_LITERAL
     private val appKey = ByteArray(32) { (it + 1).toByte() }
     private val nonce = ByteArray(16) { (it + 2).toByte() }
     private val sid = IrohaConnectCrypto.blake2b256("iroha-connect|sid|".toByteArray() + IrohaNetworkId.parse(network) + appKey + nonce)

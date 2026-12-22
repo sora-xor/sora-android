@@ -48,4 +48,17 @@ class PrefsAccountDatasource(context: Context) : AccountDatasource {
             it.clear()
         }
     }
+
+    override suspend fun replaceAll(fileIds: Map<String, String>) {
+        datastore.edit {
+            it.clear()
+            fileIds.forEach { (address, fileId) -> it[stringPreferencesKey(address)] = fileId }
+        }
+    }
+
+    override suspend fun retainOnly(addresses: Set<String>) {
+        datastore.edit {
+            it.asMap().keys.filter { key -> key.name !in addresses }.forEach { key -> it.remove(key) }
+        }
+    }
 }

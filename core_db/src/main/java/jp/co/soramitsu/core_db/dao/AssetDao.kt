@@ -23,8 +23,10 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import jp.co.soramitsu.common.domain.AssetHolder
+import jp.co.soramitsu.core_db.model.AssetAmountsLocal
 import jp.co.soramitsu.core_db.model.AssetLocal
 import jp.co.soramitsu.core_db.model.AssetTokenWithFiatLocal
 import jp.co.soramitsu.core_db.model.FiatTokenPriceLocal
@@ -166,6 +168,24 @@ interface AssetDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAssets(assets: List<AssetLocal>)
+
+    /** Adds the rows that are missing; a stored row stays as it is. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertMissingAssets(assets: List<AssetLocal>)
+
+    @Update(entity = AssetLocal::class)
+    suspend fun updateAssetAmounts(amounts: List<AssetAmountsLocal>)
+
+    /**
+     * Saves balances that were read for [assets]. The network answers seconds after the rows were
+     * read, so only the amounts of a stored row are written: an order, a favourite or a visibility
+     * the person changed meanwhile stays.
+     */
+    @Transaction
+    suspend fun saveBalances(assets: List<AssetLocal>) {
+        insertMissingAssets(assets)
+        updateAssetAmounts(assets.map(::AssetAmountsLocal))
+    }
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTokenList(tokens: List<TokenLocal>)

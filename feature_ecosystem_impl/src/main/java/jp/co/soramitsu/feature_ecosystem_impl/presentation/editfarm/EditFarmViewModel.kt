@@ -37,8 +37,12 @@ import jp.co.soramitsu.common.presentation.viewmodel.BaseViewModel
 import jp.co.soramitsu.common.util.NumbersFormatter
 import jp.co.soramitsu.common.util.StringPair
 import jp.co.soramitsu.common.util.StringTriple
-import jp.co.soramitsu.common.util.mapBalance
 import jp.co.soramitsu.demeter.domain.DemeterFarmingInteractor
+import jp.co.soramitsu.demeter.domain.FarmChange
+import jp.co.soramitsu.demeter.domain.endedFarm
+import jp.co.soramitsu.demeter.domain.farmChange
+import jp.co.soramitsu.demeter.domain.farmOpeningShare
+import jp.co.soramitsu.demeter.domain.farmTarget
 import jp.co.soramitsu.feature_assets_api.domain.AssetsInteractor
 import jp.co.soramitsu.feature_assets_api.presentation.AssetsRouter
 import jp.co.soramitsu.feature_assets_api.presentation.TransactionScreen
@@ -96,6 +100,9 @@ class EditFarmViewModel @AssistedInject constructor(
         val depositFeePercent: BigDecimal,
         val depositNetworkFee: BigDecimal,
         val withdrawNetworkFee: BigDecimal,
+        val isRemoved: Boolean,
+        /** The share the slider opened with. It stands for the stake itself. */
+        val opening: Float,
     )
 
     private class FarmEdit(
@@ -159,19 +166,27 @@ class EditFarmViewModel @AssistedInject constructor(
 
     private suspend fun loadFarm(ids: StringTriple) {
         val pool = poolsInteractor.getPoolOfCurAccount(StringPair(ids.first, ids.second)) ?: return
-        val farm = demeterFarmingInteractor.getFarmedBasicPool(ids) ?: return
+        val stake = demeterFarmingInteractor.getFarmedPool(ids)
+        val farm = demeterFarmingInteractor.getFarmedBasicPool(ids) ?: stake?.endedFarm() ?: return
+        val owned = pool.user.poolProvidersBalance
+        val staked = stake?.amount ?: BigDecimal.ZERO
         val current = Position(
-            owned = pool.user.poolProvidersBalance,
-            staked = demeterFarmingInteractor.getFarmedPool(ids)?.amount ?: BigDecimal.ZERO,
+            owned = owned,
+            staked = staked,
             feeAsset = assetsInteractor.getAssetOrThrow(SubstrateOptionsProvider.feeAssetId),
             depositFeePercent = farm.fee.toBigDecimal(),
             depositNetworkFee = demeterFarmingInteractor.calcDepositDemeterNetworkFee(ids),
             withdrawNetworkFee = demeterFarmingInteractor.calcWithdrawDemeterNetworkFee(ids),
+            isRemoved = farm.isRemoved,
+            opening = farmOpeningShare(staked, owned).toFloat(),
         )
         position = current
         val percent = sharePercent(current.staked, current.owned)
-        _state.value = _state.value.copy(poolShareStaked = "${numbersFormatter.format(percent)}%")
-        onSliderChange((percent / 100).coerceIn(0.0, 1.0))
+        _state.value = _state.value.copy(
+            poolShareStaked = "${numbersFormatter.format(percent)}%",
+            sliderMaximum = if (current.isRemoved) current.opening else 1f,
+        )
+        onSliderChange(current.opening.toDouble())
     }
 
     // Display only. The scale of a stripped LP balance is not a percentage precision.
@@ -273,15 +288,13 @@ class EditFarmViewModel @AssistedInject constructor(
         }
 
         // Use the same LP difference for the preview, fee choice and submitted call.
-        val progress = value.toFloat()
+        val progress = value.toFloat().coerceAtMost(_state.value.sliderMaximum)
         val fraction = progress.toBigDecimal()
-        val target = current.owned * fraction
-        val delta = target - current.staked
-        val amount = delta.abs()
-        val deposit = delta.signum() > 0
-        val changed = current.owned.signum() > 0 && current.staked in BigDecimal.ZERO..current.owned &&
-            amount * Big100 > current.owned * BigDecimal("0.001") &&
-            mapBalance(amount, OptionsProvider.defaultScale).signum() > 0
+        val target = farmTarget(current.opening.toBigDecimal(), fraction, current.staked, current.owned)
+        val change = farmChange(current.isRemoved, current.staked, target)
+        val amount = (target - current.staked).abs()
+        val deposit = change == FarmChange.DEPOSIT
+        val changed = change != null && current.owned.signum() > 0 && current.staked in BigDecimal.ZERO..current.owned
         val networkFee = when {
             !changed -> BigDecimal.ZERO
             deposit -> current.depositNetworkFee

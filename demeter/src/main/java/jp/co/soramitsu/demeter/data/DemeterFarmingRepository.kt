@@ -251,7 +251,9 @@ internal class DemeterFarmingRepositoryImpl(
         amount: BigDecimal,
         activity: Sora2SubmissionActivity?,
     ): ExtrinsicSubmitStatus {
-        return extrinsicManager.submitAndWatchExtrinsic(
+        // The farm may have ended, and the pallet can refuse to let a stake go for reasons of its
+        // own. The wallet asks before it spends the fee.
+        return extrinsicManager.submitUnlessCallFailsAndWatchExtrinsic(
             from = address,
             keypair = keypair,
             activity = activity,
@@ -346,28 +348,37 @@ internal class DemeterFarmingRepositoryImpl(
         val calculated = getDemeter(soraAccountAddress)
             ?.filter { it.farm && it.amount.isZero().not() }
             ?.mapNotNull {
-                val base = baseFarms.firstOrNull { base ->
+                // The stake is the account's own. It is listed whether or not its farm still is, or
+                // nothing would say why these pool tokens cannot leave the pool.
+                val farm = baseFarms.firstOrNull { base ->
                     base.tokenBase.id == it.base &&
                         base.tokenTarget.id == it.pool &&
                         base.tokenReward.id == it.reward
-                } ?: return@mapNotNull null
-                val baseTokenMapped = assetLocalToAssetMapper.map(
-                    tokenLocal = db.assetDao().getToken(it.base, selectedCurrency.code)
-                )
-                val poolTokenMapped = assetLocalToAssetMapper.map(
-                    tokenLocal = db.assetDao().getToken(it.pool, selectedCurrency.code)
-                )
-                val rewardTokenMapped = assetLocalToAssetMapper.map(
-                    tokenLocal = db.assetDao().getToken(it.reward, selectedCurrency.code)
-                )
-                DemeterFarmingPool(
-                    tokenBase = baseTokenMapped,
-                    tokenTarget = poolTokenMapped,
-                    tokenReward = rewardTokenMapped,
-                    apr = base.apr,
-                    amount = mapBalance(it.amount, baseTokenMapped.precision),
-                    amountReward = mapBalance(it.rewardAmount, rewardTokenMapped.precision),
-                )
+                }
+                try {
+                    val baseTokenMapped = assetLocalToAssetMapper.map(
+                        tokenLocal = db.assetDao().getToken(it.base, selectedCurrency.code)
+                    )
+                    val poolTokenMapped = assetLocalToAssetMapper.map(
+                        tokenLocal = db.assetDao().getToken(it.pool, selectedCurrency.code)
+                    )
+                    val rewardTokenMapped = assetLocalToAssetMapper.map(
+                        tokenLocal = db.assetDao().getToken(it.reward, selectedCurrency.code)
+                    )
+                    DemeterFarmingPool(
+                        tokenBase = baseTokenMapped,
+                        tokenTarget = poolTokenMapped,
+                        tokenReward = rewardTokenMapped,
+                        apr = farm?.apr ?: 0.0,
+                        amount = mapBalance(it.amount, baseTokenMapped.precision),
+                        amountReward = mapBalance(it.rewardAmount, rewardTokenMapped.precision),
+                    )
+                } catch (error: kotlinx.coroutines.CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    // A token this wallet has never heard of has no units to show the stake in.
+                    null
+                }
             } ?: return null
         return cachedFarmedPools.getOrPut(cacheKey) { calculated }
     }
@@ -403,7 +414,7 @@ internal class DemeterFarmingRepositoryImpl(
                         } else {
                             total.times(poolTokenPrice)
                         }
-                        val apr = if (tvl.isZero()) BigDecimal.ZERO else emission
+                        val apr = if (basic.isRemoved || tvl.isZero()) BigDecimal.ZERO else emission
                             .times(BLOCKS_PER_YEAR.toBigDecimal())
                             .times(rewardTokenPrice)
                             .div(tvl).times(100.toBigDecimal())
@@ -416,6 +427,7 @@ internal class DemeterFarmingRepositoryImpl(
                             tvl = tvl,
                             fee = mapBalance(basic.depositFee, baseTokenMapped.precision).toDouble()
                                 .times(100.0),
+                            isRemoved = basic.isRemoved,
                         )
                     }.getOrElse { error ->
                         if (error is kotlinx.coroutines.CancellationException) throw error
@@ -481,12 +493,12 @@ internal class DemeterFarmingRepositoryImpl(
             }
         }.flatten().filter {
             it.isFarm &&
-                it.isRemoved.not() &&
                 assetsRepository.isWhitelistedToken(it.base) &&
                 assetsRepository.isWhitelistedToken(it.pool) &&
                 assetsRepository.isWhitelistedToken(it.reward)
         }
-        return farms
+        // A farm can end and be opened again. The open one is the farm then.
+        return farms.sortedBy { it.isRemoved }.distinctBy { Triple(it.base, it.pool, it.reward) }
     }
 
     private suspend fun getDemeter(address: String): List<DemeterStorage>? {
@@ -512,8 +524,7 @@ internal class DemeterFarmingRepositoryImpl(
                     if (isFarm != null && baseToken != null && poolToken != null &&
                         rewardToken != null && pooled != null && rewards != null &&
                         assetsRepository.isWhitelistedToken(baseToken) &&
-                        assetsRepository.isWhitelistedToken(poolToken) &&
-                        assetsRepository.isWhitelistedToken(rewardToken)
+                        assetsRepository.isWhitelistedToken(poolToken)
                     ) {
                         DemeterStorage(
                             base = baseToken,

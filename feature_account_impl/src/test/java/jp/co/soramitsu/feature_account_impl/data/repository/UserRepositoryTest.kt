@@ -867,6 +867,55 @@ class UserRepositoryTest {
         assertTrue(userRepository.needsMigration(other))
     }
 
+    // The flags are part of the preferences a removal is bound to: one written between its steps
+    // stopped the removal for good, and one written after it stayed behind for the removed account.
+    @Test
+    fun `a late claim answer waits for the wallet lock and is dropped for a removed account`() = runTest {
+        val account = SoraAccount("accountAddress", "accountName")
+        coEvery { userDatasource.saveNeedsMigration(any(), any()) } returns Unit
+        coEvery { userDatasource.saveIsMigrationFetched(any(), any()) } returns Unit
+        val removing = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val removal = launch(UnconfinedTestDispatcher(testScheduler)) {
+            jp.co.soramitsu.common.account.WalletMutationCoordinator.withLock { removing.await() }
+        }
+        val answers = launch(UnconfinedTestDispatcher(testScheduler)) {
+            userRepository.saveNeedsMigration(false, account)
+            userRepository.saveIsMigrationFetched(true, account)
+            userRepository.markClaimConfirmed(account)
+        }
+        coVerify(exactly = 0) { userDatasource.saveNeedsMigration(any(), any()) }
+        coEvery { accountDao.getAccount("accountAddress") } returns null
+        removing.complete(Unit)
+        removal.join()
+        answers.join()
+
+        coVerify(exactly = 0) { userDatasource.saveNeedsMigration(any(), any()) }
+        coVerify(exactly = 0) { userDatasource.saveIsMigrationFetched(any(), any()) }
+    }
+
+    @Test
+    fun `claim answers are not saved while a removal is unfinished`() = runTest {
+        val account = SoraAccount("accountAddress", "accountName")
+        coEvery { userDatasource.saveNeedsMigration(any(), any()) } returns Unit
+        coEvery { userDatasource.saveIsMigrationFetched(any(), any()) } returns Unit
+        val operation = deletionOperation(setOf("other"), setOf("accountAddress"), WalletDeletionContract.PHASE_DATABASE_COMMITTED)
+        coEvery { walletIdentityDao.getActiveDeletionOperation() } returns operation
+
+        userRepository.saveNeedsMigration(true, account)
+        userRepository.saveIsMigrationFetched(true, account)
+        userRepository.markClaimConfirmed(account)
+        coVerify(exactly = 0) { userDatasource.saveNeedsMigration(any(), any()) }
+        coVerify(exactly = 0) { userDatasource.saveIsMigrationFetched(any(), any()) }
+
+        coEvery { walletIdentityDao.getActiveDeletionOperation() } returns null
+        // The confirmation is remembered: an older check still cannot bring "pending" back.
+        userRepository.saveNeedsMigration(true, account)
+        coVerify(exactly = 0) { userDatasource.saveNeedsMigration(any(), any()) }
+        userRepository.markClaimConfirmed(account)
+        coVerify(exactly = 1) { userDatasource.saveNeedsMigration(false, "accountAddress") }
+        coVerify(exactly = 1) { userDatasource.saveIsMigrationFetched(true, "accountAddress") }
+    }
+
     // Codex review 3: the confirmation is taken before anything is written, so a second save
     // that brings it while the first one is still writing is refused, and only one PIN is set.
     @Test
@@ -1147,6 +1196,44 @@ class UserRepositoryTest {
                 any(),
             )
         }
+    }
+
+    @Test
+    fun `a confirmed removal that cannot start is reported, cancelled and can be tried again`() = runTest {
+        val address = "accountAddress"
+        coEvery { walletIdentityDao.getWallets() } returns listOf(
+            WalletIdentityLocal(address, "Primary", "WATCH_ONLY", "VERIFIED", 1)
+        )
+        coEvery { walletIdentityDao.getAllNetworkAccounts() } returns emptyList()
+        coEvery { walletIdentityDao.countUnresolvedTransactionsForJournal(listOf(address)) } returns 0
+        coEvery { credentialsDatasource.getAddress() } returns ""
+        coEvery { credentialsDatasource.isExplicitWatchOnly(address) } returns true
+        mockkStatic("androidx.room.RoomDatabaseKt")
+        val transaction = slot<suspend () -> Any?>()
+        coEvery { db.withTransaction(capture(transaction)) } coAnswers { transaction.captured.invoke() }
+        val previewed = WalletPreferenceIntegrity.Hashes("1".repeat(64), "2".repeat(64))
+        coEvery {
+            credentialsDatasource.previewWalletDeletionPreferences(any(), any(), any(), any())
+        } returnsMany listOf(previewed, previewed, WalletPreferenceIntegrity.Hashes("3".repeat(64), "2".repeat(64)))
+        var active: WalletDeletionOperationLocal? = null
+        coEvery { walletIdentityDao.beginDeletionOperation(any(), any()) } answers { active = firstArg() }
+        coEvery { walletIdentityDao.getActiveDeletionOperation() } answers { active }
+        coEvery { walletIdentityDao.getDeletionTargets(any()) } answers {
+            listOf(WalletDeletionTargetLocal(firstArg(), address))
+        }
+        coEvery { walletIdentityDao.recordDeletionFailure(any(), any(), any()) } answers {
+            active = active?.copy(failureCode = secondArg()); 1
+        }
+        coEvery { walletIdentityDao.cancelConfirmedDeletionOperation(any()) } answers { active = null; 1 }
+
+        val preview = userRepository.createWalletDeletionPreview(listOf(address))
+        val error = runCatching { userRepository.confirmAndExecuteWalletDeletion(preview) }.exceptionOrNull()
+
+        assertEquals("WALLET_DELETION_PREFERENCES_CHANGED", error?.message)
+        assertEquals(null, userRepository.walletDeletionFailureCode())
+        coVerify(exactly = 0) { accountDao.deleteAccountsForJournal(any()) }
+        assertEquals(listOf(address), userRepository.soraAccountsList().map { it.substrateAddress })
+        userRepository.createWalletDeletionPreview(listOf(address))
     }
 
     @Test
@@ -2018,26 +2105,75 @@ class UserRepositoryTest {
         verifyRemovalNotification(setOf("selected", "forgotten"), stillListed = true)
     }
 
-    private suspend fun verifyRemovalNotification(
+    @Test fun `a removal that failed before anything was removed is cancelled at the next start`() = runTest {
+        var active: WalletDeletionOperationLocal? = deletionOperation(
+            setOf("forgotten"), setOf("accountAddress"), WalletDeletionContract.PHASE_CONFIRMED,
+        ).copy(failureCode = "WALLET_DELETION_PREFERENCES_CHANGED")
+        coEvery { walletIdentityDao.getActiveDeletionOperation() } answers { active }
+        coEvery { walletIdentityDao.cancelConfirmedDeletionOperation(any()) } answers { active = null; 1 }
+
+        assertEquals("accountName", userRepository.getCurSoraAccount().accountName)
+        userRepository.resumePendingWalletDeletion()
+
+        coVerify(exactly = 1) { walletIdentityDao.cancelConfirmedDeletionOperation(any()) }
+        coVerify(exactly = 0) { accountDao.deleteAccountsForJournal(any()) }
+        coVerify(exactly = 0) {
+            credentialsDatasource.commitWalletDeletionPreferences(any(), any(), any(), any(), any(), any())
+        }
+    }
+
+    @Test fun `a confirmed removal that no longer matches the wallet is cancelled and records no failure`() = runTest {
+        // The hashes of this operation are not those of the wallet now.
+        var active: WalletDeletionOperationLocal? = deletionOperation(
+            setOf("forgotten"), setOf("accountAddress"), WalletDeletionContract.PHASE_CONFIRMED,
+        )
+        val targets = listOf(WalletDeletionTargetLocal(active!!.operationId, "forgotten"))
+        coEvery { walletIdentityDao.getDeletionTargets(any()) } returns targets
+        coEvery { accountDao.getAccounts() } returns
+            listOf("accountAddress", "forgotten").map { SoraAccountLocal(it, it) }
+        coEvery { walletIdentityDao.getActiveDeletionOperation() } answers { active }
+        coEvery { walletIdentityDao.getWallets() } returns emptyList()
+        coEvery { walletIdentityDao.recordDeletionFailure(any(), any(), any()) } answers {
+            active = active?.copy(failureCode = secondArg()); 1
+        }
+        coEvery { walletIdentityDao.cancelConfirmedDeletionOperation(any()) } answers { active = null; 1 }
+
+        userRepository.resumePendingWalletDeletion()
+
+        assertEquals(null, active)
+        coVerify(exactly = 0) { walletIdentityDao.recordDeletionFailure(any(), any(), any()) }
+        coVerify(exactly = 0) { accountDao.deleteAccountsForJournal(any()) }
+    }
+
+    @Test fun `a failure after the database part stays recorded and is not cancelled`() = runTest {
+        val failed = deletionOperation(
+            setOf("forgotten"), setOf("accountAddress"), WalletDeletionContract.PHASE_DATABASE_COMMITTED,
+        ).copy(failureCode = "WALLET_DELETION_PREFERENCES_MISMATCH")
+        coEvery { walletIdentityDao.getActiveDeletionOperation() } returns failed
+
+        val error = runCatching { userRepository.resumePendingWalletDeletion() }.exceptionOrNull()
+
+        assertEquals("WALLET_DELETION_PREFERENCES_MISMATCH", error?.message)
+        coVerify(exactly = 0) { walletIdentityDao.cancelConfirmedDeletionOperation(any()) }
+        coVerify(exactly = 0) { walletIdentityDao.deleteDeletionOperation(any()) }
+    }
+
+    private fun deletionOperation(
+        targets: Set<String>,
         survivors: Set<String>,
-        interruptCleanup: Boolean = false,
-        inaccessible: Boolean = false,
-        stillListed: Boolean = false,
-    ) {
-        val targets = setOf("forgotten")
+        phase: String,
+    ): WalletDeletionOperationLocal {
         val forgetAll = survivors.isEmpty()
-        val selectedAfter = survivors.firstOrNull().orEmpty()
-        val removed = targets.single()
         val operation = WalletDeletionOperationLocal(
             operationId = UUID.randomUUID().toString(),
             activeSlot = WalletDeletionContract.ACTIVE_SLOT,
             formatVersion = WalletDeletionContract.FORMAT_VERSION,
             scope = if (forgetAll) WalletDeletionContract.SCOPE_ALL else WalletDeletionContract.SCOPE_SINGLE,
-            phase = WalletDeletionContract.PHASE_PREFERENCES_COMMITTED,
+            phase = phase,
             expectedWalletCount = targets.size + survivors.size,
             targetCount = targets.size,
-            selectedBefore = removed,
-            selectedAfter = selectedAfter,
+            selectedBefore = targets.first(),
+            selectedAfter = survivors.firstOrNull().orEmpty(),
             beforeSnapshotHash = "a".repeat(64),
             afterSnapshotHash = "b".repeat(64),
             beforePreferencesHash = "c".repeat(64),
@@ -2048,9 +2184,21 @@ class UserRepositoryTest {
             updatedAt = 2L,
             failureCode = null,
         )
-        var active: WalletDeletionOperationLocal? = operation.copy(
-            requestDigest = WalletDeletionIntegrity.requestDigest(operation, targets)
-        )
+        return operation.copy(requestDigest = WalletDeletionIntegrity.requestDigest(operation, targets))
+    }
+
+    private suspend fun verifyRemovalNotification(
+        survivors: Set<String>,
+        interruptCleanup: Boolean = false,
+        inaccessible: Boolean = false,
+        stillListed: Boolean = false,
+    ) {
+        val targets = setOf("forgotten")
+        val forgetAll = survivors.isEmpty()
+        val selectedAfter = survivors.firstOrNull().orEmpty()
+        val removed = targets.single()
+        val operation = deletionOperation(targets, survivors, WalletDeletionContract.PHASE_PREFERENCES_COMMITTED)
+        var active: WalletDeletionOperationLocal? = operation
         coEvery { walletIdentityDao.getActiveDeletionOperation() } answers { active }
         coEvery { walletIdentityDao.getDeletionTargets(operation.operationId) } returns
             listOf(WalletDeletionTargetLocal(operation.operationId, removed))

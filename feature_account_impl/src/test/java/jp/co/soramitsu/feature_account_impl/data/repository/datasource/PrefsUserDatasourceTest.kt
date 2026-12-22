@@ -196,14 +196,20 @@ class PrefsUserDatasourceTest {
 
         prefsUserDatasource.saveTimerStartedTimestamp(timestamp)
 
+        // An uptime saved with an older start must not stay beside this one.
+        verify(soraPreferences).clear("key_pin_start_elapsed")
         verify(soraPreferences).putLong(key, timestamp)
     }
 
     @Test
     fun `a locking wrong entry saves its count and lock start in one edit`() = runTest {
-        prefsUserDatasource.savePinTriesAndTimerStarted(3, 5L)
+        prefsUserDatasource.savePinTriesAndTimerStarted(3, 5L, 7L)
 
-        verify(soraPreferences).putIntAndLong("key_pin_tries", 3, "key_pin_start_timestamp", 5L)
+        verify(soraPreferences).putIntAndLongs(
+            "key_pin_tries",
+            3,
+            mapOf("key_pin_start_timestamp" to 5L, "key_pin_start_elapsed" to 7L),
+        )
     }
 
     @Test
@@ -217,11 +223,9 @@ class PrefsUserDatasourceTest {
 
     @Test
     fun `resetTimerStartedTimestamp called`() = runTest {
-        val key = "key_pin_start_timestamp"
-
         prefsUserDatasource.resetTimerStartedTimestamp()
 
-        verify(soraPreferences).clear(key)
+        verify(soraPreferences).clear(listOf("key_pin_start_timestamp", "key_pin_start_elapsed"))
     }
 
     @Test
@@ -240,5 +244,12 @@ class PrefsUserDatasourceTest {
         given(soraPreferences.getLong(key, 0)).willReturn(timestamp)
 
         assertEquals(timestamp, prefsUserDatasource.retrieveTimerStartedTimestamp())
+    }
+
+    @Test
+    fun `a start saved without its uptime reads as none`() = runTest {
+        given(soraPreferences.getLong("key_pin_start_elapsed", -1L)).willReturn(-1L)
+
+        assertEquals(-1L, prefsUserDatasource.retrieveTimerStartedElapsed())
     }
 }

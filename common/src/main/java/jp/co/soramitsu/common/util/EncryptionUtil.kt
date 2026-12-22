@@ -277,8 +277,10 @@ class EncryptionUtil @JvmOverloads constructor(
             if (error.errno == OsConstants.ENOENT) false else throw error
         }
         try {
-            val file = exact ?: if (exists(backup)) backup else original
-            if (!exists(file)) return emptyMap()
+            // Both are looked at twice: a save renames the file to the backup, writes the new file
+            // and deletes the backup, so one save during the looks can hide it from any three.
+            val candidates = if (exact != null) listOf(exact) else listOf(backup, original, backup, original)
+            val file = candidates.firstOrNull { exists(it) } ?: return emptyMap()
             val descriptor = Os.open(file.path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW, 0)
             val bytes = FileInputStream(descriptor).use { input ->
                 val stat = Os.fstat(descriptor)
@@ -835,11 +837,11 @@ class EncryptionUtil @JvmOverloads constructor(
         // SharedPreferences restores `.bak` over the main file on its next load,
         // so inspecting only the main XML could silently ignore recoverable
         // credentials and allow a replacement encryption key to be generated.
-        val authoritativePreferences = when {
-            dataStore.walletPathExists() -> dataStore
-            sharedPreferencesBackup.walletPathExists() -> sharedPreferencesBackup
-            else -> sharedPreferences
-        }
+        // DataStore is looked at again last, for a migration that finishes between the checks.
+        // Only when none of them exists is there nothing to inspect.
+        val authoritativePreferences =
+            listOf(dataStore, sharedPreferencesBackup, sharedPreferences, dataStore)
+                .firstOrNull { it.walletPathExists() } ?: return false
         return authoritativePreferences.containsWalletPreferenceMarker()
     }
 
@@ -851,8 +853,8 @@ class EncryptionUtil @JvmOverloads constructor(
             throw KeyMaterialUnavailableException("Wallet preferences cannot be inspected", error, transient = true)
     }
 
+    /** The file was seen just before: one that is gone when opened cannot be inspected, not empty. */
     private fun File.containsWalletPreferenceMarker(): Boolean {
-        if (!walletPathExists()) return false
         return try {
             val descriptor = Os.open(path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW, 0)
             FileInputStream(descriptor).use { input ->

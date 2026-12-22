@@ -147,6 +147,9 @@ class SwapViewModel @AssistedInject constructor(
     private var quoteUnavailable = false
     private var networkFee: BigDecimal? = null
 
+    /** A share of the XOR balance taken before the network fee was known. */
+    private var shareBeforeFee: Int? = null
+
     private val _swapMainState = MutableStateFlow(
         SwapMainState(
             tokenFromState = null,
@@ -621,6 +624,13 @@ class SwapViewModel @AssistedInject constructor(
      */
     private suspend fun refreshNetworkFee(): Boolean = try {
         networkFee = swapInteractor.fetchSwapNetworkFee(feeToken())
+        shareBeforeFee?.let { percent ->
+            shareBeforeFee = null
+            // The share was taken when the fee it has to leave was not known.
+            if (_swapMainState.value.tokenFromState?.token?.id == SubstrateOptionsProvider.feeAssetId) {
+                fromInputPercentClicked(percent)
+            }
+        }
         if (_swapMainState.value.feeUnavailable != null) {
             _swapMainState.value = _swapMainState.value.copy(feeUnavailable = null)
         }
@@ -664,7 +674,8 @@ class SwapViewModel @AssistedInject constructor(
                 resourceManager.getString(R.string.choose_tokens) to false
             }
 
-            availableMarkets.isEmpty() -> {
+            // Only an answer says so. Markets that could not be read are "Price unavailable" below.
+            availableMarkets.isEmpty() && marketsTokenPair == selectedTokenPair() -> {
                 resourceManager.getString(R.string.polkaswap_pool_not_created) to false
             }
 
@@ -763,6 +774,7 @@ class SwapViewModel @AssistedInject constructor(
             throw error
         } catch (error: Throwable) {
             onError(error)
+            clearQuote(unavailable = true)
         }
     }
 
@@ -919,6 +931,7 @@ class SwapViewModel @AssistedInject constructor(
 
     private fun changeAmount(value: BigDecimal, side: WithDesired) {
         desired = side
+        shareBeforeFee = null
         clearQuote()
         val state = _swapMainState.value
         val input = side == WithDesired.INPUT
@@ -1121,6 +1134,7 @@ class SwapViewModel @AssistedInject constructor(
                 amount = subtractFee(amount, transferable, networkFee)
             }
             onFromAmountChange(amount)
+            if (fromAsset.token.id == SubstrateOptionsProvider.feeAssetId && networkFee == null) shareBeforeFee = percent
         }
     }
 

@@ -484,17 +484,9 @@ class PolkaswapSubscriptionRepositoryImpl @Inject constructor(
             if (pool != null) {
                 true
             } else {
-                runCatching {
-                    val reserveAccount = wsConnection.getPoolReserveAccount(
-                        baseTokenId,
-                        tokenId.fromHex()
-                    )
-                    reserveAccount != null
-                }
-                    .getOrElse {
-                        if (it is kotlinx.coroutines.CancellationException) throw it
-                        false
-                    }
+                // A read that failed is not a pair without a pool: that answer would put the
+                // creation of a pool that exists into the deposit, which then fails for its fee.
+                wsConnection.getPoolReserveAccount(baseTokenId, tokenId.fromHex()) != null
             }
         }
     }

@@ -106,6 +106,29 @@ class AssetDaoTests {
         )
     }
 
+    /** A refresh writes amounts only; what the person arranged stays, and missing rows are added. */
+    @Test
+    fun savedBalancesKeepOrderFavouriteAndVisibility() = runTest {
+        db.accountDao().insertSoraAccount(SoraAccountLocal("address", "Test account"))
+        dao.insertTokenList(listOf(map(TestTokens.xorToken), map(TestTokens.valToken)))
+        fun row(id: String, position: Int, amount: String, shown: Boolean) = AssetLocal(
+            tokenId = id, accountAddress = "address", displayAsset = shown, position = position,
+            free = BigDecimal(amount), reserved = BigDecimal(amount), miscFrozen = BigDecimal.ZERO,
+            feeFrozen = BigDecimal.ZERO, bonded = BigDecimal.ZERO, redeemable = BigDecimal.ZERO,
+            unbonding = BigDecimal(amount), visibility = shown,
+        )
+        val xor = TestTokens.xorToken.id
+        val other = TestTokens.valToken.id
+        dao.insertAssets(listOf(row(xor, 5, "1", shown = false)))
+
+        dao.saveBalances(listOf(row(xor, 1, "2", shown = true), row(other, 2, "3", shown = true)))
+
+        assertEquals(row(xor, 5, "2", shown = false), dao.getAssetWithToken("address", xor, "usd")?.assetLocal)
+        assertEquals(row(other, 2, "3", shown = true), dao.getAssetWithToken("address", other, "usd")?.assetLocal)
+        dao.insertMissingAssets(listOf(row(xor, 1, "9", shown = true)))
+        assertEquals(row(xor, 5, "2", shown = false), dao.getAssetWithToken("address", xor, "usd")?.assetLocal)
+    }
+
     private suspend fun insertFiat() {
 //        dao.insertFiatLocal(
 //            FiatCurrencyLocal(

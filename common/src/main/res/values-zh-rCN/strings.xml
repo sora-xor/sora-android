@@ -566,7 +566,7 @@
     <string name="account_removal_stays_other_accounts">其他账户、PIN 码和设置。</string>
     <string name="account_removal_stays_found_wallets_count">未被任何账户使用的钱包密钥：此手机上找到 %1$s 个。它们不会被移除。此后，每个钱包只能使用其自己的恢复助记词在此恢复。</string>
     <string name="account_removal_stays_found_wallets">此手机上可能保存的、未被任何账户使用的钱包密钥。它们不会被移除。此后，每个钱包只能使用其自己的恢复助记词在此恢复。</string>
-    <string name="account_removal_stays_copies">SORA 在更新或修复期间可能在此手机上创建的钱包数据加密安全副本。移除账户不会清除它们。只有卸载 SORA 才会将它们从手机上移除。</string>
+    <string name="account_removal_stays_copies">SORA 在更新、修复或移除账户期间可能在此手机上创建的钱包数据加密安全副本。移除账户不会清除它们。只有卸载 SORA 才会将它们从手机上移除。</string>
     <string name="account_removal_written_down">我已抄写保存</string>
     <string name="account_removal_reveal_first">点击上方隐藏部分以显示内容。显示后才能勾选此项。</string>
     <string name="account_removal_understood_no_backup">我理解此手机将无法恢复此账户</string>

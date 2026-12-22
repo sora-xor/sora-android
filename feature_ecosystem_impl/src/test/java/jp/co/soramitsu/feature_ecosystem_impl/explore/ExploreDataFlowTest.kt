@@ -139,6 +139,27 @@ class ExploreDataFlowTest {
         assertEquals(listOf("1", "2"), vm.farmsLiveData.value!!.pools.map { it.number })
         assertFalse(vm.farmsLiveData.value!!.loading)
     }
+    @Test fun `a farm that ended is not among the farms to stake in`() = runTest {
+        coEvery { farming.getFarmedBasicPools() } returns listOf(basicFarm("deo").copy(isRemoved = true), basicFarm("pswap"))
+        val vm = AllDemeterViewModel(farming, NumbersFormatter()); store.put("farms", vm); runCurrent()
+        val row = vm.farmsLiveData.value!!.pools.single()
+        assertEquals("pswap", row.ids.third); assertEquals("1", row.number)
+    }
+    @Test fun `a stake in an ended farm opens with its rewards and offers no more staking`() = runTest {
+        coEvery { farming.getFarmedBasicPools() } returns listOf(basicFarm().copy(isRemoved = true, apr = 0.0))
+        val vm = farmScreen(); val state = vm.state.value
+        assertTrue(state.isRemoved); assertEquals(50f, state.poolShareStacked); assertTrue(state.hasRewardsAvailable)
+        vm.onSupplyStacking(); vm.onClaim()
+        verify { router.showEditFarm(ids) }
+        verify { router.showClaimDemeter(ids, BigDecimal("2.000000000000000001")) }
+    }
+    @Test fun `a stake opens when its farm is not in the list`() = runTest {
+        coEvery { farming.getFarmedBasicPools() } returns listOf(basicFarm("deo"))
+        val state = farmScreen().state.value
+        assertEquals(ids, state.farmIds); assertEquals("XOR-VAL", state.poolTitle); assertTrue(state.isRemoved)
+        assertEquals(50f, state.poolShareStacked); assertTrue(state.hasRewardsAvailable)
+        assertEquals("", state.apr); assertEquals("", state.tvlSubtitle)
+    }
     @Test fun `all farms read failure is reported without crashing or leaving a spinner`() = runTest {
         coEvery { farming.getFarmedBasicPools() } throws IOException("offline")
         val vm = AllDemeterViewModel(farming, NumbersFormatter()); store.put("farms", vm); runCurrent()
@@ -176,6 +197,7 @@ class ExploreDataFlowTest {
     }
     @Test fun `missing farm ends loading without inventing a reward`() = runTest {
         coEvery { farming.getFarmedBasicPools() } returns listOf(basicFarm("deo"))
+        coEvery { farming.getFarmedPool(ids) } returns null
         val state = farmScreen().state.value
         assertFalse(state.loading); assertFalse(state.hasRewardsAvailable)
     }

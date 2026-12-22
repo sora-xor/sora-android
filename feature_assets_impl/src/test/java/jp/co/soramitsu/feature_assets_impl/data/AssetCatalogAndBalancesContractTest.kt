@@ -68,6 +68,8 @@ class AssetCatalogAndBalancesContractTest {
         coEvery { dao.getAssetsWhitelist(any(), any()) } answers { active }
         coEvery { dao.getAssetsActive(any(), any()) } answers { active }
         coEvery { dao.insertAssets(any()) } answers { inserted += firstArg<List<AssetLocal>>() }
+        coEvery { dao.saveBalances(any()) } answers { inserted += firstArg<List<AssetLocal>>() }
+        coEvery { dao.insertMissingAssets(any()) } answers { inserted += firstArg<List<AssetLocal>>() }
         coEvery { dao.insertTokenListIgnore(any()) } just Runs
         coEvery { calls.fetchXORBalances(any(), any()) } returns xorBalance
         coEvery { calls.fetchBalances(any(), any()) } answers { secondArg<List<String>>().map { atomic("1.25", 6) } }
@@ -190,6 +192,50 @@ class AssetCatalogAndBalancesContractTest {
         coVerify(exactly = 1) { calls.fetchBalances(any(), any()) }; assertTrue(inserted.isEmpty())
         reply.complete(mutableListOf(atomic("1.25", 6))); first.join(); assertEquals(1, inserted.size)
     }
+    /** The table as Room keeps it, for what happens between a read and its write. */
+    private fun storedRows(vararg rows: AssetTokenWithFiatLocal): MutableMap<String, AssetLocal> {
+        val table = rows.mapNotNull { it.assetLocal }.associateBy { it.tokenId }.toMutableMap()
+        coEvery { dao.insertAssets(any()) } answers { firstArg<List<AssetLocal>>().forEach { table[it.tokenId] = it } }
+        coEvery { dao.insertMissingAssets(any()) } answers {
+            firstArg<List<AssetLocal>>().forEach { table.putIfAbsent(it.tokenId, it) }
+        }
+        coEvery { dao.updateAssetAmounts(any()) } answers {
+            firstArg<List<AssetAmountsLocal>>().forEach { amounts ->
+                table.computeIfPresent(amounts.tokenId) { _, row ->
+                    row.copy(
+                        free = amounts.free, reserved = amounts.reserved, miscFrozen = amounts.miscFrozen, feeFrozen = amounts.feeFrozen,
+                        bonded = amounts.bonded, redeemable = amounts.redeemable, unbonding = amounts.unbonding,
+                    )
+                }
+            }
+        }
+        coEvery { dao.saveBalances(any()) } coAnswers { callOriginal() }
+        return table
+    }
+    @Test fun `a refresh keeps the order, favourite and visibility changed while it read the network`() = runTest {
+        active = listOf(asset(xor, 18, position = 1), asset("alpha", position = 2), asset("beta", exists = false))
+        val table = storedRows(*active.toTypedArray())
+        coEvery { calls.fetchBalances(any(), any()) } answers {
+            table["alpha"] = table.getValue("alpha").copy(position = 1, displayAsset = false, visibility = false)
+            table[xor] = table.getValue(xor).copy(position = 2)
+            listOf(atomic("1.25", 6), atomic("2.5", 6))
+        }
+        subject().updateWhitelistBalances(owner)
+        val alpha = table.getValue("alpha")
+        assertEquals(1, alpha.position); assertFalse(alpha.displayAsset); assertFalse(alpha.visibility); equalDecimal("1.25", alpha.free)
+        assertEquals(2, table.getValue(xor).position); equalDecimal("10", table.getValue(xor).free); equalDecimal("7", table.getValue(xor).unbonding)
+        equalDecimal("2.5", table.getValue("beta").free)
+    }
+    @Test fun `opening the asset list never puts an older balance back`() = runTest {
+        val old = asset("alpha", amount = "9"); val table = storedRows(old)
+        coEvery { dao.getAssetsWhitelist(any(), any()) } answers {
+            // A refresh saves a newer balance right after the list was read.
+            table["alpha"] = old.assetLocal!!.copy(free = BigDecimal("4"))
+            listOf(old, asset("beta", exists = false))
+        }
+        subject().getAssetsWhitelist(owner)
+        equalDecimal("4", table.getValue("alpha").free); equalDecimal("0", table.getValue("beta").free)
+    }
     @Test fun `subscribing to a missing asset emits null then the inserted balance`() = runTest {
         every { dao.subscribeAsset(owner, "alpha", "USD") } returns flowOf(null, asset("alpha"), asset("alpha"))
         val result = subject().subscribeAsset(owner, "alpha").toList()
@@ -204,7 +250,7 @@ class AssetCatalogAndBalancesContractTest {
         every { dao.subscribeAssetsOfWhitelist(owner, "USD") } returns flowOf(listOf(asset("beta"), asset("alpha", exists = false), asset(xor, 18)))
         val result = subject().subscribeAssetsOfWhitelist(owner).first()
         assertEquals(listOf("beta", xor), result.map { it.token.id })
-        coVerify(exactly = 0) { dao.insertAssets(any()) }
+        coVerify(exactly = 0) { dao.insertAssets(any()); dao.saveBalances(any()); dao.insertMissingAssets(any()) }
     }
     @Test fun `token subscription keeps exact precision and current fiat symbol`() = runTest {
         currency = SoraCurrency("JPY", "Yen", "¥")

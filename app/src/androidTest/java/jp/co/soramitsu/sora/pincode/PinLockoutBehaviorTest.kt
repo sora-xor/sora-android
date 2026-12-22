@@ -41,10 +41,10 @@ class PinLockoutBehaviorTest {
             mockk<SelectNodeRouter>(relaxed = true), mockk<WithProgress>(relaxed = true), mockk<DeviceVibrator>(relaxed = true))
     }
     @Test fun eachPersistedLockoutDurationBlocksDigitsUntilItsRealTimerExpires() {
-        for ((attempts, minutes) in listOf(3 to 1, 4 to 5, 5 to 15, 6 to 30)) {
+        for (attempts in 3..6) {
             val interactor = mockk<PinCodeInteractor>(relaxed = true) {
                 coEvery { retrieveTriesUsed() } returns attempts
-                coEvery { retrieveTimerStartedTimestamp() } answers { System.currentTimeMillis() - minutes * 60000L + 1200L }
+                coEvery { pinLockRemainingMillis() } returns 1200L
                 coEvery { isBiometryEnabled() } returns true
             }
             val store = ViewModelStore(); lateinit var vm: PinCodeViewModel
@@ -60,7 +60,7 @@ class PinLockoutBehaviorTest {
     @Test fun expiredTimestampAtAnUnrestrictedAttemptCountRestoresInputImmediately() {
         val interactor = mockk<PinCodeInteractor>(relaxed = true) {
             coEvery { retrieveTriesUsed() } returns 2
-            coEvery { retrieveTimerStartedTimestamp() } returns 1L
+            coEvery { pinLockRemainingMillis() } returns 0L
         }
         val store = ViewModelStore(); lateinit var vm: PinCodeViewModel
         main { vm = model(interactor); store.put("pin", vm) }

@@ -16,7 +16,12 @@ object Sr25519JsonSecretCoder : JsonSecretCoder {
     ): List<ByteArray> {
         require(keypair is Sr25519Keypair)
 
-        val ed25519BytesSecret = Sr25519JNI.toEd25519Bytes(keypair.privateKey + keypair.nonce)
+        val privateAndNonce = keypair.privateKey + keypair.nonce
+        val ed25519BytesSecret = try {
+            Sr25519JNI.toEd25519Bytes(privateAndNonce)
+        } finally {
+            privateAndNonce.fill(0)
+        }
 
         return listOf(ed25519BytesSecret, keypair.publicKey)
     }
@@ -28,12 +33,15 @@ object Sr25519JsonSecretCoder : JsonSecretCoder {
 
         val privateAndNonce = Sr25519JNI.fromEd25519Bytes(privateKeyCompressed)
 
-        val keypair =
+        val keypair = try {
             Sr25519Keypair(
                 privateAndNonce.copyOfRange(0, 32),
                 publicKey,
                 privateAndNonce.copyOfRange(32, 64),
             )
+        } finally {
+            privateAndNonce.fill(0)
+        }
 
         return JsonContentDecoder.SecretDecoder.DecodedSecret(
             seed = null,

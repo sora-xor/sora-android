@@ -58,6 +58,7 @@ class DemeterStorageContractTest {
     private val base = TestTokens.xorToken.id
     private val target = TestTokens.valToken.id
     private val reward = TestTokens.pswapToken.id
+    private val unknown = "0x" + "0f".repeat(32)
     private val ownerBytes = ByteArray(32) { 3 }
     private val otherBytes = ByteArray(32) { 4 }
     private val owner = ownerBytes.toAddress(69.toShort())
@@ -133,10 +134,33 @@ class DemeterStorageContractTest {
     }
     @Test fun `position without a matching base farm cannot adopt another APR`() = runTest {
         seedFarm(); userHex = encode(Storage.USER_INFOS, listOf(position(targetId = base)))
-        assertTrue(subject.getFarmedPools(owner)!!.isEmpty())
+        val stake = subject.getFarmedPools(owner)!!.single()
+        assertEquals(base, stake.tokenTarget.id); assertEquals(0.0, stake.apr, 0.0); equalDecimal("2", stake.amount)
     }
-    @Test fun `removed farm metadata is not offered to the user`() = runTest {
-        seedFarm(removed = true); assertTrue(subject.getFarmedBasicPools().isEmpty())
+    @Test fun `an ended farm stays in the list marked and pays nothing`() = runTest {
+        seedFarm(removed = true)
+        val farm = subject.getFarmedBasicPools().single()
+        assertTrue(farm.isRemoved); assertEquals(0.0, farm.apr, 0.0); equalDecimal("80", farm.tvl)
+    }
+    @Test fun `a stake in an ended farm is still the account's own`() = runTest {
+        seedFarm(removed = true); userHex = encode(Storage.USER_INFOS, listOf(position()))
+        val stake = subject.getFarmedPools(owner)!!.single()
+        equalDecimal("2", stake.amount); equalDecimal("3", stake.amountReward); assertEquals(0.0, stake.apr, 0.0)
+    }
+    @Test fun `a farm that ended and was opened again is the open one`() = runTest {
+        seedFarm()
+        basics = mapOf(key(Storage.POOLS, target.mapCodeToken(), reward.mapCodeToken()) to encode(Storage.POOLS, listOf(farm("4", removed = true), farm("10"))))
+        val farm = subject.getFarmedBasicPools().single()
+        assertFalse(farm.isRemoved); equalDecimal("80", farm.tvl)
+    }
+    @Test fun `a stake is listed when its reward is not on the whitelist or its farm is gone`() = runTest {
+        seedFarm(); userHex = encode(Storage.USER_INFOS, listOf(position()))
+        coEvery { assets.isWhitelistedToken(reward) } returns false
+        equalDecimal("2", subject.getFarmedPools(owner)!!.single().amount)
+    }
+    @Test fun `a stake in a token this wallet does not know does not hide the others`() = runTest {
+        seedFarm(); userHex = encode(Storage.USER_INFOS, listOf(position("7", rewardId = unknown), position("2")))
+        equalDecimal("2", subject.getFarmedPools(owner)!!.single().amount)
     }
     @Test fun `staking metadata is excluded from liquidity farms`() = runTest {
         seedFarm(isFarm = false); assertTrue(subject.getFarmedBasicPools().isEmpty())
@@ -242,7 +266,13 @@ class DemeterStorageContractTest {
             arg<suspend jp.co.soramitsu.xsubstrate.runtime.extrinsic.ExtrinsicBuilder.() -> Unit>(4).invoke(builder)
             status
         }
+        // Only a withdrawal is first applied by the node without being imported.
+        if (method == "withdraw") coEvery { extrinsics.submitUnlessCallFailsAndWatchExtrinsic(owner, keys, activity, any()) } coAnswers {
+            arg<suspend jp.co.soramitsu.xsubstrate.runtime.extrinsic.ExtrinsicBuilder.() -> Unit>(3).invoke(builder)
+            status
+        }
         assertSame(status, action(keys, activity)); assertEquals(method, operation.captured)
+        coVerify(exactly = if (method == "withdraw") 0 else 1) { extrinsics.submitAndWatchExtrinsic(any(), any(), any(), any(), any()) }
         assertEquals(base.mapCodeToken(), arguments.captured["base_asset"])
         assertEquals(target.mapCodeToken(), arguments.captured["pool_asset"])
         assertEquals(reward.mapCodeToken(), arguments.captured["reward_asset"])

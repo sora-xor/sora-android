@@ -31,6 +31,7 @@ import jp.co.soramitsu.common.domain.TransactionOutcome
 import jp.co.soramitsu.common_wallet.domain.model.WithDesired
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsRepository
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserRepository
+import jp.co.soramitsu.feature_account_api.domain.interfaces.withKeyPair
 import jp.co.soramitsu.feature_assets_api.data.AssetsRepository
 import jp.co.soramitsu.feature_blockexplorer_api.data.TransactionHistoryRepository
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.Transaction
@@ -67,7 +68,6 @@ class SwapInteractorImpl(
     private var swapNetworkFee: BigDecimal? = null
 
     override suspend fun fetchSwapNetworkFee(feeToken: Token): BigDecimal {
-        swapNetworkFee?.let { return it }
         val fee = polkaswapExtrinsicRepository.calcSwapNetworkFee(
             feeToken,
             userRepository.getCurSoraAccount().substrateAddress,
@@ -117,7 +117,8 @@ class SwapInteractorImpl(
         val allowance = (quotedAmount * BigDecimal.valueOf(slippageTolerance).movePointLeft(2))
             .setScale(precision, RoundingMode.DOWN)
         val minMax = if (desired == WithDesired.INPUT) quotedAmount - allowance else quotedAmount + allowance
-        val networkFee = fetchSwapNetworkFee(feeToken)
+        // A quote is made with every block; the fee is asked for once each time the screen opens.
+        val networkFee = swapNetworkFee ?: fetchSwapNetworkFee(feeToken)
         return SwapDetails(
             quotedAmount,
             amount.divide(quotedAmount, MathContext.DECIMAL128),
@@ -155,7 +156,7 @@ class SwapInteractorImpl(
         if (swapFee > feeBalance) {
             val toAmountFuture =
                 toTokenBalance + if (desired == WithDesired.INPUT) swapDetails.minmax else toAmount
-            return if (toToken.id == feeToken.id && toAmountFuture > swapFee) null else feeToken
+            return if (toToken.id == feeToken.id && toAmountFuture >= swapFee) null else feeToken
         }
         return null
     }
@@ -276,30 +277,31 @@ class SwapInteractorImpl(
         confirmedDuplicate: Boolean,
     ): TransactionOutcome {
         val soraAccount = userRepository.getCurSoraAccount()
-        val keypair = credentialsRepository.retrieveKeyPair(soraAccount)
         val market = selectedSwapMarket.value
         val amountFrom = if (desired == WithDesired.INPUT) amount else amount2
         val amountTo = if (desired == WithDesired.INPUT) amount2 else amount
-        val outcome = sora2TransactionOutcome {
-            polkaswapExtrinsicRepository.observeSwap(
-                tokenInput,
-                tokenOutput,
-                keypair,
-                soraAccount.substrateAddress,
-                if (market == Market.SMART) emptyList() else listOf(market),
-                desired,
-                amount,
-                limit,
-                dexId,
-                Sora2SubmissionActivity.swap(
-                    tokenFromId = tokenInput.id,
-                    tokenToId = tokenOutput.id,
-                    amountFrom = amountFrom,
-                    amountTo = amountTo,
-                    fee = networkFee,
-                    market = market.name,
-                ).copy(duplicateConfirmed = confirmedDuplicate),
-            )
+        val outcome = credentialsRepository.withKeyPair(soraAccount) { keypair ->
+            sora2TransactionOutcome {
+                polkaswapExtrinsicRepository.observeSwap(
+                    tokenInput,
+                    tokenOutput,
+                    keypair,
+                    soraAccount.substrateAddress,
+                    if (market == Market.SMART) emptyList() else listOf(market),
+                    desired,
+                    amount,
+                    limit,
+                    dexId,
+                    Sora2SubmissionActivity.swap(
+                        tokenFromId = tokenInput.id,
+                        tokenToId = tokenOutput.id,
+                        amountFrom = amountFrom,
+                        amountTo = amountTo,
+                        fee = networkFee,
+                        market = market.name,
+                    ).copy(duplicateConfirmed = confirmedDuplicate),
+                )
+            }
         }
         if (outcome !is TransactionOutcome.RefusedByNode) {
             // The amounts are cleared once a swap is on its way, so it is not sent again by habit.

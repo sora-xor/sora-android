@@ -182,12 +182,13 @@ class ExploreViewModel @Inject constructor(
     }
 
     private suspend fun loadFarms(search: String): List<BasicFarmListItemState> {
-        val farms = demeterFarmingInteractor.getFarmedBasicPools()
+        // Farms to stake in. An ended one takes no stake; a stake left in it is on the pool's page.
+        val farms = demeterFarmingInteractor.getFarmedBasicPools().filterNot { it.isRemoved }
         val positions = farms.mapIndexed { index, demeterFarmingBasicPool ->
             demeterFarmingBasicPool.ids() to (index + 1).toString()
         }.toMap()
 
-        return demeterFarmingInteractor.getFarmedBasicPools()
+        return farms
             .filter {
                 it.isFilterMatch(search)
             }.map { farm ->

@@ -41,11 +41,11 @@ data class ReferralAmount(
         if (!valid() || referralUnits(free, precision) == null || referralUnits(reserved, precision) == null) {
             return false
         }
-        // Keep the existing strict free-balance threshold. The fee is paid first.
+        // The fee is paid first. Everything that is left can be used.
         return if (bond) {
-            free > fee + amount && referralUnits(reserved + amount, precision) != null
+            free >= fee + amount && referralUnits(reserved + amount, precision) != null
         } else {
-            free > fee && reserved >= amount && referralUnits(free - fee + amount, precision) != null
+            free >= fee && reserved >= amount && referralUnits(free - fee + amount, precision) != null
         }
     }
 }

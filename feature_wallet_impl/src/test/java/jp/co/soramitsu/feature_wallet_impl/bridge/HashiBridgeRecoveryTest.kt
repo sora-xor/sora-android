@@ -467,6 +467,37 @@ class HashiBridgeRecoveryTest {
     }
 
     @Test
+    fun `an approval another deposit used meanwhile is signed again when the sheet names it`() = runBlocking {
+        val service = appStart()
+        // The approval is mined, and the app is closed before the deposit.
+        ethereum.failNextSends(java.io.IOException("connection lost"))
+        val id = service.startIncoming(testAccount, service.quoteIncoming(testAccount, USDT_ID, BigDecimal.ONE), "USDT").id
+        ethereum.sendFailure = null
+        service.refreshOpen()
+        ethereum.confirm(service.transfer(testAccount.substrateAddress, id)!!.step(HashiEthIntent.APPROVE)!!.latest.hash, emptyList())
+        service.refreshOpen()
+        ethereum.latestNonce = BigInteger.valueOf(6)
+        ethereum.pendingNonce = BigInteger.valueOf(6)
+        // Another deposit of the token spent the allowance: the chain answers 0, and goes on doing so.
+        ethereum.allowance = BigInteger.ZERO
+        ethereum.onSend = { _ ->
+            val step = store.history.last().ethSteps.last()
+            if (step.intent == HashiEthIntent.APPROVE) {
+                ethereum.confirm(step.latest.hash, emptyList())
+                ethereum.allowance = BigInteger.valueOf(1_000_000)
+            } else {
+                ethereum.confirm(step.latest.hash, listOf(Logs.deposit(destination, BigInteger.valueOf(1_000_000), USDT_TOKEN)))
+            }
+        }
+        val quote = service.quoteContinueIncoming(testAccount, id)
+        assertTrue(quote.needsApprove)
+        val done = service.continueIncoming(testAccount, id, quote, waitForConfirmation = true)
+        assertNull(done.failure)
+        assertEquals(listOf(HashiEthIntent.APPROVE, HashiEthIntent.APPROVE, HashiEthIntent.DEPOSIT), done.ethSteps.map { it.intent })
+        assertEquals(HashiEthStepState.CONFIRMED, done.step(HashiEthIntent.DEPOSIT)!!.state)
+    }
+
+    @Test
     fun `a step refused after the confirmation closed leaves the transfer in place and says why`() = runTest {
         val scope = CoroutineScope(StandardTestDispatcher(testScheduler))
         val service = appStart(scope)

@@ -95,6 +95,7 @@ class MultiaccountInteractorTest {
     /** The PIN screen's persistent counter and lock timer, as the repository stores them. */
     private var pinTries = 0
     private var pinLockStartedAt = 0L
+    private var pinLockStartedElapsed = -1L
 
     @Before
     fun setup() {
@@ -116,11 +117,16 @@ class MultiaccountInteractorTest {
         coEvery { userRepository.resetTriesUsed() } answers { pinTries = 0 }
         coEvery { userRepository.retrieveTimerStartedTimestamp() } answers { pinLockStartedAt }
         coEvery { userRepository.saveTimerStartedTimestamp(any()) } answers { pinLockStartedAt = firstArg() }
-        coEvery { userRepository.savePinTriesAndTimerStarted(any(), any()) } answers {
+        coEvery { userRepository.retrieveTimerStartedElapsed() } answers { pinLockStartedElapsed }
+        coEvery { userRepository.savePinTriesAndTimerStarted(any(), any(), any()) } answers {
             pinTries = firstArg()
             pinLockStartedAt = secondArg()
+            pinLockStartedElapsed = thirdArg()
         }
-        coEvery { userRepository.resetTimerStartedTimestamp() } answers { pinLockStartedAt = 0 }
+        coEvery { userRepository.resetTimerStartedTimestamp() } answers {
+            pinLockStartedAt = 0
+            pinLockStartedElapsed = -1
+        }
         multiaccountInteractor = MultiaccountInteractor(
             userRepository,
             credentialsRepository,
@@ -571,7 +577,7 @@ class MultiaccountInteractorTest {
         coEvery { userRepository.retrievePin() } returns "135790"
         coEvery { userRepository.retainedWallets() } returns
             listOf(RetainedWallet("cnA", needsRecoveryPhrase = false))
-        multiaccountInteractor.now = { 1_000_000L }
+        multiaccountInteractor.pinVerifier.now = { 1_000_000L }
 
         repeat(2) {
             val error = runCatching {
@@ -852,7 +858,7 @@ class MultiaccountInteractorTest {
     fun `a batch JSON repair is confirmed again after the file is opened`() = runTest {
         conflictingReadOnlyAccount()
         coEvery { userRepository.retrievePin() } returns "135790"
-        multiaccountInteractor.now = { 1_000_000L }
+        multiaccountInteractor.pinVerifier.now = { 1_000_000L }
         // The right PIN; while the file is opened, wrong entries on the PIN screen lock PIN
         // entry.
         coEvery { credentialsRepository.draftsFromJson(any(), any(), any()) } answers {
@@ -901,7 +907,7 @@ class MultiaccountInteractorTest {
     @Test
     fun `repair saturates the shared PIN count and keeps a positive timer start`() = runTest {
         coEvery { userRepository.retrievePin() } returns "135790"
-        multiaccountInteractor.now = { 0L }
+        multiaccountInteractor.pinVerifier.now = { 0L }
         pinTries = Int.MAX_VALUE
         val failure = runCatching {
             multiaccountInteractor.repairFromMnemonic("mnemonic", "Name", "000000")
@@ -924,7 +930,8 @@ class MultiaccountInteractorTest {
         coEvery { userRepository.accountExists("cnBroken") } returns true
         coEvery { userRepository.unavailableWalletIds() } returns setOf("cnBroken")
         var clock = 1_000_000L
-        multiaccountInteractor.now = { clock }
+        multiaccountInteractor.pinVerifier.now = { clock }
+        multiaccountInteractor.pinVerifier.elapsed = { clock }
         // One wrong entry was already made on the PIN screen.
         pinTries = 1
 
@@ -983,7 +990,7 @@ class MultiaccountInteractorTest {
             coEvery { userRepository.retrievePin() } returns "135790"
             coEvery { userRepository.retainedWallets() } returns
                 listOf(RetainedWallet("cnA", needsRecoveryPhrase = false))
-            multiaccountInteractor.now = { 1_000_000L }
+            multiaccountInteractor.pinVerifier.now = { 1_000_000L }
             // Two wrong entries are saved; the third locks PIN entry. The app is stopped at the
             // first and then at the second preferences edit of that third entry.
             for (stopAt in 1..2) {
@@ -1003,7 +1010,7 @@ class MultiaccountInteractorTest {
                     val value = firstArg<Long>()
                     edit { pinLockStartedAt = value }
                 }
-                coEvery { userRepository.savePinTriesAndTimerStarted(any(), any()) } answers {
+                coEvery { userRepository.savePinTriesAndTimerStarted(any(), any(), any()) } answers {
                     val count = firstArg<Int>()
                     val at = secondArg<Long>()
                     edit {

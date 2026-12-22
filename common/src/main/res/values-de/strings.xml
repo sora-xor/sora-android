@@ -562,7 +562,7 @@
     <string name="account_removal_stays_other_accounts">Deine anderen Konten, deine PIN und deine Einstellungen.</string>
     <string name="account_removal_stays_found_wallets_count">Wallet-Schlüssel, die kein Konto verwendet: %1$s auf diesem Telefon gefunden. Sie werden nicht entfernt. Danach kann jede dieser Wallets hier nur mit ihrer eigenen Wiederherstellungsphrase wiederhergestellt werden.</string>
     <string name="account_removal_stays_found_wallets">Wallet-Schlüssel, die kein Konto verwendet, sofern auf diesem Telefon welche gespeichert sind. Sie werden nicht entfernt. Danach kann jede dieser Wallets hier nur mit ihrer eigenen Wiederherstellungsphrase wiederhergestellt werden.</string>
-    <string name="account_removal_stays_copies">Verschlüsselte Sicherheitskopien von Wallet-Daten, die SORA bei einem Update oder einer Reparatur auf diesem Telefon erstellt haben kann. Das Entfernen eines Kontos löscht sie nicht. Sie werden erst mit der Deinstallation von SORA vom Telefon entfernt.</string>
+    <string name="account_removal_stays_copies">Verschlüsselte Sicherheitskopien von Wallet-Daten, die SORA bei einem Update, einer Reparatur oder dem Entfernen eines Kontos auf diesem Telefon erstellt haben kann. Das Entfernen eines Kontos löscht sie nicht. Sie werden erst mit der Deinstallation von SORA vom Telefon entfernt.</string>
     <string name="account_removal_written_down">Ich habe es aufgeschrieben</string>
     <string name="account_removal_reveal_first">Tippe oben auf den verdeckten Teil, um ihn anzuzeigen. Danach kannst du dieses Kästchen markieren.</string>
     <string name="account_removal_understood_no_backup">Ich verstehe, dass dieses Telefon dieses Konto nicht zurückholen kann</string>

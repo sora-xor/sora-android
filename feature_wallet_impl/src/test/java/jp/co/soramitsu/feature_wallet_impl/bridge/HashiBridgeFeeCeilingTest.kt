@@ -2,6 +2,7 @@ package jp.co.soramitsu.feature_wallet_impl.bridge
 
 import java.math.BigDecimal
 import java.math.BigInteger
+import jp.co.soramitsu.common.ethereum.EthAbi
 import jp.co.soramitsu.common.ethereum.EthHex
 import jp.co.soramitsu.common.hashi.HashiApprovedRequest
 import jp.co.soramitsu.common.hashi.HashiCurrency
@@ -229,10 +230,11 @@ class HashiBridgeFeeCeilingTest {
     @Test
     fun `a step that needs more gas than expected is fitted into what was confirmed`() = runBlocking {
         ethereum.allowance = million
-        // This token's deposit needs 40 % more gas than the bridge's usual figure.
-        ethereum.gasEstimate = { BigInteger.valueOf(74_200) }
+        ethereum.gasEstimate = { BigInteger.valueOf(53_000) }
         mineEverything()
         val quote = service.quoteIncoming(testAccount, USDT_ID, BigDecimal.ONE)
+        // By the time it is signed the deposit needs 40 % more gas than its sheet counted.
+        ethereum.gasEstimate = { BigInteger.valueOf(74_200) }
         val record = service.startIncoming(testAccount, quote, "USDT")
         val deposit = record.step(HashiEthIntent.DEPOSIT)!!
         assertEquals(HashiEthStepState.CONFIRMED, deposit.state)
@@ -244,6 +246,52 @@ class HashiBridgeFeeCeilingTest {
         assertTrue(BigInteger(deposit.latest.maxFeePerGas) < ethereum.baseFee.shiftLeft(1).add(ethereum.priority))
     }
 
+    /** Mainnet figures of a token like USDT: the grant and the deposit both take more than the web app's fallback. */
+    private fun usdtGas(depositGas: Long) {
+        val ordinary = ethereum.gasEstimate
+        val approve = EthHex.encode(EthAbi.selector("approve(address,uint256)"))
+        val deposit = EthHex.encode(EthAbi.selector("sendERC20ToSidechain(bytes32,uint256,address)"))
+        ethereum.gasEstimate = { data ->
+            when (EthHex.encode(data.copyOfRange(0, 4))) {
+                // Clearing an allowance is cheaper than granting one.
+                approve -> BigInteger.valueOf(if (data.takeLast(32).all { it == 0.toByte() }) 30_000 else 48_600)
+                deposit -> BigInteger.valueOf(depositGas)
+                else -> ordinary(data)
+            }
+        }
+    }
+
+    @Test
+    fun `a deposit that takes more gas than the web app's figure is not refused after its approvals were paid for`() = runBlocking {
+        usdtGas(depositGas = 95_000)
+        for (allowance in listOf(BigInteger.ZERO, BigInteger.valueOf(5))) {
+            ethereum.baseFee = BigInteger.valueOf(10_000_000_000)
+            ethereum.allowance = allowance
+            mineEverything { ethereum.baseFee = ethereum.baseFee.multiply(BigInteger.valueOf(103)).divide(BigInteger.valueOf(100)) }
+            val quote = service.quoteIncoming(testAccount, USDT_ID, BigDecimal.ONE)
+            val record = service.startIncoming(testAccount, quote, "USDT")
+            assertNull(record.refusal)
+            assertEquals(HashiEthStepState.CONFIRMED, record.step(HashiEthIntent.DEPOSIT)?.state)
+            assertEquals(if (allowance.signum() > 0) 3 else 2, record.ethSteps.size)
+            val signed = record.ethSteps.fold(BigInteger.ZERO) { sum, step -> sum.add(step.maximumCostOfAllAttempts) }
+            assertTrue("signed $signed, shown ${quote.gasCostEstimate}", signed <= quote.gasCostEstimate)
+        }
+    }
+
+    @Test
+    fun `a deposit that needs no approval shows the gas the chain estimates for it`() = runBlocking {
+        usdtGas(depositGas = 95_000)
+        ethereum.allowance = million
+        val quote = service.quoteIncoming(testAccount, USDT_ID, BigDecimal.ONE)
+        assertEquals(
+            BigInteger.valueOf(114_000).multiply(ethereum.baseFee.shiftLeft(1).add(ethereum.priority)),
+            quote.gasCostEstimate,
+        )
+        // The bridge refuses the deposit: that shows before the PIN.
+        ethereum.revert = "paused"
+        assertEquals(HashiRefusal.Reason.CALL_REVERTED, refusal { service.quoteIncoming(testAccount, USDT_ID, BigDecimal.ONE) })
+    }
+
     @Test
     fun `when the gas no longer fits what was confirmed nothing is signed, and continuing shows the new cost first`() = runTest {
         val scope = CoroutineScope(StandardTestDispatcher(testScheduler))
@@ -251,8 +299,8 @@ class HashiBridgeFeeCeilingTest {
             sora, ethereum, accounts, store, { clock }, { "t${++ids}" }, pollIntervalMillis = 6_000,
             backgroundScope = scope, backgroundMonitoring = false,
         )
-        // After the approval is mined gas is three times as expensive.
-        mineEverything { if (store.history.last().ethSteps.last().intent == HashiEthIntent.APPROVE) ethereum.baseFee = ethereum.baseFee.multiply(BigInteger.valueOf(3)) }
+        // After the approval is mined gas is five times as expensive.
+        mineEverything { if (store.history.last().ethSteps.last().intent == HashiEthIntent.APPROVE) ethereum.baseFee = ethereum.baseFee.multiply(BigInteger.valueOf(5)) }
         val quote = service.quoteIncoming(testAccount, USDT_ID, BigDecimal.ONE)
         val record = service.beginIncoming(testAccount, quote, "USDT")
         advanceUntilIdle()

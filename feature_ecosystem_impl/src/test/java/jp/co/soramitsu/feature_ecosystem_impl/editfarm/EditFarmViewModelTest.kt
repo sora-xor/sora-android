@@ -83,6 +83,8 @@ class EditFarmViewModelTest {
         staked: BigDecimal? = null,
         withdrawFee: BigDecimal = BigDecimal("0.0009"),
         feePercent: Double = 1.0,
+        ended: Boolean = false,
+        listed: Boolean = true,
     ): EditFarmViewModel {
         coEvery {
             poolsInteractor.getPoolOfCurAccount(StringPair(ids.first, ids.second))
@@ -92,13 +94,14 @@ class EditFarmViewModelTest {
         coEvery {
             assetsInteractor.getAssetOrThrow(SubstrateOptionsProvider.feeAssetId)
         } returns TestAssets.xorAsset(BigDecimal.TEN)
-        coEvery { demeter.getFarmedBasicPool(ids) } returns DemeterFarmingBasicPool(
+        coEvery { demeter.getFarmedBasicPool(ids) } returns if (!listed) null else DemeterFarmingBasicPool(
             tokenBase = TestTokens.xorToken,
             tokenTarget = TestTokens.valToken,
             tokenReward = TestTokens.pswapToken,
             apr = 1.0,
             tvl = BigDecimal.TEN,
             fee = feePercent,
+            isRemoved = ended,
         )
         coEvery { demeter.getFarmedPool(ids) } returns staked?.let {
             DemeterFarmingPool(
@@ -221,6 +224,84 @@ class EditFarmViewModelTest {
         coVerify(exactly = 0) { demeter.withdrawDemeterFarming(any(), any(), any(), any()) }
         viewModel.onSliderChange(0.14902)
         assertTrue(viewModel.state.value.isButtonActive)
+    }
+
+    @Test
+    fun `an ended farm lets the whole stake out and takes no more`() = runTest {
+        val viewModel = screen(BigDecimal("100"), BigDecimal("14.9"), ended = true)
+        coEvery { demeter.withdrawDemeterFarming(ids, any(), any(), false) } returns TransactionOutcome.Confirmed(txHash, "0xblock")
+        assertEquals(0.149f, viewModel.state.value.sliderMaximum)
+
+        for (selection in listOf(0.149, 0.5, 1.0)) {
+            viewModel.onSliderChange(selection)
+            assertFalse("$selection", viewModel.state.value.isButtonActive)
+            assertEquals(0.149f, viewModel.state.value.sliderProgressState)
+            viewModel.onConfirm()
+            advanceUntilIdle()
+        }
+        coVerify(exactly = 0) { demeter.withdrawDemeterFarming(any(), any(), any(), any()) }
+
+        viewModel.onSliderChange(0.0)
+        assertTrue(viewModel.state.value.isButtonActive)
+        viewModel.onConfirm()
+        advanceUntilIdle()
+        coVerify(exactly = 1) {
+            demeter.withdrawDemeterFarming(ids, match { it.compareTo(BigDecimal("14.9")) == 0 }, any(), false)
+        }
+        coVerify(exactly = 0) { demeter.depositDemeterFarming(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `an ended farm takes no first stake`() = runTest {
+        val viewModel = screen(BigDecimal("100"), ended = true)
+        for (selection in listOf(0.5, 1.0)) {
+            viewModel.onSliderChange(selection)
+            assertFalse(viewModel.state.value.isButtonActive)
+            viewModel.onConfirm()
+            advanceUntilIdle()
+        }
+        coVerify(exactly = 0) { demeter.depositDemeterFarming(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `a stake whose farm is not listed can only be taken out`() = runTest {
+        val viewModel = screen(BigDecimal("100"), BigDecimal("14.9"), listed = false)
+        assertFalse(viewModel.state.value.isCardLoading)
+        viewModel.onSliderChange(1.0)
+        assertFalse(viewModel.state.value.isButtonActive)
+        viewModel.onSliderChange(0.0)
+        assertTrue(viewModel.state.value.isButtonActive)
+    }
+
+    @Test
+    fun `a stake below the slider's step can be withdrawn whole`() = runTest {
+        val stake = BigDecimal("0.000000000000000001")
+        val viewModel = screen(BigDecimal("100"), stake)
+        coEvery { demeter.withdrawDemeterFarming(ids, any(), any(), false) } returns TransactionOutcome.Confirmed(txHash, "0xblock")
+        assertFalse(viewModel.state.value.isButtonActive)
+
+        viewModel.onSliderChange(0.0)
+        assertTrue(viewModel.state.value.isButtonActive)
+        viewModel.onConfirm()
+        advanceUntilIdle()
+        coVerify(exactly = 1) { demeter.withdrawDemeterFarming(ids, match { it.compareTo(stake) == 0 }, any(), false) }
+    }
+
+    @Test
+    fun `all but one unit staked opens without a change and Max stakes the rest`() = runTest {
+        val unit = BigDecimal("0.000000000000000001")
+        val viewModel = screen(BigDecimal("100"), BigDecimal("100") - unit)
+        assertFalse(viewModel.state.value.isButtonActive)
+        viewModel.onConfirm()
+        advanceUntilIdle()
+        coVerify(exactly = 0) { demeter.depositDemeterFarming(any(), any(), any(), any()) }
+        stakeAnswers(false) { TransactionOutcome.Confirmed(txHash, "0xblock") }
+
+        viewModel.onSliderChange(1.0)
+        assertTrue(viewModel.state.value.isButtonActive)
+        viewModel.onConfirm()
+        advanceUntilIdle()
+        coVerify(exactly = 1) { demeter.depositDemeterFarming(ids, match { it.compareTo(unit) == 0 }, any(), false) }
     }
 
     @Test

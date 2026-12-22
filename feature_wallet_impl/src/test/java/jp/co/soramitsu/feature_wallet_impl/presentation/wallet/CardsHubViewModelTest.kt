@@ -635,6 +635,18 @@ class CardsHubViewModelTest {
         assertTrue(cards.any { it.state is FavoriteAssetsCardState })
         assertTrue(cards.any { it.state is FavoritePoolsCardState })
     }
+    @Test fun `the home keeps its cards when the farm rewards could not be read`() = runTest {
+        coEvery { demeterFarmingInteractor.getFarmedPools() } throws java.io.IOException("socket closed")
+        val viewModel = CardsHubViewModel(
+            assetsInteractor, poolsInteractor, cardsHubInteractorImpl, demeterFarmingInteractor, numbersFormatter,
+            router, mainRouter, assetsRouter, referralRouter, polkaswapRouter, coroutineManager,
+            nexusPortfolioRepository, nexusTransactionCoordinator, nexusPresentation, sendSound,
+        )
+        advanceUntilIdle()
+        val cards = viewModel.state.value.cards.filterIsInstance<TitledAmountCardState>()
+        assertTrue(cards.any { it.state is FavoriteAssetsCardState })
+        assertTrue(cards.any { it.state is FavoritePoolsCardState })
+    }
     // Audit item 14, finished: a claim known on this phone is an entry on the wallet home for as
     // long as it is pending. Nothing about it opens after the PIN.
     @Test fun `the home shows its Claim entry while a claim is known and drops it when it is done`() = runTest {

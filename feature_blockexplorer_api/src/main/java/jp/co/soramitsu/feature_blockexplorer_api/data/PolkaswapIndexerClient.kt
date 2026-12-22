@@ -369,6 +369,9 @@ class PolkaswapIndexerClient private constructor(
         nowMonotonicNanos = nowMonotonicNanos,
     )
 
+    /** Deletes the saved answers about accounts that are no longer on this phone. */
+    suspend fun retainAccounts(accounts: Set<String>) = responseCache.retainAccounts(accounts)
+
     // The application-wide Json instance remains lenient for legacy endpoints. Cached PI bytes
     // must be materialized under the same strict type contract as a live PI response; otherwise a
     // legacy/tampered cache could admit numeric tokens into string-only exact quantity fields.
@@ -1716,6 +1719,8 @@ class PolkaswapIndexerClient private constructor(
                             savedAtEpochMillis = savedAt,
                             qualification = qualification,
                             responseJson = encodedResponse,
+                            accounts = SORA_ADDRESS.findAll(variables.toString())
+                                .map { it.value }.toList(),
                         ),
                     )
                 }

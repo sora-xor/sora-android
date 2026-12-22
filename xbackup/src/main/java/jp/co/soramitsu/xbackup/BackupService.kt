@@ -25,12 +25,14 @@ import jp.co.soramitsu.xbackup.domain.models.BackupAccountMeta
 import jp.co.soramitsu.xbackup.domain.models.BackupAccountType
 import jp.co.soramitsu.xbackup.domain.models.CryptoType
 import jp.co.soramitsu.xbackup.domain.models.DecryptedBackupAccount
+import jp.co.soramitsu.xbackup.domain.models.EncryptedBackupAccount
 import jp.co.soramitsu.xbackup.domain.models.FileMeta
 import jp.co.soramitsu.xbackup.domain.models.Json
 import jp.co.soramitsu.xbackup.auth.AccountManagerTokenSource
 import jp.co.soramitsu.xbackup.auth.PrefsGoogleAccountSource
 import jp.co.soramitsu.xbackup.repository.GoogleDriveStorage
 import jp.co.soramitsu.xbackup.repository.PrefsAccountDatasource
+import kotlinx.coroutines.CancellationException
 
 class BackupService internal constructor(
     private val context: Context,
@@ -55,17 +57,22 @@ class BackupService internal constructor(
         password: String,
     ) {
         val encryptedBackupAccount = backupAccountCrypto.encryptAccount(account, password)
+        // Only files that are there before the upload count as older: of two phones saving at the
+        // same time neither can delete the other's newer backup.
+        val olderFiles = fileIdsOf(account.address)
         val file =
             accountJsonMapper.mapEncryptedAccountToJsonFile(
                 context.cacheDir.absolutePath + java.io.File.separator,
                 encryptedBackupAccount,
             )
 
+        val content: String
         val fileId =
             try {
+                content = file.readText()
                 storage.saveFile(
                     context = context,
-                    name = "${account.address}.json",
+                    name = fileName(account.address),
                     description = account.name,
                     file = file,
                 )
@@ -74,6 +81,60 @@ class BackupService internal constructor(
             }
 
         accountDatastore.saveFileId(account.address, fileId)
+        deleteOlderFiles(olderFiles - fileId, fileId, content, encryptedBackupAccount)
+    }
+
+    /**
+     * Drive keeps every upload, so saving again left the older files, each still opening with the
+     * password of its time. They go only once Drive gives the new file back unchanged, and one
+     * that holds a form of the account the new file lacks (such as its phrase) stays. The new
+     * backup is saved already: a failure here leaves them for the next save or delete.
+     */
+    private suspend fun deleteOlderFiles(
+        olderFiles: List<String>,
+        newFile: String,
+        content: String,
+        newAccount: EncryptedBackupAccount,
+    ) {
+        if (olderFiles.isEmpty()) return
+        try {
+            if (storage.getFileContent(context, newFile) != content) return
+            deleteFiles(olderFiles.filter { holdsNothingBeyond(newAccount, it) })
+        } catch (e: Throwable) {
+            rethrowUnlessDriveFailure(e)
+        }
+    }
+
+    /** A file that cannot be read as a backup may hold anything, so it does not count. */
+    private suspend fun holdsNothingBeyond(newAccount: EncryptedBackupAccount, olderFile: String): Boolean {
+        val older = try {
+            accountJsonMapper.mapJsonStringToEncryptedAccount(storage.getFileContent(context, olderFile))
+        } catch (e: DecodingException) {
+            return false
+        }
+        val kept = newAccount.backupAccountType.map(String::lowercase)
+        return older.backupAccountType.all { it.lowercase() in kept }
+    }
+
+    private fun fileName(address: String) = "$address.json"
+
+    /** Every backup file of [address] in the signed-in Drive. */
+    private suspend fun fileIdsOf(address: String): List<String> =
+        storage.getListOfFileHeads(context).filter { it.fileName == fileName(address) }.map { it.fileId }
+
+    /** Deletes [fileIds]; the error of a file that was not there any more when none was. */
+    private suspend fun deleteFiles(fileIds: List<String>): FileNotFoundException? {
+        var missing: FileNotFoundException? = null
+        var deleted = false
+        for (fileId in fileIds) {
+            try {
+                storage.deleteFile(context, fileId)
+                deleted = true
+            } catch (e: FileNotFoundException) {
+                missing = e
+            }
+        }
+        return missing.takeUnless { deleted }
     }
 
     @Throws(
@@ -83,17 +144,14 @@ class BackupService internal constructor(
         InsufficientFilePermissions::class,
     )
     suspend fun getBackupAccounts(): List<BackupAccountMeta> {
-        accountDatastore.removeAllFields()
-
-        return storage.getListOfFileHeads(context).map {
-            val address = it.fileName.substringBefore(".json")
-            accountDatastore.saveFileId(address, it.fileId)
-
-            BackupAccountMeta(
-                name = it.description,
-                address = it.fileName.substringBefore(".json"),
-            )
-        }
+        // The known IDs are replaced only by an answer from Drive: without one, an account that
+        // is backed up must not look as if it were not. Several files of one account are one
+        // backup (importBackupAccount tries each).
+        val files = storage.getListOfFileHeads(context)
+            .distinctBy { it.fileName.substringBefore(".json") }
+            .associateBy { it.fileName.substringBefore(".json") }
+        accountDatastore.replaceAll(files.mapValues { (_, file) -> file.fileId })
+        return files.map { (address, file) -> BackupAccountMeta(name = file.description, address = address) }
     }
 
     @Throws(UnauthorizedException::class, DecodingException::class, DecryptionException::class)
@@ -102,9 +160,56 @@ class BackupService internal constructor(
         password: String,
     ): DecryptedBackupAccount {
         val fileId = accountDatastore.getFileId(address)
-        val fileContent = storage.getFileContent(context, fileId)
-        val encryptedBackupAccount = accountJsonMapper.mapJsonStringToEncryptedAccount(fileContent)
-        return backupAccountCrypto.decryptAccount(encryptedBackupAccount, password)
+        val failures = mutableListOf<Throwable>()
+        val first = readBackup(fileId, password, failures)
+        if (first != null && first.openedByPassword()) return first
+        // Earlier versions left several files of one account, each with the password it was saved
+        // with, and the known one may be gone: try the others before giving up.
+        val others = try {
+            fileIdsOf(address) - fileId
+        } catch (e: Throwable) {
+            rethrowUnlessDriveFailure(e)
+            emptyList()
+        }
+        var jsonOnly = first?.let { fileId to it }
+        for (other in others) {
+            val backup = readBackup(other, password, failures) ?: continue
+            if (backup.openedByPassword()) {
+                accountDatastore.saveFileId(address, other)
+                return backup
+            }
+            if (jsonOnly == null) jsonOnly = other to backup
+        }
+        // Only its import can tell whether the password fits a JSON-only backup.
+        jsonOnly?.let { (file, backup) ->
+            if (file != fileId) accountDatastore.saveFileId(address, file)
+            return backup
+        }
+        // A wrong password says more than a file that is gone.
+        throw failures.firstOrNull { it is DecryptionException } ?: failures.first()
+    }
+
+    /** A backup of the JSON form alone is returned with any password: only its import checks it. */
+    private fun DecryptedBackupAccount.openedByPassword() = backupAccountType.any { it != BackupAccountType.JSON }
+
+    private suspend fun readBackup(
+        fileId: String,
+        password: String,
+        failures: MutableList<Throwable>,
+    ): DecryptedBackupAccount? =
+        try {
+            val fileContent = storage.getFileContent(context, fileId)
+            val encryptedBackupAccount = accountJsonMapper.mapJsonStringToEncryptedAccount(fileContent)
+            backupAccountCrypto.decryptAccount(encryptedBackupAccount, password)
+        } catch (e: Throwable) {
+            rethrowUnlessDriveFailure(e)
+            failures += e
+            null
+        }
+
+    /** A failed read or an unusable file is one thing; a cancelled job or a broken app is another. */
+    private fun rethrowUnlessDriveFailure(e: Throwable) {
+        if (e is CancellationException || e is Error) throw e
     }
 
     @Throws(UnauthorizedException::class, AuthConsentException::class)
@@ -176,15 +281,15 @@ class BackupService internal constructor(
         InsufficientFilePermissions::class,
     )
     suspend fun deleteBackupAccount(address: String) {
-        val fileId = accountDatastore.getFileId(address)
-        try {
-            storage.deleteFile(context, fileId)
-            accountDatastore.removeFileId(address)
-        } catch (e: FileNotFoundException) {
-            accountDatastore.removeFileId(address)
-            throw e
-        }
+        // Every file of the account goes, not only the last one this phone knows.
+        val known = accountDatastore.getFileId(address)
+        val missing = deleteFiles((fileIdsOf(address) + known).filter(String::isNotEmpty).distinct())
+        accountDatastore.removeFileId(address)
+        missing?.let { throw it }
     }
+
+    /** Forgets the Drive file IDs of accounts that are no longer on this phone. Drive is not asked. */
+    suspend fun retainAccounts(addresses: Set<String>) = accountDatastore.retainOnly(addresses)
 
     @Throws(
         UnauthorizedException::class,
@@ -197,8 +302,8 @@ class BackupService internal constructor(
         accountDatastore.removeAllFields()
     }
 
+    /** The known file IDs stay until the next listing: signing out deletes no backup. */
     suspend fun logout() {
-        accountDatastore.removeAllFields()
         storage.logout(context)
     }
 

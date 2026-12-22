@@ -33,12 +33,14 @@ import jp.co.soramitsu.androidfoundation.format.orZero
 import jp.co.soramitsu.androidfoundation.fragment.trigger
 import jp.co.soramitsu.androidfoundation.resource.ResourceManager
 import jp.co.soramitsu.common.R
+import jp.co.soramitsu.common.base.ConfirmDialogData
 import jp.co.soramitsu.common.domain.Asset
 import jp.co.soramitsu.common.domain.AssetAmountInputState
 import jp.co.soramitsu.common.domain.DuplicateWaitingTransactionException
 import jp.co.soramitsu.common.domain.TransactionOutcome
 import jp.co.soramitsu.common.domain.payableAsFee
 import jp.co.soramitsu.common.domain.printFiat
+import jp.co.soramitsu.common.logger.WalletDiagnostics
 import jp.co.soramitsu.common.presentation.compose.states.ButtonState
 import jp.co.soramitsu.common.presentation.transaction.TransactionResultBadge
 import jp.co.soramitsu.common.presentation.transaction.badge
@@ -206,7 +208,14 @@ class LiquidityRemoveViewModel @AssistedInject constructor(
                     }
             }
         }
-        viewModelScope.launch {
+        observePool()
+    }
+
+    private var poolJob: Job? = null
+
+    private fun observePool() {
+        poolJob?.cancel()
+        poolJob = viewModelScope.launch {
             // A failure while collecting must never leave viewModelScope uncaught.
             tryCatch {
                 poolsInteractor.subscribePoolCacheOfCurAccount(token1Id, token2Id)
@@ -225,12 +234,31 @@ class LiquidityRemoveViewModel @AssistedInject constructor(
                         }
                     }
                     .catch {
-                        onError(it)
+                        onPoolUnavailable(it)
                         emit(null)
                     }
                     .collectLatest(::onPoolCollect)
             }
         }
+    }
+
+    /**
+     * The pool, or how much of it is staked, could not be read. Nothing is removed without both:
+     * staked tokens cannot leave the pool and the attempt would cost its fee. The flow above ends
+     * with the failure, so Try again starts it once more.
+     */
+    private fun onPoolUnavailable(error: Throwable) {
+        WalletDiagnostics.recordException(error)
+        confirmDialogLiveData.setValue(
+            ConfirmDialogData(
+                title = resourceManager.getString(R.string.tx_outcome_pool_unavailable_title),
+                message = resourceManager.getString(R.string.tx_outcome_pool_unavailable),
+                confirmText = resourceManager.getString(R.string.common_try_again),
+                dismissText = resourceManager.getString(R.string.common_close),
+                onDismiss = { _navigationPop.trigger() },
+                onConfirm = ::observePool,
+            )
+        )
     }
 
     private fun availablePool(pool: CommonUserPoolData, farmed: BigDecimal?): CommonUserPoolData {
@@ -394,7 +422,13 @@ class LiquidityRemoveViewModel @AssistedInject constructor(
         reCalcDetails()
     }
 
-    private data class Withdrawal(val burn: BigDecimal, val minA: BigDecimal, val minB: BigDecimal)
+    private data class Withdrawal(
+        val burn: BigDecimal,
+        val minA: BigDecimal,
+        val minB: BigDecimal,
+        val amountA: BigDecimal,
+        val amountB: BigDecimal,
+    )
 
     // The displayed outputs and LP amount must all describe the same share.
     private fun reviewedWithdrawal(): Withdrawal? {
@@ -412,7 +446,7 @@ class LiquidityRemoveViewModel @AssistedInject constructor(
         val minB = PolkaswapFormulas.poolMinimum(amount2, removeState.slippage, b.precision) ?: return null
         val burn = share.of(pool.user.poolProvidersBalance, a.precision)
         if (PolkaswapFormulas.poolExactUnits(burn, a.precision) == null) return null
-        return Withdrawal(burn, minA, minB)
+        return Withdrawal(burn, minA, minB, amount1, amount2)
     }
 
     fun onAmount1Change(value: BigDecimal) {
@@ -498,6 +532,8 @@ class LiquidityRemoveViewModel @AssistedInject constructor(
                     withdrawal.burn,
                     withdrawal.minA,
                     withdrawal.minB,
+                    withdrawal.amountA,
+                    withdrawal.amountB,
                     fee,
                     confirmedDuplicate,
                 )

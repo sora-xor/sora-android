@@ -56,12 +56,8 @@ class MultiaccountInteractor @Inject constructor(
     private val walletRepository: WalletRepository,
 ) {
 
-    companion object {
-        fun pinLockMillis(triesUsed: Int): Long = WalletPinVerifier.lockMillis(triesUsed)
-    }
-
-    /** Wall-clock time, as the PIN screen's lock timer uses it. Replaced in tests. */
-    internal var now: () -> Long = System::currentTimeMillis
+    /** The PIN screen's own attempt budget and lock. Its clocks are replaced in tests. */
+    internal val pinVerifier = WalletPinVerifier(userRepository)
 
     suspend fun anyBackupStarted() {
         walletRepository.updateCardVisibilityOnCardsHub(CardHubType.BACKUP.hubName, false)
@@ -506,23 +502,14 @@ class MultiaccountInteractor @Inject constructor(
      * same lock timer, and a correct one resets them.
      */
     private suspend fun requireCountedPin(stored: StoredPin.Set, pin: String) {
-        val count = userRepository.retrievePinTriesUsed()
-        val locked = WalletPinVerifier.remainingMillis(count, userRepository.retrieveTimerStartedTimestamp(), now())
+        val locked = pinVerifier.lockRemainingMillis()
         if (locked > 0) throw RepairPinLockedException(locked)
         if (MessageDigest.isEqual(stored.value.toByteArray(), pin.toByteArray())) {
-            userRepository.resetTriesUsed()
-            userRepository.resetTimerStartedTimestamp()
+            pinVerifier.recordSuccess()
             return
         }
-        val tries = WalletPinVerifier.nextTries(count)
-        val lock = pinLockMillis(tries)
-        if (lock > 0) {
-            // The count and the lock's start are saved in one edit: a stop between two saves
-            // would leave the count without the start the lock timer runs from.
-            userRepository.savePinTriesAndTimerStarted(tries, now().coerceAtLeast(1L))
-            throw RepairPinLockedException(lock)
-        }
-        userRepository.savePinTriesUsed(tries)
+        val lock = pinVerifier.recordFailure()
+        if (lock > 0) throw RepairPinLockedException(lock)
         throw SoraException.businessError(ResponseCode.WRONG_PIN_CODE)
     }
 

@@ -4,6 +4,7 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import jp.co.soramitsu.common.nexus.IrohaKeyDerivation
 import jp.co.soramitsu.common.nexus.NexusNetworks
+import jp.co.soramitsu.common.nexus.TairaTestnetContract
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -12,6 +13,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class IrohaConnectProtocolTest {
+    @Test
+    fun `a link for the network Taira was before its reset is refused`() {
+        assertEquals(NexusNetworks.taira, IrohaConnectUri.parse(launchFixture("iroha", "").uri).network)
+        val old = launchFixture("iroha", "", TairaNetworkId.literal).uri
+        val error = runCatching { IrohaConnectUri.parse(old) }.exceptionOrNull() as? IrohaConnectUriException
+        assertEquals(IrohaConnectUriError.NETWORK_MISMATCH, error?.code)
+    }
+
     @Test
     fun `launch accepts both schemes but only current network-bound v1 fields`() {
         val fixture = launchFixture("irohaconnect", "")
@@ -758,10 +767,13 @@ class IrohaConnectProtocolTest {
         val appKeys: IrohaConnectEphemeralKeys,
     )
 
-    private fun launchFixture(scheme: String, node: String): LaunchFixture {
+    private fun launchFixture(
+        scheme: String,
+        node: String,
+        networkId: String = TairaTestnetContract.NETWORK_LITERAL,
+    ): LaunchFixture {
         val keys = IrohaConnectCrypto.ephemeralX25519()
         val nonce = ByteArray(16) { (it + 1).toByte() }
-        val networkId = TairaNetworkId.literal
         val networkBytes = IrohaNetworkId.parse(networkId)
         val sid = IrohaConnectCrypto.blake2b256(
             "iroha-connect|sid|".toByteArray() + networkBytes + keys.publicKey + nonce,
@@ -781,6 +793,7 @@ class IrohaConnectProtocolTest {
     private fun query(value: String): String =
         URLEncoder.encode(value, StandardCharsets.UTF_8.name()).replace("+", "%20")
 
+    /** The network of the shared Iroha fixture: Taira before its reset of 2026-10-22. */
     private object TairaNetworkId {
         const val literal =
             "hash:82531CE8EAE8BFF6BEECA4698BFD13A3BC8BEC5F0EE0D23D428C97FC17AB0F3B#3E94"

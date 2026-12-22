@@ -5416,6 +5416,10 @@ object WalletUpgradeBackup {
         ) {
             throw WalletUpgradeBackupException("WALLET_DELETION_JOURNAL_INVALID")
         }
+        // Nothing has been removed while a removal is only confirmed. The repository compares the
+        // same accounts and preferences before it removes anything, and cancels a removal that no
+        // longer matches them or that failed in this phase: every account opens as before.
+        if (operation.phase == WalletDeletionContract.PHASE_CONFIRMED) return
         if (operation.failureCode != null) {
             throw WalletUpgradeBackupException("WALLET_DELETION_RECOVERY_REQUIRED")
         }
@@ -5444,85 +5448,41 @@ object WalletUpgradeBackup {
             }
         }
 
-        val snapshotHash = when (operation.phase) {
-            WalletDeletionContract.PHASE_CONFIRMED -> {
-                if (
-                    database.accounts.size != operation.expectedWalletCount ||
-                    !legacyWalletIds.containsAll(targets) ||
-                    (
-                        operation.scope == WalletDeletionContract.SCOPE_ALL &&
-                            legacyWalletIds != targets
-                        ) ||
-                    (
-                        operation.scope == WalletDeletionContract.SCOPE_SINGLE &&
-                            operation.selectedAfter !in legacyWalletIds
-                        ) ||
-                    operation.selectedBefore !in legacyWalletIds
-                ) {
-                    throw WalletUpgradeBackupException(
-                        "WALLET_DELETION_BEFORE_SNAPSHOT_MISMATCH"
-                    )
-                }
-                deletionSnapshotHash(
-                    accounts = database.accounts,
-                    identities = database.identities,
-                    networkAccounts = database.networkAccounts,
-                    selectedWalletId = operation.selectedBefore,
-                    scope = operation.scope,
-                    targetWalletIds = targets,
+        if (
+            database.accounts.size !=
+            operation.expectedWalletCount - operation.targetCount ||
+            legacyWalletIds.any { it in targets } ||
+            database.identities.any { it.walletId in targets } ||
+            database.networkAccounts.any { it.walletId in targets } ||
+            database.pendingWalletIds.any { it in targets } ||
+            (
+                operation.scope == WalletDeletionContract.SCOPE_ALL &&
+                    legacyWalletIds.isNotEmpty()
+                ) ||
+            (
+                operation.scope == WalletDeletionContract.SCOPE_SINGLE &&
+                    operation.selectedAfter !in legacyWalletIds
                 )
-            }
-            else -> {
-                if (
-                    database.accounts.size !=
-                    operation.expectedWalletCount - operation.targetCount ||
-                    legacyWalletIds.any { it in targets } ||
-                    database.identities.any { it.walletId in targets } ||
-                    database.networkAccounts.any { it.walletId in targets } ||
-                    database.pendingWalletIds.any { it in targets } ||
-                    (
-                        operation.scope == WalletDeletionContract.SCOPE_ALL &&
-                            legacyWalletIds.isNotEmpty()
-                        ) ||
-                    (
-                        operation.scope == WalletDeletionContract.SCOPE_SINGLE &&
-                            operation.selectedAfter !in legacyWalletIds
-                        )
-                ) {
-                    throw WalletUpgradeBackupException(
-                        "WALLET_DELETION_AFTER_SNAPSHOT_MISMATCH"
-                    )
-                }
-                deletionSnapshotHash(
-                    accounts = database.accounts,
-                    identities = database.identities,
-                    networkAccounts = database.networkAccounts,
-                    selectedWalletId = operation.selectedAfter,
-                    scope = operation.scope,
-                    targetWalletIds = targets,
-                )
-            }
+        ) {
+            throw WalletUpgradeBackupException(
+                "WALLET_DELETION_AFTER_SNAPSHOT_MISMATCH"
+            )
         }
-        val expectedSnapshotHash =
-            if (operation.phase == WalletDeletionContract.PHASE_CONFIRMED) {
-                operation.beforeSnapshotHash
-            } else {
-                operation.afterSnapshotHash
-            }
-        if (snapshotHash != expectedSnapshotHash) {
+        val snapshotHash = deletionSnapshotHash(
+            accounts = database.accounts,
+            identities = database.identities,
+            networkAccounts = database.networkAccounts,
+            selectedWalletId = operation.selectedAfter,
+            scope = operation.scope,
+            targetWalletIds = targets,
+        )
+        if (snapshotHash != operation.afterSnapshotHash) {
             throw WalletUpgradeBackupException(
                 "WALLET_DELETION_SNAPSHOT_HASH_MISMATCH"
             )
         }
 
         when (operation.phase) {
-            WalletDeletionContract.PHASE_CONFIRMED -> {
-                if (preferences.fingerprint != operation.beforePreferencesHash) {
-                    throw WalletUpgradeBackupException(
-                        "WALLET_DELETION_PREFERENCES_MISMATCH"
-                    )
-                }
-            }
             WalletDeletionContract.PHASE_DATABASE_COMMITTED -> {
                 // Unrelated key sets without an account row are unchanged bytes; they are set
                 // aside, never a reason to block. The exact preference fingerprint still binds the

@@ -29,10 +29,11 @@ import androidx.compose.ui.graphics.Color
 import jp.co.soramitsu.ui_core.theme.customColors
 
 @Composable
-fun PolkaswapSlider(value: Float, onValueChange: (Float) -> Unit) {
+fun PolkaswapSlider(value: Float, maximum: Float = 1f, onValueChange: (Float) -> Unit) {
     Slider(
         value = value,
         onValueChange = onValueChange,
+        valueRange = 0f..maximum,
         colors = PolkaswapSliderColors
     )
 }

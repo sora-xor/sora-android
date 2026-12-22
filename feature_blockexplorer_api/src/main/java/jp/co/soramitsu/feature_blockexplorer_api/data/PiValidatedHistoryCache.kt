@@ -62,6 +62,7 @@ class PiValidatedHistoryCache private constructor(
     ) : this(directory, json, nowEpochMillis, indexerClock)
 
     private val mutex = Mutex()
+    private var removal: AccountRemoval? = null
 
     suspend fun readLast(
         address: String,
@@ -131,6 +132,24 @@ class PiValidatedHistoryCache private constructor(
                 totalCount = pageValue.totalCount,
             ),
         )
+    }
+
+    /** Deletes the history of every account outside [accounts]. */
+    suspend fun retainAccounts(accounts: Set<String>) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            removal = AccountRemoval(accounts, nowEpochMillis())
+            if (!directory.isDirectory || Files.isSymbolicLink(directory.toPath())) return@withLock
+            prune()
+            directory.listFiles().orEmpty().filter(File::isFile).forEach { file ->
+                val address = try {
+                    val envelope = json.decodeFromString(CacheEnvelope.serializer(), file.readText())
+                    json.decodeFromString(CachePayload.serializer(), envelope.payloadJson).request.address
+                } catch (_: Exception) {
+                    null
+                }
+                if (address == null || address !in accounts) deleteRegularFile(file)
+            }
+        }
     }
 
     private suspend fun load(
@@ -263,6 +282,7 @@ class PiValidatedHistoryCache private constructor(
         }
 
         mutex.withLock {
+            if (removal?.dropsAnswer(listOf(request.address), savedAt) == true) return@withLock
             try {
                 if (!directory.exists() && !directory.mkdirs()) return@withLock
                 if (

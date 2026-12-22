@@ -59,7 +59,7 @@ class PinCodeAccountCheckTest {
         coEvery { it.checkPin("123456") } returns true
         coEvery { it.isBiometryEnabled() } returns false
         coEvery { it.retrieveTriesUsed() } returns 0
-        coEvery { it.retrieveTimerStartedTimestamp() } returns 0L
+        coEvery { it.pinLockRemainingMillis() } returns 0L
         coEvery { it.needsMigration() } returns false
     }
     private val mainRouter = mockk<MainRouter>(relaxed = true)

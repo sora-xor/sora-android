@@ -19,13 +19,16 @@ object IncorrectPkcs8Checksum : Exception("Incorrect Pkcs8 checksum")
 
 object Pkcs8ChecksumCoder : JsonChecksumCoder {
     override fun encode(values: List<ByteArray>): ByteArray {
-        return values.foldIndexed(PKCS8_HEADER) { index, acc, element ->
-            if (index > 0) {
-                acc + PKCS8_DIVIDER + element
-            } else {
-                acc + element
-            }
+        // One array of the final size: growing the frame would leave copies of the secret behind.
+        val parts = values.flatMapIndexed { index, element ->
+            if (index > 0) listOf(PKCS8_DIVIDER, element) else listOf(element)
         }
+        val frame = PKCS8_HEADER.copyOf(PKCS8_HEADER.size + parts.sumOf { it.size })
+        parts.fold(PKCS8_HEADER.size) { offset, part ->
+            part.copyInto(frame, offset)
+            offset + part.size
+        }
+        return frame
     }
 
     override fun decode(data: ByteArray): List<ByteArray> {
@@ -35,7 +38,11 @@ object Pkcs8ChecksumCoder : JsonChecksumCoder {
 
         val rest = headerAndRest[1]
 
-        val encodedSecrets = rest.split(PKCS8_DIVIDER)
+        val encodedSecrets = try {
+            rest.split(PKCS8_DIVIDER)
+        } finally {
+            rest.fill(0)
+        }
 
         if (encodedSecrets.size != 2) throw IncorrectPkcs8Checksum
 
