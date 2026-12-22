@@ -16,9 +16,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -40,7 +42,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -50,6 +54,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
@@ -60,7 +65,11 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -79,6 +88,8 @@ import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioToken
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.RingPiece
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.motion.TiltState
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.motion.layerOffset
+import jp.co.soramitsu.ui_core.lit.HeaderMargins
+import jp.co.soramitsu.ui_core.lit.HeaderScene
 import jp.co.soramitsu.ui_core.lit.PearlChartFrame
 import jp.co.soramitsu.ui_core.lit.PearlChartGeometry
 import jp.co.soramitsu.ui_core.lit.PearlChartPerformance
@@ -91,6 +102,7 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -114,8 +126,15 @@ internal object SkyGeometry {
     const val COIN_ROOM = 27f
     const val DIMMED_COIN = 0.34f
 
-    /** How far the two outer discs reach above the sky's bottom before they begin to sink into the page. */
-    const val BOTTOM_FADE = 40f
+    /**
+     * The rings fill everything above the card. They go on this far below [HEIGHT], behind the card and beside it, and
+     * sink into the page on the way, from the card's top edge down.
+     */
+    val SKIRT: Dp = 36.dp
+
+    /** The page has scrolled this far, in dp, when the rings under the status bar begin to make way for the card. */
+    const val TOP_LEAVES = 120f
+    const val TOP_LEFT = 200f
 
     /** The discs spread, then the chart is laid, beginning before they quite lie. */
     const val RISE_MS = 900
@@ -309,10 +328,11 @@ private fun pieceStates(ring: List<RingPiece>, rings: PortfolioRings, highlighte
 private const val HIGHLIGHT_MS = 220
 
 /**
- * The hero: the SORA mark on a stack of mother of pearl, drawn per pixel in [PearlChartRenderer]. Two of its discs are
- * the chart: pieces of dyed shell let into the outer one for what is held, into the inner one for the networks it is
- * held on, each laid along its network. A sheen goes round them while the home is on screen, and a pulse runs out
- * through them while balances are read. Where the shader cannot be had, a plain drawing shows the same scene.
+ * The hero: the SORA mark on a stack of mother of pearl, drawn per pixel in [PearlChartRenderer], whose rings go on to
+ * every edge of the header, under the status bar too ([HeaderMargins]). Two of its discs are the chart: pieces of
+ * dyed shell let into the outer one for what is held, into the inner one for the networks it is held on, each laid
+ * along its network. A sheen goes round them while the home is on screen, and a pulse runs out through them while
+ * balances are read. Where the shader cannot be had, a plain drawing shows the same scene.
  * [overlay] (scope chip and buttons) never moves. Decorative for accessibility; the legend chips are the real buttons.
  */
 @Composable
@@ -352,14 +372,95 @@ internal fun PortfolioSky(
     val currentRings by rememberUpdatedState(rings)
     val currentTap by rememberUpdatedState(onPieceTap)
     val currentScroll by rememberUpdatedState(scrollDp)
+    val currentPull by rememberUpdatedState(pullDp)
+    val mark = remember { soraGlyphPath() }
+    // The stack round a mark that rests at `rest`, in pixels, over all of the scope it is drawn into.
+    val stack: DrawScope.(Offset, Float) -> Unit = { rest, zoom ->
+        val unit = density * zoom
+        val pose = RingPose.at(rest, tilt.x, tilt.y, unit)
+        val groupPieces = groups.map { it.drawn(look.color(ChartRing.GROUPS, it.piece)) }
+        val networkPieces = networks.map { it.drawn(look.color(ChartRing.NETWORKS, it.piece)) }
+        if (chart.isAvailable) {
+            chart.draw(
+                this,
+                PearlChartFrame(
+                    center = pose.center / density,
+                    tiltX = tilt.x,
+                    tiltY = tilt.y,
+                    groups = groupPieces,
+                    networks = networkPieces,
+                    rise = rise(),
+                    laid = laid(),
+                    sheenAngle = motion.angle,
+                    sheenPower = motion.power,
+                    pulseClock = motion.clock,
+                    bloom = bloom.value,
+                    dark = dark,
+                    zoom = zoom,
+                ),
+            )
+        } else {
+            drawPlainStack(
+                pose = pose,
+                groups = groupPieces,
+                networks = networkPieces,
+                rise = rise(),
+                laid = laid(),
+                // The silk turns a little with the tilt, as the shell's does.
+                turn = (tilt.x - 0.6f * tilt.y) * 52f,
+                dark = dark,
+                mark = mark,
+            )
+        }
+    }
+    val currentStack by rememberUpdatedState(stack)
+    val currentVisible by rememberUpdatedState(heroVisible)
+    val screen = LocalDensity.current
+    // Where the sky stands in the window with the page at its top. The scroll itself is read as the margins are
+    // drawn: they are drawn before this page is laid out again, and would trail it by a frame.
+    var resting by remember { mutableStateOf<Rect?>(null) }
+    // The rings under the status bar, beside a cutout and beside the page's column: the same stack, seen from there.
+    val view = LocalView.current
+    val margins = remember(screen, view) {
+        HeaderScene(
+            view = view,
+            bounds = {
+                resting?.takeIf { currentVisible }?.let { with(screen) { it.translate(0f, -currentScroll().dp.toPx()) } }
+            },
+            topShare = {
+                1f - ((currentScroll() - SkyGeometry.TOP_LEAVES) / (SkyGeometry.TOP_LEFT - SkyGeometry.TOP_LEAVES)).coerceIn(0f, 1f)
+            },
+            draw = { corner ->
+                val lag = (currentScroll() * SkyGeometry.SCROLL_LAG).dp.toPx()
+                val middle = (resting?.width ?: 0f) / 2f
+                currentStack(corner + Offset(middle, SkyGeometry.CENTER_Y.toPx() + lag), skySwell(currentPull()))
+                drawSinking(corner.y)
+            },
+        )
+    }
+    DisposableEffect(margins) {
+        HeaderMargins.show(margins)
+        onDispose { HeaderMargins.hide(margins) }
+    }
     Box(
         modifier
             .fillMaxWidth()
             .height(SkyGeometry.HEIGHT)
+            .onGloballyPositioned {
+                val corner = it.positionInWindow()
+                resting = with(screen) {
+                    Rect(
+                        Offset(corner.x, (corner.y + currentScroll().dp.toPx()).roundToInt().toFloat()),
+                        Size(it.size.width.toFloat(), (SkyGeometry.HEIGHT + SkyGeometry.SKIRT).toPx()),
+                    )
+                }
+            }
     ) {
         Box(
             Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
+                .wrapContentHeight(Alignment.Top, unbounded = true)
+                .height(SkyGeometry.HEIGHT + SkyGeometry.SKIRT)
                 // The scene is also kept as a picture of its own, for the glass it passes behind.
                 .then(
                     if (capture != null) {
@@ -371,58 +472,28 @@ internal fun PortfolioSky(
                         Modifier
                     },
                 )
+                // The rings end where the sky does, however far the scene in it has moved.
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    drawSinking(0f)
+                }
                 // Scrolling moves the finished picture: the scene is drawn again only when it changes itself.
                 .graphicsLayer {
                     translationY = (scrollDp() * SkyGeometry.SCROLL_LAG).dp.toPx()
-                    val swell = 1f + min(pullDp(), SkyGeometry.SWELL_PULL) / SkyGeometry.SWELL_PULL * SkyGeometry.SWELL
+                    val swell = skySwell(pullDp())
                     scaleX = swell
                     scaleY = swell
-                    transformOrigin = TransformOrigin(0.5f, SkyGeometry.CENTER_Y / SkyGeometry.HEIGHT)
+                    transformOrigin = TransformOrigin(0.5f, SkyGeometry.CENTER_Y / (SkyGeometry.HEIGHT + SkyGeometry.SKIRT))
                 }
                 .clearAndSetSemantics { }
         ) {
-            val mark = remember { soraGlyphPath() }
             Canvas(
                 Modifier
                     .fillMaxSize()
                     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
             ) {
-                if (!heroVisible) return@Canvas
-                val pose = RingPose.at(Offset(size.width / 2f, SkyGeometry.CENTER_Y.toPx()), tilt.x, tilt.y, density)
-                val groupPieces = groups.map { it.drawn(look.color(ChartRing.GROUPS, it.piece)) }
-                val networkPieces = networks.map { it.drawn(look.color(ChartRing.NETWORKS, it.piece)) }
-                if (chart.isAvailable) {
-                    chart.draw(
-                        this,
-                        PearlChartFrame(
-                            center = pose.center / density,
-                            tiltX = tilt.x,
-                            tiltY = tilt.y,
-                            groups = groupPieces,
-                            networks = networkPieces,
-                            rise = rise(),
-                            laid = laid(),
-                            sheenAngle = motion.angle,
-                            sheenPower = motion.power,
-                            pulseClock = motion.clock,
-                            bloom = bloom.value,
-                            bottomFade = SkyGeometry.BOTTOM_FADE,
-                            dark = dark,
-                        ),
-                    )
-                } else {
-                    drawPlainStack(
-                        pose = pose,
-                        groups = groupPieces,
-                        networks = networkPieces,
-                        rise = rise(),
-                        laid = laid(),
-                        // The silk turns a little with the tilt, as the shell's does.
-                        turn = (tilt.x - 0.6f * tilt.y) * 52f,
-                        dark = dark,
-                        mark = mark,
-                    )
-                }
+                if (heroVisible) stack(Offset(size.width / 2f, SkyGeometry.CENTER_Y.toPx()), 1f)
             }
             RingCoins(groups, look, tilt, laid)
             RingNames(networks, tilt, laid)
@@ -442,6 +513,25 @@ internal fun PortfolioSky(
         )
         overlay()
     }
+}
+
+/** How much larger the stack is while the page is pulled down past its top by [pullDp]. */
+private fun skySwell(pullDp: Float): Float = 1f + min(pullDp, SkyGeometry.SWELL_PULL) / SkyGeometry.SWELL_PULL * SkyGeometry.SWELL
+
+/**
+ * Takes the rings out from the card's top edge down, so that they sink into the page beside the card. [top] is the
+ * sky's top in this scope, in pixels.
+ */
+private fun DrawScope.drawSinking(top: Float) {
+    val from = top + (SkyGeometry.HEIGHT - HERO_CARD_OVERLAP).toPx()
+    val to = top + (SkyGeometry.HEIGHT + SkyGeometry.SKIRT).toPx()
+    if (from >= size.height) return
+    drawRect(
+        Brush.verticalGradient(0f to Color.Black, 1f to Color.Transparent, startY = from, endY = to),
+        topLeft = Offset(0f, from),
+        size = Size(size.width, size.height - from),
+        blendMode = BlendMode.DstIn,
+    )
 }
 
 /** A coin of the token on each piece of the outer ring that has room for it, set down as the laying reaches it. */
@@ -717,67 +807,51 @@ private fun DrawScope.drawPlainStack(
     dark: Boolean,
     mark: Path,
 ) {
-    for (index in PLAIN_RADII.lastIndex downTo 0) {
-        val spread = PearlChartGeometry.spread(index, rise)
-        if (spread < 0.002f) continue
-        val c = pose.disc(index)
-        drawPlainDisc(c, PLAIN_RADII[index].dp.toPx() * spread, index, turn, dark)
-        when (index) {
-            ChartRing.GROUPS.disc -> drawPlainPieces(c, ChartRing.GROUPS, groups, spread, laid, turn, dark)
-            ChartRing.NETWORKS.disc -> drawPlainPieces(c, ChartRing.NETWORKS, networks, spread, laid, turn, dark)
+    val widest = PearlChartGeometry.widestDisc(
+        pose.center.x / density, pose.center.y / density, size.width / density, size.height / density,
+    )
+    // The rings fill the scope and no more: a disc may be far wider than the header.
+    clipRect {
+        for (index in widest downTo 0) {
+            val spread = PearlChartGeometry.spread(index, rise)
+            if (spread < 0.002f) continue
+            val c = pose.disc(index)
+            drawPlainDisc(c, PearlChartGeometry.radius(index).dp.toPx() * spread, index, turn, dark)
+            when (index) {
+                ChartRing.GROUPS.disc -> drawPlainPieces(c, ChartRing.GROUPS, groups, spread, laid, turn, dark)
+                ChartRing.NETWORKS.disc -> drawPlainPieces(c, ChartRing.NETWORKS, networks, spread, laid, turn, dark)
+            }
         }
     }
     drawPlainMark(pose.center, PearlChartGeometry.MARK_RADIUS.dp.toPx(), mark)
 }
 
-/** From the collar out; the last two sink into the page. */
-private val PLAIN_RADII = floatArrayOf(
-    PearlChartGeometry.COLLAR_RADIUS,
-    PearlChartGeometry.NETWORK_DISC,
-    PearlChartGeometry.GROUP_DISC,
-    PearlChartGeometry.BASE_RADIUS,
-    PearlChartGeometry.OUTER_DISC,
-    PearlChartGeometry.OUTERMOST_DISC,
-)
-
 private fun DrawScope.drawPlainDisc(c: Offset, r: Float, index: Int, turn: Float, dark: Boolean) {
     val shell = if (dark) PortfolioPalette.shellNight else PortfolioPalette.shellDay
-    val sinks = index > 3
-    val body = if (index > 4) 0.34f else if (sinks) 0.62f else 1f
-    val fadeFrom = size.height - SkyGeometry.BOTTOM_FADE.dp.toPx()
-    fun sinking(color: Color) = Brush.verticalGradient(
-        0f to color, 1f to color.copy(alpha = 0f), startY = fadeFrom, endY = size.height,
-    )
-    if (!sinks) {
-        val fall = c + Offset(1.8.dp.toPx(), 3.dp.toPx())
-        val reach = r + 5.dp.toPx()
-        drawCircle(
-            Brush.radialGradient(
-                ((r - 5.dp.toPx()) / reach).coerceIn(0f, 0.98f) to PortfolioPalette.shellShade.copy(alpha = if (dark) 0.55f else 0.22f),
-                1f to PortfolioPalette.shellShade.copy(alpha = 0f),
-                center = fall,
-                radius = reach,
-            ),
-            radius = reach,
+    val body = PearlChartGeometry.body(index)
+    val fall = c + Offset(1.8.dp.toPx(), 3.dp.toPx())
+    val reach = r + 5.dp.toPx()
+    drawCircle(
+        Brush.radialGradient(
+            ((r - 5.dp.toPx()) / reach).coerceIn(0f, 0.98f) to
+                PortfolioPalette.shellShade.copy(alpha = (if (dark) 0.55f else 0.22f) * body),
+            1f to PortfolioPalette.shellShade.copy(alpha = 0f),
             center = fall,
-        )
-    }
-    drawCircle(if (sinks) sinking(shell.copy(alpha = body)) else SolidColor(shell), r, c)
-    if (!sinks) {
-        // A breath of the shell's colours, turned from disc to disc.
-        rotate(turn * (1f + 0.2f * index) + 67f * index, c) {
-            drawCircle(Brush.sweepGradient(if (dark) NIGHT_PEARL else DAY_PEARL, c), r, c)
-        }
+            radius = reach,
+        ),
+        radius = reach,
+        center = fall,
+    )
+    drawCircle(shell.copy(alpha = body), r, c)
+    // A breath of the shell's colours, turned from disc to disc.
+    rotate(turn * (1f + 0.2f * index) + 67f * index, c) {
+        drawCircle(Brush.sweepGradient(if (dark) NIGHT_PEARL else DAY_PEARL, c), r, c)
     }
     // The rim catches the light on its near side.
-    val edge = Color.White.copy(alpha = if (dark) 0.22f else 0.95f)
+    val edge = Color.White.copy(alpha = (if (dark) 0.22f else 0.95f) * body)
     val width = 1.1.dp.toPx()
     drawCircle(
-        if (sinks) {
-            sinking(edge.copy(alpha = edge.alpha * body))
-        } else {
-            Brush.linearGradient(0f to edge, 0.6f to edge.copy(alpha = 0f), start = c - Offset(r, r), end = c + Offset(r, r))
-        },
+        Brush.linearGradient(0f to edge, 0.6f to edge.copy(alpha = 0f), start = c - Offset(r, r), end = c + Offset(r, r)),
         radius = r - width / 2f,
         center = c,
         style = Stroke(width),

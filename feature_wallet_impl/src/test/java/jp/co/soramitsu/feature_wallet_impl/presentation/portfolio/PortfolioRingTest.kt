@@ -92,7 +92,7 @@ class PortfolioRingTest {
         val shift = leaning.center - rest
         assertEquals(SkyGeometry.STACK * unit, kotlin.math.abs(shift.x), 1e-3f)
         assertEquals(leaning.center, leaning.disc(0))
-        (1 until PearlChartGeometry.DISCS).forEach { index ->
+        (1 until PearlChartGeometry.DISC_LIMIT).forEach { index ->
             assertTrue(leaning.disc(index).x < leaning.disc(index - 1).x)
             assertTrue(leaning.disc(index).y > leaning.disc(index - 1).y)
         }
@@ -129,17 +129,54 @@ class PortfolioRingTest {
     fun `the two rings and the mark never overlap`() = with(PearlChartGeometry) {
         val edges = listOf(
             MARK_RADIUS, COLLAR_RADIUS, NETWORK_MIDDLE - NETWORK_HALF, NETWORK_MIDDLE + NETWORK_HALF, NETWORK_DISC,
-            GROUP_MIDDLE - GROUP_HALF, GROUP_MIDDLE + GROUP_HALF, GROUP_DISC, BASE_RADIUS, OUTER_DISC, OUTERMOST_DISC,
-        )
+            GROUP_MIDDLE - GROUP_HALF, GROUP_MIDDLE + GROUP_HALF, GROUP_DISC, BASE_RADIUS,
+        ) + (4 until DISC_LIMIT).map(::radius)
         assertEquals(edges.sorted().distinct(), edges)
     }
 
     @Test
-    fun `the discs come out from under the mark, the outermost first, and all lie at the end`() = with(PearlChartGeometry) {
-        (0 until DISCS).forEach { index ->
+    fun `every disc has its radius, and each ring round the base is a little wider than the last`() = with(PearlChartGeometry) {
+        assertEquals(listOf(COLLAR_RADIUS, NETWORK_DISC, GROUP_DISC, BASE_RADIUS), (0..3).map(::radius))
+        val widths = (4 until DISC_LIMIT).map { radius(it) - radius(it - 1) }
+        assertEquals(26f, widths.first(), 1e-3f)
+        widths.zipWithNext().forEach { (inner, outer) -> assertEquals(2 * RING_WIDENING, outer - inner, 1e-3f) }
+    }
+
+    @Test
+    fun `the rings cover every corner of the header, however wide it is and however the stack leans`() {
+        val bottom = SkyGeometry.HEIGHT.value + SkyGeometry.SKIRT.value
+        listOf(320f, 360f, 411f, 640f, 915f, 1280f).forEach { width ->
+            val mark = Offset(width / 2, SkyGeometry.CENTER_Y.value)
+            val corners = listOf(Offset.Zero, Offset(width, 0f), Offset(0f, bottom), Offset(width, bottom))
+            listOf(0f to 0f, 1f to 1f, -1f to 1f, 1f to -1f, -1f to -1f).forEach { (x, y) ->
+                val pose = RingPose.at(mark, x, y, 1f)
+                val widest = PearlChartGeometry.widestDisc(pose.center.x, pose.center.y, width, bottom)
+                val reach = corners.maxOf { (it - pose.disc(widest)).getDistance() }
+                assertTrue("$width at ($x, $y)", PearlChartGeometry.radius(widest) > reach)
+                assertTrue("$width at ($x, $y)", widest < PearlChartGeometry.DISC_LIMIT - 1)
+            }
+        }
+    }
+
+    @Test
+    fun `a part of the picture beside the mark is covered too`() = with(PearlChartGeometry) {
+        // The mark is 200 to the left of a strip 80 wide: the far edge is 280 away.
+        assertTrue(radius(widestDisc(-200f, 100f, 80f, 150f)) > 280f)
+        assertTrue(radius(widestDisc(280f, 100f, 80f, 150f)) > 280f)
+    }
+
+    @Test
+    fun `the shell round the base is thin and never disappears`() = with(PearlChartGeometry) {
+        assertTrue((0..3).all { body(it) == 1f })
+        (4 until DISC_LIMIT).forEach { assertTrue(body(it) in 0.70f..0.86f) }
+    }
+
+    @Test
+    fun `the discs come out from under the mark, the outer ones first, and all lie at the end`() = with(PearlChartGeometry) {
+        (0 until DISC_LIMIT).forEach { index ->
             assertEquals(0f, spread(index, 0f), 1e-4f)
             assertEquals(1f, spread(index, 1f), 1e-4f)
         }
-        assertTrue(spread(DISCS - 1, 0.2f) > spread(0, 0.2f))
+        assertTrue(spread(5, 0.2f) > spread(0, 0.2f))
     }
 }

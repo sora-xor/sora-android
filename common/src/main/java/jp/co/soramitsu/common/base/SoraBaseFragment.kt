@@ -46,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.fragment.app.Fragment
@@ -73,6 +74,7 @@ import jp.co.soramitsu.common.presentation.viewmodel.BaseViewModel
 import jp.co.soramitsu.common.util.AppStoreListing
 import jp.co.soramitsu.common.util.BuildUtils
 import jp.co.soramitsu.common.util.DebounceClickHandler
+import jp.co.soramitsu.ui_core.lit.HeaderMarginsCanvas
 import jp.co.soramitsu.ui_core.lit.litContentWidth
 import jp.co.soramitsu.ui_core.theme.customColors
 import kotlinx.coroutines.launch
@@ -240,6 +242,8 @@ abstract class SoraBaseFragment<T : BaseViewModel> : Fragment() {
                         } else {
                             NeonBackground()
                         }
+                        // The wallet home's rings go on to both sides of the column.
+                        HeaderMarginsCanvas(Modifier.fillMaxSize(), of = LocalView.current)
                         // The page fills the window; the screen itself is one column of readable width in the
                         // middle of it (ui-core's LitLayout), toolbar and all.
                         Scaffold(

@@ -25,10 +25,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import jp.co.soramitsu.common.presentation.compose.theme.SoraAppTheme
+import jp.co.soramitsu.ui_core.lit.HeaderMarginsCanvas
 import jp.co.soramitsu.ui_core.lit.LitCutGlassPiece
 import jp.co.soramitsu.ui_core.sacred.TenmonFlight
 import android.app.Activity
@@ -37,10 +41,13 @@ import android.app.ActivityOptions
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import androidx.core.view.get
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import androidx.activity.viewModels
 import androidx.annotation.AttrRes
 import androidx.constraintlayout.widget.ConstraintLayout
@@ -157,6 +164,8 @@ class MainActivity :
 
     private var navController: NavController? = null
 
+    private val statusBarColor = mutableStateOf(ComposeColor.Transparent)
+
     override val viewModel: MainViewModel by viewModels()
 
     override fun layoutResource() = ActivityMainBinding.inflate(layoutInflater)
@@ -189,7 +198,8 @@ class MainActivity :
             insets
         }
         // Clear of the bars and the keyboard, and of the camera cutout and a side navigation bar when the phone
-        // lies on its side: nothing of the wallet is drawn under them.
+        // lies on its side: nothing of the wallet is drawn under them but the wallet home's rings, which go on there.
+        layHeaderMargins()
         val sides = windowInsetTypesOf(navigationBars = true, displayCutout = true)
         Insetter.builder()
             .paddingTop(windowInsetTypesOf(statusBars = true, displayCutout = true))
@@ -297,8 +307,40 @@ class MainActivity :
 
     override fun setColor(@AttrRes color: Int) {
         val barColor = attrColor(color)
-        window.setStatusBarColorCompat(barColor)
+        // Drawn by the canvas behind the screens instead, with the header over it.
+        window.setStatusBarColorCompat(Color.TRANSPARENT)
+        statusBarColor.value = ComposeColor(barColor)
         window.setNavigationBarColorCompat(barColor)
+    }
+
+    /** A canvas behind the screens, for what goes on under the status bar and beside a cutout. */
+    private fun layHeaderMargins() {
+        val container = binding.clMainContainer
+        val screens = mutableStateOf<Rect?>(null)
+        container.addOnLayoutChangeListener { view, left, top, right, bottom, _, _, _, _ ->
+            screens.value = Rect(
+                (left + view.paddingLeft).toFloat(),
+                (top + view.paddingTop).toFloat(),
+                (right - view.paddingRight).toFloat(),
+                (bottom - view.paddingBottom).toFloat(),
+            )
+        }
+        val canvas = ComposeView(this).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            setContent {
+                HeaderMarginsCanvas(
+                    Modifier.fillMaxSize(),
+                    screens = { screens.value },
+                    // From Android 15 on the bar has no colour of its own and shows the window's.
+                    barColor = {
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) statusBarColor.value else ComposeColor.Transparent
+                    },
+                )
+            }
+        }
+        (container.parent as ViewGroup).addView(
+            canvas, 0, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
     }
 
     override fun showBottomBar() {

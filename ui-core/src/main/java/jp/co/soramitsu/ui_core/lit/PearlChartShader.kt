@@ -3,7 +3,8 @@ package jp.co.soramitsu.ui_core.lit
 /**
  * The Wallet home's hero, drawn per pixel: the SORA mark, a disc of cut red glass with 天 let into it in white, on a
  * stack of discs of mother of pearl. Two of them are charts, with pieces of dyed shell let into their white: the outer
- * one shows what is held, the inner one the networks it is held on. The shell is the launch scene's.
+ * one shows what is held, the inner one the networks it is held on. Round them plain rings go on to the edges of the
+ * header. The shell is the launch scene's.
  * Generated from the iOS app's Metal source (PearlChartShader.swift), so the two apps draw the same scene.
  * Do not edit by hand.
  */
@@ -25,7 +26,8 @@ const float TAU = 6.2831853;
 
 // Lengths are in points. STEP is how far each disc stands above the one it lies on.
 const float STEP = 3.4;
-const float LEVELS = 5.0;
+const float WIDTH = 25.0;
+const float WIDENING = 1.0;
 const float CORNER = 2.6;
 const float GAP = 2.2;
 
@@ -78,23 +80,24 @@ float discRadius(float i, float4 radii) {
     if (i < 0.5) return radii.x;
     if (i < 1.5) return radii.y;
     if (i < 2.5) return radii.z;
-    if (i < 3.5) return radii.w;
-    return radii.z * (i < 4.5 ? 1.42 : 1.86);
+    // From the base outwards the rings go on for as far as the header does, each a little wider than the last.
+    float k = max(i - 3.0, 0.0);
+    return radii.w + k * (WIDTH + WIDENING * k);
 }
 
-// How far disc i has come out from under the mark. The outermost leaves first, as a ripple does.
+// How far disc i has come out from under the mark. The outer ones leave first, as a ripple does.
 float discSpread(float i, float rise) {
-    float start = 0.05 * (LEVELS - i);
-    float end = 0.76 + 0.04 * i;
+    float start = 0.05 * max(5.0 - i, 0.0);
+    float end = min(0.76 + 0.04 * i, 1.0);
     return backOut(sat((rise - start) / (end - start)));
 }
 
-// The pulse that runs out from the mark while balances are read.
+// The pulse that runs out from the mark while balances are read. It dies away on the outer rings.
 float pulseAt(float index, float clock) {
     if (clock < 0.0) return 0.0;
-    float head = fract(clock / 1.9) * 11.0 - 2.5;
+    float head = fract(clock / 1.9) * 14.0 - 2.5;
     float x = head - index;
-    return exp(-x * x * 0.9) * ss(0.0, 0.2, clock);
+    return exp(-x * x * 0.9) * ss(0.0, 0.2, clock) * ss(11.0, 7.0, index);
 }
 
 // The shell's films at a point: the colours they send back (mean taken out) and how bright the silk is.
@@ -230,6 +233,7 @@ half4 main(float2 fragCoord) {
     float2 frag = fragCoord / scale;
     float2 mid = center.xy;
     float unit = center.z;
+    float widest = view.w;
     float dark = center.w;
     float rise = state.x;
     float sweepIn = state.y;
@@ -249,21 +253,20 @@ half4 main(float2 fragCoord) {
     float alpha = 0.0;
     float2 rel = frag - mid;
 
-    // Nothing of the scene reaches past the widest disc and its shadow.
-    if (length(rel) < discs.z * 1.86 + 30.0) {
+    // Nothing of the scene reaches past the widest disc and its shadow: it covers the header once it has spread.
+    if (length(rel) < discRadius(widest, discs) * discSpread(widest, rise) + 60.0) {
         float markR = unit * (1.0 + 0.03 * pulseAt(0.0, clock));
         float markD = length(rel);
-        float top = LEVELS * STEP;
+        float top = widest * STEP;
 
         // The disc on top here, if one covers this point whole: nothing under it needs working out.
-        float uppermost = markD < markR - 1.0 ? -1.0 : 9.0;
-        for (int n = 0; n < 4; n++) {
+        float uppermost = markD < markR - 1.0 ? -1.0 : 99.0;
+        for (int n = 0; n < 24; n++) {
             float j = float(n);
+            if (uppermost < 98.0 || j > widest + 0.5) break;
             float spreadJ = discSpread(j, rise);
-            float hereJ = (LEVELS - j) * STEP * ss(0.0, 0.55, spreadJ) + 2.0 * pulseAt(j + 1.0, clock);
-            if (length(frag - mid - lean * (hereJ - top)) < discRadius(j, discs) * spreadJ - 1.0) {
-                uppermost = min(uppermost, j);
-            }
+            float hereJ = (widest - j) * STEP * ss(0.0, 0.55, spreadJ) + 2.0 * pulseAt(j + 1.0, clock);
+            if (length(frag - mid - lean * (hereJ - top)) < discRadius(j, discs) * spreadJ - 1.0) uppermost = j;
         }
 
         float2 at = rel / 46.0;
@@ -277,19 +280,22 @@ half4 main(float2 fragCoord) {
         }
         float2 glance = pose.zw * 2.0 + lean * 0.8;
 
-        for (int n = 0; n < 6; n++) {
-            float i = 5.0 - float(n);
-            if (i > uppermost + 0.5) continue;
+        // From that disc up: the ones above it that end near here throw their shadows on it.
+        float lowest = min(uppermost, widest);
+        for (int n = 0; n < 5; n++) {
+            float i = lowest - float(n);
+            if (i < -0.5) break;
             float spread = discSpread(i, rise);
             float wave = pulseAt(i + 1.0, clock);
-            float here = (LEVELS - i) * STEP * ss(0.0, 0.55, spread) + 2.0 * wave;
+            float here = (widest - i) * STEP * ss(0.0, 0.55, spread) + 2.0 * wave;
             float radius = discRadius(i, discs) * spread;
             float2 off = frag - mid - lean * (here - top);
             float dist = length(off);
+            // Too far inside this point to throw a shadow on it.
+            if (dist > radius + 20.0) continue;
             float2 dirn = off / max(dist, 0.001);
-            // The two outer discs sink into the page, and are gone before the sky's bottom edge, which the card overlaps.
-            float body = 1.0;
-            if (i > 3.5) body = (i > 4.5 ? 0.34 : 0.62) * ss(view.y, view.y - view.w, frag.y);
+            // Outside the chart's own discs the shell is thin and the page shows through it, more so the farther out.
+            float body = i < 3.5 ? 1.0 : max(0.86 - 0.03 * (i - 4.0), 0.70);
             body *= step(0.002, spread);
 
             // The shadow it throws on what is under it: a soft one with the light, a tight one all round.
@@ -385,10 +391,6 @@ half4 main(float2 fragCoord) {
         }
     }
 
-    // The last of the shadow runs out before the edge.
-    float fade = ss(view.y, view.y - 8.0, frag.y);
-    col *= fade;
-    alpha *= fade;
     // A grain below one code value keeps the long gradients from banding.
     float grain = (hash21(fragCoord) - 0.5) / 255.0 * 1.4;
     col = clamp(col + grain * alpha, float3(0.0, 0.0, 0.0), float3(alpha, alpha, alpha));

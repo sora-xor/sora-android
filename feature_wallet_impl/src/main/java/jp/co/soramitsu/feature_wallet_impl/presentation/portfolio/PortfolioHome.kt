@@ -166,14 +166,14 @@ internal fun PortfolioModel.colorOfNetwork(key: String?, dark: Boolean): Color =
 /** How far the hero card overlaps the sky: the base of the stack stands just above the card. */
 internal val HERO_CARD_OVERLAP = 10.dp
 
-/** What passes behind the hero's sheet: the sky's own picture, and how far the page has scrolled, in dp. */
-internal class HeroBackdrop(val sky: GraphicsLayer, val scrollDp: () -> Float)
+/** What stands behind the hero's sheet: the sky's own picture. */
+internal class HeroBackdrop(val sky: GraphicsLayer)
 
 /**
  * The hero's sheet of glass: the largest, standing highest, the window's streaks sliding over it as the phone turns.
- * The stack of shell lags when the page scrolls, so it passes behind this sheet's top edge and shows through the
- * glass, blurred. It rises into place the first time it is seen, and a band of fresh light crosses it then and each
- * time a read finishes.
+ * The rings go on behind this sheet's top edge, sinking into the page there, and show through the glass, blurred;
+ * they lag when the page scrolls. The sheet rises into place the first time it is seen, and a band of fresh light
+ * crosses it then and each time a read finishes.
  */
 @Composable
 private fun HeroPlate(reading: Boolean, backdrop: HeroBackdrop?, content: @Composable () -> Unit) {
@@ -201,25 +201,23 @@ private fun HeroPlate(reading: Boolean, backdrop: HeroBackdrop?, content: @Compo
         backdrop != null && !dark && fx.tier == FxTier.FULL && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     ) {
         {
-            // At rest nothing lies behind the sheet: the stack comes under it as the page scrolls.
-            if (backdrop.scrollDp() > 4f) {
-                val over = BACKDROP_OVERSCAN.toPx()
-                val reach = min(size.height, (HERO_CARD_OVERLAP + SkyGeometry.HEIGHT * SkyGeometry.SCROLL_LAG).toPx())
-                val left = over - HERO_CARD_INSET.toPx()
-                val top = over - (SkyGeometry.HEIGHT - HERO_CARD_OVERLAP).toPx()
-                if (blurred.renderEffect == null) {
-                    blurred.renderEffect = BlurEffect(BACKDROP_BLUR.toPx(), BACKDROP_BLUR.toPx(), TileMode.Clamp)
-                }
-                // Recorded with a density of its own: inside, this scope's density would refer to itself.
-                blurred.record(
-                    Density(density, fontScale),
-                    layoutDirection,
-                    IntSize((size.width + 2f * over).roundToInt(), (reach + 2f * over).roundToInt()),
-                ) {
-                    translate(left, top) { drawLayer(backdrop.sky) }
-                }
-                translate(-over, -over) { drawLayer(blurred) }
+            val over = BACKDROP_OVERSCAN.toPx()
+            // The rings go no further down behind the sheet than the skirt.
+            val reach = min(size.height, (HERO_CARD_OVERLAP + SkyGeometry.SKIRT).toPx())
+            val left = over - HERO_CARD_INSET.toPx()
+            val top = over - (SkyGeometry.HEIGHT - HERO_CARD_OVERLAP).toPx()
+            if (blurred.renderEffect == null) {
+                blurred.renderEffect = BlurEffect(BACKDROP_BLUR.toPx(), BACKDROP_BLUR.toPx(), TileMode.Clamp)
             }
+            // Recorded with a density of its own: inside, this scope's density would refer to itself.
+            blurred.record(
+                Density(density, fontScale),
+                layoutDirection,
+                IntSize((size.width + 2f * over).roundToInt(), (reach + 2f * over).roundToInt()),
+            ) {
+                translate(left, top) { drawLayer(backdrop.sky) }
+            }
+            translate(-over, -over) { drawLayer(blurred) }
         }
     } else {
         null
@@ -269,7 +267,7 @@ internal fun PortfolioHero(
 ) {
     val dark = isDarkTheme
     val sky = rememberGraphicsLayer()
-    val backdrop = remember(sky, scrollDp) { HeroBackdrop(sky, scrollDp) }
+    val backdrop = remember(sky) { HeroBackdrop(sky) }
     Box(modifier.fillMaxWidth()) {
         PortfolioSky(
             rings = if (model.empty) PortfolioRings.EMPTY else model.rings,

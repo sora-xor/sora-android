@@ -11,6 +11,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import kotlin.math.PI
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
 import kotlinx.coroutines.delay
 
 /**
@@ -24,9 +27,15 @@ object PearlChartGeometry {
     const val GROUP_DISC = 90f
     const val BASE_RADIUS = 101f
 
-    /** The two wider discs under the stack, which sink into the page. */
-    const val OUTER_DISC = GROUP_DISC * 1.42f
-    const val OUTERMOST_DISC = GROUP_DISC * 1.86f
+    /**
+     * Round the base plain rings go on to the edges of the header: ring k ends k * ([RING_WIDTH] + [RING_WIDENING] * k)
+     * beyond the base, each a little wider than the one before.
+     */
+    const val RING_WIDTH = 25f
+    const val RING_WIDENING = 1f
+
+    /** The most discs the shader looks through. */
+    const val DISC_LIMIT = 24
 
     /** The pieces' middle line and half width on each ring. */
     const val GROUP_MIDDLE = 75f
@@ -48,16 +57,37 @@ object PearlChartGeometry {
     const val LEAN = 0.75f
     const val LAMP = 0.5f
 
-    /** Discs under the mark, counted from the collar (0) outwards. */
-    const val DISCS = 6
+    /**
+     * The radius of disc [index], counted from the collar (0) outwards: the inner ring's, the outer ring's, the base,
+     * and the rings round it.
+     */
+    fun radius(index: Int): Float = when (index) {
+        0 -> COLLAR_RADIUS
+        1 -> NETWORK_DISC
+        2 -> GROUP_DISC
+        else -> BASE_RADIUS + (index - 3) * (RING_WIDTH + RING_WIDENING * (index - 3))
+    }
+
+    /** The first disc that covers everything up to [reach] dp from the mark, however the stack leans. */
+    fun widestDisc(reach: Float): Int =
+        (3 until DISC_LIMIT).firstOrNull { radius(it) >= reach + it * STEP * LEAN * SQRT_2 + 4f } ?: (DISC_LIMIT - 1)
+
+    /** The first disc that covers all of an area of [width] by [height] dp round a mark at ([x], [y]) in it. */
+    fun widestDisc(x: Float, y: Float, width: Float, height: Float): Int =
+        widestDisc(hypot(max(x, width - x), max(y, height - y)))
+
+    /** How much of a ring outside the base is there: its shell is thin, and the page shows through. */
+    fun body(index: Int): Float = if (index < 4) 1f else max(0.86f - 0.03f * (index - 4), 0.70f)
+
+    private const val SQRT_2 = 1.4142135f
 
     /**
      * How far disc [index] has come out from under the mark when the whole has risen by [rise]: 0 to 1 and a little
-     * over. The outermost leaves first, as a ripple does. The same curve as the shader's.
+     * over. The outer ones leave first, as a ripple does. The same curve as the shader's.
      */
     fun spread(index: Int, rise: Float): Float {
-        val start = 0.05f * (DISCS - 1 - index)
-        val end = 0.76f + 0.04f * index
+        val start = 0.05f * max(5 - index, 0)
+        val end = min(0.76f + 0.04f * index, 1f)
         val x = ((rise - start) / (end - start)).coerceIn(0f, 1f) - 1f
         return 1f + 2.2f * x * x * x + 1.2f * x * x
     }
@@ -100,6 +130,7 @@ object PearlChartPerformance {
 
 /** Everything the chart's shader reads for one frame. Lengths are in dp. */
 class PearlChartFrame(
+    /** The mark's centre in the scope that is drawn into; the rings fill all of that scope. */
     val center: Offset,
     val tiltX: Float,
     val tiltY: Float,
@@ -115,8 +146,9 @@ class PearlChartFrame(
     val pulseClock: Float,
     /** The flare when a read finishes: 1 at its height, dying away to 0. */
     val bloom: Float,
-    val bottomFade: Float,
     val dark: Boolean,
+    /** How much larger than life the scene is drawn. [center] is in dp of the drawn size. */
+    val zoom: Float = 1f,
 )
 
 /**
@@ -196,11 +228,14 @@ class PearlChartRenderer {
         }
 
         fun draw(scope: DrawScope, frame: PearlChartFrame) {
-            val density = scope.density
-            shader.setFloatUniform("view", scope.size.width / density, scope.size.height / density, density, frame.bottomFade)
-            shader.setFloatUniform(
-                "center", frame.center.x, frame.center.y, PearlChartGeometry.MARK_RADIUS, if (frame.dark) 1f else 0f,
-            )
+            val density = scope.density * frame.zoom
+            val width = scope.size.width / density
+            val height = scope.size.height / density
+            val x = frame.center.x / frame.zoom
+            val y = frame.center.y / frame.zoom
+            val widest = PearlChartGeometry.widestDisc(x, y, width, height)
+            shader.setFloatUniform("view", width, height, density, widest.toFloat())
+            shader.setFloatUniform("center", x, y, PearlChartGeometry.MARK_RADIUS, if (frame.dark) 1f else 0f)
             shader.setFloatUniform(
                 "pose",
                 frame.tiltX * PearlChartGeometry.LEAN,
