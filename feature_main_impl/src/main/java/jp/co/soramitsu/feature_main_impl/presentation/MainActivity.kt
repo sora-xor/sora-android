@@ -58,7 +58,6 @@ import androidx.navigation.ui.NavigationUI
 import dagger.hilt.android.AndroidEntryPoint
 import dev.chrisbanes.insetter.Insetter
 import dev.chrisbanes.insetter.windowInsetTypesOf
-import java.util.Date
 import kotlin.math.abs
 import javax.inject.Inject
 import jp.co.soramitsu.common.account.WalletStartupPass
@@ -99,8 +98,6 @@ class MainActivity :
         const val ACTION_DARK_THEME_TOGGLED =
             "jp.co.soramitsu.feature_main_impl.DARK_THEME"
 
-        private const val IDLE_MINUTES: Long = 5
-
         /**
          * Opens the wallet in a task of its own. When the task of the screen that opens it is
          * pinned (screen pinning, lock task mode), that task can be neither left nor cleared, so
@@ -138,6 +135,16 @@ class MainActivity :
             context.startActivity(intent)
         }
 
+        /**
+         * The theme is about to change from inside the unlocked wallet, which makes this screen
+         * anew. That one start asks for no PIN. The action stays in the intent for as long as the
+         * task lives, so by itself it says nothing about a later start.
+         */
+        fun expectRestartForTheme(activity: Activity) {
+            TrustedMainRestart.grant(ACTION_DARK_THEME_TOGGLED)
+            activity.intent.action = ACTION_DARK_THEME_TOGGLED
+        }
+
         fun restartAfterAddAccount(context: Context) {
             TrustedMainRestart.grant(ACTION_ACCOUNT_ADDED)
             val intent = Intent(context, MainActivity::class.java).apply {
@@ -160,9 +167,10 @@ class MainActivity :
     @Inject
     lateinit var darkThemeManager: DarkThemeManager
 
-    private var timeInBackground: Date? = null
-
     private var navController: NavController? = null
+
+    /** The first screen is chosen. Until then a wallet that got locked asks for its PIN there. */
+    private var started = false
 
     private val statusBarColor = mutableStateOf(ComposeColor.Transparent)
 
@@ -272,11 +280,11 @@ class MainActivity :
             if (restoredFromSavedState) mainRouter.closeSecretScreensLeftOpen()
 
             val trustedRestart = TrustedMainRestart.consume(intent.action)
+            started = true
             when {
-                trustedRestart && intent.action == ACTION_CHANGE_LANGUAGE ->
+                !trustedRestart -> viewModel.showPinFragment()
+                intent.action == ACTION_CHANGE_LANGUAGE ->
                     chooseBottomNavigationItem(R.id.profile_nav_graph)
-                trustedRestart || intent.action == ACTION_DARK_THEME_TOGGLED -> {}
-                else -> viewModel.showPinFragment()
             }
         }
 
@@ -372,26 +380,22 @@ class MainActivity :
 
     override fun onTrimMemory(i: Int) {
         super.onTrimMemory(i)
-        if (i == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
-            timeInBackground = Date()
-        }
+        if (i == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) WalletAwayTimer.shared.left()
     }
 
     public override fun onResume() {
-        timeInBackground?.let { hiddenAt ->
-            // A screen that shows a secret never comes back by itself. A lock screen here would
-            // reopen it with a fingerprint, where opening it takes the typed PIN.
+        WalletAwayTimer.shared.returned()?.let { pinDue ->
             WalletSessionState.markReturnedFromBackground()
-            mainRouter.closeSecretScreensLeftOpen()
-            if (idleTimePassedFrom(hiddenAt)) viewModel.showPinFragment()
+            // Locked from here on, so nothing that makes this screen anew can pass the PIN by.
+            if (pinDue) WalletSessionState.markLocked()
+            if (started) {
+                // A screen that shows a secret never comes back by itself. A lock screen here would
+                // reopen it with a fingerprint, where opening it takes the typed PIN.
+                mainRouter.closeSecretScreensLeftOpen()
+                if (pinDue) viewModel.showPinFragment()
+            }
         }
-
-        timeInBackground = null
         super.onResume()
-    }
-
-    private fun idleTimePassedFrom(timeInBackground: Date): Boolean {
-        return Date().time - timeInBackground.time >= IDLE_MINUTES * 60 * 1000
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {

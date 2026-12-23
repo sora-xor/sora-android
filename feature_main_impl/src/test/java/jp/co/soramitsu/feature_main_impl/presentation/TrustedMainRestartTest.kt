@@ -1,5 +1,7 @@
 package jp.co.soramitsu.feature_main_impl.presentation
 
+import jp.co.soramitsu.common.presentation.compose.neon.safemode.WalletSessionState
+import org.junit.After
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -7,9 +9,13 @@ import org.junit.Test
 
 class TrustedMainRestartTest {
     @Before
-    fun clearPendingRestart() {
+    fun openWallet() {
         TrustedMainRestart.consume(null)
+        WalletSessionState.markUnlocked()
     }
+
+    @After
+    fun lockWallet() = WalletSessionState.markLocked()
 
     @Test
     fun `a restart skips the PIN once and the same action from the task asks for it`() {
@@ -41,7 +47,26 @@ class TrustedMainRestartTest {
         assertFalse(TrustedMainRestart.consume(ACCOUNT_ADDED))
     }
 
+    @Test
+    fun `a locked wallet asks for the PIN whatever was granted before`() {
+        TrustedMainRestart.grant(THEME)
+        WalletSessionState.markLocked()
+
+        assertFalse(TrustedMainRestart.consume(THEME))
+    }
+
+    @Test
+    fun `a restart used up while the wallet was locked does not count after the PIN`() {
+        TrustedMainRestart.grant(THEME)
+        WalletSessionState.markLocked()
+        TrustedMainRestart.consume(THEME)
+        WalletSessionState.markUnlocked()
+
+        assertFalse(TrustedMainRestart.consume(THEME))
+    }
+
     private companion object {
+        const val THEME = "theme"
         const val LANGUAGE = "language"
         const val ACCOUNT_ADDED = "account added"
     }
