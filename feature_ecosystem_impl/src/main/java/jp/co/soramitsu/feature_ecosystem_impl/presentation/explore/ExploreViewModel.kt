@@ -52,7 +52,6 @@ import jp.co.soramitsu.sora.substrate.runtime.SubstrateOptionsProvider
 import jp.co.soramitsu.ui_core.component.toolbar.BasicToolbarState
 import jp.co.soramitsu.ui_core.component.toolbar.SoramitsuToolbarState
 import jp.co.soramitsu.ui_core.component.toolbar.SoramitsuToolbarType
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -60,6 +59,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -70,7 +70,7 @@ class ExploreViewModel @Inject constructor(
     private val demeterFarmingInteractor: DemeterFarmingInteractor,
     private val poolsInteractor: PoolsInteractor,
     private val ecoSystemTokensInteractor: EcoSystemTokensInteractor,
-    exploreHighlightsInteractor: ExploreHighlightsInteractor,
+    private val exploreHighlightsInteractor: ExploreHighlightsInteractor,
     private val productionFeatureManager: ProductionFeatureManager,
     private val ecoSystemMapper: EcoSystemMapper,
     private val polkaswapRouter: PolkaswapRouter,
@@ -111,8 +111,9 @@ class ExploreViewModel @Inject constructor(
     private var searchOpen = false
     private var searchJob: Job? = null
 
-    /** Read once for each time the search is open. */
-    private var catalog: Deferred<ExploreCatalog>? = null
+    /** Read once for each time the search is open, and once more when the first pools arrive meanwhile. */
+    private var catalog: MutableStateFlow<ExploreCatalog?>? = null
+    private var catalogJob: Job? = null
 
     init {
         _toolbarState.value = SoramitsuToolbarState(
@@ -172,7 +173,7 @@ class ExploreViewModel @Inject constructor(
 
     private fun closeSearch() {
         searchJob?.cancel()
-        catalog?.cancel()
+        catalogJob?.cancel()
         catalog = null
         _state.value = ExploreScreenState()
     }
@@ -180,14 +181,26 @@ class ExploreViewModel @Inject constructor(
     /** Lists what matches [text]; with no text, everything. */
     private fun search(text: String) {
         searchJob?.cancel()
-        val all = catalog ?: viewModelScope.async(coroutineManager.io) { loadCatalog() }.also { catalog = it }
-        if (!all.isCompleted) _state.value = ExploreScreenState(isSearching = true, isLoading = true)
+        val all = catalog ?: openCatalog()
+        if (all.value == null) _state.value = ExploreScreenState(isSearching = true, isLoading = true)
         searchJob = viewModelScope.launch {
-            _state.value = all.await().matching(text)
+            all.filterNotNull().collect { _state.value = it.matching(text) }
         }
     }
 
-    private suspend fun loadCatalog(): ExploreCatalog = coroutineScope {
+    private fun openCatalog() = MutableStateFlow<ExploreCatalog?>(null).also { all ->
+        catalog = all
+        catalogJob = viewModelScope.launch(coroutineManager.io) {
+            val poolsPending = readOrNull { exploreHighlightsInteractor.arePoolsPending() } ?: false
+            all.value = loadCatalog(poolsPending)
+            if (poolsPending) {
+                guarded { exploreHighlightsInteractor.awaitPools() }
+                all.value = loadCatalog(poolsPending = false)
+            }
+        }
+    }
+
+    private suspend fun loadCatalog(poolsPending: Boolean): ExploreCatalog = coroutineScope {
         val tokens = async {
             readOrNull { ecoSystemTokensInteractor.getTokensWithTvl() } ?: EcoSystemTokens(emptyList())
         }
@@ -212,6 +225,7 @@ class ExploreViewModel @Inject constructor(
             farms = farms.await().mapIndexed { index, farm ->
                 farm to ecoSystemMapper.mapFarm(farm, index + 1, pricesKnown)
             },
+            poolsPending = poolsPending,
         )
     }
 
@@ -228,13 +242,21 @@ private class ExploreCatalog(
     private val tokens: List<Pair<Token, Pair<String, AssetItemCardState>>>,
     private val pools: List<Pair<BasicPoolData, BasicPoolListItemState>>,
     private val farms: List<Pair<DemeterFarmingBasicPool, BasicFarmListItemState>>,
+    private val poolsPending: Boolean,
 ) {
-    fun matching(text: String) = ExploreScreenState(
-        isSearching = true,
-        ecoSystemTokensState = EcoSystemTokensState(tokens.rows { it.isMatchFilter(text) }),
-        pools = pools.rows { it.isFilterMatch(text) },
-        farms = farms.rows { it.isFilterMatch(text) },
-    )
+    fun matching(text: String): ExploreScreenState {
+        val tokens = tokens.rows { it.isMatchFilter(text) }
+        val pools = pools.rows { it.isFilterMatch(text) }
+        val farms = farms.rows { it.isFilterMatch(text) }
+        return ExploreScreenState(
+            isSearching = true,
+            ecoSystemTokensState = EcoSystemTokensState(tokens),
+            pools = pools,
+            farms = farms,
+            // Pools still on their way may match: nothing found so far is not yet nothing.
+            isLoading = poolsPending && tokens.isEmpty() && pools.isEmpty() && farms.isEmpty(),
+        )
+    }
 
     private fun <T, R> List<Pair<T, R>>.rows(matches: (T) -> Boolean): List<R> =
         filter { matches(it.first) }.map { it.second }

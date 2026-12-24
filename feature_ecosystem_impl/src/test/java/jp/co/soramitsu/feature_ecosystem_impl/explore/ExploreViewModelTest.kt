@@ -98,6 +98,7 @@ class ExploreViewModelTest {
     fun setUp() = runTest {
         every { assetsRouter.showAssetDetails(any()) } returns Unit
         every { exploreHighlightsInteractor.subscribeHighlights() } returns emptyFlow()
+        coEvery { exploreHighlightsInteractor.arePoolsPending() } returns false
         every { coroutineManager.io } returns UnconfinedTestDispatcher()
         coEvery { ecoSystemTokensInteractor.getTokensWithTvl() } returns EcoSystemTokens(
             tokens = listOf(

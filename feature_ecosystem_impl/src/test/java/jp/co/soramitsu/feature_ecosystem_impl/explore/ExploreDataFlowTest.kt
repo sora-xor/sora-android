@@ -250,6 +250,22 @@ class ExploreDataFlowTest {
         assertEquals(1, seen.last().pools.size)
         assertTrue(seen.none { !it.poolsLoading && it.pools.isEmpty() }); assertTrue(seen.none { !it.tokensLoading && it.tokens.isEmpty() })
     }
+    @Test fun `a search opened during the first sync lists the pools once they are stored`() = runTest {
+        val stored = freshInstall()
+        coEvery { pools.getBasicPools() } answers { stored.value }
+        val vm = explore(); vm.onToolbarSearchOpenChange(true); runCurrent()
+        assertFalse(vm.state.value.isLoading); assertTrue(vm.state.value.pools.isEmpty())
+        assertEquals(2, vm.state.value.ecoSystemTokensState!!.topTokens.size)
+        stored.value = listOf(xorBasic()); syncPending.value = false; runCurrent()
+        assertEquals("val", vm.state.value.pools.single().ids.second)
+    }
+    @Test fun `a search with no match yet does not say so before the first sync ends`() = runTest {
+        freshInstall(); coEvery { pools.getBasicPools() } returns emptyList()
+        val vm = explore(); vm.onToolbarSearch("kusd"); runCurrent()
+        assertTrue(vm.state.value.isLoading)
+        syncPending.value = false; runCurrent()
+        assertFalse(vm.state.value.isLoading); assertTrue(vm.state.value.pools.isEmpty())
+    }
     @Test fun `prediction markets follow the feature state each time the screen is shown`() = runTest {
         listed(); every { repository.subscribeBasicPools() } returns flowOf(emptyList())
         val state = mockk<ProductionFeatureState>()
