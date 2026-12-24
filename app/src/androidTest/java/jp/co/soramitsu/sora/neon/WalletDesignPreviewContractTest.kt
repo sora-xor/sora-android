@@ -1,6 +1,8 @@
 package jp.co.soramitsu.sora.neon
 
 import android.content.Intent
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.tooling.PreviewActivity
@@ -18,7 +20,8 @@ import org.junit.runners.Parameterized
  */
 @RunWith(Parameterized::class)
 class WalletDesignPreviewContractTest(private val preview: Fixture) {
-    data class Fixture(val target: String, val expected: List<String>) {
+    /** [switches]: the switch rows of the preview, by the name a screen reader says, and whether each is on. */
+    data class Fixture(val target: String, val expected: List<String>, val switches: Map<String, Boolean> = emptyMap()) {
         override fun toString() = target.substringAfterLast('.')
     }
     @get:Rule val compose = createEmptyComposeRule()
@@ -26,15 +29,21 @@ class WalletDesignPreviewContractTest(private val preview: Fixture) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         ActivityScenario.launch<PreviewActivity>(Intent(context, PreviewActivity::class.java).putExtra("composable", preview.target)).use {
             compose.waitForIdle()
+            fun words(expected: String) = if (expected.startsWith("@string/")) context.getString(context.resources.getIdentifier(expected.removePrefix("@string/"), "string", context.packageName)) else expected
             for (expected in preview.expected) {
-                val label = if (expected.startsWith("@string/")) context.getString(context.resources.getIdentifier(expected.removePrefix("@string/"), "string", context.packageName)) else expected
+                val label = words(expected)
                 assertTrue("${preview.target} must expose '$label'", compose.onAllNodesWithText(label, substring = true, ignoreCase = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+            }
+            for ((name, isOn) in preview.switches) {
+                // The row is one switch with this name; the label drawn in it is not read a second time.
+                val row = compose.onNode(hasContentDescriptionExactly(words(name)) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
+                if (isOn) row.assertIsOn() else row.assertIsOff()
             }
             if (preview.target.endsWith("PreviewReceiveTokenByQrScreen")) {
                 compose.onNodeWithContentDescription(context.getString(jp.co.soramitsu.common.R.string.commom_scan_qr)).assertExists()
             }
             if ((preview.target.endsWith("PreviewLoadableContentCard_LOADING") || preview.target.endsWith("EditFarmScreenKt.PreviewEditFarms"))) {
-                compose.onNode(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.ProgressBarRangeInfo)).assertExists()
+                compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertExists()
                 compose.onNodeWithText("Loaded").assertDoesNotExist()
             }
             if (preview.target.endsWith("BackupScreenKt.PreviewBackup")) {
@@ -73,7 +82,7 @@ class WalletDesignPreviewContractTest(private val preview: Fixture) {
             arrayOf(Fixture("jp.co.soramitsu.feature_multiaccount_impl.presentation.export_account.account_details.AccountDetailsScreenBasicKt.PreviewAccountDetailsScreenBasic01", listOf("Name", "bla"))),
             arrayOf(Fixture("jp.co.soramitsu.feature_multiaccount_impl.presentation.export_account.account_details.AccountDetailsScreenBasicKt.PreviewAccountDetailsScreenBasic02", listOf("Name", "bla"))),
             arrayOf(Fixture("jp.co.soramitsu.common.presentation.compose.components.PercentContainerKt.PreviewPercentContainer", listOf("text1"))),
-            arrayOf(Fixture("jp.co.soramitsu.common.presentation.compose.components.OptionSwitchKt.PreviewOptions", listOf("label 1", "label 2", "label 3"))),
+            arrayOf(Fixture("jp.co.soramitsu.common.presentation.compose.components.OptionSwitchKt.PreviewOptions", listOf(), mapOf("label 1" to true, "label 2" to false, "label 3" to true))),
             arrayOf(Fixture("jp.co.soramitsu.common.presentation.compose.uikit.organisms.PagerTextIndicatorKt.PreviewSlidingPagerIndicator", listOf("1234512345", "3"))),
             arrayOf(Fixture("jp.co.soramitsu.common_wallet.presentation.compose.send.SendScreenKt.PreviewSendScreen", listOf("Savings", "cnTQ1kbv", "0.007 XOR", "@string/send_paste", "@string/select_recipient"))),
             arrayOf(Fixture("jp.co.soramitsu.feature_polkaswap_impl.presentation.components.compose.PoolDetailsScreenKt.PreviewPoolDetailsScreen", listOf("XOR", "VAL", "34.999"))),
@@ -82,7 +91,7 @@ class WalletDesignPreviewContractTest(private val preview: Fixture) {
             arrayOf(Fixture("jp.co.soramitsu.common.presentation.compose.components.OptionKt.PreviewOptions", listOf("label 1", "label 2", "label 3 desc"))),
             arrayOf(Fixture("jp.co.soramitsu.feature_referral_impl.presentation.ReferralBondUnbondXorKt.PreviewReferralBondXor01", listOf("0.098 XOR", "123.56743 XOR"))),
             arrayOf(Fixture("jp.co.soramitsu.feature_referral_impl.presentation.ReferralBondUnbondXorKt.PreviewReferralBondXor02", listOf("0.098 XOR", "123.56743 XOR"))),
-            arrayOf(Fixture("jp.co.soramitsu.feature_polkaswap_impl.presentation.components.compose.SwapConfirmScreenKt.Preview", listOf("Estimated", "Button"))),
+            arrayOf(Fixture("jp.co.soramitsu.feature_polkaswap_impl.presentation.components.compose.SwapConfirmScreenKt.Preview", listOf("@string/swap_pay_label", "@string/swap_receive_label", "0.5%", "Button"))),
             arrayOf(Fixture("jp.co.soramitsu.common.presentation.compose.components.DetailsItemKt.PreviewSwapDetailsItem", listOf("Min received", "1.234 XOR", "0.4 %"))),
             arrayOf(Fixture("jp.co.soramitsu.common_wallet.presentation.compose.send.SendConfirmScreenKt.PreviewSendConfirmScreen", listOf("2 XOR", "cnVk oGs3", "0.007 XOR", "2.007 XOR", "Taira"))),
             arrayOf(Fixture("jp.co.soramitsu.common.presentation.compose.uikit.organisms.LoadableContentCardKt.PreviewLoadableContentCard_READY_TO_RENDER", listOf("Loaded"))),
@@ -120,16 +129,16 @@ class WalletDesignPreviewContractTest(private val preview: Fixture) {
             arrayOf(Fixture("jp.co.soramitsu.feature_multiaccount_impl.presentation.export_account.protection.ExportProtectionScreenKt.ExportProtectionScreenPreview", listOf("@string/export_protection_seed_description", "@string/export_protection_seed_1"))),
             arrayOf(Fixture("jp.co.soramitsu.feature_wallet_impl.presentation.editcardshub.EditCardsHubScreenKt.PreviewEditCardsHubScreen", listOf("@string/pooled_assets"))),
             arrayOf(Fixture("jp.co.soramitsu.feature_ecosystem_impl.presentation.editfarm.EditFarmScreenKt.PreviewEditFarms", listOf())),
-            arrayOf(Fixture("jp.co.soramitsu.feature_main_impl.presentation.profile.appsettings.AppSettingsScreenKt.PreviewAppSettingsScreen", listOf("@string/appearance_title", "@string/test_networks"))),
-            arrayOf(Fixture("jp.co.soramitsu.feature_multiaccount_impl.presentation.export_account.account_details.AccountDetailsScreenKt.PreviewBackup01", listOf("@string/common_passphrase_title"))),
-            arrayOf(Fixture("jp.co.soramitsu.feature_multiaccount_impl.presentation.export_account.account_details.AccountDetailsScreenKt.PreviewBackup02", listOf("@string/common_passphrase_title"))),
+            arrayOf(Fixture("jp.co.soramitsu.feature_main_impl.presentation.profile.appsettings.AppSettingsScreenKt.PreviewAppSettingsScreen", listOf("@string/appearance_title", "@string/test_networks_description"), mapOf("@string/settings_send_sound" to true, "@string/test_networks" to true))),
+            arrayOf(Fixture("jp.co.soramitsu.feature_multiaccount_impl.presentation.export_account.account_details.AccountDetailsScreenKt.PreviewBackup01", listOf("@string/export_account_details_show_passphrase", "@string/export_account_details_show_raw_seed", "@string/export_protection_json_title", "@string/account_options_delete_backup"))),
+            arrayOf(Fixture("jp.co.soramitsu.feature_multiaccount_impl.presentation.export_account.account_details.AccountDetailsScreenKt.PreviewBackup02", listOf("@string/export_account_details_show_passphrase", "@string/export_account_details_show_raw_seed", "@string/export_protection_json_title", "@string/account_options_delete_backup"))),
             arrayOf(Fixture("jp.co.soramitsu.feature_ecosystem_impl.presentation.explore.ExplorePageKt.PreviewExplorePagePriced", listOf("@string/wallet_market_market_title", "@string/polkamarkt_title", "@string/common_currencies", "SORA Validator Token", "$21,200", "+3.1%", "@string/common_pools", "@string/explore_create_pool", "XOR-VAL", "12.5%"))),
             arrayOf(Fixture("jp.co.soramitsu.feature_ecosystem_impl.presentation.explore.ExplorePageKt.PreviewExplorePageWithoutPrices", listOf("@string/tx_outcome_quote_unavailable", "XOR", "1.25M XOR"))),
             arrayOf(Fixture("jp.co.soramitsu.feature_multiaccount_impl.presentation.tutorial.TutorialScreenKt.PreviewTutorialScreen", listOf("@string/create_account_title", "@string/recovery_title"))),
             arrayOf(Fixture("jp.co.soramitsu.feature_multiaccount_impl.presentation.backup_password.BackupPasswordScreenKt.PreviewCreateAccountScreen", listOf("@string/backup_password_title_2", "@string/create_backup_password_button_text"))),
             arrayOf(Fixture("jp.co.soramitsu.feature_polkaswap_impl.presentation.components.compose.SwapSlippageScreenKt.PreviewSwapSlippageScreen01", listOf("0.5"))),
             arrayOf(Fixture("jp.co.soramitsu.feature_polkaswap_impl.presentation.components.compose.SwapSlippageScreenKt.PreviewSwapSlippageScreen02", listOf("0.5"))),
-            arrayOf(Fixture("jp.co.soramitsu.feature_main_impl.presentation.profile.login.LoginSecurityScreenKt.PreviewLoginSecurityScreen", listOf("@string/change_pin", "@string/profile_biometry_title"))),
+            arrayOf(Fixture("jp.co.soramitsu.feature_main_impl.presentation.profile.login.LoginSecurityScreenKt.PreviewLoginSecurityScreen", listOf("@string/change_pin"), mapOf("@string/profile_biometry_title" to false))),
             arrayOf(Fixture("jp.co.soramitsu.feature_polkaswap_impl.presentation.components.compose.SwapMarketsScreenKt.PreviewSwapMarketsScreen", listOf("Smart"))),
             arrayOf(Fixture("jp.co.soramitsu.feature_multiaccount_impl.presentation.import_account_list.ImportAccountListScreenKt.PreviewEnterPassphraseScreen", listOf("@string/create_new_account_title"))),
             arrayOf(Fixture("jp.co.soramitsu.feature_multiaccount_impl.presentation.enter_passphrase.EnterPassphraseScreenKt.PreviewEnterPassphraseScreen", listOf("@string/common_passphrase_title", "@string/common_continue"))),
