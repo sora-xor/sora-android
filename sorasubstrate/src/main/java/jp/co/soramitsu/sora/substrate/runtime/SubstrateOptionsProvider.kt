@@ -103,6 +103,20 @@ fun RuntimeSnapshot.reservesKey(baseTokenId: String, tokenId: ByteArray): String
             tokenId.mapCodeToken(),
         )
 
+fun RuntimeSnapshot.poolPropertiesKey(baseTokenId: String, tokenId: ByteArray): String =
+    this.metadata.module(Pallete.POOL_XYK.palletName)
+        .storage(Storage.PROPERTIES.storageName)
+        .storageKey(
+            this,
+            baseTokenId.mapCodeToken(),
+            tokenId.mapCodeToken(),
+        )
+
+fun RuntimeSnapshot.poolTotalIssuanceKey(reservesAccountId: ByteArray): String =
+    this.metadata.module(Pallete.POOL_XYK.palletName)
+        .storage(Storage.TOTAL_ISSUANCES.storageName)
+        .storageKey(this, reservesAccountId)
+
 fun RuntimeSnapshot.reservesKeyToken(baseTokenId: String): String =
     this.metadata.module(Pallete.POOL_XYK.palletName)
         .storage(Storage.RESERVES.storageName)

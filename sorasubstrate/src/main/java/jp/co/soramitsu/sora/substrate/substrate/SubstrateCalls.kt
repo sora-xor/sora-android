@@ -136,6 +136,22 @@ class SubstrateCalls @Inject constructor(
             mapper = pojo<String>(),
         ).result
 
+    /**
+     * What is stored under each of [keys], in their order, null where nothing is. The pages do not
+     * depend on each other, so they are asked for together. An answer that is not the whole read that
+     * was asked for fails it: a missing value is never taken for an empty one.
+     */
+    suspend fun getStorageValues(keys: List<String>): List<String?> = coroutineScope {
+        keys.chunked(DEFAULT_ASSETS_PAGE_SIZE).map { page ->
+            async {
+                socketService.executeAsyncMapped(
+                    request = StateQueryStorageAt(listOf(page)),
+                    mapper = pojoList<StateQueryResponse>().nonNull(),
+                ).single().valuesOf(page)
+            }
+        }.awaitAll().flatten()
+    }
+
     suspend fun getStateKeys(partialKey: String): List<String> =
         socketService.executeAsyncMapped(
             request = StateKeys(listOf(partialKey)),

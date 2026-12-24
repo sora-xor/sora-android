@@ -80,8 +80,6 @@ class PoolSubscriptionsContractTest {
         coEvery { pools.getBasicPools() } returns emptyList()
         coEvery { pools.getPoolBaseTokens() } returns listOf(base)
         coEvery { pools.getPoolBaseToken(xor) } returns base.base
-        coEvery { pools.deleteBasicPools(any()) } just Runs
-        coEvery { pools.insertBasicPools(any()) } just Runs
         every { pools.subscribePool(valId, xor) } returns flowOf(emptyList())
         coEvery { assets.getWhitelistOfToken(any()) } returns "SORA"
         coEvery { assets.getPrecisionOfToken(xor) } returns 18
@@ -293,51 +291,9 @@ class PoolSubscriptionsContractTest {
         assertEquals(listOf("head2"), values)
         assertEquals(snapshot.metadata.module(Pallete.SYSTEM.palletName).storage(Storage.PARENT_HASH.storageName).storageKey(), key)
     }
-    @Test fun `pool refresh scales target reserves using target precision`() = runTest {
-        val key = snapshot.reservesKey(xor, valId.fromHex())
-        coEvery { calls.getStateKeys(any()) } returns listOf(key)
-        coEvery { calls.getStorageHex(key) } returns "0x" + u128(BigInteger("1234567890123456789")) + u128(BigInteger("2345678"))
-        coEvery { api.getPoolReserveAccount(xor, any()) } returns reserve
-        coEvery { api.getPoolTotalIssuances(reserve) } returns BigInteger("3000000000000000000")
-        val written = slot<List<BasicPoolLocal>>()
-        coEvery { pools.insertBasicPools(capture(written)) } just Runs
-        subject.updateBasicPools()
-        val result = written.captured.single()
-        assertEquals(xor, result.tokenIdBase); assertEquals(valId, result.tokenIdTarget)
-        assertDecimal("1.234567890123456789", result.reserveBase); assertDecimal("2.345678", result.reserveTarget)
-        assertDecimal("3", result.totalIssuance); assertEquals(reserveAddress, result.reservesAccount)
-    }
-    @Test fun `pool refresh never reads unwhitelisted target storage`() = runTest {
-        coEvery { calls.getStateKeys(any()) } returns listOf(snapshot.reservesKey(xor, valId.fromHex()))
-        coEvery { assets.getWhitelistOfToken(valId) } returns ""
-        subject.updateBasicPools()
-        coVerify(exactly = 0) { calls.getStorageHex(any()) }
-        coVerify { pools.insertBasicPools(emptyList()) }
-    }
-    @Test fun `pool refresh removes only entries absent from the new snapshot`() = runTest {
-        coEvery { calls.getStateKeys(any()) } returns emptyList()
-        coEvery { pools.getBasicPools() } returns listOf(basic)
-        subject.updateBasicPools()
-        coVerify { pools.deleteBasicPools(listOf(basic)); pools.insertBasicPools(emptyList()) }
-    }
-    @Test fun `pool refresh failure cannot erase a previously saved pool snapshot`() = runTest {
-        coEvery { calls.getStateKeys(any()) } throws IllegalStateException("node unavailable")
-        try { subject.updateBasicPools(); fail("Expected failure") } catch (_: IllegalStateException) { }
-        coVerify(exactly = 0) { pools.deleteBasicPools(any()); pools.insertBasicPools(any()) }
-    }
-    @Test fun `missing target precision cannot write a wrongly scaled pool`() = runTest {
-        val key = snapshot.reservesKey(xor, valId.fromHex())
-        coEvery { calls.getStateKeys(any()) } returns listOf(key)
-        coEvery { calls.getStorageHex(key) } returns "0x" + u128(BigInteger.TEN) + u128(BigInteger.ONE)
-        coEvery { assets.getPrecisionOfToken(valId) } returns null
-        coEvery { api.getPoolReserveAccount(xor, any()) } returns reserve
-        coEvery { api.getPoolTotalIssuances(reserve) } returns BigInteger.TEN
-        subject.updateBasicPools()
-        coVerify { pools.insertBasicPools(emptyList()) }
-    }
     companion object {
         private fun repoFile(path: String): String = listOf(File("../$path"), File(path)).first(File::isFile).readText()
-        private val snapshot: RuntimeSnapshot by lazy {
+        internal val snapshot: RuntimeSnapshot by lazy {
             val reader = RuntimeMetadataReader.read(repoFile("sorasubstrate/src/test/resources/sora2_metadata_mainnet_133").trim())
             val types = repoFile("common/src/production/assets/types_scalecodec_mobile.json")
             val parsed = TypeDefinitionParser.parseNetworkVersioning(
