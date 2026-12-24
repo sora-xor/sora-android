@@ -109,9 +109,9 @@ class PortfolioInteractionCoverageTest {
         } }
         click(R.string.common_send)
         click(R.string.common_receive)
-        click(R.string.portfolio_move)
+        click(R.string.hashi_bridge_action)
         click(R.string.portfolio_swap)
-        compose.runOnIdle { assertEquals(listOf("send", "receive", "move", "swap"), actions.events) }
+        compose.runOnIdle { assertEquals(listOf("send", "receive", "bridge", "swap"), actions.events) }
     }
 
     @Test fun ringTapsPickTheirPieceWhileTheMarkTakesNone() {
@@ -656,7 +656,7 @@ class PortfolioInteractionCoverageTest {
         override fun onLegend(key: String) { events += "legend:$key" }
         override fun onSend() { events += "send" }
         override fun onReceive() { events += "receive" }
-        override fun onMove() { events += "move" }
+        override fun onBridge() { events += "bridge" }
         override fun onSwap() { events += "swap" }
         override fun onToggleRow(key: String) { events += "toggle:$key" }
         override fun onOpenToken(tokenId: String, holdingKey: String?) {

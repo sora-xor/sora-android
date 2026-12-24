@@ -13,7 +13,6 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
@@ -136,6 +135,14 @@ class HashiAvailabilityTest {
     private val live = valuesOf(sora.getValue("recoveryCompletion").jsonObject.getValue("cases").jsonArray[0].jsonObject)
     private val finalized = 28_499_182L
     private val finalizedHash = "0x" + "ab".repeat(32)
+    private val olderHash = "0x" + "cd".repeat(32)
+    private val signerKeys = listOf("11", "22", "33").map { HashiSoraStorage.systemAccountKey(EthHex.decode("0x" + it.repeat(32))) }
+
+    /** A `System.Account` value: the nonce, then the rest of the record. */
+    private fun account(nonce: Long) =
+        EthHex.encode(java.nio.ByteBuffer.allocate(80).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(nonce.toInt()).array())
+
+    private fun signersNow(vararg nonces: Long): Map<String, String?> = signerKeys.zip(nonces.map(::account)).toMap()
 
     private fun chainValues(overrides: Map<String, String?> = emptyMap()): Map<String, String?> =
         live.mapKeys { (key, _) -> HashiRecoveryKeys.hex(key) } +
@@ -151,6 +158,8 @@ class HashiAvailabilityTest {
         values: Map<String, String?>,
         spec: Int = 142,
         genesis: String = HashiSoraRpcClient.SORA_MAINNET_GENESIS,
+        /** Each signer's nonce at the older block; null: the node keeps no state that old. */
+        noncesBefore: List<Long>? = null,
     ) = HashiSoraRpcClient(
         { _, body ->
             val request = Json.parseToJsonElement(body).jsonObject
@@ -158,18 +167,28 @@ class HashiAvailabilityTest {
             val params = request.getValue("params").jsonArray
             val result = when (request.getValue("method").jsonPrimitive.content) {
                 "chain_getBlockHash" -> {
-                    assertEquals(0, params[0].jsonPrimitive.int)
-                    JsonPrimitive(genesis)
+                    when (params[0].jsonPrimitive.long) {
+                        0L -> JsonPrimitive(genesis)
+                        finalized - 72_000L -> JsonPrimitive(olderHash)
+                        else -> throw IOException("unexpected block")
+                    }
                 }
                 "state_getRuntimeVersion" -> buildJsonObject { put("specVersion", spec) }
                 "chain_getFinalizedHead" -> JsonPrimitive(finalizedHash)
                 "chain_getHeader" -> buildJsonObject { put("number", "0x" + finalized.toString(16)) }
                 "state_queryStorageAt" -> {
-                    assertEquals(finalizedHash, params[1].jsonPrimitive.content)
+                    val at = params[1].jsonPrimitive.content
                     val keys = params[0].jsonArray.map { it.jsonPrimitive.content }
+                    val values = if (at == olderHash) {
+                        val nonces = noncesBefore ?: throw IOException("State already discarded")
+                        signerKeys.zip(nonces.map(::account)).toMap()
+                    } else {
+                        assertEquals(finalizedHash, at)
+                        values
+                    }
                     buildJsonArray {
                         add(buildJsonObject {
-                            put("block", finalizedHash)
+                            put("block", at)
                             put("changes", JsonArray(keys.filter { values[it] != null }.map {
                                 JsonArray(listOf(JsonPrimitive(it), JsonPrimitive(values.getValue(it))))
                             }))
@@ -198,7 +217,37 @@ class HashiAvailabilityTest {
         "{\"hashi_bridge_status\":{\"reportedAt\":\"$reportedAt\",\"activeSigners\":$active,\"registeredPeers\":3,\"requiredSignatures\":3}}"
 
     @Test
-    fun `today's mainnet is paused only because the signer report is missing`() = runBlocking {
+    fun `the key of a signer's account is the one mainnet answers`() {
+        assertEquals(
+            "0x26aa394eea5630e07c48ae0c9558cef7b99d880ec681799c0cf30e8886371da9a2ae8a650a2976e94da6dd93b02587f6" +
+                "297c03e65c2930daa7c6067a2bb853819b61ed49b70de2f3219a2eb6ec0364aa",
+            HashiSoraStorage.systemAccountKey(EthHex.decode("0x297c03e65c2930daa7c6067a2bb853819b61ed49b70de2f3219a2eb6ec0364aa")),
+        )
+        assertEquals(877_856L, HashiSoraStorage.decodeNonce(account(877_856)))
+        assertEquals(0L, HashiSoraStorage.decodeNonce(null))
+    }
+
+    /** Mainnet on 2026-12-24: no report was ever published, and the three signers handle every transfer. */
+    @Test
+    fun `signers seen on chain open the bridge without a report`() = runBlocking {
+        val none = HashiSignerReportSource { "{\"currencies\":[]}" }
+        val before = listOf(5L, 6L, 7L)
+        val atWork = chainValues(signersNow(6, 7, 8))
+        assertTrue(client(atWork, noncesBefore = before).availability(none, now).newTransfersAllowed)
+        assertTrue(client(atWork, noncesBefore = before).availability({ reportJson(3, now.minusSeconds(7_200)) }, now).newTransfersAllowed)
+        // Three of three must approve: one quiet signer, a node without old state, or a peer change keeps it closed.
+        val closed = listOf(
+            client(chainValues(signersNow(6, 7, 7)), noncesBefore = before),
+            client(atWork, noncesBefore = null),
+            client(atWork + (HashiSoraStorage.pendingPeerKey() to "0x" + "44".repeat(32)), noncesBefore = before),
+        )
+        closed.forEach { assertEquals(setOf(HashiBlock.SIGNERS_UNVERIFIED), it.availability(none, now).blocks) }
+        // What the operators report now outweighs what the signers did days ago.
+        assertEquals(setOf(HashiBlock.SIGNERS_DOWN), client(atWork, noncesBefore = before).availability({ reportJson(1) }, now).blocks)
+    }
+
+    @Test
+    fun `without a report or signer activity the bridge is paused`() = runBlocking {
         val availability = client(chainValues()).availability({ "{\"currencies\":[]}" }, now)
         assertEquals(setOf(HashiBlock.SIGNERS_UNVERIFIED), availability.blocks)
         assertFalse(availability.newTransfersAllowed)

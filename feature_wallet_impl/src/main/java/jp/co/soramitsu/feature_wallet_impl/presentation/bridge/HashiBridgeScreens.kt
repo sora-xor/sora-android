@@ -1,6 +1,8 @@
 package jp.co.soramitsu.feature_wallet_impl.presentation.bridge
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +23,8 @@ import androidx.compose.material.Icon
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,13 +50,14 @@ import jp.co.soramitsu.common.presentation.compose.components.AssetAmountInput
 import jp.co.soramitsu.common.presentation.compose.neon.ContentCard
 import jp.co.soramitsu.common.presentation.compose.neon.FilledButton
 import jp.co.soramitsu.common.presentation.compose.neon.InputText
-import jp.co.soramitsu.common.presentation.compose.neon.NeonSegments
 import jp.co.soramitsu.common.presentation.compose.neon.TextButton
+import jp.co.soramitsu.common.presentation.compose.theme.neon.neon
 import jp.co.soramitsu.common.util.testTagAsId
 import jp.co.soramitsu.feature_wallet_impl.bridge.HashiDirection
 import jp.co.soramitsu.ui_core.component.button.properties.Order
 import jp.co.soramitsu.ui_core.component.button.properties.Size
 import jp.co.soramitsu.ui_core.component.input.InputTextState
+import jp.co.soramitsu.ui_core.lit.litPad
 import jp.co.soramitsu.ui_core.resources.Dimens
 import jp.co.soramitsu.ui_core.theme.customColors
 import jp.co.soramitsu.ui_core.theme.customTypography
@@ -97,14 +102,9 @@ fun HashiBridgeScreen(
             )
             HashiAvailabilityUi.CHECKING, HashiAvailabilityUi.OPEN -> Unit
         }
-        val directions = listOf(HashiDirection.SORA_TO_ETHEREUM, HashiDirection.ETHEREUM_TO_SORA)
-        NeonSegments(
-            labels = listOf(stringResource(R.string.hashi_bridge_to_ethereum), stringResource(R.string.hashi_bridge_to_sora)),
-            selected = directions.indexOf(state.direction),
-            onSelect = { onDirection(directions[it]) },
-            modifier = Modifier.testTagAsId("HashiDirection"),
-        )
-        HashiEthereumAccountCard(state, onCopyAddress)
+        // As on Polkaswap's bridge page: where the tokens leave, the switch, where they arrive.
+        val outgoing = state.direction == HashiDirection.SORA_TO_ETHEREUM
+        HashiSideTitle(stringResource(R.string.hashi_bridge_from), if (outgoing) SORA else ETHEREUM)
         AssetAmountInput(
             modifier = Modifier.fillMaxWidth(),
             state = state.input,
@@ -113,16 +113,20 @@ fun HashiBridgeScreen(
             onFocusChange = {},
             label = stringResource(R.string.hashi_bridge_amount),
         )
-        if (state.input != null) {
-            TextButton(
-                modifier = Modifier.align(Alignment.End).testTagAsId("HashiMax"),
-                size = Size.ExtraSmall,
-                order = Order.PRIMARY,
-                text = stringResource(R.string.common_max),
-                onClick = onMax,
-            )
+        Box(modifier = Modifier.fillMaxWidth()) {
+            HashiDirectionButton(state.direction, onDirection, Modifier.align(Alignment.Center))
+            if (state.input != null) {
+                TextButton(
+                    modifier = Modifier.align(Alignment.CenterEnd).testTagAsId("HashiMax"),
+                    size = Size.ExtraSmall,
+                    order = Order.PRIMARY,
+                    text = stringResource(R.string.common_max),
+                    onClick = onMax,
+                )
+            }
         }
-        if (state.direction == HashiDirection.SORA_TO_ETHEREUM) {
+        HashiSideTitle(stringResource(R.string.hashi_bridge_to), if (outgoing) ETHEREUM else SORA)
+        if (outgoing) {
             InputText(
                 modifier = Modifier.fillMaxWidth().testTagAsId("HashiRecipient"),
                 state = InputTextState(
@@ -143,7 +147,16 @@ fun HashiBridgeScreen(
                     onClick = onUseOwnAddress,
                 )
             }
+        } else {
+            ContentCard(modifier = Modifier.fillMaxWidth().testTagAsId("HashiSoraAccount"), innerPadding = PaddingValues(Dimens.x2)) {
+                Text(
+                    text = state.soraAccount,
+                    style = MaterialTheme.customTypography.textS.copy(fontFamily = FontFamily.Monospace),
+                    color = MaterialTheme.customColors.fgPrimary,
+                )
+            }
         }
+        HashiEthereumAccountCard(state, onCopyAddress)
         state.notice?.let { notice ->
             Text(
                 modifier = Modifier.fillMaxWidth().testTagAsId("HashiNotice").semantics { liveRegion = LiveRegionMode.Polite },
@@ -175,6 +188,45 @@ fun HashiBridgeScreen(
     }
     state.confirm?.let { confirm ->
         HashiConfirmDialog(confirm, state.sending, onConfirm, onDismissConfirm)
+    }
+}
+
+private const val SORA = "SORA"
+private const val ETHEREUM = "Ethereum"
+
+/** "From · SORA", "To · Ethereum". */
+@Composable
+private fun HashiSideTitle(side: String, network: String) {
+    Text(
+        modifier = Modifier.semantics { heading() },
+        text = "$side · $network",
+        style = MaterialTheme.customTypography.textSBold,
+        color = MaterialTheme.customColors.fgSecondary,
+    )
+}
+
+/** Swaps where the tokens leave and where they arrive; read as the direction the form has now. */
+@Composable
+private fun HashiDirectionButton(direction: HashiDirection, onDirection: (HashiDirection) -> Unit, modifier: Modifier = Modifier) {
+    val outgoing = direction == HashiDirection.SORA_TO_ETHEREUM
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    Box(
+        modifier = modifier
+            .size(48.dp)
+            .litPad(shape = CircleShape, elevation = 8.dp, pressed = pressed)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button) {
+                onDirection(if (outgoing) HashiDirection.ETHEREUM_TO_SORA else HashiDirection.SORA_TO_ETHEREUM)
+            }
+            .testTagAsId("HashiDirection"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_swap_vertical_24),
+            contentDescription = stringResource(if (outgoing) R.string.hashi_bridge_to_ethereum else R.string.hashi_bridge_to_sora),
+            tint = MaterialTheme.neon.redText,
+            modifier = Modifier.size(24.dp),
+        )
     }
 }
 

@@ -86,6 +86,8 @@ data class HashiBridgeUiState(
     val pickerOpen: Boolean = false,
     val input: AssetAmountInputState? = null,
     val recipient: String = "",
+    /** Where an Ethereum → SORA transfer arrives: always the selected account. */
+    val soraAccount: String = "",
     val ethereumAccount: String? = null,
     val noEthereumAccount: Boolean = false,
     val ethBalance: String = "",

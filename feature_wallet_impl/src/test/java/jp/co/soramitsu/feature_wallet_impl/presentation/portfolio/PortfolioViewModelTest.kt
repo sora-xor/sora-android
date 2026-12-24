@@ -868,10 +868,15 @@ class PortfolioViewModelTest {
         verify { walletRouter.openQrCodeFlow() }
     }
 
-    @Test fun `quick move and swap choose an eligible holding from the selected wallet`() = runTest {
+    @Test fun `quick bridge opens the bridge itself, not a sheet`() = runTest {
         val vm = viewModel(source())
-        vm.onQuickMove()
-        assertEquals(PortfolioSheet.Move(mainXor.key), vm.sheet.value)
+        vm.onQuickBridge()
+        assertNull(vm.sheet.value)
+        verify { walletRouter.openHashiBridge(AssetHolder.XOR_ASSET_ID) }
+    }
+
+    @Test fun `quick swap chooses an eligible holding from the selected wallet`() = runTest {
+        val vm = viewModel(source())
         vm.onQuickSwap()
         assertEquals(PortfolioSheet.Swap(mainXor.key), vm.sheet.value)
     }

@@ -356,7 +356,7 @@ private class HomeActions(
     override fun onLegend(key: String) = portfolio.onLegendTap(key)
     override fun onSend() = startNetworkAction(WalletNetworkAction.SEND)
     override fun onReceive() = startNetworkAction(WalletNetworkAction.RECEIVE)
-    override fun onMove() = portfolio.onQuickMove()
+    override fun onBridge() = portfolio.onQuickBridge()
     override fun onSwap() = portfolio.onQuickSwap()
     override fun onToggleRow(key: String) = portfolio.toggleRow(key)
     override fun onOpenToken(tokenId: String, holdingKey: String?) {

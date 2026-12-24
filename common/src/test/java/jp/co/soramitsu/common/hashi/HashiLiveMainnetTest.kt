@@ -63,14 +63,14 @@ class HashiLiveMainnetTest {
     }
 
     @Test
-    fun `availability today - recovery complete, signer report missing, so new transfers are paused`() = runBlocking {
+    fun `availability today - recovery complete, no signer report, the signers seen on chain, so new transfers are open`() = runBlocking {
         val config = HashiSignerReportSource { BoundedHttpTextClient().getUtf8(HashiSignerReports.CONFIG_URL, 4 * 1024 * 1024) }
         val availability = sora.availability(config, Instant.now())
         println("LIVE availability spec=${availability.specVersion} finalized=${availability.finalizedBlock} blocks=${availability.blocks} signers=${availability.signerVerdict}")
         assertTrue(availability.specVersion!! >= 142)
-        assertEquals(setOf(HashiBlock.SIGNERS_UNVERIFIED), availability.blocks)
+        assertEquals(emptySet<HashiBlock>(), availability.blocks)
         assertEquals(HashiSignerReports.Verdict.MISSING, availability.signerVerdict)
-        assertFalse(availability.newTransfersAllowed)
+        assertTrue(availability.newTransfersAllowed)
     }
 
     @Test

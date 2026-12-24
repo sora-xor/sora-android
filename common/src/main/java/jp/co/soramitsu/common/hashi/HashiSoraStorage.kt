@@ -60,6 +60,16 @@ object HashiSoraStorage {
     fun peersKey(networkId: Int = HashiBridgeContract.NETWORK_ID): String =
         EthHex.encode(prefix(PALLET, "Peers") + networkKey(networkId))
 
+    /** `System.Account(accountId: Blake2_128Concat)`; its value starts with the nonce (`u32`). */
+    fun systemAccountKey(accountId: ByteArray): String {
+        require(accountId.size == 32) { "HASHI_ACCOUNT_ID_INVALID" }
+        return EthHex.encode(prefix("System", "Account") + accountId.blake2b128() + accountId)
+    }
+
+    /** The nonce at the start of a `System.Account` value; an account without one has signed nothing. */
+    fun decodeNonce(account: String?): Long =
+        account?.let { decodeU32(EthHex.encode(EthHex.decode(it).copyOf(4))) } ?: 0L
+
     /** `pendingPeer(networkId: Twox64Concat)`: `Option<AccountId>`. */
     fun pendingPeerKey(networkId: Int = HashiBridgeContract.NETWORK_ID): String =
         EthHex.encode(prefix(PALLET, "PendingPeer") + networkKey(networkId))

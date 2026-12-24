@@ -148,7 +148,7 @@ internal interface PortfolioHomeActions {
     fun onLegend(key: String)
     fun onSend()
     fun onReceive()
-    fun onMove()
+    fun onBridge()
     fun onSwap()
     fun onToggleRow(key: String)
     fun onOpenToken(tokenId: String, holdingKey: String? = null)
@@ -869,7 +869,7 @@ private fun LegendChip(
     }
 }
 
-/** Send · Receive · Move · Swap, each a soft raised pad of the sheet's own white with its glyph in red. */
+/** Send · Receive · Bridge · Swap, each a soft raised pad of the sheet's own white with its glyph in red. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun QuickActions(actions: PortfolioHomeActions, largeText: Boolean) {
@@ -881,8 +881,8 @@ private fun QuickActions(actions: PortfolioHomeActions, largeText: Boolean) {
         QuickAction(stringResource(R.string.common_receive), order = 1, modifier = each, onClick = actions::onReceive) {
             PortfolioGlyph(Glyph.RECEIVE, red, Modifier.size(24.dp))
         }
-        QuickAction(stringResource(R.string.portfolio_move), order = 2, modifier = each, onClick = actions::onMove) {
-            PortfolioGlyph(Glyph.MOVE, red, Modifier.size(24.dp))
+        QuickAction(stringResource(R.string.hashi_bridge_action), order = 2, modifier = each, onClick = actions::onBridge) {
+            Icon(painterResource(R.drawable.ic_hashi_bridge_24), contentDescription = null, tint = red, modifier = Modifier.size(24.dp))
         }
         QuickAction(stringResource(R.string.portfolio_swap), order = 3, modifier = each, onClick = actions::onSwap) {
             PolkaswapFlower(Modifier.size(24.dp), tint = red)

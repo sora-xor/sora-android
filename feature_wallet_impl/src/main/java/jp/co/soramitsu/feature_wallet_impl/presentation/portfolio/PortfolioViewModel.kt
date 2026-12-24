@@ -594,12 +594,8 @@ class PortfolioViewModel @Inject constructor(
         }
     }
 
-    /** Move from the quick action starts with the largest holding that can move, if any. */
-    fun onQuickMove() {
-        val current = model.value ?: return
-        val first = PortfolioHoldingPicker.move(current.snapshot, current.walletIds).preferred()
-        openSheet(PortfolioSheet.Move(first?.key))
-    }
+    /** The bridge between SORA and Ethereum, with XOR chosen; every other token it takes is one tap away. */
+    fun onQuickBridge() = walletRouter.openHashiBridge(AssetHolder.XOR_ASSET_ID)
 
     /** Swap from the quick action starts with the largest swap-ready holding, if any. */
     fun onQuickSwap() {

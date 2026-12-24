@@ -77,6 +77,7 @@ class HashiBridgeViewModel @Inject constructor(
             tryCatch {
                 val current = assetsInteractor.getCurSoraAccount()
                 account = current
+                _state.update { it.copy(soraAccount = current.substrateAddress) }
                 observeHistory(current)
                 loadAssets(assetId)
                 loadEthereumAccount(current)

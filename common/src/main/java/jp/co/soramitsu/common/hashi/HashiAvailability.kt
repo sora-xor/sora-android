@@ -186,7 +186,7 @@ enum class HashiBlock {
     /** A queued request is older than [HashiAvailability.STALL_BLOCKS]: signers are not processing. */
     STALLED_REQUESTS,
 
-    /** No fresh, consistent operator signer report. */
+    /** No fresh, consistent operator signer report, and too few signers seen signing on SORA lately. */
     SIGNERS_UNVERIFIED,
 
     /** The operators report fewer active signers than required. */
@@ -217,6 +217,13 @@ class HashiAvailability(
     companion object {
         /** About 30 minutes of 6-second blocks. */
         const val STALL_BLOCKS = 300L
+
+        /**
+         * Without a valid report, a signer counts as working when its own SORA account signed something in the
+         * last 72,000 blocks (about 5 days). Measured on mainnet over 30 days to 2026-12-24: no signer was
+         * quiet for more than 62 hours.
+         */
+        const val SIGNER_ACTIVITY_BLOCKS = 72_000L
 
         /** The newest runtime whose admission rule was reviewed. */
         const val REVIEWED_SPEC_VERSION = 142

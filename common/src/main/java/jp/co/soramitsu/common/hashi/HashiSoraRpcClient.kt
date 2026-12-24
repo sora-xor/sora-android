@@ -94,8 +94,9 @@ class HashiSoraRpcClient(
 
     /**
      * Whether new transfers may start (spec §8 A): consensus admission, no guardian halt, bridge
-     * `Initialized`, the reviewed contract addresses, no stalled request, and a fresh operator
-     * signer report that agrees with the chain's peer set. Every read failure blocks.
+     * `Initialized`, the reviewed contract addresses, no stalled request, and working signers: a fresh
+     * operator report that agrees with the chain's peer set decides, and without one the signers' own
+     * activity on SORA does. Every read failure blocks.
      */
     suspend fun availability(signerReports: HashiSignerReportSource, now: Instant): HashiAvailability {
         return try {
@@ -175,9 +176,40 @@ class HashiSoraRpcClient(
         when (verdict) {
             HashiSignerReports.Verdict.UP -> Unit
             HashiSignerReports.Verdict.DOWN -> blocks += HashiBlock.SIGNERS_DOWN
-            else -> blocks += HashiBlock.SIGNERS_UNVERIFIED
+            else -> if (!signersSeenOnChain(peers, pendingPeer, finalizedHash, finalizedNumber)) {
+                blocks += HashiBlock.SIGNERS_UNVERIFIED
+            }
         }
         return HashiAvailability(blocks, spec, finalizedNumber, verdict)
+    }
+
+    /**
+     * As many signers as an approval needs have signed on SORA in the last
+     * [HashiAvailability.SIGNER_ACTIVITY_BLOCKS]. Only a signer's node holds its account's key, and it
+     * signs with it for every deposit and withdrawal it handles. A node that does not say (one that
+     * keeps no old state) proves nothing.
+     */
+    private suspend fun signersSeenOnChain(
+        peers: List<ByteArray>,
+        pendingPeer: Boolean,
+        finalizedHash: String,
+        finalizedNumber: Long,
+    ): Boolean {
+        val start = finalizedNumber - HashiAvailability.SIGNER_ACTIVITY_BLOCKS
+        if (start <= 0 || peers.isEmpty() || peers.size > MAXIMUM_KEYS_PER_READ) return false
+        return try {
+            val answer = request("chain_getBlockHash", buildJsonArray { add(start) }) as? JsonPrimitive
+            val block = EthHex.encode(EthHex.decodeFixed(checkNotNull(answer?.takeIf { it.isString }).content, 32))
+            val keys = peers.map(HashiSoraStorage::systemAccountKey)
+            val before = storage(keys, at = block)
+            val now = storage(keys, at = finalizedHash)
+            keys.count { HashiSoraStorage.decodeNonce(now[it]) > HashiSoraStorage.decodeNonce(before[it]) } >=
+                HashiSignerReports.requiredSignatures(peers.size, pendingPeer)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            false
+        }
     }
 
     suspend fun registeredAssets(): List<HashiRegisteredAsset> = HashiRpcParsers.registeredAssets(
