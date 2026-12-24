@@ -121,7 +121,7 @@ fun BasicFarmListItem(
             Text(
                 modifier = Modifier
                     .wrapContentHeight()
-                    .width(Dimens.x4),
+                    .width(rankWidth(state.number)),
                 text = state.number,
                 maxLines = 1,
                 textAlign = TextAlign.Center,

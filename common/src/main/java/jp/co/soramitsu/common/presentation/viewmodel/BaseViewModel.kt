@@ -226,6 +226,9 @@ open class BaseViewModel : ViewModel() {
 
     open fun onToolbarSearch(value: String) = Unit
 
+    /** The toolbar's search field was opened, or closed (then [onToolbarSearch] follows with ""). */
+    open fun onToolbarSearchOpenChange(open: Boolean) = Unit
+
     open fun onAction() = Unit
 
     suspend fun tryCatchFinally(finally: () -> Unit, block: suspend () -> Unit) {

@@ -82,7 +82,10 @@ class MainViewModel @Inject constructor(
         }
         viewModelScope.launch(coroutineManager.io) {
             assetsInteractor.flowCurSoraAccount()
-                .catch { onBackgroundError(it) }
+                .catch {
+                    onBackgroundError(it)
+                    poolsUpdateSubscription.skip()
+                }
                 .collectLatest { account ->
                     try {
                         // The balances are read at once, with the token list as stored. The
@@ -106,6 +109,7 @@ class MainViewModel @Inject constructor(
                     } catch (error: Exception) {
                         jp.co.soramitsu.common.logger.WalletDiagnostics.recordException(error)
                         _badConnectionVisibilityLiveData.postValue(true)
+                        poolsUpdateSubscription.skip()
                     }
                 }
         }

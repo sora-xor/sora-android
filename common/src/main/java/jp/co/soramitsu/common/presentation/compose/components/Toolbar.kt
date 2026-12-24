@@ -72,11 +72,13 @@ fun Toolbar(
     onActionClick: (() -> Unit)? = null,
     onMenuItemClick: ((Action) -> Unit)? = null,
     onSearch: ((String) -> Unit)? = null,
+    onSearchOpenChange: ((Boolean) -> Unit)? = null,
 ) {
     if (toolbarState != null && toolbarState.basic.visibility) {
-        val elevation = remember(scrollState) {
+        val elevation = remember(scrollState, backgroundColor) {
             derivedStateOf {
-                if (scrollState == null || scrollState.value == 0) {
+                // The shadow of a see-through bar shows inside it, as a grey frame.
+                if (scrollState == null || scrollState.value == 0 || backgroundColor.alpha < 1f) {
                     0.dp
                 } else {
                     AppBarDefaults.TopAppBarElevation
@@ -103,6 +105,7 @@ fun Toolbar(
             onMenuItemClickedTestTag = "$PACKAGE_ID:id/OnMenuItem",
             onSearch = onSearch,
             onSearchTestTag = "$PACKAGE_ID:id/OnSearch",
+            onSearchOpenChange = onSearchOpenChange,
         )
     }
 }

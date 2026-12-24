@@ -137,17 +137,6 @@ class FavoritePoolsCardState(
     val state: PoolsListState,
 ) : AssetCardState
 
-val assetItemCardStateEmpty =
-    AssetItemCardState(
-        tokenName = "",
-        tokenId = "",
-        tokenIcon = DEFAULT_ICON_URI,
-        assetAmount = "",
-        tokenSymbol = "",
-        assetFiatAmount = "",
-        fiatChange = "",
-    )
-
 val previewAssetItemCardStateList = listOf(
     AssetItemCardState(
         tokenName = "some qwe",

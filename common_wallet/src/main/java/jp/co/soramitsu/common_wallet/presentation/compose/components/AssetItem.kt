@@ -36,6 +36,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.presentation.compose.TokenBadge
 import jp.co.soramitsu.common.util.testTagAsId
+import jp.co.soramitsu.common_wallet.presentation.compose.rankWidth
 import jp.co.soramitsu.common_wallet.presentation.compose.states.AssetItemCardState
 import jp.co.soramitsu.common_wallet.presentation.compose.states.previewAssetItemCardStateList
 import jp.co.soramitsu.ui_core.component.asset.Asset
@@ -99,7 +100,7 @@ fun AssetItemEnumerated(
         Text(
             modifier = Modifier
                 .wrapContentHeight()
-                .width(Dimens.x4),
+                .width(rankWidth(number)),
             text = number,
             maxLines = 1,
             textAlign = TextAlign.Center,

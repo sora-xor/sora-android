@@ -20,8 +20,18 @@ limitations under the License.
 package jp.co.soramitsu.feature_polkaswap_api.domain.interfaces
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 
 interface PoolsUpdateSubscription {
+    /**
+     * True until [updateBasicPools] has ended in this session, well or not, and again while it
+     * runs. Only once it is false does an empty pool table mean that there are no pools.
+     */
+    val isPending: StateFlow<Boolean>
+
     fun start(): Flow<String>
     suspend fun updateBasicPools()
+
+    /** [updateBasicPools] will not be called: what comes before it failed. */
+    fun skip()
 }

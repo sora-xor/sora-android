@@ -94,6 +94,8 @@ data class BasicToolbarState(
     val searchValue: String? = null,
     val searchPlaceholder: Any? = null,
     val searchEnabled: Boolean = false,
+    /** The search field is shown even before anything is typed into it. */
+    val searchOpen: Boolean = false,
     val titleQuantity: Int? = null,
 )
 
@@ -130,6 +132,7 @@ fun SoramitsuToolbar(
     onMenuItemClickedTestTag: String? = null,
     onSearch: ((String) -> Unit)? = null,
     onSearchTestTag: String? = null,
+    onSearchOpenChange: ((Boolean) -> Unit)? = null,
 ) {
     if (state.basic.visibility) {
         TopAppBar(
@@ -210,6 +213,7 @@ fun SoramitsuToolbar(
                 },
                 onSearch = onSearch,
                 onSearchTestTag = onSearchTestTag,
+                onSearchOpenChange = onSearchOpenChange,
                 actionTint = tint,
             )
         }
@@ -226,6 +230,7 @@ private fun BasicBar(
     bottomRowContent: @Composable() ((Modifier) -> Unit)? = null,
     onSearch: ((String) -> Unit)? = null,
     onSearchTestTag: String? = null,
+    onSearchOpenChange: ((Boolean) -> Unit)? = null,
     actionTint: Color = MaterialTheme.customColors.fgPrimary,
 ) {
     Column(
@@ -233,7 +238,7 @@ private fun BasicBar(
         verticalArrangement = Arrangement.Top,
     ) {
         val searchMode = remember(state.basic.searchEnabled) {
-            mutableStateOf(state.basic.searchValue.isNullOrEmpty().not())
+            mutableStateOf(state.basic.searchOpen || state.basic.searchValue.isNullOrEmpty().not())
         }
         val focusRequester = remember { FocusRequester() }
         val keyboardController = LocalSoftwareKeyboardController.current
@@ -282,7 +287,10 @@ private fun BasicBar(
                 if (onSearch != null && state.basic.searchEnabled) {
                     IconButton(
                         modifier = Modifier.size(48.dp),
-                        onClick = { searchMode.value = true }
+                        onClick = {
+                            searchMode.value = true
+                            onSearchOpenChange?.invoke(true)
+                        }
                     ) {
                         Icon(
                             painter = painterResource(id = R.drawable.ic_search),
@@ -309,6 +317,7 @@ private fun BasicBar(
                         keyboardController?.hide()
                         focusManager.clearFocus()
                         searchValue.value = ""
+                        onSearchOpenChange?.invoke(false)
                         onSearch?.invoke("")
                         searchMode.value = false
                     }

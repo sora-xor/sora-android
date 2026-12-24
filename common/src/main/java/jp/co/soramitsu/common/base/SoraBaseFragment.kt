@@ -260,6 +260,7 @@ abstract class SoraBaseFragment<T : BaseViewModel> : Fragment() {
                                     onActionClick = viewModel::onAction,
                                     onMenuItemClick = viewModel::onMenuItem,
                                     onSearch = viewModel::onToolbarSearch,
+                                    onSearchOpenChange = viewModel::onToolbarSearchOpenChange,
                                 )
                             }
                         ) { padding ->

@@ -21,29 +21,21 @@ package jp.co.soramitsu.feature_ecosystem_impl.presentation.explore
 
 import jp.co.soramitsu.common.presentation.compose.components.LoadingRows
 import jp.co.soramitsu.common.presentation.compose.components.NothingFoundText
-import jp.co.soramitsu.common.presentation.compose.neon.NeonSegments
-import jp.co.soramitsu.common.presentation.compose.theme.neon.LocalFx
 import android.os.Bundle
 import android.view.View
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.Divider
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -64,14 +56,10 @@ import jp.co.soramitsu.common_wallet.presentation.compose.BasicFarmListItem
 import jp.co.soramitsu.common_wallet.presentation.compose.BasicPoolListItem
 import jp.co.soramitsu.common_wallet.presentation.compose.components.AssetItemEnumerated
 import jp.co.soramitsu.feature_ecosystem_impl.R
-import jp.co.soramitsu.feature_ecosystem_impl.presentation.allcurrencies.AllCurrenciesScreen
-import jp.co.soramitsu.feature_ecosystem_impl.presentation.alldemeter.AllDemeterScreen
-import jp.co.soramitsu.feature_ecosystem_impl.presentation.allpools.AllPoolsScreen
 import jp.co.soramitsu.common.presentation.compose.neon.ContentCardEndless
 import jp.co.soramitsu.ui_core.resources.Dimens
 import jp.co.soramitsu.ui_core.theme.customColors
 import jp.co.soramitsu.ui_core.theme.customTypography
-import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
 class ExploreFragment : SoraBaseFragment<ExploreViewModel>() {
@@ -95,15 +83,12 @@ class ExploreFragment : SoraBaseFragment<ExploreViewModel>() {
             } else {
                 activity?.safeCast<BottomBarController>()?.showBottomBar()
             }
-            ExplorerContent()
+            ExplorerContent(scrollState)
         }
     }
 
-    @OptIn(ExperimentalFoundationApi::class)
     @Composable
-    private fun ExplorerContent() {
-        val pagerState = rememberPagerState { ExplorePages.entries.size }
-        val scope = rememberCoroutineScope()
+    private fun ExplorerContent(scrollState: ScrollState) {
         val state = viewModel.state.collectAsStateWithLifecycle().value
         if (state.isSearching) {
             ContentCardEndless(
@@ -130,7 +115,7 @@ class ExploreFragment : SoraBaseFragment<ExploreViewModel>() {
                         Column {
                             val listState1 = rememberLazyListState()
                             LazyColumn(state = listState1) {
-                                if (state.ecoSystemTokensState != null) {
+                                if (state.ecoSystemTokensState != null && state.ecoSystemTokensState.topTokens.isNotEmpty()) {
                                     item {
                                         Text(
                                             modifier = Modifier.padding(start = Dimens.x3, bottom = Dimens.x2),
@@ -210,47 +195,15 @@ class ExploreFragment : SoraBaseFragment<ExploreViewModel>() {
                 }
             }
         } else {
-            Column(
-                modifier = Modifier.fillMaxSize()
-            ) {
-                val reduceMotion = LocalFx.current.reduceMotion
-                NeonSegments(
-                    labels = ExplorePages.entries.map { stringResource(it.titleResource) },
-                    selected = pagerState.currentPage,
-                    onSelect = { index ->
-                        scope.launch {
-                            if (reduceMotion) pagerState.scrollToPage(index) else pagerState.animateScrollToPage(index)
-                        }
-                    },
-                    modifier = Modifier.padding(start = Dimens.x2, end = Dimens.x2, bottom = Dimens.x2),
-                )
-
-                HorizontalPager(
-                    modifier = Modifier.fillMaxHeight(),
-                    state = pagerState,
-                ) {
-                    when (it) {
-                        ExplorePages.CURRENCIES.ordinal -> {
-                            AllCurrenciesScreen(
-                                onTokenClicked = viewModel::onTokenClicked,
-                            )
-                        }
-
-                        ExplorePages.POOLS.ordinal -> {
-                            AllPoolsScreen(
-                                onPoolClicked = viewModel::onPoolClicked,
-                                onAddPoolClicked = viewModel::onPoolPlus,
-                            )
-                        }
-
-                        ExplorePages.FARMING.ordinal -> {
-                            AllDemeterScreen(
-                                onFarmClicked = viewModel::onFarmClicked,
-                            )
-                        }
-                    }
-                }
-            }
+            ExplorePage(
+                state = viewModel.page.collectAsStateWithLifecycle().value,
+                marketsVisible = viewModel.marketsVisible.collectAsStateWithLifecycle().value,
+                scrollState = scrollState,
+                onMarketsClicked = viewModel::onMarketsClicked,
+                onTokenClicked = viewModel::onTokenClicked,
+                onPoolClicked = viewModel::onPoolClicked,
+                onCreatePoolClicked = viewModel::onPoolPlus,
+            )
         }
     }
 }

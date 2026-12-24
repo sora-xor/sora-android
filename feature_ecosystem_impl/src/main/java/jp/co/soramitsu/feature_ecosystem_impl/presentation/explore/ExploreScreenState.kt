@@ -21,8 +21,10 @@ package jp.co.soramitsu.feature_ecosystem_impl.presentation.explore
 
 import jp.co.soramitsu.common_wallet.presentation.compose.BasicFarmListItemState
 import jp.co.soramitsu.common_wallet.presentation.compose.BasicPoolListItemState
+import jp.co.soramitsu.common_wallet.presentation.compose.states.AssetItemCardState
 import jp.co.soramitsu.feature_ecosystem_impl.presentation.EcoSystemTokensState
 
+/** The search over the whole catalog. */
 internal data class ExploreScreenState(
     val isSearching: Boolean = false,
     val ecoSystemTokensState: EcoSystemTokensState? = null,
@@ -30,3 +32,18 @@ internal data class ExploreScreenState(
     val farms: List<BasicFarmListItemState> = emptyList(),
     val isLoading: Boolean = false,
 )
+
+/** The page itself: the largest tokens and pools. */
+internal data class ExplorePageState(
+    val tokens: List<Pair<String, AssetItemCardState>> = emptyList(),
+    val pools: List<BasicPoolListItemState> = emptyList(),
+    val pricesKnown: Boolean = false,
+    val isLoading: Boolean = true,
+    /** The first pools are still on their way from the chain. */
+    val poolsPending: Boolean = false,
+) {
+    val poolsLoading get() = isLoading || poolsPending
+
+    /** Without prices the tokens are ranked by the pools, so they wait for them too. */
+    val tokensLoading get() = isLoading || (poolsPending && !pricesKnown)
+}

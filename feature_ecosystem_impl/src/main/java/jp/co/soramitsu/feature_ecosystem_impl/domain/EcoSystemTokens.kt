@@ -19,24 +19,16 @@ limitations under the License.
 
 package jp.co.soramitsu.feature_ecosystem_impl.domain
 
-import java.math.BigDecimal
 import jp.co.soramitsu.common.domain.Token
-import jp.co.soramitsu.common_wallet.domain.model.BasicPoolData
 
 class EcoSystemTokens(
     val tokens: List<EcoSystemToken>,
-)
+) {
+    /** True when the indexer answered in this session. A price stored earlier does not count. */
+    val pricesKnown: Boolean = tokens.any { it.liquidityFiat != null }
+}
 
 class EcoSystemToken(
     val token: Token,
     val liquidityFiat: Double?,
-)
-
-class EcoSystemPools(
-    val pools: List<EcoSystemPool>,
-)
-
-class EcoSystemPool(
-    val pool: BasicPoolData,
-    val tvl: BigDecimal?,
 )

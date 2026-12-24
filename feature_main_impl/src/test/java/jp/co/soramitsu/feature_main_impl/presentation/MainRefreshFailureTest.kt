@@ -48,6 +48,8 @@ class MainRefreshFailureTest {
             advanceUntilIdle()
             coVerify(exactly = 1) { pin.isPincodeUpdateNeeded() }
             coVerify(exactly = 0) { pools.updateBasicPools() }
+            // Explore must not wait for pools that will not be read.
+            verify(exactly = 1) { pools.skip() }
             // The read was tried again a few times, and then left to the next balance event.
             coVerify(exactly = 1 + BALANCE_RETRY_WAITS_MILLIS.size) { assets.updateWhitelistBalances(TestAccounts.soraAccount.substrateAddress) }
         } finally { unmockkObject(WalletDiagnostics, RepeatStrategyBuilder) }
@@ -84,6 +86,7 @@ class MainRefreshFailureTest {
             // (the read after the token list walk, the pools, the token list for the liquidity)
             // runs as after a first read that succeeds.
             assertTrue(reads == 3)
+            verify(exactly = 0) { pools.skip() }
             coVerifyOrder {
                 assets.updateWhitelistBalancesAfterTokenListWalk(TestAccounts.soraAccount.substrateAddress)
                 pools.updateBasicPools()
@@ -121,6 +124,8 @@ class MainRefreshFailureTest {
                     assets.updateWhitelistBalancesAfterTokenListWalk(TestAccounts.soraAccount.substrateAddress)
                 }
                 coVerify(exactly = 0) { pools.updateBasicPools() }
+                // The next account's read is still to come.
+                verify(exactly = 0) { pools.skip() }
                 coVerify(exactly = 0) { assets.getTokensList() }
                 coVerify(exactly = 0) { explorer.getTokensLiquidity(any()) }
             } finally { unmockkObject(RepeatStrategyBuilder) }
