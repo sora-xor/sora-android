@@ -3,6 +3,8 @@ package jp.co.soramitsu.feature_ecosystem_impl.explore
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
 import androidx.lifecycle.ViewModelStore
 import io.mockk.*
+import java.io.IOException
+import java.math.BigDecimal
 import jp.co.soramitsu.androidfoundation.coroutine.CoroutineManager
 import jp.co.soramitsu.androidfoundation.resource.ResourceManager
 import jp.co.soramitsu.androidfoundation.testing.MainCoroutineRule
@@ -14,6 +16,7 @@ import jp.co.soramitsu.feature_assets_api.data.AssetsRepository
 import jp.co.soramitsu.feature_blockexplorer_api.data.BlockExplorerManager
 import jp.co.soramitsu.feature_blockexplorer_api.data.ProductionFeatureManager
 import jp.co.soramitsu.feature_blockexplorer_api.data.ProductionFeatureState
+import jp.co.soramitsu.feature_blockexplorer_api.stats.MarketStatsRepository
 import jp.co.soramitsu.feature_ecosystem_impl.domain.*
 import jp.co.soramitsu.feature_ecosystem_impl.presentation.explore.ExplorePageState
 import jp.co.soramitsu.feature_ecosystem_impl.presentation.explore.ExploreViewModel
@@ -31,8 +34,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
 import org.junit.*
 import org.junit.Assert.*
-import java.io.IOException
-import java.math.BigDecimal
 
 /** Exercises repositories-to-screen mapping with real sorting, formatting, and stream lifecycles. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -72,9 +73,16 @@ class ExploreDataFlowTest {
     private fun TestScope.explore(tokens: EcoSystemTokensInteractor = EcoSystemTokensInteractorImpl(assets, explorer)): ExploreViewModel {
         every { dispatchers.io } returns UnconfinedTestDispatcher(testScheduler)
         return ExploreViewModel(
-            farming, pools, tokens, ExploreHighlightsInteractorImpl(tokens, repository, sync), features, mapper, router, mockk(relaxed = true), dispatchers,
+            farming, pools, tokens, ExploreHighlightsInteractorImpl(tokens, repository, sync), features, mapper, router, mockk(relaxed = true), dispatchers, marketStats,
         ).also { store.put("explore", it) }
     }
+    private val marketStats = mockk<MarketStatsRepository> {
+        coEvery { savedNetwork() } returns null
+        coEvery { network() } returns null
+        coEvery { savedPrices(any(), any()) } returns emptyMap()
+        coEvery { prices(any(), any()) } returns emptyMap()
+    }
+
     private fun TestScope.explorePage(tokens: EcoSystemTokensInteractor = EcoSystemTokensInteractorImpl(assets, explorer)) = explore(tokens).also {
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { it.page.collect {} }
         runCurrent()

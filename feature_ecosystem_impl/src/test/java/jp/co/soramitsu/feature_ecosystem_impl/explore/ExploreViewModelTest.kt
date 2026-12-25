@@ -24,6 +24,7 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.impl.annotations.MockK
 import io.mockk.junit4.MockKRule
+import io.mockk.mockk
 import io.mockk.verify
 import jp.co.soramitsu.androidfoundation.coroutine.CoroutineManager
 import jp.co.soramitsu.androidfoundation.testing.MainCoroutineRule
@@ -141,6 +142,7 @@ class ExploreViewModelTest {
             polkaswapRouter,
             assetsRouter,
             coroutineManager,
+            mockk(relaxed = true),
         )
     }
 

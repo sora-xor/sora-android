@@ -90,6 +90,7 @@ fun AssetItemEnumerated(
     number: String,
     testTag: String,
     onClick: (String) -> Unit,
+    beforeFigures: (@Composable () -> Unit)? = null,
 ) {
     Row(
         modifier = modifier
@@ -118,6 +119,7 @@ fun AssetItemEnumerated(
             fiat = assetState.assetFiatAmount,
             change = assetState.fiatChange,
             onClick = { onClick.invoke(assetState.tokenId) },
+            beforeFigures = beforeFigures,
         )
     }
 }

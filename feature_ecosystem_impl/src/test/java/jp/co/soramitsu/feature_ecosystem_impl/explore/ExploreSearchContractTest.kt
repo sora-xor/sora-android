@@ -47,6 +47,7 @@ class ExploreSearchContractTest {
         every { dispatchers.io } returns StandardTestDispatcher(testScheduler)
         return ExploreViewModel(
             farms, pools, tokens, mockk(relaxed = true), mockk(), EcoSystemMapper(NumbersFormatter()), router, assets, dispatchers,
+            mockk(relaxed = true),
         ).also { store.put("explore", it) }
     }
 

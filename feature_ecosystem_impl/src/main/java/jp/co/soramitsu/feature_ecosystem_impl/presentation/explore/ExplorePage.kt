@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.MaterialTheme
@@ -38,24 +39,31 @@ import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
 import jp.co.soramitsu.common.domain.DEFAULT_ICON_URI
 import jp.co.soramitsu.common.presentation.compose.components.LoadingRows
 import jp.co.soramitsu.common.presentation.compose.components.NothingFoundText
 import jp.co.soramitsu.common.presentation.compose.neon.ContentCard
+import jp.co.soramitsu.common.presentation.compose.theme.neon.LocalFx
 import jp.co.soramitsu.common.util.StringPair
 import jp.co.soramitsu.common.util.testTagAsId
 import jp.co.soramitsu.common_wallet.presentation.compose.BasicPoolListItem
 import jp.co.soramitsu.common_wallet.presentation.compose.BasicPoolListItemState
 import jp.co.soramitsu.common_wallet.presentation.compose.components.AssetItemEnumerated
 import jp.co.soramitsu.common_wallet.presentation.compose.states.AssetItemCardState
+import jp.co.soramitsu.feature_blockexplorer_api.presentation.stats.LARGE_TEXT
+import jp.co.soramitsu.feature_blockexplorer_api.presentation.stats.StatsTags
 import jp.co.soramitsu.feature_ecosystem_impl.R
 import jp.co.soramitsu.ui_core.component.item.CategoryItem
+import jp.co.soramitsu.ui_core.lit.LitSparkline
 import jp.co.soramitsu.ui_core.resources.Dimens
 import jp.co.soramitsu.ui_core.theme.customColors
 import jp.co.soramitsu.ui_core.theme.customTypography
@@ -78,6 +86,7 @@ internal fun ExplorePage(
             .padding(start = Dimens.x2, end = Dimens.x2, top = Dimens.x1, bottom = Dimens.x5),
         verticalArrangement = Arrangement.spacedBy(Dimens.x2),
     ) {
+        state.network?.let { NetworkCard(it) }
         if (marketsVisible) {
             CategoryItem(
                 modifier = Modifier
@@ -104,13 +113,26 @@ internal fun ExplorePage(
                 }
             },
         ) {
-            state.tokens.forEach { (number, token) ->
+            // The figures need the room when the text is large.
+            val roomForLines = LocalDensity.current.fontScale < LARGE_TEXT
+            state.tokens.forEachIndexed { index, (number, token) ->
+                val line = state.lines[token.tokenId].takeIf { roomForLines && state.pricesKnown }
                 AssetItemEnumerated(
                     modifier = Modifier.padding(vertical = Dimens.x1),
                     assetState = token,
                     number = number,
                     testTag = "ExploreToken",
                     onClick = onTokenClicked,
+                    beforeFigures = line?.let {
+                        {
+                            LitSparkline(
+                                curve = it,
+                                motion = !LocalFx.current.reduceMotion,
+                                modifier = Modifier.padding(horizontal = 8.dp).size(48.dp, 26.dp).testTag(StatsTags.SPARKLINE),
+                                delayMillis = 60 * index,
+                            )
+                        }
+                    },
                 )
             }
         }

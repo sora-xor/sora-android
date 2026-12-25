@@ -44,6 +44,7 @@ fun Asset(
     fiat: String? = null,
     change: String? = null,
     tokenBadge: (@Composable () -> Unit)? = null,
+    beforeFigures: (@Composable () -> Unit)? = null,
 ) {
     AssetInfo(
         modifier,
@@ -54,6 +55,7 @@ fun Asset(
         onClick = onClick,
         tokenBadge = tokenBadge,
         rightContent = {
+            beforeFigures?.invoke()
             Column(
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.End

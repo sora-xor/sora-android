@@ -22,7 +22,9 @@ package jp.co.soramitsu.feature_ecosystem_impl.presentation.explore
 import jp.co.soramitsu.common_wallet.presentation.compose.BasicFarmListItemState
 import jp.co.soramitsu.common_wallet.presentation.compose.BasicPoolListItemState
 import jp.co.soramitsu.common_wallet.presentation.compose.states.AssetItemCardState
+import jp.co.soramitsu.feature_blockexplorer_api.stats.NetworkStats
 import jp.co.soramitsu.feature_ecosystem_impl.presentation.EcoSystemTokensState
+import jp.co.soramitsu.ui_core.lit.LitCurve
 
 /** The search over the whole catalog. */
 internal data class ExploreScreenState(
@@ -41,6 +43,9 @@ internal data class ExplorePageState(
     val isLoading: Boolean = true,
     /** The first pools are still on their way from the chain. */
     val poolsPending: Boolean = false,
+    /** The last 30 days of the listed tokens' prices, by token id; none for a token without a course. */
+    val lines: Map<String, LitCurve> = emptyMap(),
+    val network: NetworkStats? = null,
 ) {
     val poolsLoading get() = isLoading || poolsPending
 

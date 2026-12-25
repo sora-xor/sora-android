@@ -39,6 +39,11 @@ import jp.co.soramitsu.demeter.domain.DemeterFarmingInteractor
 import jp.co.soramitsu.demeter.domain.isFilterMatch
 import jp.co.soramitsu.feature_assets_api.presentation.AssetsRouter
 import jp.co.soramitsu.feature_blockexplorer_api.data.ProductionFeatureManager
+import jp.co.soramitsu.feature_blockexplorer_api.presentation.stats.curve
+import jp.co.soramitsu.feature_blockexplorer_api.stats.MarketStatsRepository
+import jp.co.soramitsu.feature_blockexplorer_api.stats.NetworkStats
+import jp.co.soramitsu.feature_blockexplorer_api.stats.PriceSeries
+import jp.co.soramitsu.feature_blockexplorer_api.stats.StatsRange
 import jp.co.soramitsu.feature_ecosystem_impl.R
 import jp.co.soramitsu.feature_ecosystem_impl.domain.EcoSystemMapper
 import jp.co.soramitsu.feature_ecosystem_impl.domain.EcoSystemTokens
@@ -52,17 +57,26 @@ import jp.co.soramitsu.sora.substrate.runtime.SubstrateOptionsProvider
 import jp.co.soramitsu.ui_core.component.toolbar.BasicToolbarState
 import jp.co.soramitsu.ui_core.component.toolbar.SoramitsuToolbarState
 import jp.co.soramitsu.ui_core.component.toolbar.SoramitsuToolbarType
+import jp.co.soramitsu.ui_core.lit.LitCurve
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 
 @HiltViewModel
@@ -76,6 +90,7 @@ class ExploreViewModel @Inject constructor(
     private val polkaswapRouter: PolkaswapRouter,
     private val assetsRouter: AssetsRouter,
     private val coroutineManager: CoroutineManager,
+    private val marketStats: MarketStatsRepository,
 ) : BaseViewModel() {
 
     /** The search. The page is shown while it is closed. */
@@ -84,7 +99,7 @@ class ExploreViewModel @Inject constructor(
     )
     internal val state = _state.asStateFlow()
 
-    internal val page = exploreHighlightsInteractor.subscribeHighlights()
+    private val highlights = exploreHighlightsInteractor.subscribeHighlights()
         .map { highlights ->
             ExplorePageState(
                 tokens = highlights.tokens.mapIndexed { index, token ->
@@ -104,6 +119,42 @@ class ExploreViewModel @Inject constructor(
         }
         .flowOn(coroutineManager.io)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ExplorePageState())
+
+    /** The page stands without its statistics, and takes them as they come. */
+    internal val page = combine(highlights, network(), lines()) { page, network, lines ->
+        page.copy(network = network, lines = lines)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ExplorePageState())
+
+    /** The saved figures at once, then fresh ones for as long as the page is open. */
+    private fun network(): Flow<NetworkStats?> = flow {
+        emit(null)
+        emit(marketStats.savedNetwork())
+        while (true) {
+            emit(marketStats.network())
+            delay(STATS_REREAD_MILLIS)
+        }
+    }.catch {
+        onBackgroundError(it)
+        emit(null)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun lines(): Flow<Map<String, LitCurve>> = highlights
+        .map { page -> if (page.pricesKnown) page.tokens.map { it.second.tokenId } else emptyList() }
+        .distinctUntilChanged()
+        .transformLatest { tokens ->
+            emit(marketStats.savedPrices(tokens, StatsRange.MONTH).curves())
+            if (tokens.isNotEmpty()) emit(marketStats.prices(tokens, StatsRange.MONTH).curves())
+        }
+        .onStart { emit(emptyMap()) }
+        .catch {
+            onBackgroundError(it)
+            emit(emptyMap())
+        }
+        .flowOn(coroutineManager.io)
+
+    private fun Map<String, PriceSeries>.curves(): Map<String, LitCurve> =
+        mapNotNull { (token, series) -> series.line.curve()?.let { token to it } }.toMap()
 
     private val _marketsVisible = MutableStateFlow(false)
     internal val marketsVisible = _marketsVisible.asStateFlow()
@@ -236,6 +287,9 @@ class ExploreViewModel @Inject constructor(
         return result
     }
 }
+
+/** The network's figures are kept for five minutes. */
+private const val STATS_REREAD_MILLIS = 5 * 60 * 1_000L + 1_000L
 
 /** Every listed token, pool and farm with its row, whose rank is the one in the whole list. */
 private class ExploreCatalog(
