@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="stats_volume">Volume</string>
+    <string name="stats_volume_day">Volume (24 jam)</string>
+    <string name="stats_day_range">Rentang 24 jam</string>
+    <string name="stats_network_title">Jaringan SORA</string>
+    <string name="stats_last_30_days">30 hari terakhir</string>
+    <string name="stats_transactions">Transaksi</string>
+    <string name="stats_transactions_day">Transaksi (24 jam)</string>
+    <string name="stats_network_fees">Biaya jaringan</string>
+    <string name="stats_liquidity">Likuiditas</string>
+    <string name="stats_lowest">Terendah</string>
+    <string name="stats_highest">Tertinggi</string>
+    <string name="stats_value_note">Token Anda saat ini, dengan harga lampau</string>
+</resources>
