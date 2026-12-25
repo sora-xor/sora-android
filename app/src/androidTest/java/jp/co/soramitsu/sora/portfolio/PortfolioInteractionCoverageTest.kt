@@ -15,18 +15,25 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.math.BigDecimal
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.domain.AssetHolder
 import jp.co.soramitsu.common.nexus.WalletNetworkId
 import jp.co.soramitsu.common.presentation.compose.theme.SoraAppTheme
 import jp.co.soramitsu.common.presentation.compose.theme.neon.LocalFx
 import jp.co.soramitsu.common.util.NumbersFormatter
+import jp.co.soramitsu.feature_blockexplorer_api.presentation.stats.StatsTags
+import jp.co.soramitsu.feature_blockexplorer_api.stats.RangedStats
+import jp.co.soramitsu.feature_blockexplorer_api.stats.StatsPoint
+import jp.co.soramitsu.feature_blockexplorer_api.stats.StatsRange
+import jp.co.soramitsu.feature_blockexplorer_api.stats.StatsSeries
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.*
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.*
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.motion.TiltState
@@ -34,7 +41,6 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.math.BigDecimal
 
 /** Real rendering and user actions; fixture wallets never reach a signer or network transport. */
 @RunWith(AndroidJUnit4::class)
@@ -152,6 +158,74 @@ class PortfolioInteractionCoverageTest {
         compose.onAllNodes(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.ProgressBarRangeInfo)).assertCountEquals(0)
         compose.onNodeWithText(PortfolioFormat.NO_VALUE).assertExists()
         compose.onNodeWithText("$0", substring = true).assertDoesNotExist()
+    }
+
+    private fun chart(vararg values: Double) = RangedStats(
+        StatsRange.MONTH, StatsRange.MONTH,
+        StatsSeries(values.mapIndexed { index, value -> StatsPoint(now / 1000 + index * 86_400L, value) }, 5 * 86_400L / 2),
+    )
+
+    @Test fun withoutPastPricesTheHomeHasNoChartAndNoEmptyFrame() {
+        val model = model()
+        var chart by mutableStateOf<RangedStats<StatsSeries>?>(null)
+        show { PortfolioHubScreen(rememberScrollState(), model, null, false, null, actions, actions, {}, {}, chart = chart) }
+        compose.onNodeWithTag(StatsTags.CHART).assertDoesNotExist()
+        compose.onNodeWithTag(StatsTags.RANGES).assertDoesNotExist()
+        compose.runOnIdle { chart = chart(40.0, 60.0, 50.0) }
+        compose.onNodeWithTag(StatsTags.CHART).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag(StatsTags.RANGES).onChildren()[1].performClick()
+        compose.runOnIdle { assertEquals(listOf("range:7D"), actions.events) }
+    }
+
+    /** The line comes after a read: Send must not move from under a finger that is on its way to it. */
+    private fun theButtonsStayWhenTheLineComes(model: PortfolioModel) {
+        var chart by mutableStateOf<RangedStats<StatsSeries>?>(null)
+        show { Column(Modifier.verticalScroll(rememberScrollState())) {
+            PortfolioHero(model, PortfolioFormat(NumbersFormatter(), "$"), TiltState(), actions, chart = chart)
+        } }
+        val buttons = listOf(R.string.common_send, R.string.common_receive, R.string.hashi_bridge_action, R.string.portfolio_swap)
+        fun places() = buttons.map { node(it).getUnclippedBoundsInRoot() }
+        val before = places()
+        // First its place, then a line that was far higher than the total is, over another range than the pill's own.
+        compose.runOnIdle { chart = RangedStats(StatsRange.MONTH, StatsRange.MONTH, null) }
+        assertEquals(before, places())
+        compose.runOnIdle { chart = chart(10.0, 98_765_432_109.12, 30.0, 50.0) }
+        assertEquals(before, places())
+        val line = compose.onNodeWithTag(StatsTags.CHART)
+        assertTrue(line.getUnclippedBoundsInRoot().top > before.maxOf { it.bottom })
+        line.performScrollTo()
+        val scrolled = places()
+        line.performTouchInput {
+            down(Offset(width * 0.1f, centerY))
+            moveBy(Offset(width * 0.2f, 0f))
+        }
+        assertEquals(scrolled, places())
+        line.performTouchInput { up() }
+        assertEquals(scrolled, places())
+    }
+
+    @Test fun theFourButtonsStayWhereTheyAreWhenTheLineComes() = theButtonsStayWhenTheLineComes(model())
+
+    @Test fun theFourButtonsStayAlsoWithoutAChangeOf24Hours() = theButtonsStayWhenTheLineComes(
+        model(holdings = listOf(source.copy(token = xor.copy(change24h = null)))),
+    )
+
+    @Test fun aFingerOnTheChartShowsThatMomentAndLettingGoTheTotal() {
+        val model = model()
+        val chart = chart(10.0, 60.0, 30.0, 80.0, 50.0)
+        show { Column(Modifier.verticalScroll(rememberScrollState())) {
+            PortfolioHero(model, PortfolioFormat(NumbersFormatter(), "$"), TiltState(), actions, chart = chart)
+        } }
+        val total = compose.onNode(hasContentDescription(text(R.string.portfolio_total_balance) + ", ", substring = true) and !hasTestTag(StatsTags.CHART))
+        val before = total.captureToImage().asAndroidBitmap()
+        compose.onNodeWithTag(StatsTags.CHART).performTouchInput {
+            down(Offset(width * 0.1f, centerY))
+            moveBy(Offset(width * 0.15f, 0f))
+        }
+        compose.waitForIdle()
+        assertFalse(before.sameAs(total.captureToImage().asAndroidBitmap()))
+        compose.onNodeWithTag(StatsTags.CHART).performTouchInput { up() }
+        assertTrue(before.sameAs(total.captureToImage().asAndroidBitmap()))
     }
 
     @Test fun legendChipsReportTheirTokenAndOther() {
@@ -664,6 +738,7 @@ class PortfolioInteractionCoverageTest {
         }
         override fun onMoveHolding(holdingKey: String) { events += "move:$holdingKey" }
         override fun onSwapHolding(holdingKey: String) { events += "swap:$holdingKey" }
+        override fun onRange(range: StatsRange) { events += "range:${range.key}" }
         override fun onDismiss() { events += "dismiss" }
         override fun onSelectAll() { events += "all" }
         override fun onSelectWallet(walletId: String) { events += "wallet:$walletId" }

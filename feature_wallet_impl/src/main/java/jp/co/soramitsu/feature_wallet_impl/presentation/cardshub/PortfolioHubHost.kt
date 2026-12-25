@@ -34,12 +34,13 @@ import jp.co.soramitsu.common.presentation.compose.neon.safemode.LocalSelectedAc
 import jp.co.soramitsu.common.util.OnFirstFrameDrawn
 import jp.co.soramitsu.common.util.UnlockJourneyTrace
 import jp.co.soramitsu.common_wallet.presentation.compose.states.CardsState
+import jp.co.soramitsu.feature_blockexplorer_api.stats.StatsRange
 import jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusPortfolioBalance
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioScope
+import jp.co.soramitsu.feature_wallet_impl.presentation.claim.ClaimEntry
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.PortfolioEffect
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.PortfolioHomeActions
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.PortfolioHubScreen
-import jp.co.soramitsu.feature_wallet_impl.presentation.claim.ClaimEntry
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.PortfolioRoutes
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.PortfolioSheet
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.PortfolioSheetActions
@@ -71,6 +72,7 @@ internal fun PortfolioHomeHost(
     val sheet by portfolio.sheet.collectAsStateWithLifecycle()
     val busy by portfolio.busy.collectAsStateWithLifecycle()
     val pinned by portfolio.pinnedTilt.collectAsStateWithLifecycle()
+    val chart by portfolio.chart.collectAsStateWithLifecycle()
     val inFront = navController.isCurrent(theOnlyRoute)
     if (model != null) OnFirstFrameDrawn(UnlockJourneyTrace::homeDrawn)
     // Receive asks which network only when the wallet has a real choice, as on the classic home.
@@ -151,6 +153,7 @@ internal fun PortfolioHomeHost(
         homeActions = homeActions,
         sheetActions = sheetActions,
         coveredByHost = inFront && (networkPick || learnMore),
+        chart = chart,
         notices = {
             ReadOnlyHomeBanner(learnMore = learnMore, onLearnMore = { learnMore = it })
             if (accountReadOnly) {
@@ -200,6 +203,8 @@ internal fun PortfolioWhereItLivesHost(
     val sheet by portfolio.sheet.collectAsStateWithLifecycle()
     val busy by portfolio.busy.collectAsStateWithLifecycle()
     val pinned by portfolio.pinnedTilt.collectAsStateWithLifecycle()
+    val chart = remember(portfolio, tokenId) { portfolio.tokenChart(tokenId) }
+    val market by chart.stats.collectAsStateWithLifecycle(null)
     val inFront = navController.isCurrent(PortfolioRoutes.TOKEN)
     val actions = remember(portfolio, navController) { WhereActions(portfolio, navController) }
     val sheetActions = remember(portfolio) { SheetActions(portfolio) }
@@ -212,6 +217,8 @@ internal fun PortfolioWhereItLivesHost(
         actions = actions,
         sheetActions = sheetActions,
         holdingKey = holdingKey,
+        market = market,
+        onRange = chart::choose,
     )
 }
 
@@ -358,6 +365,7 @@ private class HomeActions(
     override fun onReceive() = startNetworkAction(WalletNetworkAction.RECEIVE)
     override fun onBridge() = portfolio.onQuickBridge()
     override fun onSwap() = portfolio.onQuickSwap()
+    override fun onRange(range: StatsRange) = portfolio.onRangeChosen(range)
     override fun onToggleRow(key: String) = portfolio.toggleRow(key)
     override fun onOpenToken(tokenId: String, holdingKey: String?) {
         navController.navigate(PortfolioRoutes.token(tokenId, holdingKey)) { launchSingleTop = true }

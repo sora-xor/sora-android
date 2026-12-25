@@ -12,6 +12,14 @@ import jp.co.soramitsu.common.domain.AssetHolder
 import jp.co.soramitsu.common.nexus.WalletNetworkId
 import jp.co.soramitsu.common.presentation.viewmodel.BaseViewModel
 import jp.co.soramitsu.feature_assets_api.presentation.AssetsRouter
+import jp.co.soramitsu.feature_blockexplorer_api.stats.HeldNow
+import jp.co.soramitsu.feature_blockexplorer_api.stats.HeldToken
+import jp.co.soramitsu.feature_blockexplorer_api.stats.MarketCharts
+import jp.co.soramitsu.feature_blockexplorer_api.stats.RangedChart
+import jp.co.soramitsu.feature_blockexplorer_api.stats.RangedStats
+import jp.co.soramitsu.feature_blockexplorer_api.stats.StatsRange
+import jp.co.soramitsu.feature_blockexplorer_api.stats.StatsSeries
+import jp.co.soramitsu.feature_blockexplorer_api.stats.TokenMarket
 import jp.co.soramitsu.feature_main_api.launcher.MainRouter
 import jp.co.soramitsu.feature_polkaswap_api.domain.interfaces.SwapInteractor
 import jp.co.soramitsu.feature_polkaswap_api.launcher.PolkaswapRouter
@@ -52,10 +60,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.retryWhen
@@ -205,6 +214,22 @@ sealed interface PortfolioEffect {
  * read-only and only hands off: Move and Swap open the app's existing Send, Nexus send and
  * Polkaswap screens with the parameters filled in. It never builds or signs a transaction.
  */
+/** What of a group is counted, at one price. */
+private val PortfolioGroup.price: Double?
+    get() = holdings.firstNotNullOfOrNull { holding ->
+        holding.token.price?.takeIf { it > 0 && PortfolioCalculator.exclusion(holding) == null }
+    }
+
+/** The tokens in the total, with the amounts and prices it is made of. Null while there is no total. */
+internal fun PortfolioModel.heldNow(): HeldNow? {
+    if (!totals.known || totals.fiat <= 0.0) return null
+    val held = groups.mapNotNull { group ->
+        val price = group.price ?: return@mapNotNull null
+        (group.countedFiat / price).takeIf { it > 0.0 && it.isFinite() }?.let { HeldToken(group.key, it, price, null) }
+    }
+    return HeldNow("${scope.key}:${walletIds.joinToString()}", held, totals.fiat)
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class PortfolioViewModel @Inject constructor(
@@ -216,6 +241,7 @@ class PortfolioViewModel @Inject constructor(
     private val polkaswapRouter: PolkaswapRouter,
     private val mainRouter: MainRouter,
     swapInteractor: SwapInteractor,
+    private val marketCharts: MarketCharts,
 ) : BaseViewModel() {
 
     private val hooks: PortfolioDebugHooks? = debugHooks.orElse(null)
@@ -329,6 +355,24 @@ class PortfolioViewModel @Inject constructor(
         savedPicture?.let { picture ->
             assignColors(valuePortfolio(picture.snapshot, false, picture.scope, clock.value), null).model
         },
+    )
+
+    private val valueChart = marketCharts.portfolio(model.map { it?.heldNow() }.distinctUntilChanged())
+
+    /** What the tokens in the total were worth over time. Null: there is nothing to draw. */
+    val chart: StateFlow<RangedStats<StatsSeries>?> = valueChart.stats
+        .catch {
+            onBackgroundError(it)
+            emit(null)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
+
+    fun onRangeChosen(range: StatsRange) = valueChart.choose(range)
+
+    /** The market of the token "Where it lives" shows, at the price that page counts with. */
+    fun tokenChart(tokenId: String): RangedChart<TokenMarket> = marketCharts.token(
+        tokenId,
+        model.map { shown -> shown?.groups?.firstOrNull { it.key == tokenId && !it.testnetOnly }?.price }.distinctUntilChanged(),
     )
 
     init {

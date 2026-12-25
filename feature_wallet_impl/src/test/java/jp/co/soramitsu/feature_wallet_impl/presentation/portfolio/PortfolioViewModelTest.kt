@@ -1,7 +1,7 @@
 package jp.co.soramitsu.feature_wallet_impl.presentation.portfolio
 
-import io.mockk.coVerify
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.confirmVerified
 import io.mockk.every
 import io.mockk.mockk
@@ -13,6 +13,11 @@ import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.domain.AssetHolder
 import jp.co.soramitsu.common.nexus.WalletNetworkId
 import jp.co.soramitsu.feature_assets_api.presentation.AssetsRouter
+import jp.co.soramitsu.feature_blockexplorer_api.stats.MarketCharts
+import jp.co.soramitsu.feature_blockexplorer_api.stats.RangedChart
+import jp.co.soramitsu.feature_blockexplorer_api.stats.RangedStats
+import jp.co.soramitsu.feature_blockexplorer_api.stats.StatsRange
+import jp.co.soramitsu.feature_blockexplorer_api.stats.StatsSeries
 import jp.co.soramitsu.feature_main_api.launcher.MainRouter
 import jp.co.soramitsu.feature_polkaswap_api.domain.interfaces.SwapInteractor
 import jp.co.soramitsu.feature_polkaswap_api.launcher.PolkaswapRouter
@@ -26,17 +31,18 @@ import jp.co.soramitsu.feature_wallet_impl.data.portfolio.PortfolioSource
 import jp.co.soramitsu.feature_wallet_impl.data.portfolio.SavedPicture
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioCalculator
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioFixtures
-import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioFreshness
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioFixtures.MAIN
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioFixtures.SAVINGS
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioFixtures.holding
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioFixtures.xor
+import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioFreshness
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioHolding
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioLens
-import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.WalletSync
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioScope
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioSlots
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioSnapshot
+import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.WalletSync
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
@@ -48,14 +54,13 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -78,6 +83,10 @@ class PortfolioViewModelTest {
     private val preferences = mockk<PortfolioPreferences>(relaxed = true) {
         coEvery { scope() } returns null
         every { observeSlots() } returns flowOf(PortfolioSlotState(emptyMap(), 1L))
+    }
+
+    private val marketCharts = mockk<MarketCharts> {
+        every { portfolio(any()) } returns NoChart
     }
 
     private val mainXor = holding(MAIN, xor, "100", transferable = "90")
@@ -132,6 +141,7 @@ class PortfolioViewModelTest {
             polkaswapRouter = polkaswapRouter,
             mainRouter = mainRouter,
             swapInteractor = swapInteractor,
+            marketCharts = marketCharts,
         )
         backgroundScope.launch { vm.model.collect {} }
         advanceUntilIdle()
@@ -155,6 +165,7 @@ class PortfolioViewModelTest {
             polkaswapRouter = polkaswapRouter,
             mainRouter = mainRouter,
             swapInteractor = swapInteractor,
+            marketCharts = marketCharts,
         )
         // No collector, no dispatcher run: this is what the very first frame draws.
         val first = vm.model.value!!
@@ -183,6 +194,7 @@ class PortfolioViewModelTest {
             polkaswapRouter = polkaswapRouter,
             mainRouter = mainRouter,
             swapInteractor = swapInteractor,
+            marketCharts = marketCharts,
         )
         backgroundScope.launch { vm.model.collect {} }
         advanceUntilIdle()
@@ -457,7 +469,7 @@ class PortfolioViewModelTest {
             override val sampleSource: StateFlow<PortfolioSource?> = sourceSwitch
             override val pinnedTilt: StateFlow<PinnedTilt?> = MutableStateFlow(null)
         }
-        val vm = PortfolioViewModel(live, preferences, Optional.of(hooks), walletRouter, assetsRouter, polkaswapRouter, mainRouter, swapInteractor)
+        val vm = PortfolioViewModel(live, preferences, Optional.of(hooks), walletRouter, assetsRouter, polkaswapRouter, mainRouter, swapInteractor, marketCharts)
         backgroundScope.launch { vm.model.collect {} }
         runCurrent()
         assertTrue(vm.model.value!!.sample)
@@ -705,6 +717,7 @@ class PortfolioViewModelTest {
         coEvery { preferences.scope() } coAnswers { loaded.await(); PortfolioScope.ALL }
         val vm = PortfolioViewModel(
             live, preferences, Optional.empty(), walletRouter, assetsRouter, polkaswapRouter, mainRouter, swapInteractor,
+            marketCharts,
         )
         backgroundScope.launch { vm.model.collect {} }
         runCurrent()
@@ -1113,4 +1126,10 @@ class PortfolioViewModelTest {
         assertTrue(effects.isEmpty())
     }
 
+}
+
+/** Holdings nobody has past prices for. */
+private object NoChart : RangedChart<StatsSeries> {
+    override val stats = flowOf<RangedStats<StatsSeries>?>(null)
+    override fun choose(range: StatsRange) = Unit
 }

@@ -20,10 +20,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +51,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -66,14 +64,16 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import java.math.BigDecimal
 import jp.co.soramitsu.common.R
@@ -83,12 +83,19 @@ import jp.co.soramitsu.common.presentation.compose.neon.NeonVariant
 import jp.co.soramitsu.common.presentation.compose.neon.neonChrome
 import jp.co.soramitsu.common.presentation.compose.theme.neon.neon
 import jp.co.soramitsu.common.presentation.compose.theme.tokens.NeonType
+import jp.co.soramitsu.feature_blockexplorer_api.presentation.stats.TokenMarketBlock
+import jp.co.soramitsu.feature_blockexplorer_api.presentation.stats.rememberStatsFormat
+import jp.co.soramitsu.feature_blockexplorer_api.stats.RangedStats
+import jp.co.soramitsu.feature_blockexplorer_api.stats.StatsPoint
+import jp.co.soramitsu.feature_blockexplorer_api.stats.StatsRange
+import jp.co.soramitsu.feature_blockexplorer_api.stats.TokenMarket
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.MoveBlock
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioCalculator
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioHolding
-import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioWallet
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioReadiness
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioScope
+import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioToken
+import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioWallet
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.Readiness
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.TokenLocations
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.isTestnet
@@ -149,6 +156,8 @@ internal fun WhereItLivesScreen(
     scroll: ScrollState,
     actions: WhereItLivesActions,
     holdingKey: String? = null,
+    market: RangedStats<TokenMarket>? = null,
+    onRange: (StatsRange) -> Unit = {},
 ) {
     val n = MaterialTheme.neon
     val group = model.groups.firstOrNull { it.key == tokenId }
@@ -187,6 +196,10 @@ internal fun WhereItLivesScreen(
                 },
             )
             TokenHeader(model, locations, format, group.amount)
+            if (market != null) {
+                Spacer(Modifier.height(18.dp))
+                MarketCard(locations.token, market, format, onRange, Modifier.padding(horizontal = 16.dp))
+            }
             Spacer(Modifier.height(22.dp))
             Column(Modifier.padding(horizontal = 16.dp)) {
                 Text(
@@ -551,6 +564,60 @@ internal fun PolkaswapDisc(size: Dp, modifier: Modifier = Modifier) {
         pressed = false,
         modifier = modifier,
     )
+}
+
+/** The token's price: now, or at the moment under a finger, over the line it came along and its day. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MarketCard(
+    token: PortfolioToken,
+    market: RangedStats<TokenMarket>,
+    format: PortfolioFormat,
+    onRange: (StatsRange) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val n = MaterialTheme.neon
+    val stats = rememberStatsFormat(format.fiatSymbol)
+    var moment by remember { mutableStateOf<StatsPoint?>(null) }
+    val line = market.value?.line?.takeIf { it.isDrawable }
+    val touched = moment.takeIf { line != null }
+    val change = line?.takeIf { market.shown != StatsRange.DAY }?.change ?: token.change24h
+    PortfolioCard(modifier) {
+        Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 18.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    (touched?.value ?: market.value?.price ?: token.price)?.let(stats::price) ?: PortfolioFormat.NO_VALUE,
+                    style = MaterialTheme.customTypography.headline2,
+                    color = n.textPrimary,
+                    modifier = Modifier.alignByBaseline(),
+                )
+                if (touched != null) {
+                    Text(
+                        stats.moment(touched.at, market.shown),
+                        style = NeonType.amountM,
+                        color = n.textSecondary,
+                        modifier = Modifier.alignByBaseline(),
+                    )
+                } else if (change != null) {
+                    Text(
+                        (if (change >= 0) "▲ " else "▼ ") + format.signedPercent(change),
+                        style = NeonType.amountM,
+                        color = if (change >= 0) n.textPrimary else n.redText,
+                        modifier = Modifier.alignByBaseline(),
+                    )
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            TokenMarketBlock(
+                stats = market,
+                title = token.symbol,
+                format = stats,
+                onRange = onRange,
+                onScrub = { moment = it },
+                bleed = 18.dp,
+            )
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

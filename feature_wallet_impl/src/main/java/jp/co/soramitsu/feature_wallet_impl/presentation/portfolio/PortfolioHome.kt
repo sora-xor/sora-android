@@ -1,10 +1,11 @@
 package jp.co.soramitsu.feature_wallet_impl.presentation.portfolio
 
-import jp.co.soramitsu.common.presentation.compose.components.LoadingRows
-import jp.co.soramitsu.common.presentation.compose.components.NothingFoundText
 import android.os.Build
 import android.text.format.DateUtils
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ExperimentalAnimationApi
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
@@ -13,8 +14,10 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -24,6 +27,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -43,32 +47,35 @@ import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.material.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.layout.positionInParent
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -82,25 +89,27 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.nexus.WalletNetworkTag
+import jp.co.soramitsu.common.presentation.compose.components.LoadingRows
+import jp.co.soramitsu.common.presentation.compose.components.NothingFoundText
 import jp.co.soramitsu.common.presentation.compose.neon.NeonButton
 import jp.co.soramitsu.common.presentation.compose.neon.NeonVariant
 import jp.co.soramitsu.common.presentation.compose.neon.neonGlass
@@ -112,13 +121,20 @@ import jp.co.soramitsu.common.presentation.compose.theme.neon.LocalFx
 import jp.co.soramitsu.common.presentation.compose.theme.neon.neon
 import jp.co.soramitsu.common.presentation.compose.theme.tokens.NeonType
 import jp.co.soramitsu.common.util.testTagAsId
+import jp.co.soramitsu.feature_blockexplorer_api.presentation.stats.StatsChart
+import jp.co.soramitsu.feature_blockexplorer_api.presentation.stats.StatsFormat
+import jp.co.soramitsu.feature_blockexplorer_api.presentation.stats.rememberStatsFormat
+import jp.co.soramitsu.feature_blockexplorer_api.stats.RangedStats
+import jp.co.soramitsu.feature_blockexplorer_api.stats.StatsPoint
+import jp.co.soramitsu.feature_blockexplorer_api.stats.StatsRange
+import jp.co.soramitsu.feature_blockexplorer_api.stats.StatsSeries
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.FreshnessKind
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioGroup
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioHolding
-import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioWallet
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioReadiness
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioRings
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioScope
+import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioWallet
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.Readiness
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.WalletFreshness
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.isTestnet
@@ -130,9 +146,9 @@ import jp.co.soramitsu.ui_core.lit.Lit
 import jp.co.soramitsu.ui_core.lit.LitDot
 import jp.co.soramitsu.ui_core.lit.NameAndFigures
 import jp.co.soramitsu.ui_core.lit.litPad
+import jp.co.soramitsu.ui_core.lit.litPlate
 import jp.co.soramitsu.ui_core.lit.litPress
 import jp.co.soramitsu.ui_core.lit.litRise
-import jp.co.soramitsu.ui_core.lit.litPlate
 import jp.co.soramitsu.ui_core.lit.litWell
 import jp.co.soramitsu.ui_core.theme.customTypography
 import kotlin.math.min
@@ -154,6 +170,7 @@ internal interface PortfolioHomeActions {
     fun onOpenToken(tokenId: String, holdingKey: String? = null)
     fun onMoveHolding(holdingKey: String)
     fun onSwapHolding(holdingKey: String)
+    fun onRange(range: StatsRange)
 }
 
 internal fun PortfolioModel.colorOfWallet(walletId: String, dark: Boolean): Color = PortfolioPalette.slot(walletSlots[walletId], dark)
@@ -264,6 +281,7 @@ internal fun PortfolioHero(
     scrollDp: () -> Float = { 0f },
     pullDp: () -> Float = { 0f },
     intro: SkyIntro = rememberSkyIntro(),
+    chart: RangedStats<StatsSeries>? = null,
 ) {
     val dark = isDarkTheme
     val sky = rememberGraphicsLayer()
@@ -321,7 +339,7 @@ internal fun PortfolioHero(
             if (model.empty) {
                 EmptyCard(model, actions, backdrop)
             } else {
-                PortfolioHeroCard(model, format, actions, backdrop)
+                PortfolioHeroCard(model, format, actions, backdrop, chart)
             }
         }
     }
@@ -424,9 +442,19 @@ private fun EmptyCard(model: PortfolioModel, actions: PortfolioHomeActions, back
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PortfolioHeroCard(model: PortfolioModel, format: PortfolioFormat, actions: PortfolioHomeActions, backdrop: HeroBackdrop) {
+private fun PortfolioHeroCard(
+    model: PortfolioModel,
+    format: PortfolioFormat,
+    actions: PortfolioHomeActions,
+    backdrop: HeroBackdrop,
+    chart: RangedStats<StatsSeries>?,
+) {
     val largeText = LocalDensity.current.fontScale >= 1.3f
     val dark = isDarkTheme
+    // The moment of the line under a finger: the total and the pill are that moment's while it is held.
+    var moment by remember { mutableStateOf<StatsPoint?>(null) }
+    // Without a total there is no line of it either.
+    val line = chart.takeIf { model.totals.known }
     HeroPlate(model.isReading, backdrop) {
         Column(
             Modifier
@@ -434,7 +462,7 @@ private fun PortfolioHeroCard(model: PortfolioModel, format: PortfolioFormat, ac
         ) {
             HeroCardTop(model, actions)
             Spacer(Modifier.height(4.dp))
-            TotalBlock(model, format)
+            TotalBlock(model, format, line, moment.takeIf { line != null })
             TotalCaption(model, actions::onCaption)
             if (model.fan.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
@@ -499,6 +527,8 @@ private fun PortfolioHeroCard(model: PortfolioModel, format: PortfolioFormat, ac
             }
             Spacer(Modifier.height(10.dp))
             QuickActions(actions, largeText)
+            // Last: it comes after a read, and nothing a finger may already be on moves for it.
+            ValueChart(line, format, actions::onRange) { moment = it }
         }
     }
 }
@@ -530,9 +560,45 @@ private fun noTotalText(reason: NoTotal?): String? = when (reason) {
     null -> null
 }
 
-/** The total, or a dash: a missing price or balance is never a zero. */
+/** The total over time. It opens the card for itself when there is something to draw, and closes it again. */
 @Composable
-private fun TotalBlock(model: PortfolioModel, format: PortfolioFormat) {
+private fun ValueChart(
+    chart: RangedStats<StatsSeries>?,
+    format: PortfolioFormat,
+    onRange: (StatsRange) -> Unit,
+    onScrub: (StatsPoint?) -> Unit,
+) {
+    var last by remember { mutableStateOf(chart) }
+    if (chart != null) last = chart
+    val still = LocalFx.current.reduceMotion
+    AnimatedVisibility(
+        visible = chart != null,
+        enter = if (still) EnterTransition.None else expandVertically(tween(280)) + fadeIn(tween(280)),
+        exit = if (still) ExitTransition.None else shrinkVertically(tween(220)) + fadeOut(tween(160)),
+    ) {
+        val shown = chart ?: last ?: return@AnimatedVisibility
+        StatsChart(
+            line = shown.value,
+            chosen = shown.chosen,
+            shown = shown.shown,
+            title = stringResource(R.string.portfolio_total_balance),
+            format = rememberStatsFormat(format.fiatSymbol),
+            figure = format::fiat,
+            onRange = onRange,
+            onScrub = onScrub,
+            modifier = Modifier.padding(top = 18.dp),
+            note = stringResource(R.string.stats_value_note),
+        )
+    }
+}
+
+/**
+ * The total, or a dash: a missing price or balance is never a zero. With a finger on the line of [chart] it is the total
+ * at that [moment], and the pill says when that was; otherwise the pill says what the total did over the range shown.
+ * The block is as high with a line as without one: the buttons under it stay where they are when the line comes.
+ */
+@Composable
+private fun TotalBlock(model: PortfolioModel, format: PortfolioFormat, chart: RangedStats<StatsSeries>?, moment: StatsPoint?) {
     val n = MaterialTheme.neon
     val totals = model.totals
     val title = stringResource(R.string.portfolio_total_balance)
@@ -552,14 +618,26 @@ private fun TotalBlock(model: PortfolioModel, format: PortfolioFormat) {
     ) {
         if (totals.known) {
             val stale = model.freshness?.kind == FreshnessKind.OFFLINE
-            val (symbol, whole, cents) = format.fiatParts(totals.fiat)
+            val (symbol, whole, cents) = format.fiatParts(moment?.value ?: totals.fiat)
+            // Under a finger one size does for the whole line, so that the figure does not breathe as it moves along.
+            val scrubbing = moment != null
+            val widest = remember(chart?.value.takeIf { scrubbing }, totals.fiat) {
+                val highest = if (scrubbing) chart?.value?.points?.maxOfOrNull(StatsPoint::value) else null
+                format.fiatParts(maxOf(highest ?: totals.fiat, totals.fiat))
+            }
+            var resting by remember { mutableIntStateOf(0) }
             val measurer = rememberTextMeasurer(cacheSize = TOTAL_GLYPHS)
             // The total at its full size where the card has room for it, and smaller, all of it together, where it
             // does not (a large balance on a 320 dp screen or under larger text): never cut, never on two lines.
-            BoxWithConstraints {
+            BoxWithConstraints(
+                Modifier
+                    .onSizeChanged { if (!scrubbing) resting = it.height }
+                    .heightIn(min = if (scrubbing) with(LocalDensity.current) { resting.toDp() } else 0.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
                 val room = constraints.maxWidth
-                val scale = remember(symbol, whole, cents, room, measurer) {
-                    fitTotal(measurer, symbol + whole, cents, room)
+                val scale = remember(widest, room, measurer) {
+                    fitTotal(measurer, widest.first + widest.second, widest.third, room)
                 }
                 if (scale != null) {
                     RollingTotal(
@@ -570,6 +648,7 @@ private fun TotalBlock(model: PortfolioModel, format: PortfolioFormat) {
                         mainColor = if (stale) n.textSecondary else n.textPrimary,
                         centsColor = n.textSecondary,
                         rollsUp = (totals.change) >= 0,
+                        rolls = !scrubbing,
                     )
                 } else {
                     // Not even its smallest size fits on one line: the whole total, on two, rather than any digit cut.
@@ -586,11 +665,27 @@ private fun TotalBlock(model: PortfolioModel, format: PortfolioFormat) {
         } else {
             NoTotalDash()
         }
-        if (change != null) {
-            ChangeLine(totals.change, change, format)
+        val line = chart?.value
+        val overall = line?.change
+        val stats = rememberStatsFormat()
+        when {
+            // Without the app's own change there is no pill, and none comes with the line: the buttons would move.
+            change == null -> Unit
+            moment != null -> MomentLine(stats, stats.moment(moment.at, chart?.shown ?: StatsRange.DAY))
+            // Over 24 hours the figure is the app's own, the one the rows below add up to.
+            overall != null && chart.shown != StatsRange.DAY ->
+                ChangeLine(stats, line.points.last().value - line.points.first().value, overall, chart.shown, format)
+            else -> ChangeLine(stats, totals.change, change, StatsRange.DAY, format)
         }
     }
 }
+
+/** The moment under the finger, where the change stands otherwise. */
+@Composable
+private fun MomentLine(stats: StatsFormat, text: String) = Pill(
+    stats,
+    buildAnnotatedString { withStyle(SpanStyle(color = MaterialTheme.neon.textSecondary)) { append(text) } },
+)
 
 /**
  * How much of its full size the total takes to fit [room] pixels, or null where not even its smallest size fits (an
@@ -618,7 +713,7 @@ private fun fitTotal(measurer: TextMeasurer, main: String, cents: String, room: 
 
 /**
  * The total. When it changes, only the digits that changed roll, like a counter: digits have one width, so the
- * rest stay still.
+ * rest stay still. Under a finger they change at once ([rolls] off), and roll back when it lets go.
  */
 @OptIn(ExperimentalAnimationApi::class)
 @Composable
@@ -630,6 +725,7 @@ private fun RollingTotal(
     mainColor: Color,
     centsColor: Color,
     rollsUp: Boolean,
+    rolls: Boolean,
 ) {
     val fx = LocalFx.current
     val base = TOTAL_STYLE
@@ -649,7 +745,7 @@ private fun RollingTotal(
     // One character per box, in the order they are read: a figure reads left to right in every language, and a row
     // in a right-to-left layout would otherwise show "$12.34" as "43.21$".
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        RollingRow(text, mainLength, big, small, mainColor, centsColor, rollsUp, base)
+        RollingRow(text, mainLength, big, small, mainColor, centsColor, rollsUp, rolls, base)
     }
 }
 
@@ -663,6 +759,7 @@ private fun RollingRow(
     mainColor: Color,
     centsColor: Color,
     rollsUp: Boolean,
+    rolls: Boolean,
     base: TextStyle,
 ) {
     Row {
@@ -672,6 +769,7 @@ private fun RollingRow(
                 AnimatedContent(
                     targetState = char,
                     transitionSpec = {
+                        if (!rolls) return@AnimatedContent EnterTransition.None togetherWith ExitTransition.None
                         val direction = if (rollsUp) 1 else -1
                         (slideInVertically(spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow)) { it * direction * 5 / 8 } + fadeIn()) togetherWith
                             (slideOutVertically(tween(180)) { -it * direction * 5 / 8 } + fadeOut(tween(140)))
@@ -694,18 +792,17 @@ private fun RollingRow(
 }
 
 /**
- * ▲ +$148.20 · +1.2% · 24h: arrow and sign always, the app's up and down colours, in a shallow well whose floor
+ * ▲ +$148.20 · +1.2% · 24H: arrow and sign always, the app's up and down colours, in a shallow well whose floor
  * takes the direction's colour.
  */
 @Composable
-private fun ChangeLine(change: Double, fraction: Double, format: PortfolioFormat) {
+private fun ChangeLine(stats: StatsFormat, change: Double, fraction: Double, range: StatsRange, format: PortfolioFormat) {
     val n = MaterialTheme.neon
     val up = change >= 0
     val color = if (up) n.textPrimary else n.redText
-    // The whole line or none of it: on a narrow screen or under larger text it is set smaller rather than losing
-    // its percentage and its "24h".
-    FittedText(
-        text = buildAnnotatedString {
+    Pill(
+        stats,
+        buildAnnotatedString {
             withStyle(SpanStyle(color = color)) {
                 append(if (up) "▲ " else "▼ ")
                 append(format.signedFiat(change))
@@ -713,15 +810,33 @@ private fun ChangeLine(change: Double, fraction: Double, format: PortfolioFormat
             withStyle(SpanStyle(color = n.textSecondary)) {
                 append("  ·  ")
                 append(format.signedPercent(fraction))
-                append("  ·  24h")
+                append("  ·  ")
+                append(stats.label(range))
             }
         },
-        style = NeonType.amountM,
-        modifier = Modifier
+    )
+}
+
+/**
+ * The line under the total, whole or not at all: on a narrow screen or under larger text it is set smaller rather than
+ * losing its percentage and its range. The pill is as high as anything it may say at full size, so that nothing under it
+ * moves when it says something else.
+ */
+@Composable
+private fun Pill(stats: StatsFormat, text: AnnotatedString) {
+    val measurer = rememberTextMeasurer(cacheSize = 1)
+    val tallest = remember(stats, measurer) { "▲▼0" + stats.moment(0L, StatsRange.WEEK) + stats.label(StatsRange.YEAR) }
+    val line = measurer.measure(tallest, NeonType.amountM, maxLines = 1, softWrap = false).size.height
+    Box(
+        Modifier
             .padding(top = 6.dp)
             .litWell(radius = 12.dp, depth = 1.8.dp)
-            .padding(horizontal = 12.dp, vertical = 5.dp),
-    )
+            .padding(horizontal = 12.dp, vertical = 5.dp)
+            .heightIn(min = with(LocalDensity.current) { line.toDp() }),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        FittedText(text = text, style = NeonType.amountM)
+    }
 }
 
 /**

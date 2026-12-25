@@ -16,13 +16,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -41,6 +41,10 @@ import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.presentation.compose.neon.HeroCard
 import jp.co.soramitsu.common.presentation.compose.theme.neon.LocalFx
 import jp.co.soramitsu.common.util.NumbersFormatter
+import jp.co.soramitsu.feature_blockexplorer_api.stats.RangedStats
+import jp.co.soramitsu.feature_blockexplorer_api.stats.StatsRange
+import jp.co.soramitsu.feature_blockexplorer_api.stats.StatsSeries
+import jp.co.soramitsu.feature_blockexplorer_api.stats.TokenMarket
 import jp.co.soramitsu.feature_wallet_impl.data.portfolio.PinnedTilt
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioRings
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.motion.Deflection
@@ -99,6 +103,7 @@ internal fun PortfolioHubScreen(
     notices: @Composable ColumnScope.() -> Unit,
     secondaryCards: @Composable () -> Unit,
     coveredByHost: Boolean = false,
+    chart: RangedStats<StatsSeries>? = null,
 ) {
     val format = rememberPortfolioFormat(model)
     val skyHeight = with(LocalDensity.current) { SkyGeometry.HEIGHT.toPx() }
@@ -132,6 +137,7 @@ internal fun PortfolioHubScreen(
             PortfolioHero(
                 model, format, tilt, homeActions,
                 heroVisible = heroVisible, covered = covered, scrollDp = scrollDp, pullDp = pullDp, intro = intro,
+                chart = chart,
             )
         }
         Spacer(Modifier.height(16.dp))
@@ -232,6 +238,8 @@ internal fun PortfolioWhereItLivesRoute(
     actions: WhereItLivesActions,
     sheetActions: PortfolioSheetActions,
     holdingKey: String? = null,
+    market: RangedStats<TokenMarket>? = null,
+    onRange: (StatsRange) -> Unit = {},
 ) {
     val format = rememberPortfolioFormat(model)
     val scroll = rememberScrollState()
@@ -243,6 +251,6 @@ internal fun PortfolioWhereItLivesRoute(
         pinned = pinned?.toDeflection(),
     )
     if (model == null) return
-    WhereItLivesScreen(model, tokenId, format, tilt, scroll, actions, holdingKey)
+    WhereItLivesScreen(model, tokenId, format, tilt, scroll, actions, holdingKey, market, onRange)
     PortfolioSheetHost(model, sheet, format, busy, sheetActions)
 }
