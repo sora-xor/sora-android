@@ -3,23 +3,12 @@ package jp.co.soramitsu.ui_core.component.input.number
 import androidx.compose.ui.text.input.OffsetMapping
 
 /**
- * [DependentOffsetMapping] is a descendant of [OffsetMapping]
- * that allows to explicitly define dependencies such as transformed text
- * that will be used while calculating offsets for
- * clients like BasicTextField VisualTransformation
- */
-internal interface DependentOffsetMapping<DependencyData>: OffsetMapping {
-
-    fun setTransformedText(text: String)
-
-    fun setDependencyData(data: DependencyData)
-
-}
-
-/**
- * [RangeBasedOffsetMapping] is an implementation of [DependentOffsetMapping]
+ * [RangeBasedOffsetMapping] is an implementation of [OffsetMapping]
  * that determines offsetMapping for clients like BasicTextField that can utilize
  * movable cursor
+ *
+ * It belongs to one text and never changes: Compose keeps it and can ask it again after
+ * the text was changed, and it throws when an answer lies outside the text it was made for
  *
  * [RangeBasedOffsetMapping] has some optimization over straightforward implementation
  * of OffsetMapping (iteration over transformed, and untransformed strings to determine offset)
@@ -36,24 +25,13 @@ internal interface DependentOffsetMapping<DependencyData>: OffsetMapping {
  * its implementation with some extension functions, and not in-place list sorting, or mappings
  * as Internet bloggers can suggest can badly result on smoothness of cursor movement animation
  * In addition, length equal to 17, or similar to it is not always guaranteed but UX can be harmed
+ *
+ * @param jumpOverRanges - is a list of IntRanges that MUST be provided in ASC order
  */
-internal class RangeBasedOffsetMapping : DependentOffsetMapping<List<IntRange>> {
-
-    private var transformedText: String = ""
-
-    /* List of ranges MUST be sorted in ASC order */
-    private var jumpOverRanges: List<IntRange> = listOf(IntRange(0, 0))
-
-    override fun setTransformedText(text: String) {
-        transformedText = text
-    }
-
-    /**
-     * @param data - is a list of IntRanges that MUST be provided in ASC order
-     */
-    override fun setDependencyData(data: List<IntRange>) {
-        jumpOverRanges = data
-    }
+internal class RangeBasedOffsetMapping(
+    private val transformedText: String,
+    private val jumpOverRanges: List<IntRange>,
+) : OffsetMapping {
 
     /*
         Look for condition variables names to see main logic

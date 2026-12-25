@@ -12,26 +12,21 @@ class CurrencyGroupingVisualTransformation(
     private val suffix: String = ""
 ) : VisualTransformation {
 
-    /* We want to track inserted decoration indices(decimal-dot, minus-sign not considered) */
-    private val groupingSeparatorsInsertionIndices = LinkedList<Int>()
-
-    /*
-        We want to track all offsets as ranges of insertion
-        from which we'll be able to define how to cursor correctly
-    */
-    private val insertionRanges = LinkedList<IntRange>().apply {
-        addFirst(IntRange(0, 0))
-    }
-
-    private val floatingValueOffsetMapper = RangeBasedOffsetMapping()
-
     /**
      * Floating number representation is used for better control:
      *  @url - https://www.geeksforgeeks.org/introduction-of-floating-point-representation/
      */
     override fun filter(text: AnnotatedString): TransformedText {
-        insertionRanges.clear()
-        groupingSeparatorsInsertionIndices.clear()
+        /* We want to track inserted decoration indices(decimal-dot, minus-sign not considered) */
+        val groupingSeparatorsInsertionIndices = LinkedList<Int>()
+
+        /*
+            We want to track all offsets as ranges of insertion
+            from which we'll be able to define how to cursor correctly
+
+            They belong to this text alone: the mapping below outlives the next change
+        */
+        val insertionRanges = mutableListOf<IntRange>()
 
         val transformedValue =
             with(StringBuilder(text.text)) {
@@ -112,16 +107,13 @@ class CurrencyGroupingVisualTransformation(
                 return@with this.toString()
             }
 
-        floatingValueOffsetMapper.setTransformedText(transformedValue)
-        floatingValueOffsetMapper.setDependencyData(insertionRanges)
-
         return TransformedText(
             text = AnnotatedString(
                 text = transformedValue,
                 spanStyles = text.spanStyles,
                 paragraphStyles = text.paragraphStyles
             ),
-            offsetMapping = floatingValueOffsetMapper
+            offsetMapping = RangeBasedOffsetMapping(transformedValue, insertionRanges)
         )
     }
 }
