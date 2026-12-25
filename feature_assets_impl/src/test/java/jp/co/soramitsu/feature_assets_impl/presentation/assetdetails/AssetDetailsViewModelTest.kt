@@ -38,6 +38,10 @@ import jp.co.soramitsu.feature_assets_api.domain.AssetsInteractor
 import jp.co.soramitsu.feature_assets_api.presentation.AssetsRouter
 import jp.co.soramitsu.feature_assets_impl.presentation.screens.assetdetails.AssetDetailsViewModel
 import jp.co.soramitsu.feature_blockexplorer_api.domain.TransactionHistoryHandler
+import jp.co.soramitsu.feature_blockexplorer_api.stats.RangedChart
+import jp.co.soramitsu.feature_blockexplorer_api.stats.RangedStats
+import jp.co.soramitsu.feature_blockexplorer_api.stats.StatsRange
+import jp.co.soramitsu.feature_blockexplorer_api.stats.TokenMarket
 import jp.co.soramitsu.feature_polkaswap_api.domain.interfaces.PoolsInteractor
 import jp.co.soramitsu.feature_polkaswap_api.launcher.PolkaswapRouter
 import jp.co.soramitsu.feature_wallet_api.launcher.WalletRouter
@@ -115,6 +119,7 @@ class AssetDetailsViewModelTest {
             resourceManager = resourceManager,
             coroutineManager = coroutineManager,
             hashiBridgeAssets = mockk(relaxed = true),
+            marketCharts = mockk { every { token(any(), any()) } returns NoChart },
         )
     }
 
@@ -456,4 +461,10 @@ class AssetDetailsViewModelTest {
         // Only XOR has a breakdown to read.
         coVerify(exactly = 1) { assetsInteractor.getXorBalance(any()) }
     }
+}
+
+/** A token whose price nobody has. */
+private object NoChart : RangedChart<TokenMarket> {
+    override val stats = emptyFlow<RangedStats<TokenMarket>?>()
+    override fun choose(range: StatsRange) = Unit
 }

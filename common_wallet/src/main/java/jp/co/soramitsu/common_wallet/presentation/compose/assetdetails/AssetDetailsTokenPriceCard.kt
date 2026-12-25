@@ -34,6 +34,10 @@ import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
@@ -41,12 +45,19 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import jp.co.soramitsu.common.domain.DEFAULT_ICON_URI
 import jp.co.soramitsu.common.presentation.compose.TokenBadge
+import jp.co.soramitsu.feature_blockexplorer_api.presentation.stats.TokenMarketBlock
+import jp.co.soramitsu.feature_blockexplorer_api.presentation.stats.rememberStatsFormat
+import jp.co.soramitsu.feature_blockexplorer_api.stats.RangedStats
+import jp.co.soramitsu.feature_blockexplorer_api.stats.StatsPoint
+import jp.co.soramitsu.feature_blockexplorer_api.stats.StatsRange
+import jp.co.soramitsu.feature_blockexplorer_api.stats.TokenMarket
 import jp.co.soramitsu.ui_core.component.asset.changePriceColor
 import jp.co.soramitsu.common.presentation.compose.neon.ContentCard
 import jp.co.soramitsu.ui_core.resources.Dimens
 import jp.co.soramitsu.ui_core.theme.customColors
 import jp.co.soramitsu.ui_core.theme.customTypography
 
+/** With [market] the card has the price's line and its day under the price, and a finger on the line reads it. */
 @Composable
 fun AssetDetailsTokenPriceCard(
     tokenName: String,
@@ -55,7 +66,15 @@ fun AssetDetailsTokenPriceCard(
     tokenPriceChange: String,
     iconUri: String,
     assetId: String = "",
+    market: RangedStats<TokenMarket>? = null,
+    onRange: (StatsRange) -> Unit = {},
 ) {
+    val format = rememberStatsFormat()
+    var moment by remember { mutableStateOf<StatsPoint?>(null) }
+    val line = market?.value?.line?.takeIf { it.isDrawable }
+    val touched = moment.takeIf { line != null }
+    // What the line did over the range it shows; over 24 hours the figure is the app's own.
+    val change = line?.takeIf { market.shown != StatsRange.DAY }?.change?.let(format::percent) ?: tokenPriceChange
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -100,15 +119,26 @@ fun AssetDetailsTokenPriceCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = tokenPrice,
+                        text = (touched?.value ?: market?.value?.price)?.let(format::price) ?: tokenPrice,
                         style = MaterialTheme.customTypography.headline3,
                         color = MaterialTheme.customColors.fgSecondary
                     )
                     Spacer(modifier = Modifier.width(Dimens.x1))
                     Text(
-                        text = tokenPriceChange,
+                        text = touched?.let { format.moment(it.at, market?.shown ?: StatsRange.DAY) } ?: change,
                         style = MaterialTheme.customTypography.textXSBold,
-                        color = tokenPriceChange.changePriceColor()
+                        color = if (touched != null) MaterialTheme.customColors.fgSecondary else change.changePriceColor()
+                    )
+                }
+                if (market != null) {
+                    Spacer(modifier = Modifier.height(Dimens.x1))
+                    TokenMarketBlock(
+                        stats = market,
+                        title = tokenSymbol,
+                        format = format,
+                        onRange = onRange,
+                        onScrub = { moment = it },
+                        bleed = Dimens.x3,
                     )
                 }
             }

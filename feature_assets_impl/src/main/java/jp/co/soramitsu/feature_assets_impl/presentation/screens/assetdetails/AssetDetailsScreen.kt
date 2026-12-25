@@ -34,16 +34,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import jp.co.soramitsu.common.domain.DEFAULT_ICON_URI
 import jp.co.soramitsu.common.util.StringPair
-import jp.co.soramitsu.common_wallet.presentation.compose.states.PoolsListItemState
-import jp.co.soramitsu.common_wallet.presentation.compose.states.PoolsListState
 import jp.co.soramitsu.common_wallet.presentation.compose.assetdetails.AssetDetailsBalanceCard
-import jp.co.soramitsu.feature_assets_impl.presentation.components.compose.assetdetails.AssetDetailsPooledCard
 import jp.co.soramitsu.common_wallet.presentation.compose.assetdetails.AssetDetailsRecentActivityCard
 import jp.co.soramitsu.common_wallet.presentation.compose.assetdetails.AssetDetailsTokenPriceCard
 import jp.co.soramitsu.common_wallet.presentation.compose.assetdetails.AssetIdCard
+import jp.co.soramitsu.common_wallet.presentation.compose.states.PoolsListItemState
+import jp.co.soramitsu.common_wallet.presentation.compose.states.PoolsListState
+import jp.co.soramitsu.feature_assets_impl.presentation.components.compose.assetdetails.AssetDetailsPooledCard
 import jp.co.soramitsu.feature_assets_impl.presentation.states.AssetCardStateData
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.EventUiModel
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.TransactionStatus
+import jp.co.soramitsu.feature_blockexplorer_api.stats.RangedStats
+import jp.co.soramitsu.feature_blockexplorer_api.stats.StatsRange
+import jp.co.soramitsu.feature_blockexplorer_api.stats.TokenMarket
 import jp.co.soramitsu.ui_core.resources.Dimens
 
 @Composable
@@ -59,6 +62,8 @@ internal fun AssetDetailsScreen(
     onHistoryItemClick: (String) -> Unit,
     onAssetIdClick: () -> Unit,
     onBridgeClick: () -> Unit = {},
+    market: RangedStats<TokenMarket>? = null,
+    onRange: (StatsRange) -> Unit = {},
 ) {
     if (stateData.xorBalance != null) {
         XorBalancesDialog(
@@ -78,6 +83,8 @@ internal fun AssetDetailsScreen(
             tokenPriceChange = stateData.priceChange,
             iconUri = stateData.tokenIcon,
             assetId = stateData.tokenId,
+            market = market,
+            onRange = onRange,
         )
         Spacer(modifier = Modifier.size(Dimens.x2))
         AssetDetailsBalanceCard(

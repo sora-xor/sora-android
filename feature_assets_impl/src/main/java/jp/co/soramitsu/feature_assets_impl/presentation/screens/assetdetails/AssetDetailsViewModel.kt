@@ -55,6 +55,10 @@ import jp.co.soramitsu.feature_assets_impl.presentation.states.AssetCardState
 import jp.co.soramitsu.feature_assets_impl.presentation.states.FrozenXorDetailsModel
 import jp.co.soramitsu.feature_assets_impl.presentation.states.emptyAssetCardState
 import jp.co.soramitsu.feature_blockexplorer_api.domain.TransactionHistoryHandler
+import jp.co.soramitsu.feature_blockexplorer_api.stats.MarketCharts
+import jp.co.soramitsu.feature_blockexplorer_api.stats.RangedStats
+import jp.co.soramitsu.feature_blockexplorer_api.stats.StatsRange
+import jp.co.soramitsu.feature_blockexplorer_api.stats.TokenMarket
 import jp.co.soramitsu.feature_polkaswap_api.domain.interfaces.PoolsInteractor
 import jp.co.soramitsu.feature_polkaswap_api.launcher.PolkaswapRouter
 import jp.co.soramitsu.feature_wallet_api.domain.interfaces.HashiBridgeAssets
@@ -63,12 +67,16 @@ import jp.co.soramitsu.sora.substrate.runtime.SubstrateOptionsProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -86,6 +94,7 @@ class AssetDetailsViewModel @AssistedInject constructor(
     private val resourceManager: ResourceManager,
     private val coroutineManager: CoroutineManager,
     private val hashiBridgeAssets: HashiBridgeAssets,
+    marketCharts: MarketCharts,
 ) : BaseViewModel() {
 
     @AssistedFactory
@@ -102,6 +111,18 @@ class AssetDetailsViewModel @AssistedInject constructor(
 
     internal var state by mutableStateOf(AssetCardState(true, emptyAssetCardState))
         private set
+
+    /** What the page's price is; null until it is known. */
+    private val price = MutableStateFlow<Double?>(null)
+    private val chart = marketCharts.token(assetId, price)
+
+    /** The price over time and the token's day. Null: there is nothing to show of it. */
+    internal val market: StateFlow<RangedStats<TokenMarket>?> = chart.stats
+        .catch {
+            onBackgroundError(it)
+            emit(null)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private var frozenDetails: FrozenXorDetailsModel? = null
     private var walletId: String? = null
@@ -190,6 +211,7 @@ class AssetDetailsViewModel @AssistedInject constructor(
                     observeWallet()
                     return@launch
                 }
+                price.value = asset.token.fiatPrice?.takeIf { it > 0 }
                 frozenDetails = xorBalance?.let { asset.token.frozenDetails(it) }
                 // For XOR every amount on the card comes from the one breakdown, so that the
                 // liquid and the frozen amount always add up to what the account holds.
@@ -313,6 +335,8 @@ class AssetDetailsViewModel @AssistedInject constructor(
             }
         }
     }
+
+    fun onRangeChosen(range: StatsRange) = chart.choose(range)
 
     fun onRecentClick() {
         assetsRouter.showTxList(assetId)

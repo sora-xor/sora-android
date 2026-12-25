@@ -22,7 +22,9 @@ package jp.co.soramitsu.feature_assets_impl.presentation.screens.assetdetails
 import android.os.Bundle
 import android.view.View
 import androidx.compose.foundation.ScrollState
+import androidx.compose.runtime.getValue
 import androidx.fragment.app.viewModels
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
@@ -67,6 +69,7 @@ class AssetDetailsFragment : SoraBaseFragment<AssetDetailsViewModel>() {
         ) {
             val assetState = viewModel.state
             val stateData = assetState.state
+            val market by viewModel.market.collectAsStateWithLifecycle()
             AssetDetailsPage(
                 refreshing = assetState.loading,
                 onRefresh = viewModel::onPullToRefresh,
@@ -83,6 +86,8 @@ class AssetDetailsFragment : SoraBaseFragment<AssetDetailsViewModel>() {
                     onHistoryItemClick = viewModel::onHistoryItemClick,
                     onAssetIdClick = viewModel::onAssetIdClick,
                     onBridgeClick = viewModel::bridgeClicked,
+                    market = market,
+                    onRange = viewModel::onRangeChosen,
                 )
             }
         }
