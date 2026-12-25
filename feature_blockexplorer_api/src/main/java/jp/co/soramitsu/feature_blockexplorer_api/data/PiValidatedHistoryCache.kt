@@ -395,7 +395,7 @@ class PiValidatedHistoryCache private constructor(
         referenceEpochSeconds: Long,
     ) {
         check(
-            health.ok &&
+            health.serves(PiReadScope.HISTORY) &&
                 health.repositoryReady &&
                 health.service == PI_SERVICE &&
                 health.serviceId == PI_SERVICE_ID &&

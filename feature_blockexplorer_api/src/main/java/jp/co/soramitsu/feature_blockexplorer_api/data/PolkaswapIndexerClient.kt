@@ -16,15 +16,23 @@ import jp.co.soramitsu.common.network.requireStrictJsonDocumentWithoutDuplicateK
 import jp.co.soramitsu.xnetworking.lib.engines.rest.api.RestClient
 import jp.co.soramitsu.xnetworking.lib.engines.rest.api.models.AbstractRestServerRequest
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -245,6 +253,12 @@ class PiIndexerSchemaUnsupportedException internal constructor(
     val onlyUnknownMobileConfigFields: Boolean,
 ) : IllegalStateException("PI_INDEXER_SCHEMA_UNSUPPORTED")
 
+/**
+ * The indexer is between two blocks: its current views are being rebuilt, which takes about half
+ * a second. Not a refusal of the query and not a change of what the indexer certifies.
+ */
+internal class PiIndexerBetweenBlocksException : IllegalStateException("PI_INDEXER_NOT_READY")
+
 @Singleton
 class PolkaswapIndexerClient private constructor(
     private val graphQlTransport: GraphQlTransport,
@@ -359,11 +373,12 @@ class PolkaswapIndexerClient private constructor(
         responseCache: PiIndexerResponseCache,
         nowEpochMillis: () -> Long,
         nowMonotonicNanos: () -> Long,
+        enforceResponseCheckpointPostflight: Boolean = false,
     ) : this(
         graphQlTransport = RestClientGraphQlTransport(restClient, json),
         json = json,
         enforceChainIdentityPreflight = true,
-        enforceResponseCheckpointPostflight = false,
+        enforceResponseCheckpointPostflight = enforceResponseCheckpointPostflight,
         responseCache = responseCache,
         nowEpochMillis = nowEpochMillis,
         nowMonotonicNanos = nowMonotonicNanos,
@@ -391,6 +406,10 @@ class PolkaswapIndexerClient private constructor(
 
     @Volatile
     private var mobileConfigUsesLegacySchema = false
+
+    /** While the monotonic clock is before this, the indexer is asked for its health alone. */
+    @Volatile
+    private var capabilitiesNotBeforeNanos: Long? = null
 
     /** While the monotonic clock is before this, history asks for the signer only. */
     @Volatile
@@ -732,9 +751,24 @@ class PolkaswapIndexerClient private constructor(
         return assets
     }
 
+    /**
+     * Every token that has a price. One that is not in the answer has none, which is not $0.
+     *
+     * Only priced tokens are asked for (18 of 957 in December 2026), which fits one page: a page
+     * cursor dies with the next block, about every six seconds, so the walk over the whole
+     * catalog rarely reached its end. The walk is still there for an indexer that has no plan
+     * for the filter.
+     */
     suspend fun getFiat(): List<IndexerAssetInfo> =
+        try {
+            getAssets(EVERY_PRICED_ASSET)
+        } catch (_: PiIndexerSchemaUnsupportedException) {
+            getAssets(filter = null)
+        }
+
+    private suspend fun getAssets(filter: JsonElement?): List<IndexerAssetInfo> =
         collectAssetsQualified(
-            filter = null,
+            filter = filter,
             pageSize = MAX_CURSOR_PAGE_SIZE,
             maxPages = MAX_CURSOR_PAGES,
         ).value
@@ -759,6 +793,7 @@ class PolkaswapIndexerClient private constructor(
                 query = ASSETS_QUERY,
                 variables = cursorVariables(first, after, filter),
                 deserializer = AssetsData.serializer(),
+                scope = PiReadScope.CORE,
                 responseValidator = { page: PiCursorPage<IndexerAssetInfo>, _ ->
                     check(page.items.map { it.id }.distinct().size == page.items.size) {
                         "PI_INDEXER_INVALID_ASSETS"
@@ -772,6 +807,151 @@ class PolkaswapIndexerClient private constructor(
                 data.assets.toPage(first) { it.toModel() }
             }
         }
+
+    /**
+     * The prices of [assetIds] in every bucket last updated inside [windows], oldest first. Each
+     * window holds fewer than [MAX_SNAPSHOTS] buckets, so no cursor is needed. Tokens are asked
+     * for by name, several in one request; nothing about the wallet is sent.
+     *
+     * A bucket without a usable price (none, 0, negative or unreadable) is left out. Not saved in
+     * the response cache: the windows move with the clock, so the same request never comes back.
+     */
+    suspend fun getPriceHistory(
+        assetIds: List<String>,
+        bucket: PiStatsBucket,
+        windows: List<PiStatsWindow>,
+        withVolume: Boolean = false,
+    ): Map<String, List<IndexerPricePoint>> {
+        if (assetIds.isEmpty()) return emptyMap()
+        val ids = assetIds.map(::validatedIdentifier)
+        require(ids.distinct().size == ids.size) { "PI_INDEXER_DUPLICATE_ASSET" }
+        require(
+            windows.size in 1..MAX_PRICE_HISTORY_ALIASES &&
+                windows.all { (it.until - it.from) / bucket.seconds < MAX_SNAPSHOTS }
+        ) { "PI_INDEXER_INVALID_STATS_WINDOW" }
+        val line = Semaphore(MAX_PRICE_HISTORY_REQUESTS_AT_ONCE)
+        return coroutineScope {
+            ids.chunked(MAX_PRICE_HISTORY_ALIASES / windows.size).map { chunk ->
+                async { line.withPermit { readPriceHistory(chunk, bucket, windows, withVolume) } }
+            }.awaitAll()
+        }.fold(emptyMap()) { all, part -> all + part }
+    }
+
+    private suspend fun readPriceHistory(
+        ids: List<String>,
+        bucket: PiStatsBucket,
+        windows: List<PiStatsWindow>,
+        withVolume: Boolean,
+    ): Map<String, List<IndexerPricePoint>> {
+        val asked = ids.flatMap { id -> windows.map { id to it } }
+        return executeQualified(
+            query = priceHistoryQuery(asked.size, withVolume),
+            variables = buildJsonObject {
+                asked.forEachIndexed { index, (id, window) ->
+                    put("f$index", priceHistoryFilter(id, bucket, window))
+                }
+            },
+            deserializer = MapSerializer(String.serializer(), AssetSnapshotNodes.serializer()),
+            scope = PiReadScope.STATS,
+        ) { answer ->
+            check(answer.size == asked.size) { "PI_INDEXER_INVALID_PAGE" }
+            asked.mapIndexed { index, (id, window) ->
+                val nodes = checkNotNull(answer["s$index"]) { "PI_INDEXER_INVALID_PAGE" }.nodes
+                check(nodes.size <= MAX_SNAPSHOTS) { "PI_INDEXER_INVALID_PAGE" }
+                id to nodes.mapNotNull { it.toModel(id, bucket, window) }
+            }.groupBy({ it.first }, { it.second }).mapValues { (_, parts) ->
+                parts.flatten().sortedBy(IndexerPricePoint::timestamp)
+            }
+        }.value
+    }
+
+    /** The last month of the network by day, and the last day by hour. */
+    suspend fun getNetworkHistory(): IndexerNetworkHistory =
+        executeQualified(
+            query = NETWORK_HISTORY_QUERY,
+            variables = buildJsonObject {
+                put("days", fieldFilter("type", "equalTo", PiStatsBucket.DAY.name))
+                put("hours", fieldFilter("type", "equalTo", PiStatsBucket.HOUR.name))
+            },
+            deserializer = NetworkHistoryData.serializer(),
+            scope = PiReadScope.STATS,
+        ) { data ->
+            check(data.days.nodes.size <= NETWORK_DAYS && data.hours.nodes.size <= NETWORK_HOURS) {
+                "PI_INDEXER_INVALID_PAGE"
+            }
+            IndexerNetworkHistory(
+                days = data.days.nodes.toModel(PiStatsBucket.DAY),
+                hours = data.hours.nodes.toModel(PiStatsBucket.HOUR),
+            )
+        }.value
+
+    private fun AssetSnapshotDto.toModel(
+        assetId: String,
+        bucket: PiStatsBucket,
+        window: PiStatsWindow,
+    ): IndexerPricePoint? {
+        requireBucketStart(id, prefix = "asset-$assetId-${bucket.name}-", bucket, timestamp)
+        check(timestamp >= window.from && timestamp < window.until) {
+            "PI_INDEXER_SNAPSHOT_OUTSIDE_WINDOW"
+        }
+        val close = priceUSD?.close.positivePriceOrNull() ?: return null
+        val low = priceUSD?.low.positivePriceOrNull() ?: close
+        val high = priceUSD?.high.positivePriceOrNull() ?: close
+        return IndexerPricePoint(
+            timestamp = timestamp,
+            close = close,
+            low = minOf(low, close),
+            high = maxOf(high, close),
+            volumeUsd = volume?.amountUSD.nonNegativeDecimalOrNull()
+                ?.toDouble()?.takeIf(Double::isFinite),
+        )
+    }
+
+    private fun List<NetworkSnapshotDto>.toModel(bucket: PiStatsBucket): List<IndexerNetworkPoint> {
+        val points = map { row ->
+            IndexerNetworkPoint(
+                bucketStart = requireBucketStart(
+                    row.id, prefix = "network-all-${bucket.name}-", bucket, row.timestamp
+                ),
+                timestamp = row.timestamp,
+                transactions = row.transactions?.takeIf { it >= 0 },
+                fees = row.fees?.takeIf { it.length <= MAX_EXACT_QUANTITY_LENGTH }
+                    ?.takeIf(EXACT_UNSIGNED_INTEGER::matches)?.toBigIntegerOrNull(),
+                liquidityUsd = row.liquidityUSD.nonNegativeDecimalOrNull(),
+                volumeUsd = row.volumeUSD.nonNegativeDecimalOrNull(),
+                bridgeIncoming = row.bridgeIncomingTransactions?.takeIf { it >= 0 },
+                bridgeOutgoing = row.bridgeOutgoingTransactions?.takeIf { it >= 0 },
+            )
+        }
+        check(points.distinctBy(IndexerNetworkPoint::bucketStart).size == points.size) {
+            "PI_INDEXER_DUPLICATE_ITEM"
+        }
+        return points.sortedBy(IndexerNetworkPoint::bucketStart)
+    }
+
+    /** A snapshot's id ends in the second its bucket starts; [timestamp] is its last update. */
+    private fun requireBucketStart(
+        id: String,
+        prefix: String,
+        bucket: PiStatsBucket,
+        timestamp: Long,
+    ): Long {
+        val start = id.takeIf { it.length <= MAX_INDEXER_IDENTIFIER_LENGTH && it.startsWith(prefix) }
+            ?.removePrefix(prefix)?.takeIf(UNSIGNED_INTEGER::matches)?.toLongOrNull()
+        check(
+            start != null && start % bucket.seconds == 0L &&
+                timestamp >= start && timestamp - start <= bucket.seconds
+        ) { "PI_INDEXER_SNAPSHOT_IDENTITY_MISMATCH" }
+        return start
+    }
+
+    private fun JsonPrimitive?.nonNegativeDecimalOrNull(): BigDecimal? =
+        this?.content
+            ?.takeIf { it.length in 1..MAX_EXACT_QUANTITY_LENGTH && EXACT_DECIMAL.matches(it) }
+            ?.toBigDecimalOrNull()?.takeIf { it.signum() >= 0 }
+
+    private fun JsonPrimitive?.positivePriceOrNull(): Double? =
+        nonNegativeDecimalOrNull()?.toDouble()?.takeIf { it.isFinite() && it > 0 }
 
     suspend fun getReferralRewards(address: String): List<IndexerReferralReward> {
         val canonicalAddress = validatedIdentifier(address)
@@ -855,7 +1035,20 @@ class PolkaswapIndexerClient private constructor(
         }
     }
 
+    /**
+     * The pools that pay a strategic bonus. One that is not in the answer pays none.
+     *
+     * Only those are asked for, one page of none to a few; an indexer that has no plan for the
+     * filter answers for every pool.
+     */
     suspend fun getPoolApys(): List<IndexerPoolApy> =
+        try {
+            getPoolApys(PAYING_POOL_APY_QUERY)
+        } catch (_: PiIndexerSchemaUnsupportedException) {
+            getPoolApys(POOL_APY_QUERY)
+        }
+
+    private suspend fun getPoolApys(query: String): List<IndexerPoolApy> =
         collectCursorPagesQualified(
             pageSize = MAX_CURSOR_PAGE_SIZE,
             maxPages = MAX_CURSOR_PAGES,
@@ -867,9 +1060,10 @@ class PolkaswapIndexerClient private constructor(
             },
         ) { after, first ->
             executeQualified(
-                query = POOL_APY_QUERY,
+                query = query,
                 variables = cursorVariables(first, after),
                 deserializer = PoolApyData.serializer(),
+                scope = PiReadScope.CORE,
             ) { data ->
                 data.poolXYKs.toPage(first) { pool ->
                     IndexerPoolApy(
@@ -883,8 +1077,32 @@ class PolkaswapIndexerClient private constructor(
             }
         }.value
 
-    /** The health answer and the HTTP `Date` of the response that carried it, when it had one. */
+    /**
+     * The health answer and the HTTP `Date` of the response that carried it, when it had one.
+     *
+     * What the indexer certifies is asked in the same request, so both describe one moment. An
+     * indexer without `indexerCapabilities` rejects that question; it is then asked for its
+     * health alone, which only `ok` can satisfy, and the full question is put again after
+     * [CAPABILITIES_RETRY_NANOS].
+     */
     private suspend fun getHealthWithServerTime(): Pair<PiIndexerHealth, Long?> {
+        val notBefore = capabilitiesNotBeforeNanos
+        if (notBefore == null || nowMonotonicNanos() >= notBefore) {
+            try {
+                val live = executeLive(
+                    query = HEALTH_WITH_CAPABILITIES_QUERY,
+                    variables = buildJsonObject { },
+                    deserializer = HealthWithCapabilitiesData.serializer(),
+                ) { data ->
+                    data.health.toModel()
+                        .copy(capabilities = PiIndexerCapabilities.fromWire(data.capabilities))
+                }
+                capabilitiesNotBeforeNanos = null
+                return live.value to live.serverDateEpochMillis
+            } catch (_: PiIndexerSchemaUnsupportedException) {
+                capabilitiesNotBeforeNanos = nowMonotonicNanos() + CAPABILITIES_RETRY_NANOS
+            }
+        }
         val live = executeLive(
             query = HEALTH_QUERY,
             variables = buildJsonObject { },
@@ -1193,6 +1411,7 @@ class PolkaswapIndexerClient private constructor(
         expectedGenesisHash: String = SORA_MAINNET_GENESIS_HASH,
         nowEpochSeconds: Long = nowEpochMillis() / 1_000,
     ): PiIndexerHealth = requireHealthyInternal(
+        scope = PiReadScope.FULL,
         expectedChainId = expectedChainId,
         expectedGenesisHash = expectedGenesisHash,
         nowEpochSeconds = nowEpochSeconds,
@@ -1200,6 +1419,7 @@ class PolkaswapIndexerClient private constructor(
     )
 
     private suspend fun requireHealthyInternal(
+        scope: PiReadScope,
         expectedChainId: String,
         expectedGenesisHash: String,
         nowEpochSeconds: Long,
@@ -1209,8 +1429,13 @@ class PolkaswapIndexerClient private constructor(
         check(health.chainId.equals(expectedChainId, ignoreCase = true)) {
             "PI_INDEXER_CHAIN_MISMATCH"
         }
+        if (!health.ok && health.capabilities?.certifiesSoon(scope) == true) {
+            throw PiIndexerBetweenBlocksException()
+        }
+        // `ok`, or a reviewed partial mode that certifies what this read needs. Every other check
+        // here and below is the same for both.
         check(
-            health.ok &&
+            health.serves(scope) &&
                 health.repositoryReady &&
                 health.service == PI_SERVICE &&
                 health.serviceId == PI_SERVICE_ID &&
@@ -1308,29 +1533,40 @@ class PolkaswapIndexerClient private constructor(
         return health
     }
 
-    private suspend fun requireRecentHealthyIdentity(): PiIndexerCacheQualification? {
+    private suspend fun requireRecentHealthyIdentity(
+        scope: PiReadScope,
+    ): PiIndexerCacheQualification? {
         if (!enforceChainIdentityPreflight) return null
         val observedAt = nowMonotonicNanos()
-        if (hasRecentHealthQualification(observedAt)) {
+        if (hasRecentHealthQualification(observedAt, scope)) {
             return checkNotNull(lastQualifiedHealth)
         }
 
         return healthQualificationMutex.withLock {
             val lockedAt = nowMonotonicNanos()
-            if (!hasRecentHealthQualification(lockedAt)) {
-                requireHealthy()
+            if (!hasRecentHealthQualification(lockedAt, scope)) {
+                requireHealthyInternal(
+                    scope = scope,
+                    expectedChainId = PI_CHAIN_ID,
+                    expectedGenesisHash = SORA_MAINNET_GENESIS_HASH,
+                    nowEpochSeconds = nowEpochMillis() / 1_000,
+                    recordQualification = true,
+                )
             }
             checkNotNull(lastQualifiedHealth)
         }
     }
 
-    private suspend fun requireResponsePreflight(): PiIndexerCacheQualification? {
+    private suspend fun requireResponsePreflight(
+        scope: PiReadScope,
+    ): PiIndexerCacheQualification? {
         if (!enforceChainIdentityPreflight) return null
         if (!enforceResponseCheckpointPostflight) {
-            return requireRecentHealthyIdentity()
+            return requireRecentHealthyIdentity(scope)
         }
         return healthQualificationMutex.withLock {
             requireHealthyInternal(
+                scope = scope,
                 expectedChainId = PI_CHAIN_ID,
                 expectedGenesisHash = SORA_MAINNET_GENESIS_HASH,
                 nowEpochSeconds = nowEpochMillis() / 1_000,
@@ -1348,10 +1584,12 @@ class PolkaswapIndexerClient private constructor(
      */
     private suspend fun requireSettledResponseCheckpoint(
         qualification: PiIndexerCacheQualification,
+        scope: PiReadScope,
     ): PiIndexerCacheQualification {
         if (!enforceResponseCheckpointPostflight) return qualification
         val before = qualification.health
         val after = requireHealthyInternal(
+            scope = scope,
             expectedChainId = PI_CHAIN_ID,
             expectedGenesisHash = SORA_MAINNET_GENESIS_HASH,
             nowEpochSeconds = nowEpochMillis() / 1_000,
@@ -1405,8 +1643,10 @@ class PolkaswapIndexerClient private constructor(
             else -> equals(other, ignoreCase = true)
         }
 
-    private fun hasRecentHealthQualification(now: Long): Boolean {
+    /** A record that qualified one kind of read says nothing about another kind. */
+    private fun hasRecentHealthQualification(now: Long, scope: PiReadScope): Boolean {
         val qualifiedAt = lastQualifiedHealthMonotonicNanos ?: return false
+        if (lastQualifiedHealth?.health?.serves(scope) != true) return false
         return now >= qualifiedAt &&
             now - qualifiedAt <= HEALTH_QUALIFICATION_TTL_NANOS
     }
@@ -1491,6 +1731,26 @@ class PolkaswapIndexerClient private constructor(
     ): PiQualifiedRead<List<T>> {
         require(pageSize in 1..MAX_CURSOR_PAGE_SIZE)
         require(maxPages in 1..MAX_CURSOR_PAGES)
+        repeat(MAX_CURSOR_RESTARTS) {
+            try {
+                return walkCursorPagesQualified(pageSize, maxPages, itemIdentity, resultValidator, load)
+            } catch (_: PiCursorEndedException) {
+                // The walk starts again from its first page, at the indexer's present block.
+            }
+        }
+        return walkCursorPagesQualified(pageSize, maxPages, itemIdentity, resultValidator, load)
+    }
+
+    /** A cursor of the partial mode ends with the block it was given in. */
+    private class PiCursorEndedException : IllegalStateException("PI_INDEXER_CURSOR_ENDED")
+
+    private suspend fun <T> walkCursorPagesQualified(
+        pageSize: Int,
+        maxPages: Int,
+        itemIdentity: (T) -> String,
+        resultValidator: (List<T>) -> Unit,
+        load: suspend (after: String?, first: Int) -> PiQualifiedRead<PiCursorPage<T>>,
+    ): PiQualifiedRead<List<T>> {
 
         val result = mutableListOf<T>()
         val seenCursors = mutableSetOf<String>()
@@ -1502,7 +1762,14 @@ class PolkaswapIndexerClient private constructor(
         var expectedFromCache: Boolean? = null
 
         repeat(maxPages) {
-            val qualifiedPage = load(after, pageSize)
+            val qualifiedPage = try {
+                load(after, pageSize)
+            } catch (refused: PiIndexerSchemaUnsupportedException) {
+                // The first page of the very same query was answered, so its shape is served:
+                // what is refused is the cursor.
+                if (after == null) throw refused
+                throw PiCursorEndedException()
+            }
             val page = qualifiedPage.value
             check(
                 expectedHealth == null ||
@@ -1599,6 +1866,7 @@ class PolkaswapIndexerClient private constructor(
                 put("filter", filter ?: JsonNull)
             },
             deserializer = HistoryData.serializer(),
+            scope = PiReadScope.HISTORY,
             responseValidator = { page: IndexerHistoryPage, health ->
                 // Raw PI history is cache-eligible only when every row already
                 // carries canonical chain coordinates. The repository still
@@ -1668,7 +1936,31 @@ class PolkaswapIndexerClient private constructor(
         query: String,
         variables: JsonObject,
         deserializer: KSerializer<Wire>,
+        /** What this read needs the indexer to stand behind; see [PiReadScope]. */
+        scope: PiReadScope = PiReadScope.FULL,
         responseValidator: (Result, PiIndexerHealth) -> Unit = { _, _ -> },
+        transform: (Wire) -> Result,
+    ): PiQualifiedRead<Result> {
+        BETWEEN_BLOCKS_PAUSES_MILLIS.forEach { pause ->
+            try {
+                return executeQualifiedOnce(
+                    query, variables, deserializer, scope, responseValidator, transform
+                )
+            } catch (_: PiIndexerBetweenBlocksException) {
+                delay(pause)
+            }
+        }
+        return executeQualifiedOnce(
+            query, variables, deserializer, scope, responseValidator, transform
+        )
+    }
+
+    private suspend fun <Wire, Result> executeQualifiedOnce(
+        query: String,
+        variables: JsonObject,
+        deserializer: KSerializer<Wire>,
+        scope: PiReadScope,
+        responseValidator: (Result, PiIndexerHealth) -> Unit,
         transform: (Wire) -> Result,
     ): PiQualifiedRead<Result> {
         check(query != HEALTH_QUERY) { "PI_INDEXER_HEALTH_READ_NOT_QUALIFIED" }
@@ -1680,7 +1972,7 @@ class PolkaswapIndexerClient private constructor(
 
         try {
             val preflight =
-                requireResponsePreflight() ?: testBypassQualification()
+                requireResponsePreflight(scope) ?: testBypassQualification()
             val live = executeLive(
                 query = query,
                 variables = variables,
@@ -1692,7 +1984,7 @@ class PolkaswapIndexerClient private constructor(
             // The indexer keeps indexing new blocks (about one every six seconds) while a
             // response is produced. The response is attributed to the checkpoint observed after
             // it, which bounds every row it can contain.
-            val qualification = requireSettledResponseCheckpoint(preflight)
+            val qualification = requireSettledResponseCheckpoint(preflight, scope)
             // Validate the exact returned payload before it is eligible for
             // persistent offline caching. The Unit-tagged parser constructor
             // deliberately bypasses chain qualification and this validation.
@@ -1743,7 +2035,7 @@ class PolkaswapIndexerClient private constructor(
                 maximumAgeMillis = MAXIMUM_OFFLINE_CACHE_AGE_MILLIS,
             ) ?: throw error
             return try {
-                validateCachedQualification(cached)
+                validateCachedQualification(cached, scope)
                 requireStrictJsonDocumentWithoutDuplicateKeys(cached.responseJson)
                 val response = cachedResponseJson.decodeFromString(
                     GraphQlResponse.serializer(deserializer),
@@ -1787,6 +2079,9 @@ class PolkaswapIndexerClient private constructor(
             responseSerializer = responseSerializer,
         )
         val response = exchange.response
+        if (response.errors.any { it.extensions?.code in BETWEEN_BLOCKS_CODES }) {
+            throw PiIndexerBetweenBlocksException()
+        }
         if (
             response.errors.isNotEmpty() &&
             response.data == null &&
@@ -1839,7 +2134,7 @@ class PolkaswapIndexerClient private constructor(
             }
     }
 
-    private fun validateCachedQualification(entry: PiIndexerCacheEntry) {
+    private fun validateCachedQualification(entry: PiIndexerCacheEntry, scope: PiReadScope) {
         val health = entry.qualification.health
         check(health.chainId.equals(PI_CHAIN_ID, ignoreCase = true)) {
             "PI_INDEXER_CHAIN_MISMATCH"
@@ -1850,7 +2145,7 @@ class PolkaswapIndexerClient private constructor(
             }
         }
         check(
-            health.ok &&
+            health.serves(scope) &&
                 health.repositoryReady &&
                 health.service == PI_SERVICE &&
                 health.serviceId == PI_SERVICE_ID &&
@@ -2757,6 +3052,14 @@ class PolkaswapIndexerClient private constructor(
     )
 
     @Serializable
+    private data class HealthWithCapabilitiesData(
+        @SerialName("_health")
+        val health: HealthDto,
+        @SerialName("indexerCapabilities")
+        val capabilities: JsonElement? = null,
+    )
+
+    @Serializable
     private data class HealthDto(
         val ok: Boolean,
         val repositoryReady: Boolean,
@@ -3050,6 +3353,54 @@ class PolkaswapIndexerClient private constructor(
     )
 
     @Serializable
+    private data class AssetSnapshotNodes(val nodes: List<AssetSnapshotDto>)
+
+    @Serializable
+    private data class AssetSnapshotDto(
+        val id: String,
+        val timestamp: Long,
+        @SerialName("priceUSD")
+        val priceUSD: SnapshotPriceDto? = null,
+        val volume: SnapshotVolumeDto? = null,
+    )
+
+    @Serializable
+    private data class SnapshotPriceDto(
+        val close: JsonPrimitive? = null,
+        val low: JsonPrimitive? = null,
+        val high: JsonPrimitive? = null,
+    )
+
+    @Serializable
+    private data class SnapshotVolumeDto(
+        @SerialName("amountUSD")
+        val amountUSD: JsonPrimitive? = null,
+    )
+
+    @Serializable
+    private data class NetworkHistoryData(
+        val days: NetworkSnapshotNodes,
+        val hours: NetworkSnapshotNodes,
+    )
+
+    @Serializable
+    private data class NetworkSnapshotNodes(val nodes: List<NetworkSnapshotDto>)
+
+    @Serializable
+    private data class NetworkSnapshotDto(
+        val id: String,
+        val timestamp: Long,
+        val transactions: Long? = null,
+        val fees: String? = null,
+        @SerialName("liquidityUSD")
+        val liquidityUSD: JsonPrimitive? = null,
+        @SerialName("volumeUSD")
+        val volumeUSD: JsonPrimitive? = null,
+        val bridgeIncomingTransactions: Long? = null,
+        val bridgeOutgoingTransactions: Long? = null,
+    )
+
+    @Serializable
     private data class ReferrerRewardsData(
         val referrerRewards: CursorConnection<ReferrerRewardDto>,
     )
@@ -3085,6 +3436,17 @@ class PolkaswapIndexerClient private constructor(
         const val MAX_CURSOR_PAGES = 100
         const val HEALTH_QUALIFICATION_TTL_NANOS = 30_000_000_000L
         const val HEALTH_QUALIFICATION_TTL_MILLIS = 30_000L
+        const val CAPABILITIES_RETRY_NANOS = 30L * 60 * 1_000_000_000
+        /** Windows in one price-history request: about 1.5 seconds and at most 200 KB. */
+        const val MAX_PRICE_HISTORY_ALIASES = 8
+        const val MAX_PRICE_HISTORY_REQUESTS_AT_ONCE = 2
+        const val MAX_SNAPSHOTS = 100
+        const val NETWORK_DAYS = 31
+        const val NETWORK_HOURS = 25
+        const val NETWORK_FIELDS =
+            "id timestamp transactions fees liquidityUSD volumeUSD " +
+                "bridgeIncomingTransactions bridgeOutgoingTransactions"
+        val EVERY_PRICED_ASSET = fieldFilter("priceUSD", "greaterThan", "0")
         const val MAXIMUM_OFFLINE_CACHE_AGE_MILLIS = 24L * 60 * 60 * 1_000
         const val MAXIMUM_CACHED_RESPONSE_BYTES = 4 * 1_024 * 1_024
         const val MAXIMUM_LIVE_RESPONSE_BYTES = 8 * 1_024 * 1_024
@@ -3108,6 +3470,11 @@ class PolkaswapIndexerClient private constructor(
         const val GRAPHQL_VALIDATION_FAILED = "GRAPHQL_VALIDATION_FAILED"
         const val BAD_USER_INPUT = "BAD_USER_INPUT"
         val SCHEMA_REJECTION_CODES = setOf(GRAPHQL_VALIDATION_FAILED, BAD_USER_INPUT)
+
+        /** About one core read in eleven meets this, for about half a second round each block. */
+        val BETWEEN_BLOCKS_CODES = setOf("STATS_CORE_NOT_READY", "CHECKPOINT_VIEW_UNAVAILABLE")
+        val BETWEEN_BLOCKS_PAUSES_MILLIS = longArrayOf(600, 1_200)
+        const val MAX_CURSOR_RESTARTS = 2
 
         /** Capability fields the deployed (older) indexer does not have. They default to off. */
         val OPTIONAL_MOBILE_CONFIG_FIELDS = setOf(
@@ -3142,6 +3509,7 @@ class PolkaswapIndexerClient private constructor(
                 ASSETS_QUERY,
                 REFERRER_REWARDS_QUERY,
                 POOL_APY_QUERY,
+                PAYING_POOL_APY_QUERY,
                 MARKET_QUERY,
                 MARKETS_QUERY,
                 MARKET_SNAPSHOTS_QUERY,
@@ -3151,8 +3519,7 @@ class PolkaswapIndexerClient private constructor(
             )
         }
 
-        val HEALTH_QUERY = """
-            query Health {
+        private const val HEALTH_SELECTION = """
               _health {
                 ok
                 repositoryReady
@@ -3175,6 +3542,22 @@ class PolkaswapIndexerClient private constructor(
                 workerLastSuccessfulIndexTimestamp
                 workerLastError
                 workerLastErrorTimestamp
+              }
+        """
+
+        val HEALTH_QUERY = "query Health { $HEALTH_SELECTION }"
+
+        val HEALTH_WITH_CAPABILITIES_QUERY = """
+            query Health {
+              $HEALTH_SELECTION
+              indexerCapabilities {
+                schemaVersion
+                genesisHash
+                mode
+                policyHash
+                statsReady
+                historyReady
+                coreViewsReady
               }
             }
         """
@@ -3458,9 +3841,54 @@ class PolkaswapIndexerClient private constructor(
             }
         """
 
-        val POOL_APY_QUERY = """
+        val NETWORK_HISTORY_QUERY = """
+            query NetworkHistory(${'$'}days: NetworkSnapshotFilter, ${'$'}hours: NetworkSnapshotFilter) {
+              days: networkSnapshots(first: $NETWORK_DAYS, orderBy: [TIMESTAMP_DESC], filter: ${'$'}days) {
+                nodes { $NETWORK_FIELDS }
+              }
+              hours: networkSnapshots(first: $NETWORK_HOURS, orderBy: [TIMESTAMP_DESC], filter: ${'$'}hours) {
+                nodes { $NETWORK_FIELDS }
+              }
+            }
+        """
+
+        /**
+         * [count] price histories in one request, `s0` to `s(count - 1)`, each with its own
+         * filter: the indexer has no plan for "any of these tokens".
+         */
+        fun priceHistoryQuery(count: Int, withVolume: Boolean): String {
+            val filters = (0 until count).joinToString { "\$f$it: AssetSnapshotFilter" }
+            val volume = if (withVolume) " volume" else ""
+            val reads = (0 until count).joinToString("\n") {
+                "s$it: assetSnapshots(first: $MAX_SNAPSHOTS, orderBy: [TIMESTAMP_DESC], filter: \$f$it) " +
+                    "{ nodes { id timestamp priceUSD$volume } }"
+            }
+            return "query PriceHistory($filters) {\n$reads\n}"
+        }
+
+        fun priceHistoryFilter(
+            assetId: String,
+            bucket: PiStatsBucket,
+            window: PiStatsWindow,
+        ): JsonObject = buildJsonObject {
+            put("assetId", buildJsonObject { put("equalTo", assetId) })
+            put("type", buildJsonObject { put("equalTo", bucket.name) })
+            put(
+                "timestamp",
+                buildJsonObject {
+                    put("greaterThanOrEqualTo", window.from)
+                    put("lessThan", window.until)
+                },
+            )
+        }
+
+        val POOL_APY_QUERY = poolApyQuery(filter = "")
+        val PAYING_POOL_APY_QUERY =
+            poolApyQuery(filter = """, filter: { strategicBonusApy: { greaterThan: "0" } }""")
+
+        private fun poolApyQuery(filter: String) = """
             query PoolApys(${'$'}first: Int!, ${'$'}after: Cursor) {
-              poolXYKs(first: ${'$'}first, after: ${'$'}after, orderBy: [ID_ASC]) {
+              poolXYKs(first: ${'$'}first, after: ${'$'}after, orderBy: [ID_ASC]$filter) {
                 edges { cursor node { id strategicBonusApy } }
                 pageInfo { hasNextPage endCursor }
                 totalCount

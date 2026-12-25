@@ -261,6 +261,10 @@ interface AssetDao {
     @Query("select * from fiatTokenPrices where currencyId=:isoCode")
     suspend fun getFiatTokenPriceLocal(isoCode: String): List<FiatTokenPriceLocal>
 
+    /** Tokens that no longer have a price must not keep an old one. At most 900 [priced] ids. */
+    @Query("delete from fiatTokenPrices where currencyId=:isoCode and tokenIdFiat not in (:priced)")
+    suspend fun deleteFiatPricesExcept(isoCode: String, priced: List<String>)
+
     /** When the newest price in this currency was read, in seconds; null when there is none. */
     @Query("select max(fiatPriceTime) from fiatTokenPrices where currencyId=:isoCode")
     fun subscribeNewestFiatPriceTime(isoCode: String): Flow<Long?>

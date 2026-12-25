@@ -1,6 +1,7 @@
 package jp.co.soramitsu.feature_blockexplorer_api.data
 
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import io.mockk.coEvery
 import io.mockk.mockk
 import java.net.UnknownHostException
@@ -884,12 +885,401 @@ class PolkaswapIndexerClientTest {
         assertThat(restClient.requests).hasSize(2)
         assertThat(restClient.requests[0].variables.toString()).contains("\"first\":100")
         assertThat(restClient.requests[0].variables.toString()).contains("\"after\":null")
-        assertThat(restClient.requests[0].variables.toString()).contains("\"filter\":null")
+        assertThat(restClient.requests[0].variables.toString())
+            .contains("\"filter\":{\"priceUSD\":{\"greaterThan\":\"0\"}}")
         assertThat(restClient.requests[1].variables.toString())
             .contains("\"after\":\"asset-cursor-1\"")
         assertThat(restClient.requests[0].query).contains("pageInfo { hasNextPage endCursor }")
         assertThat(restClient.requests[0].query).contains("totalCount")
     }
+
+    @Test
+    fun `priced tokens fall back to the whole catalog when the indexer has no plan for them`() = runTest {
+        restClient.enqueue(QUERY_PLAN_REJECTION)
+        restClient.enqueue(
+            """{ "data": { "assets": { "edges": [
+              { "node": { "id": "xor", "priceUSD": "1", "liquidity": "2", "priceChangeDay": 3.0 } },
+              { "node": { "id": "none", "priceUSD": null, "liquidity": "2", "priceChangeDay": null } }
+            ], "pageInfo": { "hasNextPage": false }, "totalCount": 2 } } }"""
+        )
+
+        assertThat(client.getFiat().map { it.id to it.priceUSD })
+            .containsExactly("xor" to "1", "none" to null).inOrder()
+        assertThat(restClient.requests[1].variables.toString()).contains("\"filter\":null")
+    }
+
+    @Test
+    fun `a certified partial mode serves prices pools history and statistics`() = runTest {
+        val reads = listOf<Triple<String, String, suspend (PolkaswapIndexerClient) -> Any>>(
+            Triple("prices", assetsPage(), { it.getFiat() }),
+            Triple("pools", poolsPage(), { it.getPoolApys() }),
+            Triple("history", emptyHistoryResponse(false), { it.getLastTransactions("cnAccount", 10) }),
+            Triple("price history", priceHistory(), { it.getPriceHistory(listOf("xor"), PiStatsBucket.HOUR, HOURS) }),
+            Triple("network", networkHistory(), { it.getNetworkHistory() }),
+        )
+        reads.forEach { (name, answer, read) ->
+            val rest = CapturingRestClient()
+            rest.enqueue(healthResponse(ok = false, capabilities = capabilities()))
+            rest.enqueue(answer)
+            rest.enqueue(healthResponse(ok = false, capabilities = capabilities(), workerIndexedBlock = HEALTH_BLOCK + 1))
+            val error = runCatching { read(partialClient(rest)) }.exceptionOrNull()
+            assertWithMessage(name).that(error).isNull()
+            assertWithMessage(name).that(rest.requests).hasSize(3)
+        }
+    }
+
+    @Test
+    fun `entitlements and markets are refused in every partial mode`() = runTest {
+        val reads = listOf<Pair<String, suspend (PolkaswapIndexerClient) -> Any?>>(
+            "health" to { it.requireHealthy() },
+            "rewards" to { it.getReferralRewards("cnAccount") },
+            "mobile config" to { it.getMobileConfig() },
+            "required mobile config" to { it.requireMobileConfig() },
+            "market" to { it.getMarket("1") },
+            "markets" to { it.getMarkets() },
+            "market snapshots" to { it.getMarketSnapshotsQualified(1L) },
+            "positions" to { it.getAccountPositionsQualified("cnAccount") },
+            "trades" to { it.getAccountTradesQualified("cnAccount") },
+            "signals" to { it.getPolkamarktSignalsQualified() },
+        )
+        reads.forEach { (name, read) ->
+            val rest = CapturingRestClient()
+            rest.enqueue(healthResponse(ok = false, capabilities = capabilities()))
+            val error = runCatching { read(partialClient(rest)) }.exceptionOrNull()
+            assertWithMessage(name).that(error).hasMessageThat().isEqualTo("PI_INDEXER_NOT_READY")
+            assertWithMessage(name).that(rest.requests).hasSize(1)
+        }
+    }
+
+    @Test
+    fun `a partial mode with any other missing or malformed field is refused`() = runTest {
+        val good = capabilities()
+        val wrong = mapOf(
+            "schema" to capabilities(schemaVersion = "2"),
+            "schema as text" to capabilities(schemaVersion = "\"1\""),
+            "genesis" to capabilities(genesisHash = "0x" + "1".repeat(64)),
+            "mode" to capabilities(mode = "canonical-stats-history-2"),
+            "policy" to capabilities(policyHash = "0x" + "2".repeat(64)),
+            "stats not ready" to capabilities(statsReady = "false"),
+            "flag as text" to capabilities(statsReady = "\"true\""),
+            "flag null" to capabilities(coreViewsReady = "null"),
+            "absent record" to null,
+            "null record" to "null",
+            "list" to "[$good]",
+            "text" to "\"canonical-stats-history\"",
+        ) + CAPABILITY_FIELDS.associate { field -> "without $field" to good.replace("\"$field\"", "\"other\"") }
+        wrong.forEach { (name, record) ->
+            val rest = CapturingRestClient()
+            rest.enqueue(healthResponse(ok = false, capabilities = record))
+            val error = runCatching { partialClient(rest).getFiat() }.exceptionOrNull()
+            assertWithMessage(name).that(error).hasMessageThat().isEqualTo("PI_INDEXER_NOT_READY")
+            assertWithMessage(name).that(rest.requests).hasSize(1)
+        }
+    }
+
+    @Test
+    fun `each partial read needs its own readiness flag`() = runTest {
+        suspend fun refused(record: String, read: suspend (PolkaswapIndexerClient) -> Any): Boolean {
+            val rest = CapturingRestClient()
+            rest.enqueue(healthResponse(ok = false, capabilities = record))
+            val message = runCatching { read(partialClient(rest)) }.exceptionOrNull()?.message
+            return message == "PI_INDEXER_NOT_READY"
+        }
+        val history: suspend (PolkaswapIndexerClient) -> Any = { it.getLastTransactions("cnAccount", 10) }
+        val chart: suspend (PolkaswapIndexerClient) -> Any = { it.getPriceHistory(listOf("xor"), PiStatsBucket.HOUR, HOURS) }
+        assertThat(refused(capabilities(historyReady = "false"), history)).isTrue()
+        assertThat(refused(capabilities(statsReady = "false"), history)).isFalse()
+        assertThat(refused(capabilities(statsReady = "false"), chart)).isTrue()
+        assertThat(refused(capabilities(historyReady = "false", coreViewsReady = "false"), chart)).isFalse()
+    }
+
+    @Test
+    fun `every other health check still applies in partial mode`() = runTest {
+        val bad = mapOf(
+            healthResponse(ok = false, capabilities = capabilities(), workerReady = false) to "PI_INDEXER_NOT_READY",
+            healthResponse(ok = false, capabilities = capabilities(), indexedAt = HEALTH_NOW - 301) to
+                "PI_INDEXER_CHECKPOINT_STALE",
+            healthResponse(ok = false, capabilities = capabilities(), workerLag = 9) to
+                "PI_INDEXER_CHECKPOINT_MISMATCH",
+            healthResponse(ok = false, capabilities = capabilities(), chainId = "other") to
+                "PI_INDEXER_CHAIN_MISMATCH",
+        )
+        bad.forEach { (health, code) ->
+            val rest = CapturingRestClient()
+            rest.enqueue(health)
+            assertThat(runCatching { partialClient(rest).getFiat() }.exceptionOrNull())
+                .hasMessageThat().isEqualTo(code)
+        }
+        // The answer is refused when the certificate is gone by the time it has arrived.
+        val rest = CapturingRestClient()
+        rest.enqueue(healthResponse(ok = false, capabilities = capabilities()))
+        rest.enqueue(assetsPage())
+        rest.enqueue(healthResponse(ok = false, capabilities = capabilities(statsReady = "false")))
+        assertThat(runCatching { partialClient(rest).getFiat() }.exceptionOrNull())
+            .hasMessageThat().isEqualTo("PI_INDEXER_NOT_READY")
+    }
+
+    @Test
+    fun `a read that falls between two blocks is asked again and never as another query`() = runTest {
+        val healthy = healthResponse(ok = false, capabilities = capabilities())
+        val betweenBlocks = healthResponse(ok = false, capabilities = capabilities(coreViewsReady = "false"))
+        listOf("STATS_CORE_NOT_READY", "CHECKPOINT_VIEW_UNAVAILABLE").forEach { code ->
+            val error = """{"errors":[{"message":"later","extensions":{"code":"$code"}}],"data":null}"""
+            val rest = CapturingRestClient()
+            listOf(healthy, error, betweenBlocks, healthy, assetsPage(), healthy).forEach(rest::enqueue)
+            assertThat(partialClient(rest).getFiat().map { it.id }).containsExactly("xor")
+            // Both times the priced tokens were asked for: the whole catalog is no answer to this.
+            assertThat(rest.requests.filter { "query Assets" in it.query }.map { it.variables.toString() }.distinct())
+                .containsExactly("""{"first":100,"after":null,"filter":{"priceUSD":{"greaterThan":"0"}}}""")
+        }
+    }
+
+    @Test
+    fun `an indexer that stays between blocks is refused after three attempts`() = runTest {
+        val rest = CapturingRestClient()
+        repeat(3) { rest.enqueue(healthResponse(ok = false, capabilities = capabilities(coreViewsReady = "false"))) }
+        assertThat(runCatching { partialClient(rest).getFiat() }.exceptionOrNull())
+            .hasMessageThat().isEqualTo("PI_INDEXER_NOT_READY")
+        assertThat(rest.requests).hasSize(3)
+        // Charts and history do not read the views that are being rebuilt.
+        val chart = CapturingRestClient()
+        val health = healthResponse(ok = false, capabilities = capabilities(coreViewsReady = "false"))
+        listOf(health, priceHistory(), health).forEach(chart::enqueue)
+        assertThat(partialClient(chart).getPriceHistory(listOf("xor"), PiStatsBucket.HOUR, HOURS)).hasSize(1)
+    }
+
+    @Test
+    fun `a walk whose cursor ended with its block starts again from the first page`() = runTest {
+        fun page(id: String, next: Boolean) = """{ "data": { "assets": { "edges": [
+            { "node": { "id": "$id", "priceUSD": "1", "liquidity": "2", "priceChangeDay": 3.0 } }
+        ], "pageInfo": { "hasNextPage": $next, "endCursor": ${if (next) "\"to-$id\"" else "null"} }, "totalCount": 2 } } }"""
+        val ended = """{"errors":[{"message":"Stats core generation changed; restart from the first page","extensions":{"code":"BAD_USER_INPUT"}}]}"""
+        listOf(page("a", true), ended, page("a", true), page("b", false)).forEach(restClient::enqueue)
+        assertThat(client.getFiat().map { it.id }).containsExactly("a", "b").inOrder()
+        assertThat(restClient.requests).hasSize(4)
+        assertThat(restClient.requests.all { "greaterThan" in it.variables.toString() }).isTrue()
+
+        val never = CapturingRestClient()
+        repeat(3) {
+            never.enqueue(page("a", true))
+            never.enqueue(ended)
+        }
+        assertThat(runCatching { PolkaswapIndexerClient(never, testJson, Unit).getFiat() }.exceptionOrNull())
+            .hasMessageThat().isEqualTo("PI_INDEXER_CURSOR_ENDED")
+        assertThat(never.requests).hasSize(6)
+    }
+
+    @Test
+    fun `only pools that pay a bonus are asked for unless the indexer cannot tell them apart`() = runTest {
+        restClient.enqueue("""{ "data": { "poolXYKs": { "edges": [], "pageInfo": { "hasNextPage": false }, "totalCount": 0 } } }""")
+        assertThat(client.getPoolApys()).isEmpty()
+        assertThat(restClient.singleRequest().query).contains("filter: { strategicBonusApy: { greaterThan: \"0\" } }")
+
+        restClient.enqueue(QUERY_PLAN_REJECTION)
+        restClient.enqueue(poolsPage())
+        assertThat(client.getPoolApys().map { it.id }).containsExactly("pool")
+        assertThat(restClient.requests.last().query).doesNotContain("filter")
+    }
+
+    @Test
+    fun `an ok indexer needs no capabilities whatever it says about them`() = runTest {
+        listOf(null, "null", "7", capabilities(mode = "full"), capabilities(schemaVersion = "9")).forEach { record ->
+            val rest = CapturingRestClient()
+            rest.enqueue(healthResponse(ok = true, capabilities = record))
+            rest.enqueue(assetsPage())
+            rest.enqueue(healthResponse(ok = true, capabilities = record))
+            assertThat(partialClient(rest).getFiat().map { it.id }).containsExactly("xor")
+        }
+    }
+
+    @Test
+    fun `an indexer without capabilities is asked for its health alone and must be ok`() = runTest {
+        val rejection = """{"errors":[{"message":"Cannot query field \"indexerCapabilities\" on type \"Query\".","extensions":{"code":"GRAPHQL_VALIDATION_FAILED"}}]}"""
+        val rest = CapturingRestClient()
+        rest.enqueue(rejection)
+        rest.enqueue(healthResponse())
+        rest.enqueue(assetsPage())
+        rest.enqueue(healthResponse())
+        assertThat(partialClient(rest).getFiat().map { it.id }).containsExactly("xor")
+        assertThat(rest.requests[0].query).contains("indexerCapabilities")
+        assertThat(rest.requests[1].query).doesNotContain("indexerCapabilities")
+        assertThat(rest.requests[3].query).doesNotContain("indexerCapabilities")
+
+        val notOk = CapturingRestClient()
+        notOk.enqueue(rejection)
+        notOk.enqueue(healthResponse(ok = false))
+        assertThat(runCatching { partialClient(notOk).getFiat() }.exceptionOrNull())
+            .hasMessageThat().isEqualTo("PI_INDEXER_NOT_READY")
+    }
+
+    @Test
+    fun `a health record that qualified statistics never opens an entitlement read`() = runTest {
+        // Without the check after each answer, one health record serves reads for 30 seconds.
+        val rest = CapturingRestClient()
+        val cached = qualifiedHistoryClient(rest)
+        rest.enqueue(healthResponse(ok = false, capabilities = capabilities()))
+        rest.enqueue(assetsPage())
+        rest.enqueue(poolsPage())
+        assertThat(cached.getFiat()).hasSize(1)
+        assertThat(cached.getPoolApys()).hasSize(1)
+        assertThat(rest.requests).hasSize(3)
+        rest.enqueue(healthResponse(ok = false, capabilities = capabilities()))
+        assertThat(runCatching { cached.getReferralRewards("cnAccount") }.exceptionOrNull())
+            .hasMessageThat().isEqualTo("PI_INDEXER_NOT_READY")
+    }
+
+    @Test
+    fun `price history asks for each token and window by name`() = runTest {
+        restClient.enqueue(
+            """{ "data": {
+              "s0": { "nodes": [ ${snapshot("xor", 7_200, "2.5")}, ${snapshot("xor", 3_600, "2")} ] },
+              "s1": { "nodes": [ ${snapshot("xor", 10_800, "3")} ] },
+              "s2": { "nodes": [] },
+              "s3": { "nodes": [ ${snapshot("val", 10_800, "0.5")} ] }
+            } }"""
+        )
+        val answer = client.getPriceHistory(
+            listOf("xor", "val"),
+            PiStatsBucket.HOUR,
+            listOf(PiStatsWindow(3_600, 10_800), PiStatsWindow(10_800, 18_000)),
+        )
+        assertThat(answer.getValue("xor").map { it.timestamp to it.close })
+            .containsExactly(3_610L to 2.0, 7_210L to 2.5, 10_810L to 3.0).inOrder()
+        assertThat(answer.getValue("val").map { it.close }).containsExactly(0.5)
+        val request = restClient.singleRequest()
+        assertThat(request.query).contains("s3: assetSnapshots(first: 100, orderBy: [TIMESTAMP_DESC], filter: \$f3)")
+        assertThat(request.query).doesNotContain("volume")
+        assertThat(request.variables.getValue("f1").toString()).isEqualTo(
+            """{"assetId":{"equalTo":"xor"},"type":{"equalTo":"HOUR"},"timestamp":{"greaterThanOrEqualTo":10800,"lessThan":18000}}"""
+        )
+    }
+
+    @Test
+    fun `price history leaves out buckets without a usable price`() = runTest {
+        val unusable = listOf("null", """{"close":null}""", """{"close":"0"}""", """{"close":"-1"}""",
+            """{"close":"NaN"}""", """{"close":"Infinity"}""", """{"close":"1e5"}""", """{"close":""}""", "{}")
+        val nodes = unusable.mapIndexed { index, price ->
+            """{ "id": "asset-xor-HOUR-${(index + 1) * 3_600}", "timestamp": ${(index + 1) * 3_600}, "priceUSD": $price }"""
+        } + """{ "id": "asset-xor-HOUR-72000", "timestamp": 72100, "priceUSD": { "close": "4", "low": "9", "high": null }, "volume": { "amountUSD": "12.5" } }"""
+        restClient.enqueue("""{ "data": { "s0": { "nodes": [ ${nodes.joinToString()} ] } } }""")
+        val points = client.getPriceHistory(
+            listOf("xor"), PiStatsBucket.HOUR, listOf(PiStatsWindow(0, 80_000)), withVolume = true,
+        ).getValue("xor")
+        // The close always lies inside the bucket's range, whatever the indexer says.
+        assertThat(points).containsExactly(IndexerPricePoint(72_100, close = 4.0, low = 4.0, high = 4.0, volumeUsd = 12.5))
+        assertThat(restClient.singleRequest().query).contains("priceUSD volume")
+    }
+
+    @Test
+    fun `price history of another token bucket or time is refused whole`() = runTest {
+        val wrong = mapOf(
+            "another token" to snapshot("val", 3_600, "1"),
+            "another bucket" to """{ "id": "asset-xor-DAY-0", "timestamp": 3600, "priceUSD": null }""",
+            "no bucket" to """{ "id": "asset-xor-HOUR-", "timestamp": 3600, "priceUSD": null }""",
+            "a crooked bucket" to """{ "id": "asset-xor-HOUR-3601", "timestamp": 3700, "priceUSD": null }""",
+            "a time before its bucket" to """{ "id": "asset-xor-HOUR-7200", "timestamp": 7100, "priceUSD": null }""",
+            "a time after its bucket" to """{ "id": "asset-xor-HOUR-3600", "timestamp": 7300, "priceUSD": null }""",
+            "outside the window" to snapshot("xor", 360_000, "1"),
+        )
+        wrong.forEach { (name, node) ->
+            restClient.enqueue("""{ "data": { "s0": { "nodes": [ $node ] } } }""")
+            val error = runCatching {
+                client.getPriceHistory(listOf("xor"), PiStatsBucket.HOUR, listOf(PiStatsWindow(0, 80_000)))
+            }.exceptionOrNull()
+            assertWithMessage(name).that(error).isInstanceOf(IllegalStateException::class.java)
+        }
+        restClient.enqueue("""{ "data": { "s1": { "nodes": [] } } }""")
+        assertThat(runCatching { client.getPriceHistory(listOf("xor"), PiStatsBucket.HOUR, HOURS) }.exceptionOrNull())
+            .hasMessageThat().isEqualTo("PI_INDEXER_INVALID_PAGE")
+    }
+
+    @Test
+    fun `price history splits long token lists and refuses windows that need a cursor`() = runTest {
+        val windows = List(4) { PiStatsWindow(it * 100_000L, (it + 1) * 100_000L) }
+        fun empty(count: Int) = (0 until count).joinToString(prefix = "{ \"data\": {", postfix = "} }") { "\"s$it\": { \"nodes\": [] }" }
+        restClient.enqueue(empty(8))
+        restClient.enqueue(empty(8))
+        restClient.enqueue(empty(4))
+        val answer = client.getPriceHistory((1..5).map { "asset-$it" }, PiStatsBucket.HOUR, windows)
+        assertThat(answer.keys).hasSize(5)
+        assertThat(restClient.requests.map { it.variables.size }).containsExactly(8, 8, 4).inOrder()
+
+        assertThat(client.getPriceHistory(emptyList(), PiStatsBucket.HOUR, windows)).isEmpty()
+        listOf(emptyList(), listOf(PiStatsWindow(0, 360_000))).forEach { bad ->
+            assertThat(runCatching { client.getPriceHistory(listOf("xor"), PiStatsBucket.HOUR, bad) }.exceptionOrNull())
+                .isInstanceOf(IllegalArgumentException::class.java)
+        }
+        assertThat(restClient.requests).hasSize(3)
+    }
+
+    @Test
+    fun `network history reads days and hours and keeps unknown figures unknown`() = runTest {
+        restClient.enqueue(
+            """{ "data": {
+              "days": { "nodes": [
+                { "id": "network-all-DAY-172800", "timestamp": 180000, "transactions": 28, "fees": "3411071134224802541",
+                  "liquidityUSD": "81916.10", "volumeUSD": "1040.26", "bridgeIncomingTransactions": 2, "bridgeOutgoingTransactions": 0 },
+                { "id": "network-all-DAY-86400", "timestamp": 172790, "transactions": null, "fees": "1.5",
+                  "liquidityUSD": "-4", "volumeUSD": null }
+              ] },
+              "hours": { "nodes": [ { "id": "network-all-HOUR-176400", "timestamp": 180000, "transactions": 1, "volumeUSD": "0" } ] }
+            } }"""
+        )
+        val history = client.getNetworkHistory()
+        assertThat(history.days.map { it.bucketStart }).containsExactly(86_400L, 172_800L).inOrder()
+        val older = history.days[0]
+        assertThat(listOf(older.transactions, older.fees, older.liquidityUsd, older.volumeUsd, older.bridgeIncoming))
+            .containsExactly(null, null, null, null, null)
+        assertThat(history.days[1].fees).isEqualTo("3411071134224802541".toBigInteger())
+        assertThat(history.days[1].bridgeOutgoing).isEqualTo(0L)
+        assertThat(history.hours.single().volumeUsd!!.signum()).isEqualTo(0)
+        assertThat(restClient.singleRequest().variables.toString()).isEqualTo(
+            """{"days":{"type":{"equalTo":"DAY"}},"hours":{"type":{"equalTo":"HOUR"}}}"""
+        )
+
+        restClient.enqueue("""{ "data": { "days": { "nodes": [ { "id": "network-other-DAY-86400", "timestamp": 86500 } ] }, "hours": { "nodes": [] } } }""")
+        assertThat(runCatching { client.getNetworkHistory() }.exceptionOrNull())
+            .hasMessageThat().isEqualTo("PI_INDEXER_SNAPSHOT_IDENTITY_MISMATCH")
+    }
+
+    /** The production order: health, the read, health again. */
+    private fun partialClient(rest: CapturingRestClient) = PolkaswapIndexerClient(
+        restClient = rest,
+        json = testJson,
+        responseCache = InMemoryResponseCache { HEALTH_NOW * 1_000 },
+        nowEpochMillis = { HEALTH_NOW * 1_000 },
+        nowMonotonicNanos = { 1_000L },
+        enforceResponseCheckpointPostflight = true,
+    )
+
+    private fun capabilities(
+        schemaVersion: String = "1",
+        genesisHash: String = "0x7e4e32d0feafd4f9c9414b0be86373f9a1efa904809b683453a9af6856d38ad5",
+        mode: String = "canonical-stats-history",
+        policyHash: String = "0x1f4e11427a9c0a61a4868af40c9e0bdf263bb44a9ee59886a537c52164f3cdbb",
+        statsReady: String = "true",
+        historyReady: String = "true",
+        coreViewsReady: String = "true",
+    ) = """{ "schemaVersion": $schemaVersion, "genesisHash": "$genesisHash", "mode": "$mode",
+        "policyHash": "$policyHash", "statsReady": $statsReady, "historyReady": $historyReady,
+        "coreViewsReady": $coreViewsReady }"""
+
+    private fun assetsPage() =
+        """{ "data": { "assets": { "edges": [
+          { "node": { "id": "xor", "priceUSD": "5.7", "liquidity": "2", "priceChangeDay": 3.0 } }
+        ], "pageInfo": { "hasNextPage": false }, "totalCount": 1 } } }"""
+
+    private fun poolsPage() =
+        """{ "data": { "poolXYKs": { "edges": [ { "cursor": "a", "node": { "id": "pool", "strategicBonusApy": null } } ],
+          "pageInfo": { "hasNextPage": false }, "totalCount": 1 } } }"""
+
+    private fun priceHistory() = """{ "data": { "s0": { "nodes": [ ${snapshot("xor", 3_600, "1")} ] } } }"""
+
+    private fun networkHistory() = """{ "data": { "days": { "nodes": [] }, "hours": { "nodes": [] } } }"""
+
+    private fun snapshot(asset: String, bucket: Long, price: String) =
+        """{ "id": "asset-$asset-HOUR-$bucket", "timestamp": ${bucket + 10},
+          "priceUSD": { "open": "$price", "high": "$price", "low": "$price", "close": "$price" } }"""
 
     @Test
     fun `asset reads reject returned ids outside the request and inexact prices`() = runTest {
@@ -1153,7 +1543,10 @@ class PolkaswapIndexerClientTest {
             .isEqualTo((HEALTH_BLOCK + 4).toString())
         assertThat(restClient.singleRequest().query)
             .contains("workerLastSuccessfulIndexTimestamp")
-        assertThat(restClient.singleRequest().query).doesNotContain("genesisHash")
+        // Asked together, so what is certified and the checkpoint describe one moment.
+        assertThat(restClient.singleRequest().query).contains("indexerCapabilities")
+        assertThat(restClient.singleRequest().query.substringBefore("indexerCapabilities"))
+            .doesNotContain("genesisHash")
         assertThat(restClient.singleRequest().query).doesNotContain("latestIndexedBlockHash")
     }
 
@@ -3200,12 +3593,16 @@ class PolkaswapIndexerClientTest {
         indexedAt: Long = HEALTH_NOW,
         workerIndexedBlock: Long = HEALTH_BLOCK,
         workerLag: Long = HEALTH_BLOCK + 4 - workerIndexedBlock,
+        ok: Boolean = true,
+        capabilities: String? = null,
+        workerReady: Boolean = true,
     ) =
         """
         {
           "data": {
+            ${capabilities?.let { "\"indexerCapabilities\": $it," }.orEmpty()}
             "_health": {
-              "ok": true,
+              "ok": $ok,
               "repositoryReady": true,
               "service": "polkaswap-indexer",
               "serviceId": "pi.soramitsu.io",
@@ -3216,7 +3613,7 @@ class PolkaswapIndexerClientTest {
               "publicBaseUrl": "https://pi.soramitsu.io/graphql",
               "readOnly": true,
               "workerAvailable": true,
-              "workerReady": true,
+              "workerReady": $workerReady,
               "workerReadinessReason": null,
               "workerLifecycle": "running",
               "workerStartupComplete": true,
@@ -3488,6 +3885,12 @@ class PolkaswapIndexerClientTest {
     private companion object {
         const val HEALTH_NOW = 1_800_000_000L
         const val HEALTH_BLOCK = 26_000_001L
+
+        val HOURS = listOf(PiStatsWindow(3_600, 80_000))
+        val CAPABILITY_FIELDS = listOf(
+            "schemaVersion", "genesisHash", "mode", "policyHash", "statsReady", "coreViewsReady",
+            "historyReady",
+        )
 
         /** The account history question that also lists received transfers. */
         const val EVERY_ROLE_FILTER =

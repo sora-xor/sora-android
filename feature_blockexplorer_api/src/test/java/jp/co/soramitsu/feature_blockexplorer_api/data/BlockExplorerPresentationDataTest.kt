@@ -24,6 +24,7 @@ class BlockExplorerPresentationDataTest {
     private var localPrices = listOf(price("xor", 2.0), price("val", 3.0))
     private var response = listOf(info("xor"), info("val"))
     private val writes = mutableListOf<List<FiatTokenPriceLocal>>()
+    private val kept = mutableListOf<List<String>>()
     private val manager = BlockExplorerManager(client, db, app, config)
     private fun price(id: String, value: Double) = FiatTokenPriceLocal(id, currency.code, value, 100, 1.0, 20, 0.5, 10, 0.1)
     private fun info(id: String, supply: String? = "1000000", change: Double? = 12.5, usd: String? = "4.5") = IndexerAssetInfo(id, usd, supply, change)
@@ -34,6 +35,7 @@ class BlockExplorerPresentationDataTest {
         coEvery { dao.getFiatTokenPriceLocal(any()) } answers { localPrices }
         coEvery { dao.getPrecisionOfToken(any()) } returns 6
         coEvery { dao.insertFiatPrice(any()) } coAnswers { writes += firstArg<List<FiatTokenPriceLocal>>() }
+        coEvery { dao.deleteFiatPricesExcept(any(), any()) } coAnswers { kept += secondArg<List<String>>() }
         coEvery { dao.getTokensWithFiatOfCurrency(any()) } answers { listOf(TokenWithFiatLocal(token("xor"), localPrices[0]), TokenWithFiatLocal(token("val"), null)) }
         coEvery { client.getAssetsInfo(any()) } answers { val ids = firstArg<List<String>>(); response.filter { it.id in ids } }
         coEvery { client.getFiat() } answers { response }
@@ -124,6 +126,22 @@ class BlockExplorerPresentationDataTest {
         assertEquals(1.0, rows[0].fiatPricePrevH, 0.0); assertEquals(0.5, rows[0].fiatPricePrevD, 0.0)
         assertEquals(4.5, rows[0].fiatPrice, 0.0); assertEquals(0.0, rows[1].fiatPricePrevH, 0.0)
         assertEquals("USD", rows[1].currencyId); assertTrue(rows[0].fiatPriceTime > 100)
+    }
+    @Test fun priceRefreshTakesTheDayChangeOfTheSameAnswer() = runTest {
+        response = listOf(info("xor", change = -4.5), info("val", change = null)); manager.updateFiat()
+        assertEquals(listOf(-0.045, null), writes.single().map { it.fiatChange })
+    }
+    @Test fun priceOfZeroMeansThereIsNoPrice() = runTest {
+        response = listOf(info("xor", usd = "0"), info("val")); manager.updateFiat()
+        assertEquals(listOf("val"), writes.single().map { it.tokenIdFiat }); assertEquals(listOf("val"), kept.single())
+    }
+    @Test fun tokensWithoutAPriceLoseTheirOldOne() = runTest {
+        // An unreadable price is not a missing one: the last good price stands.
+        response = listOf(info("xor"), info("val", usd = "not a number"), info("old", usd = null), info("unknown")); manager.updateFiat()
+        assertEquals(listOf("xor", "val", "unknown"), kept.single())
+    }
+    @Test fun anEmptyOrForeignAnswerDeletesNothing() = runTest {
+        response = emptyList(); manager.updateFiat(); response = listOf(info("unknown")); manager.updateFiat(); assertTrue(kept.isEmpty())
     }
     @Test fun malformedOrUnknownFiatRowsDoNotOverwriteValidPrices() = runTest {
         response = listOf(info("xor", usd = "not a number"), info("missing")); manager.updateFiat(); assertTrue(writes.flatten().isEmpty())
