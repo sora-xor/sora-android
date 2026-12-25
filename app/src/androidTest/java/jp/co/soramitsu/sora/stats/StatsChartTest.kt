@@ -62,14 +62,18 @@ class StatsChartTest {
 
     private fun text(id: Int) = compose.activity.getString(id)
 
-    private fun show(fx: FxPolicy = still, fontScale: Float = 1f, content: @Composable () -> Unit) {
+    private fun show(fx: FxPolicy = still, scrollable: Boolean = true, content: @Composable () -> Unit) {
         compose.setContent {
             SoraAppTheme {
-                val density = LocalDensity.current
-                CompositionLocalProvider(LocalFx provides fx, LocalDensity provides Density(density.density, fontScale)) {
-                    Column(Modifier.fillMaxSize().background(Color.White).verticalScroll(scroll)) {
+                CompositionLocalProvider(LocalFx provides fx) {
+                    if (scrollable) {
+                        Column(Modifier.fillMaxSize().background(Color.White).verticalScroll(scroll)) {
+                            content()
+                            Spacer(Modifier.height(1500.dp))
+                        }
+                    } else {
+                        // Explore owns its own vertical scroll and needs a bounded viewport.
                         content()
-                        Spacer(Modifier.height(1500.dp))
                     }
                 }
             }
@@ -169,7 +173,7 @@ class StatsChartTest {
     )
 
     @Test fun theNetworkCardSaysADashForWhatIsNotKnownAndReadsItsDays() {
-        show { ExplorePage(ExplorePageState(network = network, isLoading = false), false, rememberScrollState(), {}, {}, {}, {}) }
+        show(scrollable = false) { ExplorePage(ExplorePageState(network = network, isLoading = false), false, rememberScrollState(), {}, {}, {}, {}) }
         compose.onNodeWithText("$1.23M", substring = true, useUnmergedTree = true).assertIsDisplayed()
         compose.onAllNodesWithText("—", useUnmergedTree = true).assertCountEquals(1)
         compose.onAllNodesWithText("$0", useUnmergedTree = true).assertCountEquals(0)
@@ -185,7 +189,7 @@ class StatsChartTest {
     }
 
     @Test fun withoutNetworkFiguresThereIsNoCard() {
-        show { ExplorePage(ExplorePageState(isLoading = false), false, rememberScrollState(), {}, {}, {}, {}) }
+        show(scrollable = false) { ExplorePage(ExplorePageState(isLoading = false), false, rememberScrollState(), {}, {}, {}, {}) }
         compose.onNodeWithTag(StatsTags.NETWORK).assertDoesNotExist()
         compose.onNodeWithText(text(R.string.stats_network_title)).assertDoesNotExist()
     }

@@ -66,7 +66,10 @@ class MarketCharts @Inject constructor(
         inputs = held,
         request = { it.owner to it.asked },
         saved = { (_, ids), range -> repository.savedPrices(ids, range) },
-        read = { (_, ids), range -> repository.prices(ids, range) },
+        read = { (_, ids), range ->
+            // An absent token means a failed read. Keep the last complete set and retry soon.
+            repository.prices(ids, range).takeIf { it.keys.containsAll(ids) }
+        },
         value = ::valueOf,
         drawable = StatsSeries::isDrawable,
         rangeKey = "stats_range_home",

@@ -31,6 +31,7 @@ class StatsFormatTest {
         assertThat(format().compact(24_120.0)).isEqualTo("$24.12K")
         assertThat(format().compact(2_400_000_000.0)).isEqualTo("$2.4B")
         assertThat(format().compact(2_412.9).plain()).isEqualTo("$2 412")
+        assertThat(format().count(12_345).plain()).isEqualTo("12 345")
         assertThat(format().compact(0.004)).isEqualTo("<$0.01")
     }
 

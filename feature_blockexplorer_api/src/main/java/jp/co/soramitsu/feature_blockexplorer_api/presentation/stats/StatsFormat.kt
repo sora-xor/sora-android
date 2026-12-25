@@ -54,13 +54,13 @@ class StatsFormat(
             abs(value) >= 1e9 -> value / 1e9 to "B"
             abs(value) >= 1e6 -> value / 1e6 to "M"
             abs(value) >= 1e4 -> value / 1e3 to "K"
-            abs(value) >= 100 -> return symbol + numbers.format(value, 0)
+            abs(value) >= 100 -> return symbol + numbers.format(value, 0).removeSuffix(".")
             else -> return fiat(value)
         }
         return symbol + numbers.format(part, if (abs(part) < 100) 2 else 1) + unit
     }
 
-    fun count(value: Long): String = numbers.formatBigDecimal(BigDecimal(value), 0)
+    fun count(value: Long): String = numbers.formatBigDecimal(BigDecimal(value), 0).removeSuffix(".")
 
     /** Four places at most: a fee of a few millionths is not worth more digits here. */
     fun xor(value: BigDecimal): String =
