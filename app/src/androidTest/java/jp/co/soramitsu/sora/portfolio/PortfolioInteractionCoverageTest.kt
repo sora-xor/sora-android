@@ -15,7 +15,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -37,6 +36,7 @@ import jp.co.soramitsu.feature_blockexplorer_api.stats.StatsSeries
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.*
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.*
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.motion.TiltState
+import jp.co.soramitsu.sora.testutil.captureDrawnBitmap
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -173,7 +173,7 @@ class PortfolioInteractionCoverageTest {
         compose.onNodeWithTag(StatsTags.RANGES).assertDoesNotExist()
         compose.runOnIdle { chart = chart(40.0, 60.0, 50.0) }
         compose.onNodeWithTag(StatsTags.CHART).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag(StatsTags.RANGES).onChildren()[1].performClick()
+        compose.onNodeWithTag(StatsTags.RANGES).onChildren().filter(hasClickAction())[1].performClick()
         compose.runOnIdle { assertEquals(listOf("range:7D"), actions.events) }
     }
 
@@ -217,15 +217,15 @@ class PortfolioInteractionCoverageTest {
             PortfolioHero(model, PortfolioFormat(NumbersFormatter(), "$"), TiltState(), actions, chart = chart)
         } }
         val total = compose.onNode(hasContentDescription(text(R.string.portfolio_total_balance) + ", ", substring = true) and !hasTestTag(StatsTags.CHART))
-        val before = total.captureToImage().asAndroidBitmap()
+        val before = total.captureDrawnBitmap()
         compose.onNodeWithTag(StatsTags.CHART).performTouchInput {
             down(Offset(width * 0.1f, centerY))
             moveBy(Offset(width * 0.15f, 0f))
         }
         compose.waitForIdle()
-        assertFalse(before.sameAs(total.captureToImage().asAndroidBitmap()))
+        assertFalse(before.sameAs(total.captureDrawnBitmap()))
         compose.onNodeWithTag(StatsTags.CHART).performTouchInput { up() }
-        assertTrue(before.sameAs(total.captureToImage().asAndroidBitmap()))
+        assertTrue(before.sameAs(total.captureDrawnBitmap()))
     }
 
     @Test fun legendChipsReportTheirTokenAndOther() {

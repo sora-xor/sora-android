@@ -20,7 +20,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -41,6 +40,7 @@ import jp.co.soramitsu.feature_blockexplorer_api.stats.*
 import jp.co.soramitsu.feature_blockexplorer_impl.presentation.screen.ActivityStatsCard
 import jp.co.soramitsu.feature_ecosystem_impl.presentation.explore.ExplorePage
 import jp.co.soramitsu.feature_ecosystem_impl.presentation.explore.ExplorePageState
+import jp.co.soramitsu.sora.testutil.captureDrawnBitmap
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -86,7 +86,7 @@ class StatsChartTest {
     }
 
     private fun chart() = compose.onNodeWithTag(StatsTags.CHART)
-    private fun SemanticsNodeInteraction.picture(): Bitmap = captureToImage().asAndroidBitmap()
+    private fun SemanticsNodeInteraction.picture(): Bitmap = captureDrawnBitmap()
 
     @Test fun aScreenReaderHearsTheChangeAndTheEnds() {
         showLine()
@@ -132,7 +132,7 @@ class StatsChartTest {
 
     @Test fun theRangesAreOneChoiceOfFour() {
         showLine()
-        val ranges = compose.onNodeWithTag(StatsTags.RANGES).onChildren()
+        val ranges = compose.onNodeWithTag(StatsTags.RANGES).onChildren().filter(hasClickAction())
         ranges.assertCountEquals(4)
         ranges.filter(isSelected()).assertCountEquals(1)
         ranges[2].assertIsSelected()
@@ -141,7 +141,7 @@ class StatsChartTest {
             assertEquals(listOf(StatsRange.YEAR), picked)
             chosen = StatsRange.YEAR
         }
-        compose.onNodeWithTag(StatsTags.RANGES).onChildren()[3].assertIsSelected()
+        compose.onNodeWithTag(StatsTags.RANGES).onChildren().filter(hasClickAction())[3].assertIsSelected()
     }
 
     @Test fun underReduceMotionTheWholeLineIsThereAtOnce() {

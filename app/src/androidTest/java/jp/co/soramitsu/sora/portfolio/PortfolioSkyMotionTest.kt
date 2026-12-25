@@ -19,11 +19,9 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
@@ -50,6 +48,7 @@ import jp.co.soramitsu.ui_core.lit.HeaderMarginsCanvas
 import jp.co.soramitsu.ui_core.lit.PearlChartRenderer
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import jp.co.soramitsu.sora.testutil.captureDrawnBitmap
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -116,7 +115,7 @@ class PortfolioSkyMotionTest {
 
     private fun settle() = compose.mainClock.advanceTimeBy(SkyGeometry.INTRO_MS + 500L)
 
-    private fun frame(): Bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+    private fun frame(): Bitmap = compose.onRoot().captureDrawnBitmap()
 
     private fun needsTheTracedChart() = assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
 
