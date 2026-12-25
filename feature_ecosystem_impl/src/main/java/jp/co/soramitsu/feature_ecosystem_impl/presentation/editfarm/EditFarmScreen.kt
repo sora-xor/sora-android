@@ -104,16 +104,19 @@ internal fun EditFarmScreen(
                             color = MaterialTheme.customColors.fgPrimary
                         )
 
-                        TonalButton(
-                            size = Size.ExtraSmall,
-                            order = Order.PRIMARY,
-                            text = stringResource(id = R.string.common_max).uppercase(),
-                            onClick = { onSliderValueChange(1.0) }
-                        )
+                        if (state.sliderMaximum == 1f) {
+                            TonalButton(
+                                size = Size.ExtraSmall,
+                                order = Order.PRIMARY,
+                                text = stringResource(id = R.string.common_max).uppercase(),
+                                onClick = { onSliderValueChange(1.0) }
+                            )
+                        }
                     }
 
                     PolkaswapSlider(
                         value = state.sliderProgressState,
+                        maximum = state.sliderMaximum,
                         onValueChange = { onSliderValueChange(it.toDouble()) }
                     )
 

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="stats_volume">Khối lượng</string>
+    <string name="stats_volume_day">Khối lượng (24 giờ)</string>
+    <string name="stats_day_range">Biên độ 24 giờ</string>
+    <string name="stats_network_title">Mạng SORA</string>
+    <string name="stats_last_30_days">30 ngày qua</string>
+    <string name="stats_transactions">Giao dịch</string>
+    <string name="stats_transactions_day">Giao dịch (24 giờ)</string>
+    <string name="stats_network_fees">Phí mạng</string>
+    <string name="stats_liquidity">Thanh khoản</string>
+    <string name="stats_lowest">Thấp nhất</string>
+    <string name="stats_highest">Cao nhất</string>
+    <string name="stats_value_note">Token hiện tại của bạn, theo giá trước đây</string>
+</resources>

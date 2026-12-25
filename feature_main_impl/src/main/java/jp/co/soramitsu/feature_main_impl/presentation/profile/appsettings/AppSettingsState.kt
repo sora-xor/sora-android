@@ -22,7 +22,7 @@ package jp.co.soramitsu.feature_main_impl.presentation.profile.appsettings
 data class AppSettingsState(
     val systemAppearanceChecked: Boolean,
     val darkModeChecked: Boolean,
+    val sendSoundChecked: Boolean,
     val testNetworksAvailable: Boolean,
     val testNetworksChecked: Boolean,
-    val reduceEffectsChecked: Boolean = false,
 )

@@ -1,6 +1,6 @@
 package jp.co.soramitsu.feature_wallet_impl.domain.portfolio
 
-import jp.co.soramitsu.common.domain.AssetHolder
+import jp.co.soramitsu.common.data.PortfolioChartStorage
 import jp.co.soramitsu.common.nexus.WalletNetworkId
 
 /**
@@ -11,19 +11,10 @@ import jp.co.soramitsu.common.nexus.WalletNetworkId
 object PortfolioSlots {
     const val SLOT_COUNT = 5
 
-    const val VAL_ID = "0x0200040000000000000000000000000000000000000000000000000000000000"
-    const val PSWAP_ID = "0x0200050000000000000000000000000000000000000000000000000000000000"
-    const val ETH_ID = "0x0200070000000000000000000000000000000000000000000000000000000000"
-    const val XSTUSD_ID = "0x0200080000000000000000000000000000000000000000000000000000000000"
-
-    /** First launch matches across devices: XOR, VAL, PSWAP, XSTUSD, ETH. */
-    private val tokenSeed: Map<String, Int> = listOf(
-        AssetHolder.XOR_ASSET_ID,
-        VAL_ID,
-        PSWAP_ID,
-        XSTUSD_ID,
-        ETH_ID,
-    ).withIndex().associate { it.value to it.index }
+    const val VAL_ID = PortfolioChartStorage.VAL_ID
+    const val PSWAP_ID = PortfolioChartStorage.PSWAP_ID
+    const val ETH_ID = PortfolioChartStorage.ETH_ID
+    const val XSTUSD_ID = PortfolioChartStorage.XSTUSD_ID
 
     private val networkSeed: Map<String, Int> = listOf(
         WalletNetworkId.SORA2.wireId,
@@ -31,7 +22,7 @@ object PortfolioSlots {
     ).withIndex().associate { it.value to it.index }
 
     fun seed(lens: PortfolioLens): Map<String, Int> = when (lens) {
-        PortfolioLens.TOKENS -> tokenSeed
+        PortfolioLens.TOKENS -> PortfolioChartStorage.tokenSeed
         PortfolioLens.NETWORKS -> networkSeed
         PortfolioLens.WALLETS -> emptyMap()
     }
@@ -53,15 +44,27 @@ object PortfolioSlots {
         seed: Map<String, Int>,
     ): Map<String, Int> {
         val start = previous ?: seed
-        val top = ranked.distinct().take(SLOT_COUNT)
-        val result = LinkedHashMap<String, Int>()
-        top.forEach { key ->
-            val slot = start[key]
-            if (slot != null && slot in 0 until SLOT_COUNT && slot !in result.values) result[key] = slot
+        val top = ArrayList<String>(minOf(SLOT_COUNT, ranked.size))
+        for (key in ranked) {
+            if (key in top) continue
+            top.add(key)
+            if (top.size == SLOT_COUNT) break
         }
-        top.filter { it !in result }.forEach { key ->
-            val free = (0 until SLOT_COUNT).first { it !in result.values }
-            result[key] = free
+        val result = LinkedHashMap<String, Int>()
+        var free = (1 shl SLOT_COUNT) - 1
+        for (key in top) {
+            val slot = start[key] ?: continue
+            if (slot !in 0 until SLOT_COUNT) continue
+            val bit = 1 shl slot
+            if (free and bit == 0) continue
+            result[key] = slot
+            free = free and bit.inv()
+        }
+        for (key in top) {
+            if (key in result) continue
+            val slot = free.countTrailingZeroBits()
+            result[key] = slot
+            free = free and (1 shl slot).inv()
         }
         return result
     }

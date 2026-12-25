@@ -205,6 +205,56 @@ class PiIndexerResponseCacheTest {
         assertThat(directory.listFiles().orEmpty()).isEmpty()
     }
 
+    @Test
+    fun `only what was read about removed accounts is deleted`() = runTest {
+        var now = 1_800_000_000_000L
+        val directory = temporaryFolder.newFolder("removed-accounts")
+        val cache = cache(directory) { now }
+        suspend fun store(digit: Char, response: String, accounts: List<String>?) {
+            val key = digit.toString().repeat(64)
+            cache.store(key, entry(now, response).copy(requestKey = key, accounts = accounts))
+        }
+        store('0', """{"data":"history of the removed account, paid to $KEPT"}""", listOf(REMOVED))
+        store('1', """{"data":"history of the kept account, paid to $REMOVED"}""", listOf(KEPT))
+        store('2', """{"data":"a market created by $REMOVED"}""", emptyList())
+        // Files of earlier builds do not say which account they are about.
+        store('3', """{"data":"$REMOVED"}""", null)
+        store('4', """{"data":"$KEPT"}""", null)
+        store('5', """{"data":"prices"}""", null)
+
+        cache.retainAccounts(setOf(KEPT))
+
+        assertThat(directory.list().orEmpty().map { it.first() }.sorted()).isEqualTo("1245".toList())
+        // Nothing is kept past its age, and a listing with no account left empties the history.
+        now += ONE_DAY_MILLIS + 1
+        store('6', """{"data":"$KEPT"}""", listOf(KEPT))
+        cache.retainAccounts(setOf(KEPT))
+        assertThat(directory.list().orEmpty().map { it.first() }).containsExactly('6')
+        cache.retainAccounts(emptySet())
+        assertThat(directory.list().orEmpty()).isEmpty()
+    }
+
+    @Test
+    fun `an answer that was still on its way when its account was removed is not saved`() = runTest {
+        var now = 1_800_000_000_000L
+        val directory = temporaryFolder.newFolder("late-answer")
+        val cache = cache(directory) { now }
+        suspend fun store(digit: Char, accounts: List<String>) {
+            val key = digit.toString().repeat(64)
+            cache.store(key, entry(now, "{}").copy(requestKey = key, accounts = accounts))
+        }
+        cache.retainAccounts(setOf(KEPT))
+        now += AccountRemoval.LATE_ANSWER_MILLIS - 1
+        store('0', listOf(REMOVED))
+        store('1', listOf(KEPT))
+        store('2', emptyList())
+        store('3', listOf(REMOVED, KEPT))
+        assertThat(directory.list().orEmpty().map { it.first() }.sorted()).isEqualTo("123".toList())
+        now += 1
+        store('4', listOf(REMOVED))
+        assertThat(directory.list().orEmpty()).hasLength(4)
+    }
+
     private fun cache(
         directory: File,
         now: () -> Long,
@@ -260,6 +310,8 @@ class PiIndexerResponseCacheTest {
     )
 
     private companion object {
+        const val KEPT = "cnVkoGs3rEMqLqY27c2nfVXJRGdzNJk2ns78DcqtppaSRe8qm"
+        const val REMOVED = "cnRemoved3rEMqLqY27c2nfVXJRGdzNJk2ns78DcqtppaSRe8"
         const val KEY =
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         const val ONE_DAY_MILLIS = 24L * 60 * 60 * 1_000

@@ -1,0 +1,25 @@
+<resources>
+    <string name="nexus_key_title">署名鍵</string>
+    <string name="nexus_key_compare">鍵を比較</string>
+    <string name="nexus_key_active">使用中</string>
+    <string name="nexus_key_unavailable">利用不可</string>
+    <string name="nexus_key_checking">Taira が受け付ける ML-DSA 鍵を確認中…</string>
+    <string name="nexus_key_admission">一部の ML-DSA 鍵は利用できません。Taira とノードの両方が対応している鍵を選んでください。</string>
+    <string name="nexus_key_denied">Taira またはノードがこの鍵に対応していません。送受信するには対応する鍵を選んでください。</string>
+    <string name="nexus_key_policy_failed">Taira が対応する ML-DSA 鍵を確認できませんでした。接続を確認して再試行してください。</string>
+    <string name="nexus_key_use">%1$s を使う</string>
+    <string name="nexus_key_scope">%1$s では鍵の種類ごとにアドレスが異なります。鍵を切り替えても資産と履歴は元のアドレスに残り、元の鍵に戻すと再び確認できます。</string>
+    <string name="nexus_key_restore">復元時には同じリカバリーフレーズを使い、このネットワークで同じ種類の鍵を選んでください。</string>
+    <string name="nexus_key_ed">日常利用の標準設定です。署名が小さく、QRコードと IrohaConnect に対応します。耐量子性はありません。</string>
+    <string name="nexus_key_secp">この曲線を指定するアプリ向けの小さな ECDSA 署名です。QRコードに対応します。IrohaConnect と耐量子暗号には非対応です。</string>
+    <string name="nexus_key_ml65">ML-DSA-87 よりデータ量の少ない耐量子署名です。アドレスが長いため、対応アプリが限られます。</string>
+    <string name="nexus_key_ml87">ML-DSA-65 より高いセキュリティカテゴリの耐量子署名です。署名とアドレスは最も長くなります。</string>
+    <string name="nexus_key_sizes">公開鍵 %1$,d バイト · 署名 %2$,d バイト</string>
+    <string name="nexus_key_text_only">アドレスが長く、1つのQRコードに収まりません。テキストとしてコピーしてください。IrohaConnect には Ed25519 が必要です。</string>
+    <string name="nexus_key_show_full">アドレス全体を表示</string>
+    <string name="nexus_key_hide_full">アドレスを短く表示</string>
+    <string name="nexus_key_pending">このネットワークの保留中の送金が完了してから鍵を切り替えてください。</string>
+    <string name="nexus_key_legacy">標準のリカバリーフレーズから現在のアドレスを再現できません。アクセスを維持するため、鍵を変更できません。</string>
+    <string name="nexus_key_error">新しいアドレスを確認できませんでした。選択したウォレットを確認し、もう一度お試しください。</string>
+    <string name="nexus_key_connect">IrohaConnect には Ed25519 が必要です。ウォレットでこのネットワークを開き、署名鍵を Ed25519 に切り替えてから接続してください。</string>
+</resources>

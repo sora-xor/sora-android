@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="stats_volume">Hacim</string>
+    <string name="stats_volume_day">Hacim (24 sa)</string>
+    <string name="stats_day_range">24 saatlik aralık</string>
+    <string name="stats_network_title">SORA ağı</string>
+    <string name="stats_last_30_days">Son 30 gün</string>
+    <string name="stats_transactions">İşlemler</string>
+    <string name="stats_transactions_day">İşlemler (24 sa)</string>
+    <string name="stats_network_fees">Ağ ücretleri</string>
+    <string name="stats_liquidity">Likidite</string>
+    <string name="stats_lowest">En düşük</string>
+    <string name="stats_highest">En yüksek</string>
+    <string name="stats_value_note">Şu anki token\'larınız, geçmiş fiyatlarla</string>
+</resources>

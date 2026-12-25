@@ -1,6 +1,5 @@
 package jp.co.soramitsu.common.nexus
 
-import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.text.Normalizer
 import javax.crypto.Mac
@@ -8,10 +7,11 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 import jp.co.soramitsu.common.account.RecoveryPhrase
+import jp.co.soramitsu.common.ethereum.Secp256k1
 import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
 
 /**
- * BIP-39 + SLIP-0010 Ed25519 derivation used for SORA Nexus accounts.
+ * BIP-39 + hardened SLIP-0010 child derivation for SORA Nexus accounts.
  *
  * Existing SORA2 key derivation is intentionally not routed through this class.
  */
@@ -28,11 +28,12 @@ object IrohaKeyDerivation {
         val chainCode: ByteArray,
         val publicKey: ByteArray,
         val address: String,
+        val algorithm: NexusKeyAlgorithm = NexusKeyAlgorithm.ED25519,
     ) {
         init {
             require(privateKeySeed.size == 32)
             require(chainCode.size == 32)
-            require(publicKey.size == 32)
+            require(publicKey.size == algorithm.publicKeyBytes)
         }
 
         fun destroy() {
@@ -68,13 +69,15 @@ object IrohaKeyDerivation {
         mnemonic: String,
         network: NexusNetwork,
         passphrase: String = "",
-    ): DerivedAccount = derive(mnemonic, network.derivationProfile, passphrase)
+        algorithm: NexusKeyAlgorithm = NexusKeyAlgorithm.ED25519,
+    ): DerivedAccount = derive(mnemonic, network.derivationProfile, passphrase, algorithm = algorithm)
 
     fun derive(
         mnemonic: String,
         profile: NexusDerivationProfile,
         passphrase: String = "",
         phraseText: PhraseText = PhraseText.CANONICAL,
+        algorithm: NexusKeyAlgorithm = NexusKeyAlgorithm.ED25519,
     ): DerivedAccount {
         // Parsed once with the library parser, the same reading the SORA2 derivation uses.
         val phrase = requireNotNull(RecoveryPhrase.parseOrNull(mnemonic)) {
@@ -98,26 +101,43 @@ object IrohaKeyDerivation {
         val normalizedPassphrase = Normalizer.normalize(passphrase, Normalizer.Form.NFKD)
         val password = normalizedMnemonic.toCharArray()
         val salt = "mnemonic$normalizedPassphrase".toByteArray(Charsets.UTF_8)
-        val spec = PBEKeySpec(password, salt, BIP39_ROUNDS, BIP39_SEED_BITS)
-        val seed = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA512")
-            .generateSecret(spec)
-            .encoded
+        val seed = try {
+            val spec = PBEKeySpec(password, salt, BIP39_ROUNDS, BIP39_SEED_BITS)
+            try {
+                SecretKeyFactory.getInstance("PBKDF2WithHmacSHA512").generateSecret(spec).encoded
+            } finally {
+                spec.clearPassword()
+            }
+        } finally {
+            password.fill('\u0000')
+            salt.fill(0)
+        }
+        val path = algorithm.path(profile)
+        val derived = try {
+            derivePrivateKey(seed, path)
+        } finally {
+            seed.fill(0)
+        }
         return try {
-            val derived = derivePrivateKey(seed, profile.derivationPath)
-            val publicKey = Ed25519PrivateKeyParameters(derived.first, 0).generatePublicKey().encoded
+            val publicKey = when (algorithm) {
+                NexusKeyAlgorithm.ED25519 -> Ed25519PrivateKeyParameters(derived.first, 0).generatePublicKey().encoded
+                NexusKeyAlgorithm.SECP256K1 -> Secp256k1.publicKeyCompressed(derived.first)
+                else -> algorithm.withMlDsaKey(derived.first) { it.publicKey }
+            }
             DerivedAccount(
                 network = profile.id,
-                derivationPath = profile.derivationPath,
+                derivationPath = path,
+                algorithm = algorithm,
                 privateKeySeed = derived.first,
                 chainCode = derived.second,
                 publicKey = publicKey,
                 address = IrohaAddressCodec.encode(publicKey, profile.chainDiscriminant),
             )
-        } finally {
-            seed.fill(0)
-            password.fill('\u0000')
-            salt.fill(0)
-            spec.clearPassword()
+        } catch (error: Throwable) {
+            // A successfully constructed DerivedAccount takes ownership of both arrays.
+            derived.first.fill(0)
+            derived.second.fill(0)
+            throw error
         }
     }
 
@@ -135,9 +155,11 @@ object IrohaKeyDerivation {
         existingPublicKey: ByteArray,
         passphrase: String = "",
     ): DerivedAccount? {
+        val algorithm = NexusKeyAlgorithm.forKeyLength(existingPublicKey.size) ?: return null
         PhraseText.entries.forEach { phraseText ->
+            if (phraseText == PhraseText.AS_FIRST_DERIVED && algorithm != NexusKeyAlgorithm.ED25519) return null
             val derived = try {
-                derive(mnemonic, profile, passphrase, phraseText)
+                derive(mnemonic, profile, passphrase, phraseText, algorithm)
             } catch (_: IllegalArgumentException) {
                 return@forEach
             }
@@ -154,29 +176,28 @@ object IrohaKeyDerivation {
 
     internal fun derivePrivateKey(seed: ByteArray, path: String): Pair<ByteArray, ByteArray> {
         require(seed.isNotEmpty())
-        var digest = hmac(masterKey, seed)
-        var privateKey = digest.copyOfRange(0, 32)
-        var chainCode = digest.copyOfRange(32, 64)
-        digest.fill(0)
-
-        parsePath(path).forEach { index ->
-            val data = ByteArray(37)
-            data[0] = 0
-            privateKey.copyInto(data, 1)
-            ByteBuffer.allocate(4)
-                .putInt((index + HARDENED_OFFSET).toInt())
-                .array()
-                .copyInto(data, 33)
-            digest = hmac(chainCode, data)
-            privateKey.fill(0)
-            chainCode.fill(0)
-            data.fill(0)
-            privateKey = digest.copyOfRange(0, 32)
-            chainCode = digest.copyOfRange(32, 64)
-            digest.fill(0)
+        val indices = parsePath(path)
+        val mac = Mac.getInstance("HmacSHA512")
+        val state = ByteArray(64)
+        val child = ByteArray(37)
+        try {
+            mac.init(SecretKeySpec(masterKey, "HmacSHA512"))
+            mac.update(seed)
+            mac.doFinal(state, 0)
+            for (index in indices) {
+                // SLIP-0010 hardened input is 0x00 || parent key || big-endian child index.
+                state.copyInto(child, 1, 0, 32)
+                val hardened = (index + HARDENED_OFFSET).toInt()
+                for (i in 0 until 4) child[33 + i] = (hardened ushr (24 - 8 * i)).toByte()
+                mac.init(SecretKeySpec(state, 32, 32, "HmacSHA512"))
+                mac.update(child)
+                mac.doFinal(state, 0)
+            }
+            return state.copyOfRange(0, 32) to state.copyOfRange(32, 64)
+        } finally {
+            state.fill(0)
+            child.fill(0)
         }
-
-        return privateKey to chainCode
     }
 
     private fun parsePath(path: String): List<Long> {
@@ -189,9 +210,4 @@ object IrohaKeyDerivation {
         }
     }
 
-    private fun hmac(key: ByteArray, value: ByteArray): ByteArray =
-        Mac.getInstance("HmacSHA512").run {
-            init(SecretKeySpec(key, "HmacSHA512"))
-            doFinal(value)
-        }
 }

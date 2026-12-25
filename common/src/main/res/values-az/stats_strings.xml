@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="stats_volume">Həcm</string>
+    <string name="stats_volume_day">Həcm (24 saat)</string>
+    <string name="stats_day_range">24 saatlıq aralıq</string>
+    <string name="stats_network_title">SORA şəbəkəsi</string>
+    <string name="stats_last_30_days">Son 30 gün</string>
+    <string name="stats_transactions">Əməliyyatlar</string>
+    <string name="stats_transactions_day">Əməliyyatlar (24 saat)</string>
+    <string name="stats_network_fees">Şəbəkə haqları</string>
+    <string name="stats_liquidity">Likvidlik</string>
+    <string name="stats_lowest">Ən aşağı</string>
+    <string name="stats_highest">Ən yüksək</string>
+    <string name="stats_value_note">İndiki tokenləriniz, keçmiş qiymətlərlə</string>
+</resources>

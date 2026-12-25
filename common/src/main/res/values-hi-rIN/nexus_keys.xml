@@ -1,0 +1,25 @@
+<resources>
+    <string name="nexus_key_title">हस्ताक्षर कुंजी</string>
+    <string name="nexus_key_compare">कुंजियों की तुलना करें</string>
+    <string name="nexus_key_active">उपयोग में</string>
+    <string name="nexus_key_unavailable">उपलब्ध नहीं</string>
+    <string name="nexus_key_checking">जाँच की जा रही है कि Taira कौन-सी ML-DSA कुंजियाँ स्वीकार करता है…</string>
+    <string name="nexus_key_admission">कुछ ML-DSA कुंजियाँ उपलब्ध नहीं हैं। किसी कुंजी का उपयोग करने से पहले Taira और उसके नोड, दोनों को उसे स्वीकार करना होगा।</string>
+    <string name="nexus_key_denied">Taira या उसका नोड यह कुंजी स्वीकार नहीं करता। भेजने या प्राप्त करने से पहले कोई समर्थित कुंजी चुनें।</string>
+    <string name="nexus_key_policy_failed">यह जाँचा नहीं जा सका कि Taira कौन-सी ML-DSA कुंजियाँ स्वीकार करता है। कनेक्शन जाँचें और फिर कोशिश करें।</string>
+    <string name="nexus_key_use">%1$s का उपयोग करें</string>
+    <string name="nexus_key_scope">%1$s पर हर कुंजी का अपना पता होता है। कुंजी बदलने पर धनराशि और इतिहास पुराने पते पर ही रहते हैं। उन्हें फिर से देखने के लिए पिछली कुंजी पर लौटें।</string>
+    <string name="nexus_key_restore">इस वॉलेट को रिस्टोर करते समय वही रिकवरी फ़्रेज़ इस्तेमाल करें और इस नेटवर्क पर वही कुंजी प्रकार चुनें।</string>
+    <string name="nexus_key_ed">रोज़मर्रा के उपयोग के लिए डिफ़ॉल्ट। छोटे हस्ताक्षर, QR कोड और IrohaConnect। पोस्ट-क्वांटम सुरक्षा नहीं।</string>
+    <string name="nexus_key_secp">इस कर्व की ज़रूरत वाले ऐप्स के लिए छोटे ECDSA हस्ताक्षर। QR कोड समर्थित हैं। IrohaConnect और पोस्ट-क्वांटम सुरक्षा नहीं।</string>
+    <string name="nexus_key_ml65">ML-DSA-87 से कम डेटा वाले पोस्ट-क्वांटम हस्ताक्षर। लंबे पतों के कारण ऐप समर्थन सीमित है।</string>
+    <string name="nexus_key_ml87">ML-DSA-65 से ऊँची पोस्ट-क्वांटम सुरक्षा श्रेणी। सबसे बड़े हस्ताक्षर और सबसे लंबे पते।</string>
+    <string name="nexus_key_sizes">%1$,d-बाइट सार्वजनिक कुंजी · %2$,d-बाइट हस्ताक्षर</string>
+    <string name="nexus_key_text_only">यह पता एक QR कोड के लिए बहुत लंबा है। इसे टेक्स्ट के रूप में कॉपी करें। IrohaConnect के लिए Ed25519 ज़रूरी है।</string>
+    <string name="nexus_key_show_full">पूरा पता दिखाएँ</string>
+    <string name="nexus_key_hide_full">पता छोटा करें</string>
+    <string name="nexus_key_pending">कुंजी बदलने से पहले इस नेटवर्क पर लंबित हस्तांतरण पूरे होने तक प्रतीक्षा करें।</string>
+    <string name="nexus_key_legacy">यह वॉलेट मानक रिकवरी फ़्रेज़ से मौजूदा पता दोबारा नहीं बना सकता। पहुँच बनाए रखने के लिए कुंजी वही रहनी चाहिए।</string>
+    <string name="nexus_key_error">नया पता सत्यापित नहीं हो सका। चुना गया वॉलेट जाँचें और फिर कोशिश करें।</string>
+    <string name="nexus_key_connect">IrohaConnect के लिए Ed25519 ज़रूरी है। कनेक्ट करने के लिए अपने वॉलेट में यह नेटवर्क खोलें और उसकी हस्ताक्षर कुंजी को Ed25519 पर बदलें।</string>
+</resources>

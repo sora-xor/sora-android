@@ -23,9 +23,11 @@ import android.os.SystemClock
 import java.io.File
 import java.security.MessageDigest
 import jp.co.soramitsu.common.data.WalletPreferenceKeys
+import jp.co.soramitsu.common.account.PIN_LOCK_RESTART
 import jp.co.soramitsu.common.account.RecoveryPhrase
 import jp.co.soramitsu.common.account.SoraAccount
 import jp.co.soramitsu.common.account.StoredSecretHex
+import jp.co.soramitsu.common.account.pinLockRemaining
 import jp.co.soramitsu.common.util.KeyMaterialUnavailableException
 import jp.co.soramitsu.common.util.WalletDecryptionException
 import jp.co.soramitsu.core_db.RecoveryFacts
@@ -370,8 +372,8 @@ object SafeModeVault {
  * - The count and the lock are also kept in memory for the life of the process, so they hold
  *   when the file cannot be written (for example on a full disk).
  * - A lock is timed with the phone's uptime clock, which changing the date or time does not
- *   move. After a restart of the phone the wall clock is used, and a lock never lasts longer
- *   than its step: a clock that was set back starts the step again once, it does not latch.
+ *   move, by the same rule as the PIN screen's lock ([pinLockRemaining]): a restart of the phone
+ *   starts the step again once, so it neither latches nor ends early.
  */
 class SafeModePinAttempts(
     private val file: File,
@@ -403,18 +405,19 @@ class SafeModePinAttempts(
     private fun storedRemaining(stored: State, nowElapsed: Long): Long {
         val step = lockFor(stored.failures)
         if (stored.lockedUntilMillis <= 0 || step <= 0) return 0
-        if (stored.lockedAtElapsed in 0..nowElapsed) {
-            // The same boot: the uptime clock decides.
-            return (stored.lockedAtElapsed + step - nowElapsed).coerceIn(0, step)
-        }
-        val remaining = stored.lockedUntilMillis - now()
-        if (remaining > step) {
-            // The clock was set back after the lock: start this step again from now, once.
-            memoryLockUntilElapsed = maxOf(memoryLockUntilElapsed, nowElapsed + step)
-            write(stored.copy(lockedUntilMillis = now() + step, lockedAtElapsed = nowElapsed))
-            return step
-        }
-        return remaining.coerceAtLeast(0)
+        val remaining = pinLockRemaining(
+            lockMillis = step,
+            startedMillis = (stored.lockedUntilMillis - step).coerceAtLeast(1),
+            startedElapsed = stored.lockedAtElapsed,
+            nowMillis = now(),
+            nowElapsed = nowElapsed,
+        )
+        if (remaining != PIN_LOCK_RESTART) return remaining
+        // The phone restarted, or its clock was set back after a lock saved without the uptime:
+        // start this step again from now, once.
+        memoryLockUntilElapsed = maxOf(memoryLockUntilElapsed, nowElapsed + step)
+        write(stored.copy(lockedUntilMillis = now() + step, lockedAtElapsed = nowElapsed))
+        return step
     }
 
     @Synchronized

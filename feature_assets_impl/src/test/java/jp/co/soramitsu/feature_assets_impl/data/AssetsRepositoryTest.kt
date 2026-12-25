@@ -45,6 +45,8 @@ import jp.co.soramitsu.test_data.TestAssets
 import jp.co.soramitsu.test_data.TestTokens
 import jp.co.soramitsu.xsubstrate.encrypt.keypair.substrate.Sr25519Keypair
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert
 import org.junit.Before
@@ -54,6 +56,7 @@ import org.junit.rules.TestRule
 import org.junit.runner.RunWith
 import org.mockito.BDDMockito
 import org.mockito.Mock
+import org.mockito.Mockito
 import org.mockito.junit.MockitoJUnitRunner
 import org.mockito.kotlin.any
 
@@ -154,6 +157,72 @@ class AssetsRepositoryTest {
     }
 
     @Test
+    fun reviewedFeeMustBeAnExactPositiveXorUnitCount() = runTest {
+        val key = Sr25519Keypair(byteArrayOf(1, 2), byteArrayOf(3, 4), byteArrayOf(5, 6))
+        for (value in listOf("0.0000000000000000079", "-1", "0", "1E+1000000000", "1E-1000000000")) {
+            val error = runCatching {
+                assetsRepository.observeTransfer(
+                    key, "from", "to", TestTokens.xorToken, BigDecimal.ONE, BigDecimal(value),
+                    validateSelectedWallet = {},
+                )
+            }.exceptionOrNull()
+            Assert.assertEquals(value, "SORA2_TRANSFER_REVIEWED_FEE_INVALID", error?.message)
+        }
+        Mockito.verifyNoInteractions(extrinsicManager)
+    }
+
+    @Test
+    fun transferRejectsOutOfRangeUnitsBeforeSigning() = runTest {
+        val key = Sr25519Keypair(byteArrayOf(1, 2), byteArrayOf(3, 4), byteArrayOf(5, 6))
+        val token = TestTokens.valToken.copy(precision = 2)
+        val overflow = BigDecimal("3402823669209384634633746074317682114.56")
+        val error = runCatching {
+            assetsRepository.observeTransfer(
+                key, "from", "to", token, overflow, BigDecimal.ONE, validateSelectedWallet = {},
+            )
+        }.exceptionOrNull()
+        Assert.assertEquals("SORA2_TRANSFER_AMOUNT_INVALID", error?.message)
+        for (amount in listOf(BigDecimal("1.239"), BigDecimal.ZERO, -BigDecimal.ONE, overflow)) {
+            val result = assetsRepository.transfer(key, "from", "to", token, amount)
+            Assert.assertEquals("SORA2_TRANSFER_AMOUNT_INVALID", result.exceptionOrNull()?.message)
+        }
+        Mockito.verifyNoInteractions(extrinsicManager)
+    }
+
+    @Test
+    fun reviewedTransferAcceptsTheLargestU128AndAWholeFeeWithTrailingZeros() = runTest {
+        val amount = BigDecimal(BigInteger.ONE.shiftLeft(128).subtract(BigInteger.ONE), 2)
+        val key = Sr25519Keypair(byteArrayOf(1, 2), byteArrayOf(3, 4), byteArrayOf(5, 6))
+        BDDMockito.given(
+            extrinsicManager.submitFeeQualifiedAndWatchExtrinsic(
+                BDDMockito.anyString(), any(), any(), BDDMockito.anyBoolean(), any(), any(), any(), any()
+            )
+        ).willReturn(ExtrinsicSubmitStatus(true, "txhash", "blockhash"))
+        val submitted = assetsRepository.observeTransfer(
+            key, "from", "to", TestTokens.valToken.copy(precision = 2),
+            amount.setScale(4), BigDecimal("0.000000000000000007000"), validateSelectedWallet = {},
+        )
+        Assert.assertTrue(submitted.success)
+    }
+
+    @Test
+    fun transferRejectsAnAmountThatWouldBeTruncatedOnChain() = runTest {
+        val key = Sr25519Keypair(byteArrayOf(1, 2), byteArrayOf(3, 4), byteArrayOf(5, 6))
+        val error = runCatching {
+            assetsRepository.observeTransfer(
+                key,
+                "from",
+                "to",
+                TestTokens.xorToken.copy(precision = 2),
+                BigDecimal("1.239"),
+                BigDecimal.ONE,
+                validateSelectedWallet = {},
+            )
+        }.exceptionOrNull()
+        Assert.assertEquals("SORA2_TRANSFER_AMOUNT_INVALID", error?.message)
+    }
+
+    @Test
     fun `observe transfer`() = runTest {
         val key = Sr25519Keypair(byteArrayOf(1, 2), byteArrayOf(3, 4), byteArrayOf(5, 6))
         BDDMockito.given(
@@ -190,6 +259,39 @@ class AssetsRepositoryTest {
     @Test
     fun `hide assets`() = runTest {
         assetsRepository.hideAssets(listOf(), soraAccount)
+    }
+
+    @Test
+    fun `the full asset list's visible assets come from the database in its order`() = runTest {
+        BDDMockito.given(
+            assetDao.subscribeAssetsVisible(
+                BDDMockito.anyString(),
+                BDDMockito.anyString(),
+                BDDMockito.anyString()
+            )
+        ).willReturn(flowOf(assetTokenList()))
+
+        val assets = assetsRepository.subscribeAssetsVisible("address").first()
+
+        Assert.assertEquals(assetTokenList().map { it.token.id }, assets.map { it.token.id })
+    }
+
+    @Test
+    fun `a test balance is only added on Soralution`() = runTest {
+        assetsRepository.addFakeBalance(
+            Sr25519Keypair(byteArrayOf(1), byteArrayOf(2), byteArrayOf(3)),
+            soraAccount,
+            listOf("token_id"),
+        )
+
+        Mockito.verifyNoInteractions(extrinsicManager)
+    }
+
+    @Test
+    fun `visibility toggles go to the database for the account`() = runTest {
+        assetsRepository.toggleVisibilityOfToken("token_id", true, soraAccount)
+
+        Mockito.verify(assetDao).toggleVisibilityOfToken("token_id", true, soraAccount.substrateAddress)
     }
 
     private fun assetTokenList() = listOf(

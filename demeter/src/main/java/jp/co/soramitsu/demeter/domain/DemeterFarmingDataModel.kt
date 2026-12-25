@@ -20,6 +20,7 @@ limitations under the License.
 package jp.co.soramitsu.demeter.domain
 
 import java.math.BigDecimal
+import java.math.RoundingMode
 import jp.co.soramitsu.common.domain.Token
 import jp.co.soramitsu.common.util.StringTriple
 
@@ -39,7 +40,53 @@ data class DemeterFarmingBasicPool(
     val apr: Double,
     val tvl: BigDecimal,
     val fee: Double,
+    /** The farm ended: it takes no new stake and pays no new reward, but a stake can leave it and its rewards be claimed. */
+    val isRemoved: Boolean = false,
 )
+
+/**
+ * The farm of a stake the farm list does not have. Whether it still takes stakes is not known, so it
+ * only lets the stake out.
+ */
+fun DemeterFarmingPool.endedFarm() =
+    DemeterFarmingBasicPool(tokenBase, tokenTarget, tokenReward, 0.0, BigDecimal.ZERO, 0.0, isRemoved = true)
+
+enum class FarmChange { DEPOSIT, WITHDRAW }
+
+/**
+ * What turns [stake] into [target] pool tokens in a farm; null when there is nothing to sign.
+ * An ended farm lets a stake out and never takes one: the chain refuses a deposit there.
+ */
+fun farmChange(isRemoved: Boolean, stake: BigDecimal, target: BigDecimal): FarmChange? = when {
+    target < stake -> FarmChange.WITHDRAW
+    target > stake && !isRemoved -> FarmChange.DEPOSIT
+    else -> null
+}
+
+/**
+ * The share of the pool tokens, 0 to 1, the farm editor opens with. Only no stake is 0 and only
+ * everything is 1, so those two always mean a change for any other stake, however small.
+ */
+fun farmOpeningShare(stake: BigDecimal, owned: BigDecimal): BigDecimal = when {
+    owned.signum() <= 0 || stake.signum() <= 0 -> BigDecimal.ZERO
+    stake >= owned -> BigDecimal.ONE
+    else -> stake.divide(owned, FARM_UNITS, RoundingMode.DOWN).coerceIn(BigDecimal("0.0001"), BigDecimal("0.9999"))
+}
+
+/**
+ * The pool tokens the farm holds once [share] is confirmed. The share the editor opened with is the
+ * stake itself, 0 is nothing and 1 is everything; the rest is rounded down to a whole unit. A
+ * difference of 0.001% of the pool tokens is the slider's own, not a choice.
+ */
+fun farmTarget(opening: BigDecimal, share: BigDecimal, stake: BigDecimal, owned: BigDecimal): BigDecimal {
+    if (share.compareTo(opening) == 0) return stake
+    if (share.signum() <= 0) return BigDecimal.ZERO
+    if (share >= BigDecimal.ONE) return owned
+    val target = (owned * share).setScale(FARM_UNITS, RoundingMode.DOWN)
+    return if ((target - stake).abs() <= owned.movePointLeft(5)) stake else target
+}
+
+private const val FARM_UNITS = 18
 
 fun DemeterFarmingBasicPool.isFilterMatch(filter: String): Boolean {
     val t1 = tokenBase.name.lowercase().contains(filter.lowercase()) ||

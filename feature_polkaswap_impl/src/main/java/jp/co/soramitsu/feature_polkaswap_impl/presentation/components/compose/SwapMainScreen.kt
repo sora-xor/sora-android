@@ -21,60 +21,65 @@ package jp.co.soramitsu.feature_polkaswap_impl.presentation.components.compose
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.draw.rotate
-import jp.co.soramitsu.common.presentation.compose.neon.NeumorphicSurface
-import jp.co.soramitsu.common.presentation.compose.theme.neon.LocalFx
-import jp.co.soramitsu.common.presentation.compose.theme.neon.neon
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.material.Divider
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.Icon
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
-import jp.co.soramitsu.common.presentation.compose.neon.safemode.LocalSelectedAccountReadOnly
-import jp.co.soramitsu.ui_core.theme.customColors
-import jp.co.soramitsu.ui_core.theme.customTypography
-import androidx.compose.material.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.constraintlayout.compose.ConstraintLayout
+import androidx.constraintlayout.compose.Dimension
 import java.math.BigDecimal
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.domain.Market
 import jp.co.soramitsu.common.presentation.compose.components.AssetAmountInput
-import jp.co.soramitsu.common.presentation.compose.components.DetailsItem
-import jp.co.soramitsu.common.presentation.compose.components.DetailsItemNetworkFee
 import jp.co.soramitsu.common.presentation.compose.components.NetworkFeeUnavailableNotice
 import jp.co.soramitsu.common.presentation.compose.components.previewAssetAmountInputState
+import jp.co.soramitsu.common.presentation.compose.components.transactionCanvas
+import jp.co.soramitsu.common.presentation.compose.components.transactionSurface
+import jp.co.soramitsu.common.presentation.compose.neon.ContentCard
+import jp.co.soramitsu.common.presentation.compose.neon.NeonButton
+import jp.co.soramitsu.common.presentation.compose.neon.NeonVariant
+import jp.co.soramitsu.common.presentation.compose.neon.safemode.LocalSelectedAccountReadOnly
 import jp.co.soramitsu.common.presentation.compose.states.ButtonState
+import jp.co.soramitsu.common.presentation.compose.theme.neon.LocalFx
+import jp.co.soramitsu.common.presentation.compose.theme.neon.neon
 import jp.co.soramitsu.common.util.testTagAsId
 import jp.co.soramitsu.common.view.WarningTextCard
 import jp.co.soramitsu.feature_polkaswap_impl.presentation.states.SwapMainState
 import jp.co.soramitsu.feature_polkaswap_impl.presentation.states.defaultSwapDetailsState
-import jp.co.soramitsu.common.presentation.compose.neon.FilledPolkaswapButton as FilledButton
 import jp.co.soramitsu.ui_core.component.button.LoaderWrapper
-import jp.co.soramitsu.ui_core.component.button.properties.Order
 import jp.co.soramitsu.ui_core.component.button.properties.Size
 import jp.co.soramitsu.ui_core.resources.Dimens
+import jp.co.soramitsu.ui_core.theme.customColors
+import jp.co.soramitsu.ui_core.theme.customTypography
 
 @Composable
 internal fun SwapMainScreen(
@@ -90,11 +95,31 @@ internal fun SwapMainScreen(
     onTokenSwapClick: () -> Unit,
     onSwapClick: () -> Unit,
     onRetryFee: () -> Unit = {},
+    onRetryAssets: () -> Unit = {},
+    onMaxClick: (() -> Unit)? = null,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = Dimens.x2)
+    SwapPage(
+        action = {
+            if (state.assetCatalogUnavailable) {
+                SwapAssetsUnavailable(state.refreshingAssets, onRetryAssets)
+            } else {
+                LoaderWrapper(
+                    modifier = Modifier.fillMaxWidth(),
+                    loading = state.swapButtonState.loading,
+                    loaderSize = Size.Large,
+                ) { modifier, _ ->
+                    NeonButton(
+                        modifier = modifier.testTagAsId("SwapButton"),
+                        enabled = state.swapButtonState.enabled && !LocalSelectedAccountReadOnly.current,
+                        size = Size.Large,
+                        variant = NeonVariant.Transaction,
+                        maxLines = Int.MAX_VALUE,
+                        text = state.swapButtonState.text,
+                        onClick = onSwapClick,
+                    )
+                }
+            }
+        },
     ) {
         ConstraintLayout(
             modifier = Modifier
@@ -110,8 +135,13 @@ internal fun SwapMainScreen(
                 modifier = Modifier.constrainAs(token1) {
                     top.linkTo(parent.top)
                     start.linkTo(parent.start)
+                    end.linkTo(parent.end)
+                    width = Dimension.fillToConstraints
                 },
                 state = state.tokenFromState,
+                transaction = true,
+                label = stringResource(R.string.swap_pay_label),
+                onMaxClick = onMaxClick,
                 onAmountChange = onAmountChangeFrom,
                 onSelectToken = onSelectFrom,
                 onFocusChange = {
@@ -122,10 +152,14 @@ internal fun SwapMainScreen(
             )
             AssetAmountInput(
                 modifier = Modifier.constrainAs(token2) {
-                    top.linkTo(token1.bottom, 8.dp)
+                    top.linkTo(token1.bottom, 12.dp)
                     start.linkTo(parent.start)
+                    end.linkTo(parent.end)
+                    width = Dimension.fillToConstraints
                 },
                 state = state.tokenToState,
+                transaction = true,
+                label = stringResource(R.string.swap_receive_label),
                 onAmountChange = onAmountChangeTo,
                 onSelectToken = onSelectTo,
                 onFocusChange = {
@@ -134,115 +168,92 @@ internal fun SwapMainScreen(
                 },
                 focusRequester = focus2,
             )
-            val interaction = remember { MutableInteractionSource() }
             var turns by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
             val rotation by animateFloatAsState(turns, tween(if (LocalFx.current.reduceMotion) 0 else 240), label = "swap direction")
-            NeumorphicSurface(
-                shape = CircleShape,
-                interactionSource = interaction,
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(48.dp)
                     .constrainAs(arrow) {
-                        top.linkTo(token1.bottom, (-20).dp)
+                        top.linkTo(token1.bottom, (-18).dp)
                         start.linkTo(parent.start)
                         end.linkTo(parent.end)
                     }
-                    .clickable(interactionSource = interaction, indication = null) {
+                    .clip(RoundedCornerShape(Dimens.x2))
+                    .background(MaterialTheme.transactionSurface)
+                    .border(Dimens.x1_2, MaterialTheme.transactionCanvas, RoundedCornerShape(Dimens.x2))
+                    .clickable(
+                        enabled = state.tokenFromState != null || state.tokenToState != null,
+                        role = androidx.compose.ui.semantics.Role.Button,
+                    ) {
                         turns += 180f
                         onTokenSwapClick()
-                        if (focusPosition1.value) {
+                        if (focusPosition1.value && state.tokenToState != null) {
                             focus2.requestFocus()
-                        } else if (focusPosition2.value) {
+                        } else if (focusPosition2.value && state.tokenFromState != null) {
                             focus1.requestFocus()
                         }
                     },
             ) {
-                Icon(
-                    modifier = Modifier.size(24.dp).rotate(rotation),
-                    painter = painterResource(id = R.drawable.ic_neon_swap_direction),
-                    tint = MaterialTheme.neon.cyan,
-                    contentDescription = stringResource(R.string.wallet_swap_direction),
-                )
+                val reverse = stringResource(R.string.wallet_swap_direction)
+                Row(Modifier.rotate(rotation).semantics { contentDescription = reverse }) {
+                    val arrowIcon = painterResource(R.drawable.ic_arrow_down_24)
+                    Icon(arrowIcon, null, Modifier.size(14.dp), tint = MaterialTheme.neon.redText)
+                    Icon(arrowIcon, null, Modifier.size(14.dp).rotate(180f), tint = MaterialTheme.neon.redText)
+                }
             }
         }
-        Spacer(modifier = Modifier.size(Dimens.x2))
+        Spacer(modifier = Modifier.size(Dimens.x1_2))
         SwapMarketSlippageSelector(
             market = stringResource(id = state.market.titleResource),
             slippage = "${state.slippage}%",
-            isMarketSelectorEnabled = state.tokenFromState != null && state.tokenToState != null,
+            isMarketSelectorEnabled = true,
             onMarketClick = onMarketClick,
             onSlippageClick = onSlippageClick,
         )
-        if (state.details.shouldTransactionReminderInsufficientWarningBeShown) {
-            Divider(color = Color.Transparent, modifier = Modifier.height(Dimens.x2))
-            WarningTextCard(
-                text = stringResource(
-                    id = R.string.swap_confirmation_screen_warning_balance_afterwards_transaction_is_too_small,
-                    formatArgs = arrayOf(state.details.transactionFee),
+        if (!state.assetCatalogUnavailable) {
+            if (state.details.shouldTransactionReminderInsufficientWarningBeShown) {
+                WarningTextCard(
+                    text = stringResource(
+                        id = R.string.swap_confirmation_screen_warning_balance_afterwards_transaction_is_too_small,
+                        formatArgs = arrayOf(state.details.transactionFee),
+                    )
                 )
-            )
+            }
+            state.feeUnavailable?.let { reason ->
+                NetworkFeeUnavailableNotice(reason = reason, onRetry = onRetryFee)
+            }
+            SwapQuote(state.details)
         }
-        Spacer(modifier = Modifier.size(Dimens.x2))
-        if (state.assetCatalogUnavailable) {
-            Text(
-                text = stringResource(R.string.wallet_assets_unavailable_details),
-                color = MaterialTheme.customColors.fgPrimary,
-                style = MaterialTheme.customTypography.paragraphS,
-            )
-            Spacer(modifier = Modifier.size(Dimens.x2))
-        }
-        state.feeUnavailable?.let { reason ->
-            NetworkFeeUnavailableNotice(
-                reason = reason,
-                onRetry = onRetryFee,
-            )
-            Spacer(modifier = Modifier.size(Dimens.x2))
-        }
-        LoaderWrapper(
-            modifier = Modifier.fillMaxWidth(),
-            loading = state.swapButtonState.loading,
-            loaderSize = Size.Large,
-        ) { modifier, elevation ->
-            FilledButton(
-                modifier = modifier.testTagAsId("SwapButton"),
-                enabled = state.swapButtonState.enabled && !LocalSelectedAccountReadOnly.current,
+    }
+}
+
+@Composable
+internal fun SwapAssetsUnavailable(refreshing: Boolean, onRetry: () -> Unit) {
+    ContentCard(
+        modifier = Modifier.fillMaxWidth(),
+        innerPadding = PaddingValues(Dimens.x2),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(Dimens.x2)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Dimens.x1)) {
+                Icon(
+                    painterResource(R.drawable.ic_menu_wallet_24), null,
+                    modifier = Modifier.size(24.dp), tint = MaterialTheme.neon.cyan,
+                )
+                Text(
+                    stringResource(if (refreshing) R.string.common_loading else R.string.wallet_assets_unavailable),
+                    style = MaterialTheme.customTypography.textMBold,
+                    color = MaterialTheme.customColors.fgPrimary,
+                )
+            }
+            NeonButton(
+                modifier = Modifier.fillMaxWidth().testTagAsId("RetryAssets"),
+                enabled = !refreshing,
+                variant = NeonVariant.Transaction,
                 size = Size.Large,
-                order = Order.PRIMARY,
-                text = state.swapButtonState.text,
-                onClick = onSwapClick,
-            )
-        }
-        Spacer(modifier = Modifier.size(Dimens.x2))
-        DetailsItem(
-            text = stringResource(id = state.details.minmaxTitle),
-            hint = stringResource(id = state.details.minmaxHint),
-            value1 = state.details.minmaxValue,
-            value2 = state.details.minmaxValueFiat,
-        )
-        Spacer(modifier = Modifier.size(Dimens.x2))
-        DetailsItemNetworkFee(
-            fee = state.details.transactionFee,
-            feeFiat = state.details.transactionFeeFiat,
-        )
-        if (state.details.priceFromToTitle.isNotEmpty()) {
-            Spacer(modifier = Modifier.size(Dimens.x2))
-            DetailsItem(
-                text = state.details.priceFromToTitle,
-                value1 = state.details.priceFromTo,
-            )
-        }
-        if (state.details.priceToFromTitle.isNotEmpty()) {
-            Spacer(modifier = Modifier.size(Dimens.x2))
-            DetailsItem(
-                text = state.details.priceToFromTitle,
-                value1 = state.details.priceToFrom,
-            )
-        }
-        if (state.details.route.isNotEmpty()) {
-            Spacer(modifier = Modifier.size(Dimens.x2))
-            DetailsItem(
-                text = stringResource(id = R.string.route),
-                value1 = state.details.route,
+                maxLines = Int.MAX_VALUE,
+                text = stringResource(R.string.asset_catalog_retry),
+                onClick = onRetry,
             )
         }
     }

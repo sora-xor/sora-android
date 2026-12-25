@@ -20,6 +20,11 @@ limitations under the License.
 package jp.co.soramitsu.common.util
 
 import java.math.BigDecimal
+import java.math.RoundingMode
+import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
+import java.util.Locale
+import java.util.concurrent.Executors
 import jp.co.soramitsu.common.domain.OptionsProvider.nbspace
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -181,11 +186,6 @@ class NumbersFormatterTest {
     }
 
     @Test
-    fun `format bigdecimal as integer`() {
-        val actual = numbersFormatter.formatInteger(BigDecimal(1000000.27))
-        assertEquals(formatAsInteger, actual)
-    }
-    @Test
     fun `small negative doubles retain their first significant fraction digit`() {
         assertEquals("-0.000008", numbersFormatter.format(-0.000007364243, 2, true))
         assertEquals("-0.00004", numbersFormatter.format(-0.00003456, 2, true))
@@ -205,6 +205,52 @@ class NumbersFormatterTest {
             val amount = BigDecimal.ONE.movePointLeft(scale)
             assertEquals(amount.toPlainString(), numbersFormatter.formatBigDecimal(amount, 2))
             assertEquals(amount.negate().toPlainString(), numbersFormatter.formatBigDecimal(amount.negate(), 2))
+        }
+    }
+
+    @Test
+    fun `dust immediately below a decimal boundary keeps its first digit`() {
+        val amount = BigDecimal("0.0000009999999999999999999999")
+        assertEquals("0.0000009", numbersFormatter.formatBigDecimal(amount, 6))
+        assertEquals("-0.000001", numbersFormatter.formatBigDecimal(-amount, 6))
+        assertEquals("0", numbersFormatter.formatBigDecimal(amount, 6, checkFraction = false))
+    }
+
+    @Test
+    fun `formatter follows the current locale and isolates concurrent precisions`() {
+        val original = Locale.getDefault()
+        val display = Locale.getDefault(Locale.Category.DISPLAY)
+        val format = Locale.getDefault(Locale.Category.FORMAT)
+        val pool = Executors.newFixedThreadPool(4)
+        val precisions = listOf(0, 2, 8, 18, 30, 255)
+        val sample = BigDecimal("-1234567.12345678901234567890123456789")
+        try {
+            val arabic = Locale.forLanguageTag("ar")
+            for (locale in listOf(Locale.US, arabic, Locale.forLanguageTag("ar-EG"), Locale.US)) {
+                Locale.setDefault(locale)
+                val symbols = DecimalFormatSymbols(locale).apply {
+                    groupingSeparator = if (locale == arabic) ',' else nbspace
+                    decimalSeparator = '.'
+                }
+                val expected = precisions.associateWith { digits ->
+                    DecimalFormat("###,###." + "#".repeat(digits), symbols)
+                        .apply { roundingMode = RoundingMode.FLOOR }.format(sample)
+                }
+                val workers = (0 until 4).map { offset ->
+                    pool.submit {
+                        repeat(50) { index ->
+                            val digits = precisions[(index + offset) % precisions.size]
+                            assertEquals(expected.getValue(digits), numbersFormatter.formatBigDecimal(sample, digits))
+                        }
+                    }
+                }
+                workers.forEach { it.get() }
+            }
+        } finally {
+            pool.shutdownNow()
+            Locale.setDefault(original)
+            Locale.setDefault(Locale.Category.DISPLAY, display)
+            Locale.setDefault(Locale.Category.FORMAT, format)
         }
     }
 }

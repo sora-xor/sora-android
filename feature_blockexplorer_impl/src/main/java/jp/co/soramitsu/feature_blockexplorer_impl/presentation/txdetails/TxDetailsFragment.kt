@@ -22,12 +22,19 @@ package jp.co.soramitsu.feature_blockexplorer_impl.presentation.txdetails
 import android.os.Bundle
 import android.view.View
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.CircularProgressIndicator
+import androidx.compose.material.MaterialTheme
+import androidx.compose.material.Text
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraphBuilder
@@ -36,17 +43,25 @@ import androidx.navigation.compose.composable
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import jp.co.soramitsu.androidfoundation.fragment.CustomViewModelFactory
+import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.base.SoraBaseFragment
 import jp.co.soramitsu.common.base.theOnlyRoute
 import jp.co.soramitsu.common.domain.BottomBarController
 import jp.co.soramitsu.common.domain.DEFAULT_ICON_URI
 import jp.co.soramitsu.common.presentation.args.txHash
+import jp.co.soramitsu.common.presentation.compose.neon.BleachedButton
+import jp.co.soramitsu.common.presentation.compose.neon.FilledButton
 import jp.co.soramitsu.common.util.ShareUtil
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txdetails.TxDetailsDemeterStake
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txdetails.TxDetailsLiquidity
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txdetails.TxDetailsReferralOrTransferScreen
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txdetails.TxDetailsSwap
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txdetails.TxType
+import jp.co.soramitsu.ui_core.component.button.properties.Order
+import jp.co.soramitsu.ui_core.component.button.properties.Size
+import jp.co.soramitsu.ui_core.resources.Dimens
+import jp.co.soramitsu.ui_core.theme.customColors
+import jp.co.soramitsu.ui_core.theme.customTypography
 
 @AndroidEntryPoint
 class TxDetailsFragment : SoraBaseFragment<TxDetailsViewModel>() {
@@ -70,9 +85,38 @@ class TxDetailsFragment : SoraBaseFragment<TxDetailsViewModel>() {
         composable(
             route = theOnlyRoute,
         ) {
-            Column(modifier = Modifier.fillMaxSize().verticalScroll(scrollState)) {
-                val state = viewModel.txDetailsScreenState.collectAsStateWithLifecycle().value
+            val state = viewModel.txDetailsScreenState.collectAsStateWithLifecycle().value
+            Column(
+                modifier = Modifier.fillMaxSize().verticalScroll(scrollState),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = if (state.txType == null) Arrangement.Center else Arrangement.Top,
+            ) {
                 when (state.txType) {
+                    null -> {
+                        if (state.loading) {
+                            CircularProgressIndicator(color = MaterialTheme.customColors.accentPrimary)
+                        } else {
+                            Text(
+                                text = stringResource(R.string.activity_error_title),
+                                style = MaterialTheme.customTypography.paragraphM,
+                                color = MaterialTheme.customColors.fgSecondary,
+                            )
+                            FilledButton(
+                                modifier = Modifier.padding(top = Dimens.x2),
+                                text = stringResource(R.string.common_refresh),
+                                onClick = viewModel::refreshReceipt,
+                                size = Size.ExtraSmall,
+                                order = Order.SECONDARY,
+                            )
+                        }
+                        BleachedButton(
+                            modifier = Modifier.padding(top = Dimens.x2),
+                            text = stringResource(R.string.common_close),
+                            onClick = ::onBack,
+                            size = Size.ExtraSmall,
+                            order = Order.TERTIARY,
+                        )
+                    }
                     TxType.LIQUIDITY -> {
                         TxDetailsLiquidity(
                             modifier = Modifier

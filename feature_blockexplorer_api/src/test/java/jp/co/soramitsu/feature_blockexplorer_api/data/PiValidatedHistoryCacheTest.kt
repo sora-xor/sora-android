@@ -202,6 +202,48 @@ class PiValidatedHistoryCacheTest {
         assertNull(subject.readLast(ACCOUNT, 1))
     }
 
+    @Test
+    fun `the history of removed accounts is deleted and the others kept`() = runTest {
+        val directory = temporaryFolder.newFolder("removed-accounts")
+        val cache = cache(directory) { NOW }
+        val removed = "cnRemovedAccount"
+        for (account in listOf(ACCOUNT, removed)) {
+            val receipt = validation(listOf(historyElement().copy(address = account)), account, health(NOW))
+            cache.storeLast(account, 1, receipt)
+            cache.storeTransaction(account, TRANSACTION_HASH, receipt)
+        }
+
+        cache.retainAccounts(setOf(ACCOUNT, "cnWithoutHistory"))
+
+        assertEquals(2, directory.list().orEmpty().size)
+        assertNotNull(cache.readLast(ACCOUNT, 1))
+        assertNotNull(cache.readTransaction(ACCOUNT, TRANSACTION_HASH))
+        assertNull(cache.readLast(removed, 1))
+        cache.retainAccounts(emptySet())
+        assertEquals(0, directory.list().orEmpty().size)
+    }
+
+    @Test
+    fun `an answer that was still on its way when its account was removed is not saved`() = runTest {
+        var now = NOW
+        val directory = temporaryFolder.newFolder("late-answer")
+        val cache = cache(directory) { now }
+        val receipt = validation(listOf(historyElement()), ACCOUNT, health(NOW))
+
+        cache.retainAccounts(setOf("cnKeptAccount"))
+        cache.storeLast(ACCOUNT, 1, receipt)
+        cache.storeTransaction(ACCOUNT, TRANSACTION_HASH, receipt)
+        assertEquals(0, directory.list().orEmpty().size)
+
+        // The account is back on this phone: it was imported again, or this is a much later read.
+        now += AccountRemoval.LATE_ANSWER_MILLIS
+        cache.storeLast(ACCOUNT, 1, receipt)
+        assertNotNull(cache.readLast(ACCOUNT, 1))
+        cache.retainAccounts(setOf(ACCOUNT))
+        cache.storeTransaction(ACCOUNT, TRANSACTION_HASH, receipt)
+        assertNotNull(cache.readTransaction(ACCOUNT, TRANSACTION_HASH))
+    }
+
     private suspend fun validation(
         items: List<IndexerHistoryElement>,
         address: String,

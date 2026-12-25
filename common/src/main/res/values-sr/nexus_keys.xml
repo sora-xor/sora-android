@@ -1,0 +1,25 @@
+<resources>
+    <string name="nexus_key_title">Кључ за потписивање</string>
+    <string name="nexus_key_compare">Упореди кључеве</string>
+    <string name="nexus_key_active">У употреби</string>
+    <string name="nexus_key_unavailable">Недоступан</string>
+    <string name="nexus_key_checking">Провера ML-DSA кључева које Taira прихвата…</string>
+    <string name="nexus_key_admission">Неки ML-DSA кључеви нису доступни. Taira и њен чвор морају да прихвате кључ пре него што га можете користити.</string>
+    <string name="nexus_key_denied">Taira или њен чвор не прихвата овај кључ. Изаберите подржани кључ пре слања или примања.</string>
+    <string name="nexus_key_policy_failed">Није могуће проверити које ML-DSA кључеве Taira прихвата. Проверите везу и покушајте поново.</string>
+    <string name="nexus_key_use">Користи %1$s</string>
+    <string name="nexus_key_scope">Сваки кључ има своју адресу на мрежи %1$s. Након промене, средства и историја остају на старој адреси. Вратите се на претходни кључ да бисте их поново видели.</string>
+    <string name="nexus_key_restore">При враћању овог новчаника користите исту фразу за опоравак и изаберите исти тип кључа на овој мрежи.</string>
+    <string name="nexus_key_ed">Подразумевано за свакодневну употребу. Компактни потписи, QR кодови и IrohaConnect. Без постквантне заштите.</string>
+    <string name="nexus_key_secp">Компактни ECDSA потписи за апликације којима је потребна ова крива. Подржава QR кодове. Без IrohaConnect и постквантне заштите.</string>
+    <string name="nexus_key_ml65">Постквантни потписи са мање података од ML-DSA-87. Дугачке адресе ограничавају подршку у апликацијама.</string>
+    <string name="nexus_key_ml87">Виша категорија постквантне безбедности од ML-DSA-65. Највећи потписи и најдуже адресе.</string>
+    <string name="nexus_key_sizes">%1$,d-бајтни јавни кључ · %2$,d-бајтни потпис</string>
+    <string name="nexus_key_text_only">Ова адреса је предугачка за један QR код. Копирајте је као текст. IrohaConnect захтева Ed25519.</string>
+    <string name="nexus_key_show_full">Прикажи целу адресу</string>
+    <string name="nexus_key_hide_full">Скрати адресу</string>
+    <string name="nexus_key_pending">Сачекајте да се преноси на чекању на овој мрежи заврше пре промене кључа.</string>
+    <string name="nexus_key_legacy">Овај новчаник не може поново да направи тренутну адресу из стандардне фразе за опоравак. Да бисте задржали приступ, кључ мора остати исти.</string>
+    <string name="nexus_key_error">Провера нове адресе није успела. Проверите изабрани новчаник и покушајте поново.</string>
+    <string name="nexus_key_connect">IrohaConnect захтева Ed25519. Отворите ову мрежу у новчанику и промените њен кључ за потписивање на Ed25519 да бисте се повезали.</string>
+</resources>

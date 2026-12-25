@@ -86,8 +86,10 @@ object WalletRecoveryCapabilityGate {
 
     fun isLegacyReadOnly(): Boolean = mode == Mode.LEGACY_READ_ONLY
 
-    fun requiresWalletWriteGuards(): Boolean =
-        mode == Mode.RECOVERY_INSPECTED || mode == Mode.LEGACY_READ_ONLY
+    fun requiresWalletWriteGuards(): Boolean {
+        val mode = this.mode
+        return mode == Mode.RECOVERY_INSPECTED || mode == Mode.LEGACY_READ_ONLY
+    }
 
     fun isMigrationRetryAuthorized(): Boolean =
         mode == Mode.MIGRATION_RETRY_AUTHORIZED
@@ -95,6 +97,9 @@ object WalletRecoveryCapabilityGate {
     fun mayResumeWalletDeletion(): Boolean = mode == Mode.NORMAL
 
     fun requireDatabaseAccessAllowed() {
+        // A Room refresh can overlap the transition from authorized retry to normal.
+        // Comparing separate volatile reads can reject both allowed states.
+        val mode = this.mode
         check(
             mode == Mode.NORMAL ||
                 mode == Mode.RECOVERY_INSPECTED ||
@@ -108,6 +113,7 @@ object WalletRecoveryCapabilityGate {
     }
 
     fun requireMigrationWriteAllowed() {
+        val mode = this.mode
         check(
             mode == Mode.NORMAL || mode == Mode.MIGRATION_RETRY_AUTHORIZED
         ) { "WALLET_MIGRATION_RETRY_NOT_AUTHORIZED" }

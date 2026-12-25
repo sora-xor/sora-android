@@ -1,0 +1,25 @@
+<resources>
+    <string name="nexus_key_title">Clé de signature</string>
+    <string name="nexus_key_compare">Comparer les clés</string>
+    <string name="nexus_key_active">Utilisée</string>
+    <string name="nexus_key_unavailable">Indisponible</string>
+    <string name="nexus_key_checking">Vérification des clés ML-DSA acceptées par Taira…</string>
+    <string name="nexus_key_admission">Certaines clés ML-DSA sont indisponibles. Taira et son nœud doivent tous deux accepter la clé pour que vous puissiez l\'utiliser.</string>
+    <string name="nexus_key_denied">Taira ou son nœud n\'accepte pas cette clé. Choisissez une clé prise en charge avant d\'envoyer ou de recevoir.</string>
+    <string name="nexus_key_policy_failed">Impossible de vérifier les clés ML-DSA acceptées par Taira. Vérifiez votre connexion et réessayez.</string>
+    <string name="nexus_key_use">Utiliser %1$s</string>
+    <string name="nexus_key_scope">Chaque clé a sa propre adresse sur %1$s. Après un changement de clé, les fonds et l\'historique restent à l\'ancienne adresse. Revenez à l\'ancienne clé pour les revoir.</string>
+    <string name="nexus_key_restore">Pour restaurer ce portefeuille, utilisez la même phrase de récupération et sélectionnez le même type de clé sur ce réseau.</string>
+    <string name="nexus_key_ed">Option par défaut pour l\'usage quotidien. Signatures compactes, codes QR et IrohaConnect. Aucune protection post-quantique.</string>
+    <string name="nexus_key_secp">Signatures ECDSA compactes pour les applications qui exigent cette courbe. Prend en charge les codes QR. Ni IrohaConnect ni protection post-quantique.</string>
+    <string name="nexus_key_ml65">Signatures post-quantiques avec moins de données que ML-DSA-87. Les adresses longues limitent la compatibilité avec les applications.</string>
+    <string name="nexus_key_ml87">Catégorie de sécurité post-quantique supérieure à ML-DSA-65. Les signatures les plus grandes et les adresses les plus longues.</string>
+    <string name="nexus_key_sizes">Clé publique de %1$,d octets · signature de %2$,d octets</string>
+    <string name="nexus_key_text_only">Cette adresse est trop longue pour un seul code QR. Copiez-la sous forme de texte. IrohaConnect nécessite Ed25519.</string>
+    <string name="nexus_key_show_full">Afficher l\'adresse complète</string>
+    <string name="nexus_key_hide_full">Raccourcir l\'adresse</string>
+    <string name="nexus_key_pending">Attendez la fin des transferts en attente sur ce réseau avant de changer de clé.</string>
+    <string name="nexus_key_legacy">Ce portefeuille ne peut pas recréer l\'adresse actuelle à partir de la phrase de récupération standard. Pour conserver l\'accès, la clé ne doit pas changer.</string>
+    <string name="nexus_key_error">Impossible de vérifier la nouvelle adresse. Vérifiez le portefeuille sélectionné et réessayez.</string>
+    <string name="nexus_key_connect">IrohaConnect nécessite Ed25519. Ouvrez ce réseau dans votre portefeuille et passez sa clé de signature à Ed25519 pour vous connecter.</string>
+</resources>

@@ -93,6 +93,7 @@ class EncryptionUtil @JvmOverloads constructor(
         private const val GCM_IV_SIZE = 12
         private const val GCM_TAG_BITS = 128
         private const val AUTHENTICATED_ENVELOPE_PREFIX = "v2:"
+        private const val BOUND_PREFERENCE_PREFIX = "v3:"
         private const val AES_KEY_LENGTH = 256
         private const val DATABASE_NAME = "app.db"
         private const val MAX_PREFERENCES_INSPECTION_BYTES = 8 * 1_024 * 1_024L
@@ -276,8 +277,10 @@ class EncryptionUtil @JvmOverloads constructor(
             if (error.errno == OsConstants.ENOENT) false else throw error
         }
         try {
-            val file = exact ?: if (exists(backup)) backup else original
-            if (!exists(file)) return emptyMap()
+            // Both are looked at twice: a save renames the file to the backup, writes the new file
+            // and deletes the backup, so one save during the looks can hide it from any three.
+            val candidates = if (exact != null) listOf(exact) else listOf(backup, original, backup, original)
+            val file = candidates.firstOrNull { exists(it) } ?: return emptyMap()
             val descriptor = Os.open(file.path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW, 0)
             val bytes = FileInputStream(descriptor).use { input ->
                 val stat = Os.fstat(descriptor)
@@ -504,6 +507,37 @@ class EncryptionUtil @JvmOverloads constructor(
         keyPairGenerator.generateKeyPair()
     }
 
+    /** Exact preference name, including its address suffix. Never normalize or trim. */
+    private fun preferenceHeader(field: String): ByteArray {
+        val name = field.encodeToByteArray(throwOnInvalidSequence = true)
+        val prefix = BOUND_PREFERENCE_PREFIX.toByteArray(Charsets.US_ASCII)
+        return java.nio.ByteBuffer.allocate(prefix.size + 4 + name.size)
+            .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            .put(prefix).putInt(name.size).put(name).array()
+    }
+
+    fun encryptPreference(field: String, value: String): String {
+        if (value.isEmpty()) return ""
+        val key = getPreferenceAesKey().encoded
+        return try {
+            encryptAuthenticated(key, value, field)
+        } finally {
+            key.fill(0)
+        }
+    }
+
+    fun decryptPreference(field: String, stored: String): String {
+        // Released v2 and legacy cells remain readable, without rewriting them.
+        if (!stored.startsWith(BOUND_PREFERENCE_PREFIX)) return decrypt(stored)
+        val key = getPreferenceAesKey().encoded
+        return try {
+            decryptAuthenticated(key, stored.substring(BOUND_PREFERENCE_PREFIX.length), field)
+        } finally {
+            key.fill(0)
+        }
+    }
+
+    /** Unscoped v2 compatibility writer. Wallet preference writes use [encryptPreference]. */
     fun encrypt(cleartext: String?): String {
         if (cleartext.isNullOrEmpty()) return ""
 
@@ -517,7 +551,7 @@ class EncryptionUtil @JvmOverloads constructor(
 
     /**
      * Legacy helper retained for callers that provide their own key. New wallet records use
-     * authenticated envelopes through [encrypt].
+     * authenticated envelopes through [encryptPreference].
      */
     fun encrypt(key: ByteArray, cleartext: String): String {
         val clear = cleartext.toByteArray(Charsets.UTF_8)
@@ -564,7 +598,11 @@ class EncryptionUtil @JvmOverloads constructor(
         }
     }
 
-    private fun encryptAuthenticated(key: ByteArray, cleartext: String): String {
+    private fun encryptAuthenticated(
+        key: ByteArray,
+        cleartext: String,
+        field: String? = null,
+    ): String {
         try {
             val iv = ByteArray(GCM_IV_SIZE).also(secureRandom::nextBytes)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -573,7 +611,18 @@ class EncryptionUtil @JvmOverloads constructor(
                 SecretKeySpec(key, AES),
                 GCMParameterSpec(GCM_TAG_BITS, iv)
             )
-            val clear = cleartext.toByteArray(Charsets.UTF_8)
+            val header = field?.let(::preferenceHeader)
+            if (header != null) cipher.updateAAD(header)
+            val clear = if (header == null) {
+                cleartext.toByteArray(Charsets.UTF_8)
+            } else {
+                val encoded = cleartext.encodeToByteArray(throwOnInvalidSequence = true)
+                try {
+                    header + encoded
+                } finally {
+                    encoded.fill(0)
+                }
+            }
             val ciphertext = try {
                 cipher.doFinal(clear)
             } finally {
@@ -581,7 +630,8 @@ class EncryptionUtil @JvmOverloads constructor(
             }
             val envelope = iv + ciphertext
             return try {
-                AUTHENTICATED_ENVELOPE_PREFIX + Base64.toBase64String(envelope)
+                val prefix = if (header == null) AUTHENTICATED_ENVELOPE_PREFIX else BOUND_PREFERENCE_PREFIX
+                prefix + Base64.toBase64String(envelope)
             } finally {
                 ciphertext.fill(0)
                 envelope.fill(0)
@@ -592,7 +642,11 @@ class EncryptionUtil @JvmOverloads constructor(
         }
     }
 
-    private fun decryptAuthenticated(key: ByteArray, encodedEnvelope: String): String {
+    private fun decryptAuthenticated(
+        key: ByteArray,
+        encodedEnvelope: String,
+        field: String? = null,
+    ): String {
         try {
             val envelope = Base64.decode(encodedEnvelope)
             if (envelope.size <= GCM_IV_SIZE) {
@@ -604,6 +658,13 @@ class EncryptionUtil @JvmOverloads constructor(
                 SecretKeySpec(key, AES),
                 GCMParameterSpec(GCM_TAG_BITS, envelope.copyOfRange(0, GCM_IV_SIZE))
             )
+            val header = field?.let(::preferenceHeader)
+            if (header != null) {
+                if (Base64.toBase64String(envelope) != encodedEnvelope) {
+                    throw WalletDecryptionException("Non-canonical preference envelope")
+                }
+                cipher.updateAAD(header)
+            }
             val ciphertext = envelope.copyOfRange(GCM_IV_SIZE, envelope.size)
             val clear = try {
                 cipher.doFinal(ciphertext)
@@ -612,7 +673,14 @@ class EncryptionUtil @JvmOverloads constructor(
                 envelope.fill(0)
             }
             return try {
-                String(clear, Charsets.UTF_8)
+                if (header == null) {
+                    String(clear, Charsets.UTF_8)
+                } else {
+                    if (clear.size <= header.size || header.indices.any { clear[it] != header[it] }) {
+                        throw WalletDecryptionException("Preference identity does not match")
+                    }
+                    clear.decodeToString(startIndex = header.size, throwOnInvalidSequence = true)
+                }
             } finally {
                 clear.fill(0)
             }
@@ -769,11 +837,11 @@ class EncryptionUtil @JvmOverloads constructor(
         // SharedPreferences restores `.bak` over the main file on its next load,
         // so inspecting only the main XML could silently ignore recoverable
         // credentials and allow a replacement encryption key to be generated.
-        val authoritativePreferences = when {
-            dataStore.walletPathExists() -> dataStore
-            sharedPreferencesBackup.walletPathExists() -> sharedPreferencesBackup
-            else -> sharedPreferences
-        }
+        // DataStore is looked at again last, for a migration that finishes between the checks.
+        // Only when none of them exists is there nothing to inspect.
+        val authoritativePreferences =
+            listOf(dataStore, sharedPreferencesBackup, sharedPreferences, dataStore)
+                .firstOrNull { it.walletPathExists() } ?: return false
         return authoritativePreferences.containsWalletPreferenceMarker()
     }
 
@@ -785,8 +853,8 @@ class EncryptionUtil @JvmOverloads constructor(
             throw KeyMaterialUnavailableException("Wallet preferences cannot be inspected", error, transient = true)
     }
 
+    /** The file was seen just before: one that is gone when opened cannot be inspected, not empty. */
     private fun File.containsWalletPreferenceMarker(): Boolean {
-        if (!walletPathExists()) return false
         return try {
             val descriptor = Os.open(path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW, 0)
             FileInputStream(descriptor).use { input ->

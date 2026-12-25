@@ -32,13 +32,14 @@ import jp.co.soramitsu.common.account.WalletRecoveryCapabilityGate
 import jp.co.soramitsu.common.domain.ResponseCode
 import jp.co.soramitsu.common.domain.SigningKeyUnavailableException
 import jp.co.soramitsu.common.domain.SoraException
-import jp.co.soramitsu.common.logger.FirebaseWrapper
+import jp.co.soramitsu.common.logger.WalletDiagnostics
 import jp.co.soramitsu.common.util.Const
 import jp.co.soramitsu.common.util.CryptoAssistant
 import jp.co.soramitsu.common.util.KeyMaterialUnavailableException
 import jp.co.soramitsu.common.util.WalletStorageFailures
 import jp.co.soramitsu.common.util.WalletDecryptionException
 import jp.co.soramitsu.common.util.ext.didToAccountId
+import jp.co.soramitsu.common.util.ext.isPasswordSecure
 import jp.co.soramitsu.core_db.WalletUpgradeBackup
 import jp.co.soramitsu.common.util.json_decoder.JsonAccountsEncoder
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialField
@@ -261,9 +262,7 @@ class CredentialsRepositoryImpl constructor(
     }
 
     private suspend fun storedValues(address: String): Map<CredentialField, StoredCredential> =
-        CredentialField.entries.associateWith { field ->
-            credentialsPrefs.readStoredCredential(field, address)
-        }
+        credentialsPrefs.readStoredCredentials(address)
 
     /** What the values stored under [address] itself prove. Reads only. */
     private fun scopedVerdict(
@@ -347,9 +346,9 @@ class CredentialsRepositoryImpl constructor(
         }
         if (absent.isNotEmpty()) {
             credentialsPrefs.writeCredentialsIfAbsent(address, absent)
-            FirebaseWrapper.log(FirebaseWrapper.Breadcrumb.KEYS_CREATED)
+            WalletDiagnostics.log(WalletDiagnostics.Breadcrumb.KEYS_CREATED)
         } else {
-            FirebaseWrapper.log(FirebaseWrapper.Breadcrumb.RETAINED_KEYS_ADOPTED)
+            WalletDiagnostics.log(WalletDiagnostics.Breadcrumb.RETAINED_KEYS_ADOPTED)
         }
         // Read back: whatever is stored now must sign for this address.
         check(scopedVerdict(address, storedValues(address)).canSign) {
@@ -393,7 +392,7 @@ class CredentialsRepositoryImpl constructor(
                     else -> after.seed == BackupMatch.MATCHES
                 }
             ) { "WALLET_KEYS_READBACK_MISMATCH" }
-            FirebaseWrapper.log(FirebaseWrapper.Breadcrumb.RECOVERY_BACKUP_ADDED)
+            WalletDiagnostics.log(WalletDiagnostics.Breadcrumb.RECOVERY_BACKUP_ADDED)
             true
         }
 
@@ -458,7 +457,7 @@ class CredentialsRepositoryImpl constructor(
             check(scopedVerdict(address, storedValues(address)).canSign) {
                 "WALLET_KEYS_READBACK_MISMATCH"
             }
-            FirebaseWrapper.log(FirebaseWrapper.Breadcrumb.ACCOUNT_KEYS_REPAIRED)
+            WalletDiagnostics.log(WalletDiagnostics.Breadcrumb.ACCOUNT_KEYS_REPAIRED)
             SoraAccount(address, draft.accountName)
         }
 
@@ -506,6 +505,7 @@ class CredentialsRepositoryImpl constructor(
         }
 
     override suspend fun generateJsonForDraft(draft: WalletDraft, password: String): String {
+        require(password.isPasswordSecure()) { "JSON_EXPORT_PASSWORD" }
         val seed = draft.seedHex.fromHex()
         return try {
             jsonSeedEncoder.generate(
@@ -596,28 +596,37 @@ class CredentialsRepositoryImpl constructor(
      */
     private suspend fun backupVerdict(soraAccount: SoraAccount): StoredSecretsVerdict {
         val address = soraAccount.substrateAddress
-        val keyPair = try {
-            retrieveKeyPairOrNull(soraAccount)
-        } catch (_: WalletDecryptionException) {
-            null
-        }
+        val keyPair = readBackupKey(soraAccount)
         return try {
-            val signing = if (credentialsPrefs.isExplicitWatchOnly(address)) {
-                SigningKeyVerdict("WATCH_ONLY")
-            } else {
-                secretsJudge.judgeSigningKey(address, keyPair)
-            }
-            secretsJudge.judgeBackup(
-                address = address,
-                signing = signing,
-                keyPair = keyPair,
-                mnemonic = readBackupMaterial { retrieveMnemonic(soraAccount) },
-                storedSeed = readBackupMaterial { retrieveStoredSeed(soraAccount) },
-            )
+            judgeBackup(soraAccount, address, keyPair)
         } finally {
-            keyPair?.privateKey?.fill(0)
-            keyPair?.nonce?.fill(0)
+            keyPair?.let(::wipe)
         }
+    }
+
+    private suspend fun readBackupKey(soraAccount: SoraAccount): Sr25519Keypair? = try {
+        retrieveKeyPairOrNull(soraAccount)
+    } catch (_: WalletDecryptionException) {
+        null
+    }
+
+    private suspend fun judgeBackup(
+        soraAccount: SoraAccount,
+        address: String,
+        keyPair: Sr25519Keypair?,
+    ): StoredSecretsVerdict {
+        val signing = if (credentialsPrefs.isExplicitWatchOnly(address)) {
+            SigningKeyVerdict("WATCH_ONLY")
+        } else {
+            secretsJudge.judgeSigningKey(address, keyPair)
+        }
+        return secretsJudge.judgeBackup(
+            address = address,
+            signing = signing,
+            keyPair = keyPair,
+            mnemonic = readBackupMaterial { retrieveMnemonic(soraAccount) },
+            storedSeed = readBackupMaterial { retrieveStoredSeed(soraAccount) },
+        )
     }
 
     /**
@@ -691,14 +700,16 @@ class CredentialsRepositoryImpl constructor(
     }
 
     override suspend fun retrieveKeyPairOrNull(soraAccount: SoraAccount): Sr25519Keypair? {
-        credentialsPrefs.retrieveKeys(soraAccount.substrateAddress)?.let { return it }
-        val legacy = credentialsPrefs.retrieveKeys("") ?: return null
-        if (sora2AddressCodec.toSoraAddressOrNull(legacy.publicKey) == soraAccount.substrateAddress) {
-            return legacy
+        val address = soraAccount.substrateAddress
+        val stored = credentialsPrefs.readSigningKey(address) ?: return null
+        if (!stored.fromLegacy) return stored.keyPair
+        var accepted = false
+        try {
+            accepted = sora2AddressCodec.toSoraAddressOrNull(stored.keyPair.publicKey) == address
+            return if (accepted) stored.keyPair else null
+        } finally {
+            if (!accepted) wipe(stored.keyPair)
         }
-        legacy.privateKey.fill(0)
-        legacy.nonce.fill(0)
-        return null
     }
 
     override suspend fun retrieveKeyPair(soraAccount: SoraAccount): Sr25519Keypair =
@@ -744,7 +755,7 @@ class CredentialsRepositoryImpl constructor(
                 claimSignature = signature.toHexString(),
                 publicKey = keys.public.encoded.toHexString()
             )
-            FirebaseWrapper.log(FirebaseWrapper.Breadcrumb.LEGACY_CREDENTIALS_READ)
+            WalletDiagnostics.log(WalletDiagnostics.Breadcrumb.LEGACY_CREDENTIALS_READ)
             irohaCash[soraAccount.substrateAddress] = data
             return data
         }
@@ -761,7 +772,7 @@ class CredentialsRepositoryImpl constructor(
                 keyPair?.privateKey?.fill(0)
                 keyPair?.nonce?.fill(0)
             }
-            FirebaseWrapper.log(FirebaseWrapper.Breadcrumb.ADDRESS_RECREATED)
+            WalletDiagnostics.log(WalletDiagnostics.Breadcrumb.ADDRESS_RECREATED)
         }
         return address
     }
@@ -770,6 +781,7 @@ class CredentialsRepositoryImpl constructor(
         accounts: List<SoraAccount>,
         password: String,
     ): String = withContext(keyWorkDispatcher) {
+        require(password.isPasswordSecure()) { "JSON_EXPORT_PASSWORD" }
         // Recovery export is part of the installed wallet's safety boundary. Never let a missing,
         // stale, or compromised remote configuration rewrite the chain identity embedded in it.
         val localGenesis = Sora2RuntimeContract.SORA_MAINNET_GENESIS_HASH
@@ -804,16 +816,26 @@ class CredentialsRepositoryImpl constructor(
      * so an account without a matching phrase or seed exports all the same.
      */
     private suspend fun exportAccount(soraAccount: SoraAccount): JsonAccountsEncoder.ExportAccount {
-        val verdict = backupVerdict(soraAccount)
-        if (!verdict.canSign) {
-            throw SoraException.businessError(ResponseCode.ACCOUNT_KEYS_NOT_EXPORTABLE)
+        val address = soraAccount.substrateAddress
+        // Keep the exact key checked here. A second storage read could return a different key.
+        val keyPair = readBackupKey(soraAccount)
+            ?: throw SoraException.businessError(ResponseCode.ACCOUNT_KEYS_NOT_EXPORTABLE)
+        return try {
+            val verdict = judgeBackup(soraAccount, address, keyPair)
+            if (!verdict.canSign) {
+                throw SoraException.businessError(ResponseCode.ACCOUNT_KEYS_NOT_EXPORTABLE)
+            }
+            // On success generateJson owns the key and wipes it after encoding the whole batch.
+            JsonAccountsEncoder.ExportAccount(
+                keypair = keyPair,
+                seed = verdict.canonicalSeedHex?.fromHex() ?: ByteArray(0),
+                name = soraAccount.accountName,
+                address = address,
+            )
+        } catch (error: Throwable) {
+            wipe(keyPair)
+            throw error
         }
-        return JsonAccountsEncoder.ExportAccount(
-            keypair = retrieveKeyPair(soraAccount),
-            seed = verdict.canonicalSeedHex?.fromHex() ?: ByteArray(0),
-            name = soraAccount.accountName,
-            address = soraAccount.substrateAddress,
-        )
     }
 
     override fun convertPassphraseToSeed(mnemonic: String): String = derivePassphraseToSeed(mnemonic)

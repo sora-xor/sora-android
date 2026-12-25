@@ -25,7 +25,10 @@ import javax.inject.Singleton
 import jp.co.soramitsu.common.account.WalletMutationCoordinator
 import jp.co.soramitsu.common.account.WalletRecoveryCapabilityGate
 import jp.co.soramitsu.common.domain.DuplicateWaitingTransactionException
-import jp.co.soramitsu.common.logger.FirebaseWrapper
+import jp.co.soramitsu.common.domain.TransactionNodeRefusal
+import jp.co.soramitsu.common.hashi.HashiDryRun
+import jp.co.soramitsu.common.hashi.HashiDryRunResult
+import jp.co.soramitsu.common.logger.WalletDiagnostics
 import jp.co.soramitsu.core_db.AppDatabase
 import jp.co.soramitsu.core_db.WalletSigningGate
 import jp.co.soramitsu.sora.substrate.models.ExtrinsicSubmitStatus
@@ -101,6 +104,9 @@ internal fun requireExactSora2TransferFee(
     check(resolved == reviewedFee) { "SORA2_TRANSFER_FEE_CHANGED" }
     return resolved
 }
+
+/** Not a node's code: the node answered a trial of the call. Stored with the refusal for Activity. */
+private const val CALL_WOULD_FAIL_CODE = 1L
 
 @Singleton
 class ExtrinsicManager @Inject constructor(
@@ -368,6 +374,7 @@ class ExtrinsicManager @Inject constructor(
     private suspend fun submitGenericPreparedOnceUnlocked(
         prepared: PreparedExtrinsic,
         activity: Sora2SubmissionActivity? = null,
+        refuseFailingCall: Boolean = false,
         preTransportValidation: suspend () -> Unit = {},
     ): jp.co.soramitsu.core_db.model.Sora2PendingSubmissionLocal {
         val staged = pendingSubmissionCoordinator.stageBeforeTransport(prepared)
@@ -378,16 +385,30 @@ class ExtrinsicManager @Inject constructor(
                 pendingSubmissionCoordinator.recordActivity(staged, activity)
             }
         }
+        var failingCall: Sora2NodeRefusal? = null
         val expectedHash = requireGenericPreparedExtrinsicPreTransport(
             prepared = prepared,
             staged = staged,
-            preTransportValidation = preTransportValidation,
+            preTransportValidation = {
+                preTransportValidation()
+                if (refuseFailingCall) failingCall = callFailure(prepared)
+            },
         )
         val armed = try {
             pendingSubmissionCoordinator.armForTransport(staged)
         } catch (error: Throwable) {
             pendingSubmissionCoordinator.kickAfterUnknownBestEffort()
             throw submissionUnknown(expectedHash, error)
+        }
+        failingCall?.let { refusal ->
+            // The node applied the signed bytes and the call failed. They are never handed over,
+            // and from here on this is any other refusal by the node: shown, kept in Activity,
+            // and its row expires with the validity window.
+            pendingSubmissionCoordinator.kickAfterUnknownBestEffort()
+            presentationBestEffort {
+                pendingSubmissionCoordinator.recordNodeRefusal(armed, refusal)
+            }
+            throw ExtrinsicRefusedByNodeException(expectedHash, refusal, IllegalStateException("SORA2_CALL_WOULD_FAIL"))
         }
         val returnedHash = try {
             runtimeRpcClient.submitExtrinsicOnce(prepared.encoded)
@@ -412,6 +433,27 @@ class ExtrinsicManager @Inject constructor(
         } catch (error: Throwable) {
             pendingSubmissionCoordinator.kickAfterUnknownBestEffort()
             throw submissionUnknown(expectedHash, error)
+        }
+    }
+
+    /**
+     * Why the call would fail in the best block and cost its fee for nothing, or null. Only a
+     * definite failure of the call counts: without an answer, or when the transaction itself is
+     * what the node objects to, the submission goes on and the node decides as always.
+     */
+    private suspend fun callFailure(prepared: PreparedExtrinsic): Sora2NodeRefusal? {
+        val applied = try {
+            HashiDryRun.decode(
+                runtimeRpcClient.applyWithoutImporting(prepared.encoded),
+                prepared.signingRuntime.snapshot::moduleErrorName,
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            return null
+        }
+        return (applied as? HashiDryRunResult.DispatchFailed)?.let {
+            Sora2NodeRefusal(TransactionNodeRefusal.NOT_VALID, CALL_WOULD_FAIL_CODE, it.error)
         }
     }
 
@@ -457,7 +499,7 @@ class ExtrinsicManager @Inject constructor(
         try {
             withContext(NonCancellable) { block() }
         } catch (_: Exception) {
-            recordErrorClassBestEffort(FirebaseWrapper.PrivacySafeErrorClass.STATE_FAILURE)
+            recordErrorClassBestEffort(WalletDiagnostics.PrivacySafeErrorClass.STATE_FAILURE)
         }
     }
 
@@ -521,7 +563,7 @@ class ExtrinsicManager @Inject constructor(
         } catch (_: Throwable) {
             // A local history observer cannot change an authoritative finalized chain result.
             recordErrorClassBestEffort(
-                FirebaseWrapper.PrivacySafeErrorClass.STATE_FAILURE
+                WalletDiagnostics.PrivacySafeErrorClass.STATE_FAILURE
             )
         }
     }
@@ -535,7 +577,7 @@ class ExtrinsicManager @Inject constructor(
         if (error !is Sora2FinalityPendingException) {
             // A wait that simply has no final answer yet is the normal pending case, not an error.
             recordErrorClassBestEffort(
-                FirebaseWrapper.PrivacySafeErrorClass.EXTRINSIC_SUBMISSION
+                WalletDiagnostics.PrivacySafeErrorClass.EXTRINSIC_SUBMISSION
             )
         }
         return if (error is CancellationException) {
@@ -546,10 +588,10 @@ class ExtrinsicManager @Inject constructor(
     }
 
     private fun recordErrorClassBestEffort(
-        errorClass: FirebaseWrapper.PrivacySafeErrorClass,
+        errorClass: WalletDiagnostics.PrivacySafeErrorClass,
     ) {
         try {
-            FirebaseWrapper.recordErrorClass(errorClass)
+            WalletDiagnostics.recordErrorClass(errorClass)
         } catch (_: Throwable) {
             // Telemetry is never part of submission classification or a finalized result.
         }
@@ -561,6 +603,27 @@ class ExtrinsicManager @Inject constructor(
         useBatchAll: Boolean = false,
         activity: Sora2SubmissionActivity? = null,
         formExtrinsic: suspend ExtrinsicBuilder.() -> Unit,
+    ): ExtrinsicSubmitStatus = submitAndWatch(from, keypair, useBatchAll, activity, refuseFailingCall = false, formExtrinsic)
+
+    /**
+     * As [submitAndWatchExtrinsic], for a call the chain may refuse for a reason the wallet cannot
+     * see: the exact signed bytes are first applied by the node without being imported, and a call
+     * that would fail is not sent.
+     */
+    suspend fun submitUnlessCallFailsAndWatchExtrinsic(
+        from: String,
+        keypair: Sr25519Keypair,
+        activity: Sora2SubmissionActivity? = null,
+        formExtrinsic: suspend ExtrinsicBuilder.() -> Unit,
+    ): ExtrinsicSubmitStatus = submitAndWatch(from, keypair, useBatchAll = false, activity, refuseFailingCall = true, formExtrinsic)
+
+    private suspend fun submitAndWatch(
+        from: String,
+        keypair: Sr25519Keypair,
+        useBatchAll: Boolean,
+        activity: Sora2SubmissionActivity?,
+        refuseFailingCall: Boolean,
+        formExtrinsic: suspend ExtrinsicBuilder.() -> Unit,
     ): ExtrinsicSubmitStatus {
         val submitted = WalletMutationCoordinator.withLock {
             requireNoWaitingSameAction(from, activity)
@@ -570,7 +633,7 @@ class ExtrinsicManager @Inject constructor(
                 useBatchAll = useBatchAll,
                 formExtrinsic = formExtrinsic,
             )
-            submitGenericPreparedOnceUnlocked(prepared, activity)
+            submitGenericPreparedOnceUnlocked(prepared, activity, refuseFailingCall)
         }
         return awaitSubmittedTerminal(submitted)
     }

@@ -41,10 +41,9 @@ import jp.co.soramitsu.androidfoundation.resource.ResourceManager
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.account.AccountAvatarGenerator
 import jp.co.soramitsu.common.account.SoraAccount
-import jp.co.soramitsu.common.domain.InvitationHandler
 import jp.co.soramitsu.common.domain.ResponseCode
 import jp.co.soramitsu.common.domain.SoraException
-import jp.co.soramitsu.common.logger.FirebaseWrapper
+import jp.co.soramitsu.common.logger.WalletDiagnostics
 import jp.co.soramitsu.common.presentation.viewmodel.FailureNotice
 import jp.co.soramitsu.common.presentation.compose.components.initSmallTitle2
 import jp.co.soramitsu.common.presentation.compose.webview.WebViewState
@@ -87,7 +86,6 @@ private const val SHORT_ADDRESS_CHARS = 8
 
 @HiltViewModel
 class OnboardingViewModel @Inject constructor(
-    private val invitationHandler: InvitationHandler,
     private val multiaccountInteractor: MultiaccountInteractor,
     private val mainStarter: MainStarter,
     private val resourceManager: ResourceManager,
@@ -457,12 +455,14 @@ class OnboardingViewModel @Inject constructor(
                         pending.accountName,
                         pin,
                         screenLockConfirmed,
+                        expectedAddress = pending.expectedAddress,
                     )
                     pending.kind == ImportKind.SEED -> multiaccountInteractor.repairFromRawSeed(
                         pending.input,
                         pending.accountName,
                         pin,
                         screenLockConfirmed,
+                        expectedAddress = pending.expectedAddress,
                     )
                     else -> multiaccountInteractor.repairFromJson(
                         json = pending.input,
@@ -499,7 +499,7 @@ class OnboardingViewModel @Inject constructor(
                     // The error says what happened. Nothing more is claimed here: the import
                     // can be started again, and it reports each account as it then is.
                     closeRepairPrompt()
-                    onError(error)
+                    onError(if (pending.expectedAddress != null) asGoogleBackupError(error) else error)
                 }
             } catch (error: Throwable) {
                 closeRepairPrompt()
@@ -559,10 +559,6 @@ class OnboardingViewModel @Inject constructor(
         )
 
         viewModelScope.launch { refreshFoundWallets() }
-    }
-
-    fun startedWithInviteAction() {
-        invitationHandler.invitationApplied()
     }
 
     fun onTermsClicked(navController: NavController) {
@@ -781,7 +777,7 @@ class OnboardingViewModel @Inject constructor(
                             }
                         } else {
                             // Stores the keys and adds the account in one step.
-                            recoverSoraAccountMethod(input, accountName)
+                            recoverSoraAccountMethod(input, accountName, null)
                             mainStarter.start(context)
                         }
                     } catch (offer: WalletRepairAvailableException) {
@@ -948,7 +944,7 @@ class OnboardingViewModel @Inject constructor(
     }
 
     private fun reportCreateRefused(error: Throwable) {
-        FirebaseWrapper.recordException(error)
+        WalletDiagnostics.recordException(error)
         val message = if (FailureNotice.of(error) == FailureNotice.WALLET_READ_ONLY) {
             jp.co.soramitsu.common.R.string.create_account_unavailable_read_only
         } else {
@@ -1108,7 +1104,7 @@ class OnboardingViewModel @Inject constructor(
                 throw error
             } catch (error: Throwable) {
                 // Keep the draft for another attempt when persistence did not complete.
-                FirebaseWrapper.recordException(error)
+                WalletDiagnostics.recordException(error)
                 _passphraseConfirmationState.value =
                     _passphraseConfirmationState.value?.copy(confirmationStep = 0)
                 _returnToPassphraseEvent.trigger()
@@ -1306,12 +1302,19 @@ class OnboardingViewModel @Inject constructor(
             viewModelScope.launch {
                 state.selectedAccount?.let {
                     try {
-                        val decryptedBackupAccount = withContext(coroutineManager.io) {
-                            backupService.importBackupAccount(
-                                it.backupAccountMeta.address,
-                                state.passwordInput.value.text
-                            )
+                        // Keep the original lookup key for Drive. Only the validated SORA
+                        // identity can be used as the target of the import or a later repair.
+                        val fileAddress = it.backupAccountMeta.address
+                        val expectedAddress = multiaccountInteractor.backupAddressOrNull(fileAddress)
+                            ?: unreadableBackup()
+                        val backupPassword = state.passwordInput.value.text
+                        val backup = withContext(coroutineManager.io) {
+                            backupService.importBackupAccount(fileAddress, backupPassword)
                         }
+                        if (multiaccountInteractor.backupAddressOrNull(backup.address) != expectedAddress) {
+                            unreadableBackup()
+                        }
+                        val secret = backupSecret(backup, expectedAddress) ?: unreadableBackup()
 
                         val showImported: suspend () -> Unit = {
                             // Whether other backups remain is known before the success screen
@@ -1337,19 +1340,20 @@ class OnboardingViewModel @Inject constructor(
                                     .build()
                             )
                         }
-                        // Stores the keys and adds the account in one step.
-                        val backupPassword = state.passwordInput.value.text
                         try {
-                            recoverSoraAccountFromDecryptedBackupAccount(
-                                decryptedBackupAccount,
-                                backupPassword,
-                            )
+                            val restored = restoreBackup(secret, backup.name, backupPassword, expectedAddress)
+                            if (restored.substrateAddress != expectedAddress) unreadableBackup()
                         } catch (offer: WalletRepairAvailableException) {
-                            offerRepairFromBackup(
-                                offer,
-                                decryptedBackupAccount,
-                                backupPassword,
-                                showImported,
+                            if (offer.address != expectedAddress) unreadableBackup()
+                            // The offer belongs to this exact form, even when the backup holds several.
+                            offerRepair(
+                                offer = offer,
+                                input = secret.input,
+                                accountName = backup.name,
+                                kind = secret.kind,
+                                password = backupPassword,
+                                expectedAddress = expectedAddress,
+                                onRepaired = showImported,
                             )
                             return@let
                         }
@@ -1405,7 +1409,10 @@ class OnboardingViewModel @Inject constructor(
      */
     private class BackupSecret(val kind: ImportKind, val input: String)
 
-    private suspend fun backupSecret(backup: DecryptedBackupAccount): BackupSecret? {
+    private fun unreadableBackup(): Nothing =
+        throw SoraException.businessError(ResponseCode.GOOGLE_BACKUP_UNREADABLE)
+
+    private suspend fun backupSecret(backup: DecryptedBackupAccount, expectedAddress: String): BackupSecret? {
         val phrase = backup.mnemonicPhrase
             ?.takeIf { backup.backupAccountType.contains(BackupAccountType.PASSPHRASE) }
             ?.takeIf { multiaccountInteractor.isMnemonicValid(it) }
@@ -1416,65 +1423,31 @@ class OnboardingViewModel @Inject constructor(
             ?.takeIf { backup.backupAccountType.contains(BackupAccountType.JSON) }
             ?.takeIf { multiaccountInteractor.isJsonBackupValid(it) }
         // First choice: the form that restores exactly the account the backup names.
-        if (phrase != null && multiaccountInteractor.addressOfMnemonic(phrase) == backup.address) {
+        if (phrase != null && multiaccountInteractor.addressOfMnemonic(phrase) == expectedAddress) {
             return BackupSecret(ImportKind.PHRASE, phrase)
         }
-        if (seed != null && multiaccountInteractor.addressOfRawSeed(seed) == backup.address) {
+        if (seed != null && multiaccountInteractor.addressOfRawSeed(seed) == expectedAddress) {
             return BackupSecret(ImportKind.SEED, seed)
         }
-        if (json != null) return BackupSecret(ImportKind.JSON, json)
-        // A backup whose address is written another way: the order every release used.
-        return when {
-            phrase != null -> BackupSecret(ImportKind.PHRASE, phrase)
-            seed != null -> BackupSecret(ImportKind.SEED, seed)
-            else -> null
-        }
+        return json?.let { BackupSecret(ImportKind.JSON, it) }
     }
 
-    /** The JSON in a backup names its own account; anything else in the file is not imported. */
-    private fun expectedJsonAddress(backup: DecryptedBackupAccount): String? =
-        backup.address.takeIf { multiaccountInteractor.isAddressValid(it) }
-
-    /** The same choice of secret as [recoverSoraAccountFromDecryptedBackupAccount]. */
-    private suspend fun offerRepairFromBackup(
-        offer: WalletRepairAvailableException,
-        decryptedBackupAccount: DecryptedBackupAccount,
+    private suspend fun restoreBackup(
+        secret: BackupSecret,
+        accountName: String,
         backupPassword: String,
-        onRepaired: suspend () -> Unit,
-    ) {
-        val secret = backupSecret(decryptedBackupAccount)
-        offerRepair(
-            offer = offer,
-            input = secret?.input.orEmpty(),
-            accountName = decryptedBackupAccount.name,
-            kind = secret?.kind ?: ImportKind.PHRASE,
+        expectedAddress: String,
+    ): SoraAccount = when (secret.kind) {
+        ImportKind.PHRASE ->
+            multiaccountInteractor.importFromMnemonic(secret.input, accountName, expectedAddress)
+        ImportKind.SEED ->
+            multiaccountInteractor.importFromRawSeed(secret.input, accountName, expectedAddress)
+        ImportKind.JSON -> multiaccountInteractor.importFromJson(
+            json = secret.input,
             password = backupPassword,
-            expectedAddress = expectedJsonAddress(decryptedBackupAccount),
-            onRepaired = onRepaired,
-        )
-    }
-
-    private suspend fun recoverSoraAccountFromDecryptedBackupAccount(
-        decryptedBackupAccount: DecryptedBackupAccount,
-        backupPassword: String,
-    ): SoraAccount {
-        // A backup that holds no valid phrase, seed or JSON cannot restore anything: said in
-        // Google backup words, with the way forward, not as "Something went wrong".
-        val secret = backupSecret(decryptedBackupAccount)
-            ?: throw SoraException.businessError(ResponseCode.GOOGLE_BACKUP_UNREADABLE)
-        return when (secret.kind) {
-            ImportKind.PHRASE ->
-                multiaccountInteractor.importFromMnemonic(secret.input, decryptedBackupAccount.name)
-            ImportKind.SEED ->
-                multiaccountInteractor.importFromRawSeed(secret.input, decryptedBackupAccount.name)
-            // The JSON of a Google backup is encrypted with the backup password itself.
-            ImportKind.JSON -> multiaccountInteractor.importFromJson(
-                json = secret.input,
-                password = backupPassword,
-                accountName = decryptedBackupAccount.name,
-                expectedAddress = expectedJsonAddress(decryptedBackupAccount),
-            ).imported.single()
-        }
+            accountName = accountName,
+            expectedAddress = expectedAddress,
+        ).imported.singleOrNull() ?: unreadableBackup()
     }
 
     fun onImportFinished(context: Context) {
@@ -1597,12 +1570,13 @@ class OnboardingViewModel @Inject constructor(
     )
 
     private suspend fun googleBackups(): GoogleBackups {
-        val backups = backupService.getBackupAccounts()
-            .filter { multiaccountInteractor.isAddressValid(it.address) }
+        val backups = backupService.getBackupAccounts().mapNotNull { backup ->
+            multiaccountInteractor.backupAddressOrNull(backup.address)?.let { backup to it }
+        }
         if (backups.isEmpty()) return GoogleBackups(emptyList(), allUsableHere = false)
-        val restores = multiaccountInteractor.backupRestores(backups.map { it.address })
-        val restorable = backups.mapNotNull { backup ->
-            val restore = restores[backup.address] ?: return@mapNotNull null
+        val restores = multiaccountInteractor.backupRestores(backups.map { it.second })
+        val restorable = backups.mapNotNull { (backup, address) ->
+            val restore = restores[address] ?: return@mapNotNull null
             val readOnly = restore == MultiaccountInteractor.BackupRestore.REPAIRS_READ_ONLY_ACCOUNT
             BackupAccountMetaWithIcon(
                 backupAccountMeta = backup,

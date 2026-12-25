@@ -86,6 +86,9 @@ class ClaimDemeterViewModel @AssistedInject constructor(
     val state = _state.asStateFlow()
 
     private var networkFee: BigDecimal = BigDecimal.ZERO
+
+    /** The reward on screen, which is what a claim is recorded with. */
+    private var reward: BigDecimal = claimAmount
     private var ids = StringTriple(token1Id, token2Id, token3Id)
 
     /**
@@ -141,15 +144,17 @@ class ClaimDemeterViewModel @AssistedInject constructor(
         run {
             val feeToken = walletInteractor.getFeeToken()
             networkFee = demeterFarmingInteractor.calcClaimDemeterRewards(ids)
-            val xorBalance = assetsInteractor.getXorBalance(feeToken.precision).transferable
+            // Only what can be spent is used here (the fee check), not the parts a shown balance needs.
+            val xorBalance = assetsInteractor.getXorBalance(feeToken.precision, forDisplay = false).transferable
 
             demeterFarmingInteractor.getFarmedPool(ids)?.let { farmPool ->
+                reward = farmPool.amountReward
                 _state.value = _state.value.copy(
                     tokenIcon = farmPool.tokenReward.iconUri(),
                     amountTitle = "${
                         numbersFormatter.formatBigDecimal(farmPool.amountReward, 3)
                     } ${farmPool.tokenReward.symbol}",
-                    fiatAmountTitle = farmPool.tokenReward.printFiat(farmPool.amount, numbersFormatter),
+                    fiatAmountTitle = farmPool.tokenReward.printFiat(farmPool.amountReward, numbersFormatter),
                     networkFeeText = "$networkFee ${feeToken.symbol}",
                     isButtonActive = xorBalance >= networkFee,
                     isLoading = false
@@ -192,7 +197,7 @@ class ClaimDemeterViewModel @AssistedInject constructor(
         try {
             outcome = demeterFarmingInteractor.claimDemeterRewards(
                 ids = ids,
-                amount = claimAmount,
+                amount = reward,
                 networkFee = networkFee,
                 confirmedDuplicate = confirmedDuplicate,
             )

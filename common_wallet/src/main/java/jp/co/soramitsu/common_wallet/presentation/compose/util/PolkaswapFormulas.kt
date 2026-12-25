@@ -20,6 +20,7 @@ limitations under the License.
 package jp.co.soramitsu.common_wallet.presentation.compose.util
 
 import java.math.BigDecimal
+import java.math.BigInteger
 import jp.co.soramitsu.androidfoundation.format.Big100
 import jp.co.soramitsu.androidfoundation.format.divideBy
 import jp.co.soramitsu.androidfoundation.format.equalTo
@@ -88,7 +89,39 @@ object PolkaswapFormulas {
         amount: BigDecimal,
         slippageTolerance: Double,
     ): BigDecimal {
-        return amount.minus(amount.multiply(BigDecimal.valueOf(slippageTolerance / 100)))
+        // Preserve the entered percentage before shifting to a fraction.
+        // Dividing as a Double first can move a whole-unit minimum.
+        val rate = BigDecimal.valueOf(slippageTolerance).movePointLeft(2)
+        return amount.subtract(amount.multiply(rate))
+    }
+
+    /** Return the reviewed decimal only when its on-chain minimum is representable. */
+    fun poolMinimum(
+        amount: BigDecimal,
+        slippageTolerance: Double,
+        precision: Int,
+    ): BigDecimal? {
+        if (!slippageTolerance.isFinite() || slippageTolerance !in 0.01..10.0) return null
+        if (BigDecimal.valueOf(slippageTolerance).stripTrailingZeros().scale() > 2) return null
+        if (poolUnits(amount, precision) == null) return null
+        val minimum = calculateMinAmount(amount, slippageTolerance)
+        return minimum.takeIf { poolUnits(it, precision) != null }
+    }
+
+    /** Pool minima round down once, at the precision of the corresponding token. */
+    fun poolUnits(amount: BigDecimal, precision: Int): BigInteger? {
+        if (precision !in 0..255 || amount.signum() <= 0) return null
+        // Avoid expanding a malformed exponent or allocating an unbounded integer.
+        val digits = amount.precision().toLong() - amount.scale() + precision
+        if (digits !in 1L..39L) return null
+        val units = amount.movePointRight(precision).toBigInteger()
+        return units.takeIf { it.signum() > 0 && it.bitLength() <= 128 }
+    }
+
+    /** The full supply or burn must survive conversion without any truncation. */
+    fun poolExactUnits(amount: BigDecimal, precision: Int): BigInteger? {
+        val units = poolUnits(amount, precision) ?: return null
+        return units.takeIf { BigDecimal(it, precision).compareTo(amount) == 0 }
     }
 
     fun calculateTokenPerTokenRate(
@@ -96,18 +129,6 @@ object PolkaswapFormulas {
         amount2: BigDecimal,
     ): BigDecimal {
         return amount1.safeDivide(amount2)
-    }
-
-    fun calculateMarkerAssetDesired(
-        fromAmount: BigDecimal,
-        firstReserves: BigDecimal,
-        totalIssuance: BigDecimal,
-    ): BigDecimal = fromAmount.safeDivide(firstReserves).multiply(totalIssuance)
-
-    fun calculateStrategicBonusAPY(
-        strategicBonusApy: Double?
-    ): Double? {
-        return strategicBonusApy?.times(100)
     }
 
     fun calculateAmountByPercentage(

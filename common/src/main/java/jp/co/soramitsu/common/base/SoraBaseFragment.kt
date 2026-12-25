@@ -27,6 +27,7 @@ import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.addCallback
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,7 +37,6 @@ import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Scaffold
 import androidx.compose.material.SnackbarResult
 import androidx.compose.material.rememberScaffoldState
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
@@ -46,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.fragment.app.Fragment
@@ -65,6 +66,7 @@ import jp.co.soramitsu.common.domain.DarkThemeManager
 import jp.co.soramitsu.common.presentation.compose.components.AlertDialogContent
 import jp.co.soramitsu.common.presentation.compose.components.ConfirmDialogContent
 import jp.co.soramitsu.common.presentation.compose.components.Toolbar
+import jp.co.soramitsu.common.presentation.compose.components.transactionCanvas
 import jp.co.soramitsu.common.presentation.compose.neon.NeonBackground
 import jp.co.soramitsu.common.presentation.compose.neon.safemode.SelectedAccountSigningHost
 import jp.co.soramitsu.common.presentation.compose.theme.SoraAppTheme
@@ -72,6 +74,8 @@ import jp.co.soramitsu.common.presentation.viewmodel.BaseViewModel
 import jp.co.soramitsu.common.util.AppStoreListing
 import jp.co.soramitsu.common.util.BuildUtils
 import jp.co.soramitsu.common.util.DebounceClickHandler
+import jp.co.soramitsu.ui_core.lit.HeaderMarginsCanvas
+import jp.co.soramitsu.ui_core.lit.litContentWidth
 import jp.co.soramitsu.ui_core.theme.customColors
 import kotlinx.coroutines.launch
 
@@ -233,8 +237,17 @@ abstract class SoraBaseFragment<T : BaseViewModel> : Fragment() {
                     }
 
                     Box(Modifier.fillMaxSize()) {
-                        NeonBackground(safe = useSafeAurora)
+                        if (plainBackground) {
+                            Box(Modifier.fillMaxSize().background(MaterialTheme.transactionCanvas))
+                        } else {
+                            NeonBackground()
+                        }
+                        // The wallet home's rings go on to both sides of the column.
+                        HeaderMarginsCanvas(Modifier.fillMaxSize(), of = LocalView.current)
+                        // The page fills the window; the screen itself is one column of readable width in the
+                        // middle of it (ui-core's LitLayout), toolbar and all.
                         Scaffold(
+                            modifier = Modifier.litContentWidth(),
                             scaffoldState = scaffoldState,
                             backgroundColor = Color.Transparent,
                             topBar = {
@@ -247,6 +260,7 @@ abstract class SoraBaseFragment<T : BaseViewModel> : Fragment() {
                                     onActionClick = viewModel::onAction,
                                     onMenuItemClick = viewModel::onMenuItem,
                                     onSearch = viewModel::onToolbarSearch,
+                                    onSearchOpenChange = viewModel::onToolbarSearchOpenChange,
                                 )
                             }
                         ) { padding ->
@@ -279,8 +293,7 @@ abstract class SoraBaseFragment<T : BaseViewModel> : Fragment() {
         }
     }
 
-    @Composable
-    open fun backgroundColorComposable() = MaterialTheme.customColors.bgPage
+    protected open val plainBackground: Boolean = false
 
     open fun backgroundColor() = R.attr.baseBackground
 
@@ -293,8 +306,6 @@ abstract class SoraBaseFragment<T : BaseViewModel> : Fragment() {
     open fun onNavClicked() {
         viewModel.onNavIcon()
     }
-
-    protected open val useSafeAurora: Boolean = false
 
     abstract fun NavGraphBuilder.content(scrollState: ScrollState, navController: NavHostController)
 

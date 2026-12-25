@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="send_status_preparing">Hazırlanıyor</string>
+    <string name="send_status_signing">İmzalanıyor</string>
+    <string name="send_status_sending">Gönderiliyor</string>
+    <string name="send_status_confirming">Onaylanıyor</string>
+    <string name="send_status_checking">Hâlâ kontrol ediliyor</string>
+    <string name="send_status_expired">Süresi doldu</string>
+    <string name="send_status_details">Ayrıntılar</string>
+    <string name="send_status_seconds">%1$s sn</string>
+</resources>

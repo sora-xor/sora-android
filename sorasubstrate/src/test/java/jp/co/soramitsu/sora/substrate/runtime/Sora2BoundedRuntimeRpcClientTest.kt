@@ -550,6 +550,28 @@ class Sora2BoundedRuntimeRpcClientTest {
         }
 
     @Test
+    fun `signed bytes are applied without being imported through a call public nodes answer`() = runTest {
+        val transport = ScriptedTransport(
+            result(1, "\"0x0000\""),
+            result(2, "\"0x000\""),
+            result(3, "7"),
+        )
+        val client = Sora2BoundedRuntimeRpcClient(transport = transport, gson = gson)
+
+        assertEquals("0x0000", client.applyWithoutImporting("0x0102"))
+        assertEquals(
+            "SORA2_DRY_RUN_RESULT_INVALID",
+            captureFailure { client.applyWithoutImporting("0x0102") }.message,
+        )
+        captureFailure { client.applyWithoutImporting("0x0102") }
+        assertEquals(
+            "SORA2_DRY_RUN_EXTRINSIC_INVALID",
+            captureFailure { client.applyWithoutImporting("0x012") }.message,
+        )
+        assertRequest(transport.requests[0], 1, "state_call", "[\"BlockBuilder_apply_extrinsic\",\"0x0102\"]")
+    }
+
+    @Test
     fun `a single endpoint returns a discarded-state answer unchanged`() = runTest {
         // With one endpoint there is nowhere else to ask. The two-endpoint rules, including the
         // archive read after this answer, are covered by Sora2RuntimeRpcFailoverTest.

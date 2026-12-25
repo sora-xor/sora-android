@@ -28,6 +28,7 @@ import jp.co.soramitsu.common.util.mapBalance
 import jp.co.soramitsu.core_db.AppDatabase
 import jp.co.soramitsu.feature_blockexplorer_api.data.BlockExplorerManager
 import jp.co.soramitsu.feature_referral_api.data.ReferralRepository
+import jp.co.soramitsu.feature_referral_impl.domain.referralUnits
 import jp.co.soramitsu.feature_referral_api.data.ReferralReward
 import jp.co.soramitsu.sora.substrate.models.ExtrinsicSubmitStatus
 import jp.co.soramitsu.sora.substrate.runtime.Pallete
@@ -95,6 +96,20 @@ class ReferralRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun calcUnbondFee(
+        from: String,
+        token: Token,
+    ): BigDecimal? {
+        val fee = extrinsicManager.calcFee(
+            from = from,
+        ) {
+            referralUnbond(BigInteger.ONE)
+        }
+        return fee?.let {
+            mapBalance(it, token.precision)
+        }
+    }
+
     override suspend fun observeUnbond(
         keypair: Sr25519Keypair,
         from: String,
@@ -103,7 +118,8 @@ class ReferralRepositoryImpl @Inject constructor(
         fee: BigDecimal,
         activity: Sora2SubmissionActivity?,
     ): ExtrinsicSubmitStatus {
-        val mapped = mapBalance(amount, token.precision)
+        val mapped = requireNotNull(referralUnits(amount, token.precision))
+        require(mapped.signum() > 0)
         return extrinsicManager.submitAndWaitExtrinsic(
             from = from,
             keypair = keypair,
@@ -122,7 +138,8 @@ class ReferralRepositoryImpl @Inject constructor(
         fee: BigDecimal,
         activity: Sora2SubmissionActivity?,
     ): ExtrinsicSubmitStatus {
-        val mapped = mapBalance(amount, token.precision)
+        val mapped = requireNotNull(referralUnits(amount, token.precision))
+        require(mapped.signum() > 0)
         return extrinsicManager.submitAndWaitExtrinsic(
             from = from,
             keypair = keypair,

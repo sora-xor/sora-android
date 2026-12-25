@@ -45,6 +45,7 @@ import jp.co.soramitsu.feature_blockexplorer_api.presentation.txdetails.BasicTxD
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txdetails.BasicTxDetailsState
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txdetails.TxDetailsScreenState
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txdetails.TxType
+import jp.co.soramitsu.feature_blockexplorer_api.presentation.txdetails.emptyTxDetailsState
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.DemeterType
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.Transaction
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.TransactionBase
@@ -56,10 +57,12 @@ import jp.co.soramitsu.feature_wallet_api.launcher.WalletRouter
 import jp.co.soramitsu.test_data.TestAccounts
 import jp.co.soramitsu.test_data.TestTokens
 import junit.framework.TestCase.assertEquals
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -191,6 +194,7 @@ class TxDetailsViewModelTest {
     @Before
     fun setUp() = runTest {
         coEvery { assetsInteractor.getCurSoraAccount() } returns TestAccounts.soraAccount
+        every { assetsInteractor.flowCurSoraAccount() } returns flowOf(TestAccounts.soraAccount)
         coEvery { walletInteractor.getFeeToken() } returns TestTokens.xorToken
         coEvery { router.popBackStackFragment() } returns Unit
     }
@@ -367,7 +371,7 @@ class TxDetailsViewModelTest {
                     date,
                     TestTokens.xorToken.printBalance(base.fee, nf),
                     TestTokens.xorToken.printFiat(base.fee, nf),
-                    R.drawable.ic_refresh_24,
+                    R.drawable.ic_polkaswap_40,
                     "swapped",
                     explorerUrl = explorerUrl(base.txHash)
                 ),
@@ -841,6 +845,118 @@ class TxDetailsViewModelTest {
     ) {
         initTestData(tx, localTransactions)
         viewModel.onScreenResumed()
+    }
+
+    @Test
+    fun `an older journal read cannot turn a finalized receipt back into pending`() = runTest {
+        every { resourceManager.getString(any()) } answers { "text-${firstArg<Int>()}" }
+        coEvery { transactionHistoryHandler.checkWaitingTransaction(txHash) } returns Unit
+        val journal = MutableSharedFlow<Boolean>()
+        openPage(waitingSwap, journal)
+        advanceTimeBy(100)
+        val delayed = CompletableDeferred<Transaction>()
+        coEvery { transactionHistoryHandler.getTransaction(txHash) } coAnswers { delayed.await() }
+        journal.emit(true)
+        advanceTimeBy(100)
+        viewModel.onScreenPaused()
+        coEvery { transactionHistoryHandler.getTransaction(txHash) } returns
+            swapWith(TransactionStatus.COMMITTED, null)
+        viewModel.onScreenResumed()
+        advanceTimeBy(100)
+        assertEquals(TransactionStatus.COMMITTED, shownStatus())
+        delayed.complete(waitingSwap)
+        advanceTimeBy(7_000)
+        assertEquals(TransactionStatus.COMMITTED, shownStatus())
+        coVerify(exactly = 0) { transactionHistoryHandler.checkWaitingTransaction(txHash) }
+    }
+
+    @Test
+    fun `a failed read on return still follows a waiting transaction`() = runTest {
+        every { resourceManager.getString(any()) } answers { "text-${firstArg<Int>()}" }
+        coEvery { transactionHistoryHandler.checkWaitingTransaction(txHash) } returns Unit
+        openPage(waitingSwap, MutableSharedFlow())
+        advanceTimeBy(100)
+        viewModel.onScreenPaused()
+        coEvery { transactionHistoryHandler.getTransaction(txHash) } throws IllegalStateException("busy")
+        viewModel.onScreenResumed()
+        advanceTimeBy(7_000)
+        assertEquals(TransactionStatus.PENDING, shownStatus())
+        coVerify(exactly = 1) { transactionHistoryHandler.checkWaitingTransaction(txHash) }
+    }
+
+    @Test
+    fun `a missing receipt has no transaction type to present as confirmed`() = runTest {
+        val journal = MutableSharedFlow<Boolean>()
+        openPage(swapWith(TransactionStatus.COMMITTED, null), journal)
+        advanceTimeBy(100)
+        coEvery { transactionHistoryHandler.getTransaction(txHash) } returns null
+        journal.emit(true)
+        advanceTimeBy(100)
+        assertEquals(null, viewModel.txDetailsScreenState.value.txType)
+    }
+
+    @Test
+    fun `a receipt read spanning a wallet change cannot show the old sender`() = runTest {
+        every { resourceManager.getString(any()) } answers { "text-${firstArg<Int>()}" }
+        coEvery { transactionHistoryHandler.checkWaitingTransaction(txHash) } returns Unit
+        val journal = MutableSharedFlow<Boolean>()
+        openPage(waitingSwap, journal)
+        advanceTimeBy(100)
+        val delayed = CompletableDeferred<Transaction>()
+        coEvery { transactionHistoryHandler.getTransaction(txHash) } coAnswers { delayed.await() }
+        journal.emit(true)
+        advanceTimeBy(100)
+        coEvery { assetsInteractor.getCurSoraAccount() } returns TestAccounts.soraAccount2
+        delayed.complete(waitingSwap)
+        advanceTimeBy(7_000)
+        assertEquals(
+            emptyTxDetailsState,
+            viewModel.txDetailsScreenState.value,
+        )
+        coVerify(exactly = 0) { transactionHistoryHandler.checkWaitingTransaction(txHash) }
+    }
+
+    @Test
+    fun `retrying a missing receipt shows loading then the recovered status`() = runTest {
+        val journal = MutableSharedFlow<Boolean>()
+        openPage(swapWith(TransactionStatus.COMMITTED, null), journal)
+        advanceTimeBy(100)
+        coEvery { transactionHistoryHandler.getTransaction(txHash) } returns null
+        journal.emit(true)
+        advanceTimeBy(100)
+        assertEquals(emptyTxDetailsState, viewModel.txDetailsScreenState.value)
+
+        val recovered = CompletableDeferred<Transaction>()
+        coEvery { transactionHistoryHandler.getTransaction(txHash) } coAnswers { recovered.await() }
+        viewModel.refreshReceipt()
+        advanceTimeBy(100)
+        assertEquals(emptyTxDetailsState.copy(loading = true), viewModel.txDetailsScreenState.value)
+        recovered.complete(swapWith(TransactionStatus.REJECTED, null))
+        advanceTimeBy(100)
+        assertEquals(TransactionStatus.REJECTED, shownStatus())
+        assertEquals(TxType.SWAP, viewModel.txDetailsScreenState.value.txType)
+    }
+
+    @Test
+    fun `changing wallets hides the previous receipt without waiting for a journal event`() = runTest {
+        val accounts = MutableStateFlow(TestAccounts.soraAccount)
+        every { assetsInteractor.flowCurSoraAccount() } returns accounts
+        coEvery { assetsInteractor.getCurSoraAccount() } coAnswers { accounts.value }
+        every { resourceManager.getString(any()) } answers { "text-${firstArg<Int>()}" }
+        coEvery { transactionHistoryHandler.checkWaitingTransaction(txHash) } returns Unit
+        openPage(waitingSwap, MutableSharedFlow())
+        advanceTimeBy(100)
+        assertEquals(TransactionStatus.PENDING, shownStatus())
+
+        val read = CompletableDeferred<Transaction?>()
+        coEvery { transactionHistoryHandler.getTransaction(txHash) } coAnswers { read.await() }
+        accounts.value = TestAccounts.soraAccount2
+        advanceTimeBy(7_000)
+        assertEquals(emptyTxDetailsState.copy(loading = true), viewModel.txDetailsScreenState.value)
+        coVerify(exactly = 0) { transactionHistoryHandler.checkWaitingTransaction(txHash) }
+        read.complete(null)
+        advanceTimeBy(100)
+        assertEquals(emptyTxDetailsState, viewModel.txDetailsScreenState.value)
     }
 
     @Test

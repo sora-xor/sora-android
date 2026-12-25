@@ -38,7 +38,10 @@ import jp.co.soramitsu.feature_assets_api.domain.AssetsInteractor
 import jp.co.soramitsu.feature_assets_api.presentation.AssetsRouter
 import jp.co.soramitsu.feature_assets_api.presentation.TransactionScreen
 import jp.co.soramitsu.feature_main_api.launcher.MainRouter
+import jp.co.soramitsu.feature_referral_impl.domain.ReferralAmount
 import jp.co.soramitsu.feature_referral_impl.domain.ReferralInteractor
+import jp.co.soramitsu.feature_referral_impl.domain.ReferralReviewChanged
+import jp.co.soramitsu.feature_referral_impl.domain.ReferralTarget
 import jp.co.soramitsu.feature_referral_impl.domain.model.Referral
 import jp.co.soramitsu.feature_wallet_api.domain.interfaces.WalletInteractor
 import jp.co.soramitsu.sora.substrate.runtime.SubstrateOptionsProvider
@@ -129,7 +132,9 @@ class ReferralViewModelTest {
     fun setUp() = runTest {
         whenever(walletInteractor.getFeeToken()).thenReturn(xorToken)
         whenever(interactor.getInvitationLink()).thenReturn("polkaswap/link")
+        whenever(interactor.selectedAddress()).thenReturn("owner")
         whenever(interactor.calcBondFee()).thenReturn(BigDecimal("0.07"))
+        whenever(interactor.calcUnbondFee()).thenReturn(BigDecimal("0.04"))
         whenever(assetsInteractor.subscribeAssetOfCurAccount(SubstrateOptionsProvider.feeAssetId)).thenReturn(
             assetFlow
         )
@@ -205,11 +210,12 @@ class ReferralViewModelTest {
         assertNull(state.common.referrer)
         var navEvent = referralViewModel.navToStart.getOrAwaitValue()
         assertEquals(ReferralFeatureRoutes.WELCOME_PAGE, navEvent)
-        whenever(interactor.isLinkOrAddressOk("")).thenReturn(false to "")
         referralViewModel.openReferrerInput()
+        referralViewModel.setCurDestination(ReferralFeatureRoutes.REFERRER_INPUT)
         advanceUntilIdle()
         assertEquals(false, referralViewModel.referralScreenState.value.common.activate)
         assertEquals(false, referralViewModel.referralScreenState.value.common.progress)
+        verify(interactor, never()).isLinkOrAddressOk("")
         whenever(interactor.isLinkOrAddressOk("cnVko")).thenReturn(true to "cnVko")
         referralViewModel.onReferrerInputChange(TextFieldValue("cnVko"))
         advanceUntilIdle()
@@ -218,7 +224,7 @@ class ReferralViewModelTest {
             "cnVko",
             referralViewModel.referralScreenState.value.referrerInputState.value.text
         )
-        whenever(interactor.observeSetReferrer("cnVko", false))
+        whenever(interactor.observeSetReferrer(ReferralTarget("owner", "cnVko"), false))
             .thenReturn(TransactionOutcome.Confirmed(txHash, "0xblock"))
         referralViewModel.onActivateLinkClick()
         advanceUntilIdle()
@@ -235,8 +241,8 @@ class ReferralViewModelTest {
         advanceUntilIdle()
         referrerBalanceFlowEmit(BigDecimal.ZERO)
         advanceUntilIdle()
-        whenever(interactor.isLinkOrAddressOk("")).thenReturn(false to "")
         referralViewModel.openReferrerInput()
+        referralViewModel.setCurDestination(ReferralFeatureRoutes.REFERRER_INPUT)
         advanceUntilIdle()
         whenever(interactor.isLinkOrAddressOk(link)).thenReturn(true to link)
         referralViewModel.onReferrerInputChange(TextFieldValue(link))
@@ -251,7 +257,7 @@ class ReferralViewModelTest {
         stubOutcomeTexts()
         whenever(resourceManager.getString(R.string.tx_outcome_not_sent_account_unavailable))
             .thenReturn("account unavailable")
-        whenever(interactor.observeSetReferrer("cnVko"))
+        whenever(interactor.observeSetReferrer(ReferralTarget("owner", "cnVko")))
             .thenThrow(IllegalStateException("SIGNING_WALLET_UNAVAILABLE"))
 
         referralViewModel.onActivateLinkClick()
@@ -268,12 +274,7 @@ class ReferralViewModelTest {
 
     @Test
     fun `a Bond that fails for any other reason also says so and gives the button back`() = runTest {
-        whenever(interactor.getReferrals()).thenReturn(emptyFlow())
-        whenever(interactor.observeReferrals()).thenReturn(emptyFlow())
-        setupViewModel()
-        advanceUntilIdle()
-        referrerBalanceFlowEmit(BigDecimal.ZERO)
-        advanceUntilIdle()
+        openFundedEditor()
         stubOutcomeTexts()
         whenever(resourceManager.getString(R.string.tx_outcome_not_sent_generic)).thenReturn("nothing sent")
         whenever(interactor.observeBond(any(), eq(false))).thenThrow(IllegalStateException("anything"))
@@ -305,10 +306,10 @@ class ReferralViewModelTest {
         setupViewModel()
         advanceUntilIdle()
 
-        assertEquals(
-            R.string.common_error_general_title to R.string.common_error_network,
-            referralViewModel.errorFromResourceLiveData.value,
-        )
+        val notice = checkNotNull(referralViewModel.confirmDialogLiveData.value)
+        assertEquals("text-${R.string.common_try_again}", notice.confirmText)
+        assertNull(referralViewModel.errorFromResourceLiveData.value)
+        assertNull(referralViewModel.alertDialogLiveData.value)
         // Changing the number of invitations while offline is reported the same way.
         referralViewModel.onBondPlus()
         advanceUntilIdle()
@@ -329,13 +330,7 @@ class ReferralViewModelTest {
 
     @Test
     fun `WHEN invitations count is changed EXPECT transaction reminder is checked`() = runTest {
-        whenever(interactor.getReferrals()).thenReturn(flow { emit(referrals) })
-        whenever(interactor.observeReferrals()).thenReturn(emptyFlow())
-        whenever(assetsInteractor.subscribeAssetOfCurAccount(SubstrateOptionsProvider.feeAssetId)).thenReturn(
-            flow { emit(TestAssets.xorAsset()) }
-        )
-        setupViewModel()
-        advanceUntilIdle()
+        openFundedEditor()
         referralViewModel.onBondPlus()
         advanceUntilIdle()
         verify(assetsInteractor, atLeast(1)).isNotEnoughXorLeftAfterTransaction(any(), any())
@@ -368,6 +363,7 @@ class ReferralViewModelTest {
             R.string.tx_outcome_duplicate_send_again,
             R.string.tx_outcome_duplicate_wait,
             R.string.network_fee_unavailable_short,
+            R.string.network_fee_unavailable,
             R.string.tx_outcome_screen_needs_network,
             R.string.common_try_again,
             R.string.common_close,
@@ -390,7 +386,7 @@ class ReferralViewModelTest {
 
     @Test
     fun `a confirmed bond opens its transaction page`() = runTest {
-        programLoaded()
+        openFundedEditor()
         whenever(interactor.observeBond(any(), eq(false)))
             .thenReturn(TransactionOutcome.Confirmed(txHash, "0xblock"))
 
@@ -407,7 +403,7 @@ class ReferralViewModelTest {
 
     @Test
     fun `a bond that is still waiting opens its transaction page and shows no error`() = runTest {
-        programLoaded()
+        openFundedEditor()
         // What a failed status read or an unfinished finality wait gives after a broadcast.
         whenever(interactor.observeBond(any(), eq(false)))
             .thenReturn(TransactionOutcome.Waiting(txHash, acceptedByNode = true))
@@ -425,7 +421,7 @@ class ReferralViewModelTest {
 
     @Test
     fun `an unbond that failed on chain opens its transaction page`() = runTest {
-        programLoaded()
+        openFundedEditor(unbond = true)
         whenever(interactor.observeUnbond(any(), eq(false))).thenReturn(
             TransactionOutcome.FailedOnChain(
                 txHash = txHash,
@@ -444,7 +440,7 @@ class ReferralViewModelTest {
 
     @Test
     fun `a bond the node refused is a failure with its reason and is not submitted`() = runTest {
-        programLoaded()
+        openFundedEditor()
         stubOutcomeTexts()
         whenever(interactor.observeBond(any(), eq(false))).thenReturn(
             TransactionOutcome.RefusedByNode(
@@ -468,7 +464,7 @@ class ReferralViewModelTest {
 
     @Test
     fun `a bond that could not be prepared says nothing was sent`() = runTest {
-        programLoaded()
+        openFundedEditor()
         stubOutcomeTexts()
         // The signing gate and the network raise plain exceptions, not SoraException.
         whenever(interactor.observeBond(any(), eq(false)))
@@ -489,7 +485,7 @@ class ReferralViewModelTest {
 
     @Test
     fun `the same bond still waiting needs a deliberate second confirmation`() = runTest {
-        programLoaded()
+        openFundedEditor()
         stubOutcomeTexts()
         whenever(interactor.observeBond(any(), eq(false)))
             .thenAnswer { throw DuplicateWaitingTransactionException(txHash, 1L) }
@@ -511,7 +507,7 @@ class ReferralViewModelTest {
 
     @Test
     fun `a second tap while the bond is followed does nothing`() = runTest {
-        programLoaded()
+        openFundedEditor()
         stubOutcomeTexts()
         val result = CompletableDeferred<TransactionOutcome>()
         var started = 0
@@ -551,7 +547,7 @@ class ReferralViewModelTest {
 
     @Test
     fun `a bond can be sent again after one that did not reach the network`() = runTest {
-        programLoaded()
+        openFundedEditor()
         stubOutcomeTexts()
         var attempts = 0
         whenever(interactor.observeBond(any(), eq(false))).thenAnswer {
@@ -576,7 +572,7 @@ class ReferralViewModelTest {
     @Test
     fun `a result that arrives in the background opens its page on return and not before`() =
         runTest {
-            programLoaded()
+            openFundedEditor()
             whenever(interactor.observeBond(any(), eq(false))).thenAnswer {
                 // Home was pressed (or the phone locked) while the bond was followed.
                 referralViewModel.onScreenPaused()
@@ -612,7 +608,7 @@ class ReferralViewModelTest {
     @Test
     fun `a result is kept while the PIN lock is on top and shown when the screen is back`() =
         runTest {
-            programLoaded()
+            openFundedEditor(unbond = true)
             // The router opens the page only when the referral screen is the current
             // destination.
             var pinLockOnTop = true
@@ -710,9 +706,13 @@ class ReferralViewModelTest {
         assertEquals("text-${R.string.common_try_again}", question.confirmText)
         assertEquals("text-${R.string.common_close}", question.dismissText)
 
+        assertNull(referralViewModel.errorFromResourceLiveData.value)
+        assertNull(referralViewModel.alertDialogLiveData.value)
+        val readsBeforeRetry = feeQuestionCount()
         offline = false
         question.onConfirm()
         advanceUntilIdle()
+        assertEquals(readsBeforeRetry + 1, feeQuestionCount())
         referrerBalanceFlowEmit(BigDecimal.ZERO)
         advanceUntilIdle()
 
@@ -722,10 +722,27 @@ class ReferralViewModelTest {
         )
     }
 
+    @Test fun `bond amounts without a fiat price show no empty or zero parentheses`() = runTest {
+        // TestAssets' XOR has no fiat price, as when the price feed is down.
+        openFundedEditor()
+        val state = referralViewModel.referralScreenState.value
+        assertEquals("0.07", state.bondState.invitationsAmount.substringBefore(' '))
+        assertTrue(state.bondState.invitationsAmount, '(' !in state.bondState.invitationsAmount)
+        assertTrue(state.common.referrerFee, '(' !in state.common.referrerFee)
+        assertEquals("", state.common.extrinsicFeeFiat)
+    }
+
+    @Test fun `bond amounts with a fiat price show it in parentheses`() = runTest {
+        whenever(walletInteractor.getFeeToken())
+            .thenReturn(xorToken.copy(fiatPrice = 2.0, fiatSymbol = "$"))
+        openFundedEditor()
+        val amount = referralViewModel.referralScreenState.value.bondState.invitationsAmount
+        assertTrue(amount, amount.startsWith("0.07"))
+        assertTrue(amount, amount.endsWith(" (\$0.14)"))
+    }
+
     @Test fun `bond count accepts zero and rejects negative input while stepper has a minimum of one`() = runTest {
-        programLoaded()
-        referralViewModel.openBond()
-        advanceUntilIdle()
+        openFundedEditor()
         assertEquals(1, referralViewModel.referralScreenState.value.bondState.invitationsCount)
         referralViewModel.onBondMinus()
         advanceUntilIdle()
@@ -738,19 +755,20 @@ class ReferralViewModelTest {
         assertEquals(0, referralViewModel.referralScreenState.value.bondState.invitationsCount)
         referralViewModel.onBondValueChange(20)
         advanceUntilIdle()
-        assertEquals(2, referralViewModel.referralScreenState.value.bondState.invitationsCount)
+        assertEquals(20, referralViewModel.referralScreenState.value.bondState.invitationsCount)
+        val terms = ReferralAmount("owner", 18, 20, BigDecimal("0.07"), BigDecimal("0.07"))
+        whenever(interactor.observeBond(terms, false)).thenReturn(TransactionOutcome.Waiting(txHash, true))
+        referralViewModel.onBondButtonClick()
+        advanceUntilIdle()
+        verify(interactor).observeBond(terms, false)
+        assertEquals(BigDecimal("1.40"), terms.amount)
         referralViewModel.onBondPlus()
         advanceUntilIdle()
-        assertEquals(3, referralViewModel.referralScreenState.value.bondState.invitationsCount)
+        assertEquals(21, referralViewModel.referralScreenState.value.bondState.invitationsCount)
     }
 
     @Test fun `unbond count is capped by invitations funded by the current balance`() = runTest {
-        whenever(resourceManager.getString(R.string.referral_invitaion_link_title)).thenReturn("Invitation link")
-        programLoaded()
-        referrerBalanceFlowEmit(BigDecimal("0.21"))
-        advanceUntilIdle()
-        referralViewModel.openUnbond()
-        advanceUntilIdle()
+        openFundedEditor(unbond = true, reserved = BigDecimal("0.21"))
         assertEquals(1, referralViewModel.referralScreenState.value.bondState.invitationsCount)
         referralViewModel.onUnbondPlus()
         advanceUntilIdle()
@@ -803,4 +821,300 @@ class ReferralViewModelTest {
         verify(router).popBackStack()
     }
 
+    private suspend fun TestScope.openFundedEditor(
+        unbond: Boolean = false,
+        reserved: BigDecimal = BigDecimal.ONE,
+        free: BigDecimal = BigDecimal.TEN,
+    ) {
+        whenever(resourceManager.getString(R.string.referral_invitaion_link_title)).thenReturn("Invitation link")
+        programLoaded()
+        assetFlowEmit(TestAssets.xorAsset(free))
+        referrerBalanceFlowEmit(reserved)
+        advanceUntilIdle()
+        if (unbond) {
+            referralViewModel.openUnbond()
+            referralViewModel.setCurDestination(ReferralFeatureRoutes.UNBOND_XOR)
+        } else {
+            referralViewModel.openBond()
+            referralViewModel.setCurDestination(ReferralFeatureRoutes.BOND_XOR)
+        }
+        advanceUntilIdle()
+    }
+
+    @Test fun `a zero invitation quote offers retry without enabling a free bond`() = runTest {
+        stubOutcomeTexts()
+        whenever(interactor.getSetReferrerFee()).thenReturn(BigDecimal.ZERO)
+        programLoaded()
+        val prompt = checkNotNull(referralViewModel.confirmDialogLiveData.value)
+        assertEquals("text-${R.string.common_try_again}", prompt.confirmText)
+        assertEquals(false, referralViewModel.referralScreenState.value.common.activate)
+        referralViewModel.onBondButtonClick()
+        advanceUntilIdle()
+        verify(interactor, never()).observeBond(any(), any())
+
+        whenever(interactor.getSetReferrerFee()).thenReturn(BigDecimal("0.07"))
+        prompt.onConfirm()
+        advanceUntilIdle()
+        referrerBalanceFlowEmit(BigDecimal.ZERO)
+        advanceUntilIdle()
+        assertEquals(ReferralFeatureRoutes.WELCOME_PAGE, referralViewModel.navToStart.getOrAwaitValue())
+    }
+
+    @Test fun `a missing network fee offers retry without authorizing a bond`() = runTest {
+        stubOutcomeTexts()
+        whenever(interactor.calcBondFee()).thenReturn(BigDecimal.ZERO)
+        programLoaded()
+        val prompt = checkNotNull(referralViewModel.confirmDialogLiveData.value)
+        assertEquals("text-${R.string.common_try_again}", prompt.confirmText)
+        verify(interactor, never()).observeBond(any(), any())
+    }
+
+    @Test fun `available invitations use floor division even when the reserved amount has scale zero`() = runTest {
+        openFundedEditor(unbond = true, reserved = BigDecimal("2"))
+        assertEquals(28, referralViewModel.referralScreenState.value.referralInvitationsCardState.invitationsCount)
+        referralViewModel.onUnbondValueChange(29)
+        advanceUntilIdle()
+        assertEquals(1, referralViewModel.referralScreenState.value.bondState.invitationsCount)
+    }
+
+    @Test fun `one atomic unit below three invitations cannot be rounded up by Double`() = runTest {
+        openFundedEditor(unbond = true, reserved = BigDecimal("0.209999999999999999"))
+        assertEquals(2, referralViewModel.referralScreenState.value.referralInvitationsCardState.invitationsCount)
+        referralViewModel.onUnbondValueChange(3)
+        advanceUntilIdle()
+        assertEquals(1, referralViewModel.referralScreenState.value.bondState.invitationsCount)
+    }
+
+    @Test fun `a smaller reserve invalidates the unbond already on screen`() = runTest {
+        openFundedEditor(unbond = true)
+        referralViewModel.onUnbondValueChange(2)
+        advanceUntilIdle()
+        assertTrue(referralViewModel.referralScreenState.value.common.activate)
+        referrerBalanceFlowEmit(BigDecimal("0.139999999999999999"))
+        advanceUntilIdle()
+        assertEquals(false, referralViewModel.referralScreenState.value.common.activate)
+        referralViewModel.onUnbondButtonClick()
+        advanceUntilIdle()
+        verify(interactor, never()).observeUnbond(any(), any())
+    }
+
+    @Test fun `the plus stepper cannot wrap the largest invitation count to a negative value`() = runTest {
+        openFundedEditor()
+        referralViewModel.onBondValueChange(Int.MAX_VALUE)
+        advanceUntilIdle()
+        referralViewModel.onBondPlus()
+        advanceUntilIdle()
+        assertEquals(Int.MAX_VALUE, referralViewModel.referralScreenState.value.bondState.invitationsCount)
+    }
+
+    @Test fun `an amount above the unsigned 128 bit limit cannot be submitted even with ample funds`() = runTest {
+        whenever(interactor.getSetReferrerFee()).thenReturn(BigDecimal("170141183460469231731.687303715884105728"))
+        openFundedEditor(free = BigDecimal("400000000000000000000"))
+        referralViewModel.onBondValueChange(2)
+        advanceUntilIdle()
+        assertEquals(false, referralViewModel.referralScreenState.value.common.activate)
+        referralViewModel.onBondButtonClick()
+        advanceUntilIdle()
+        verify(interactor, never()).observeBond(any(), any())
+    }
+
+    @Test fun `the displayed network fee and remaining balance warning use the refreshed estimate`() = runTest {
+        openFundedEditor()
+        whenever(interactor.calcBondFee()).thenReturn(BigDecimal("0.12"))
+        referralViewModel.onBondPlus()
+        advanceUntilIdle()
+        assertEquals("0.12", referralViewModel.referralScreenState.value.common.extrinsicFee.substringBefore(' '))
+        verify(assetsInteractor, atLeast(1)).isNotEnoughXorLeftAfterTransaction(
+            networkFeeInXor = BigDecimal("0.12"),
+            xorChange = BigDecimal("0.14"),
+        )
+    }
+
+    private suspend fun TestScope.askAboutDuplicateBond(): () -> Unit {
+        openFundedEditor()
+        stubOutcomeTexts()
+        whenever(interactor.observeBond(any(), eq(false)))
+            .thenAnswer { throw DuplicateWaitingTransactionException(txHash, 1L) }
+        referralViewModel.onBondButtonClick()
+        advanceUntilIdle()
+        val prompt = checkNotNull(referralViewModel.confirmDialogLiveData.value)
+        assertEquals("text-${R.string.tx_outcome_duplicate_send_again}", prompt.confirmText)
+        return { prompt.onConfirm() }
+    }
+
+    @Test fun `an old duplicate confirmation cannot authorize an edited count`() = runTest {
+        val confirm = askAboutDuplicateBond()
+        referralViewModel.onBondPlus()
+        advanceUntilIdle()
+        confirm()
+        advanceUntilIdle()
+        verify(interactor, never()).observeBond(any(), eq(true))
+    }
+
+    @Test fun `an old duplicate confirmation cannot authorize a different route`() = runTest {
+        val confirm = askAboutDuplicateBond()
+        referralViewModel.openUnbond()
+        referralViewModel.setCurDestination(ReferralFeatureRoutes.UNBOND_XOR)
+        advanceUntilIdle()
+        confirm()
+        advanceUntilIdle()
+        verify(interactor, never()).observeBond(any(), eq(true))
+        verify(interactor, never()).observeUnbond(any(), any())
+    }
+
+    @Test fun `a duplicate confirmation can be consumed only once`() = runTest {
+        val confirm = askAboutDuplicateBond()
+        whenever(interactor.observeBond(any(), eq(true)))
+            .thenReturn(TransactionOutcome.Waiting(txHash, true))
+        confirm()
+        advanceUntilIdle()
+        confirm()
+        advanceUntilIdle()
+        verify(interactor, times(1)).observeBond(any(), eq(true))
+    }
+
+    @Test fun `a duplicate referral prompt cannot authorize another recipient`() = runTest {
+        openReferrerInputWith("first")
+        stubOutcomeTexts()
+        whenever(interactor.observeSetReferrer(any(), eq(false)))
+            .thenAnswer { throw DuplicateWaitingTransactionException(txHash, 1L) }
+        referralViewModel.onActivateLinkClick()
+        advanceUntilIdle()
+        val prompt = checkNotNull(referralViewModel.confirmDialogLiveData.value)
+        whenever(interactor.isLinkOrAddressOk("second")).thenReturn(true to "second")
+        referralViewModel.onReferrerInputChange(TextFieldValue("second"))
+        advanceUntilIdle()
+        prompt.onConfirm()
+        advanceUntilIdle()
+        verify(interactor, never()).observeSetReferrer(any(), eq(true))
+    }
+
+    @Test fun `unbond uses its own network fee and reviews the exact two invitation amount`() = runTest {
+        openFundedEditor(unbond = true, free = BigDecimal("0.05"))
+        referralViewModel.onUnbondValueChange(2)
+        advanceUntilIdle()
+        val state = referralViewModel.referralScreenState.value
+        assertTrue(state.common.activate)
+        assertEquals("0.04", state.common.extrinsicFee.substringBefore(' '))
+        verify(assetsInteractor, atLeast(1)).isNotEnoughXorLeftAfterTransaction(
+            networkFeeInXor = BigDecimal("0.04"),
+            xorChange = BigDecimal("-0.14"),
+        )
+        val terms = ReferralAmount("owner", 18, 2, BigDecimal("0.07"), BigDecimal("0.04"))
+        whenever(interactor.observeUnbond(terms, false)).thenReturn(TransactionOutcome.Waiting(txHash, true))
+        referralViewModel.onUnbondButtonClick(state.action)
+        advanceUntilIdle()
+        verify(interactor).observeUnbond(terms, false)
+        verify(interactor, never()).observeBond(any(), any())
+    }
+
+    @Test fun `a rendered action is stale after editing away and back to the same value`() = runTest {
+        openFundedEditor()
+        val prior = checkNotNull(referralViewModel.referralScreenState.value.action)
+        referralViewModel.onBondPlus()
+        advanceUntilIdle()
+        referralViewModel.onBondMinus()
+        advanceUntilIdle()
+        assertTrue(referralViewModel.referralScreenState.value.common.activate)
+        referralViewModel.onBondButtonClick(prior)
+        referralViewModel.onUnbondButtonClick()
+        advanceUntilIdle()
+        verify(interactor, never()).observeBond(any(), any())
+        verify(interactor, never()).observeUnbond(any(), any())
+    }
+
+    @Test fun `a reserve change retires a prompt even when enough remains for the same amount`() = runTest {
+        val confirm = askAboutDuplicateBond()
+        referrerBalanceFlowEmit(BigDecimal("0.77"))
+        advanceUntilIdle()
+        assertTrue(referralViewModel.referralScreenState.value.common.activate)
+        confirm()
+        advanceUntilIdle()
+        verify(interactor, never()).observeBond(any(), eq(true))
+    }
+
+    @Test fun `an older fee response cannot replace a newer count or reenable the old button`() = runTest {
+        openFundedEditor()
+        val old = checkNotNull(referralViewModel.referralScreenState.value.action)
+        val first = CompletableDeferred<BigDecimal>()
+        var reads = 0
+        given(interactor.calcBondFee()).willSuspendableAnswer {
+            if (++reads == 1) first.await() else BigDecimal("0.09")
+        }
+        referralViewModel.onBondPlus()
+        runCurrent()
+        assertEquals(1, reads)
+        assertEquals("", referralViewModel.referralScreenState.value.bondState.invitationsAmount)
+        assertEquals(false, referralViewModel.referralScreenState.value.common.activate)
+        referralViewModel.onBondButtonClick(old)
+        referralViewModel.onBondPlus()
+        runCurrent()
+        val newer = checkNotNull(referralViewModel.referralScreenState.value.action)
+        first.complete(BigDecimal("1.99"))
+        advanceUntilIdle()
+        val state = referralViewModel.referralScreenState.value
+        assertTrue(state.action === newer)
+        assertEquals(3, state.bondState.invitationsCount)
+        assertEquals("0.09", state.common.extrinsicFee.substringBefore(' '))
+        verify(interactor, never()).observeBond(any(), any())
+    }
+
+    @Test fun `late validation of a valid recipient cannot approve newer invalid input`() = runTest {
+        openReferrerInputWith("initial")
+        val first = CompletableDeferred<Pair<Boolean, String>>()
+        given(interactor.isLinkOrAddressOk("old")).willSuspendableAnswer { first.await() }
+        whenever(interactor.isLinkOrAddressOk("invalid")).thenReturn(false to "invalid")
+        referralViewModel.onReferrerInputChange(TextFieldValue("old"))
+        runCurrent()
+        referralViewModel.onReferrerInputChange(TextFieldValue("invalid"))
+        runCurrent()
+        first.complete(true to "old")
+        advanceUntilIdle()
+        val state = referralViewModel.referralScreenState.value
+        assertEquals("invalid", state.referrerInputState.value.text)
+        assertEquals(false, state.common.activate)
+        referralViewModel.onActivateLinkClick()
+        advanceUntilIdle()
+        verify(interactor, never()).observeSetReferrer(any(), any())
+    }
+
+    @Test fun `a changed price displays a new review and only sends it after a new tap`() = runTest {
+        openFundedEditor()
+        stubOutcomeTexts()
+        whenever(resourceManager.getString(R.string.tx_outcome_not_sent_generic)).thenReturn("not sent")
+        val previous = ReferralAmount("owner", 18, 1, BigDecimal("0.07"), BigDecimal("0.07"))
+        val updated = previous.copy(price = BigDecimal("0.11"))
+        whenever(interactor.getSetReferrerFee()).thenReturn(updated.price)
+        whenever(interactor.observeBond(previous, false)).thenThrow(ReferralReviewChanged())
+        whenever(interactor.observeBond(updated, false)).thenReturn(TransactionOutcome.Waiting(txHash, true))
+
+        referralViewModel.onBondButtonClick()
+        advanceUntilIdle()
+        verify(interactor, times(1)).observeBond(any(), any())
+        assertProgressCleared()
+        assertEquals("0.11", referralViewModel.referralScreenState.value.bondState.invitationsAmount.substringBefore(' '))
+        referralViewModel.onBondButtonClick()
+        advanceUntilIdle()
+        verify(interactor).observeBond(updated, false)
+    }
+
+    @Test fun `the review displays every submitted XOR unit and fee at token precision`() = runTest {
+        val price = BigDecimal("0.123456789012345678")
+        val fee = BigDecimal("0.070000000000000001")
+        whenever(interactor.getSetReferrerFee()).thenReturn(price)
+        whenever(interactor.calcBondFee()).thenReturn(fee)
+        openFundedEditor()
+        referralViewModel.onBondValueChange(2)
+        advanceUntilIdle()
+        val state = referralViewModel.referralScreenState.value
+        assertTrue(state.common.activate)
+        assertEquals("0.246913578024691356 XOR", state.bondState.invitationsAmount)
+        assertEquals("0.123456789012345678 XOR", state.common.referrerFee)
+        assertEquals("0.070000000000000001 XOR", state.common.extrinsicFee)
+        val reviewed = ReferralAmount("owner", 18, 2, price, fee)
+        whenever(interactor.observeBond(reviewed, false)).thenReturn(TransactionOutcome.Waiting(txHash, true))
+        referralViewModel.onBondButtonClick(state.action)
+        advanceUntilIdle()
+        verify(interactor).observeBond(reviewed, false)
+    }
 }

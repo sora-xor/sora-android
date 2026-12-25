@@ -35,6 +35,7 @@ import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
+import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
 import jp.co.soramitsu.common.domain.OptionsProvider
 
@@ -59,9 +60,9 @@ class FileManagerImpl(private val context: Context) : FileManager {
     /**
      * /sdcard/Android/data/{package}/cache/
      */
-    private val externalCacheDir: String by lazy {
-        context.externalCacheDir?.absolutePath ?: internalCacheDir
-    }
+    // A temporary outage must not pin all later cleanup to the fallback.
+    private val externalCacheDir: String
+        get() = context.externalCacheDir?.absolutePath ?: internalCacheDir
 
     /**
      * ONLY in debug mode
@@ -127,10 +128,6 @@ class FileManagerImpl(private val context: Context) : FileManager {
             }
         }
     }
-
-    override fun readInternalCacheFileAsByteArray(fileName: String): ByteArray? =
-        File(internalCacheDir, fileName).takeIf { it.exists() }?.run { readBytes() }
-            ?.takeIf { it.isNotEmpty() }
 
     override fun readInternalCacheFileAsUri(fileName: String): Uri? =
         runCatching {
@@ -213,10 +210,6 @@ class FileManagerImpl(private val context: Context) : FileManager {
 
     override fun writeInternalFile(fileName: String, content: String) {
         File(internalFilesDir, fileName).writeText(content)
-    }
-
-    override fun existsInternalFile(fileName: String): Boolean {
-        return runCatching { File(internalFilesDir, fileName).exists() }.getOrDefault(false)
     }
 
     override fun readInternalFile(fileName: String): String? =
@@ -341,27 +334,70 @@ class FileManagerImpl(private val context: Context) : FileManager {
         fileName: String,
         format: Bitmap.CompressFormat,
         quality: Int
-    ): Uri =
-        File(externalCacheDir, fileName).let {
-            FileOutputStream(it).use { fos ->
-                bitmap.compress(format, quality, fos)
-                fos.flush()
+    ): Uri {
+        // A receiving app may open its URI after another wallet has shared a different QR.
+        val file = File.createTempFile("share-", "-$fileName", File(externalCacheDir))
+        try {
+            FileOutputStream(file).use { output ->
+                if (!bitmap.compress(format, quality, output)) throw IOException("BITMAP_ENCODING_FAILED")
             }
-            FileProvider.getUriForFile(context, OptionsProvider.fileProviderAuthority, it)
+            return FileProvider.getUriForFile(context, OptionsProvider.fileProviderAuthority, file)
+        } catch (error: Throwable) {
+            file.delete()
+            throw error
         }
+    }
 
     override fun writeExternalCacheText(
         fileName: String,
         body: String
     ): Uri {
-        return File(externalCacheDir, fileName).let {
-            if (it.exists()) {
-                it.delete()
-            }
-
-            it.createNewFile()
-            it.appendText(body)
-            FileProvider.getUriForFile(context, OptionsProvider.fileProviderAuthority, it)
-        }
+        val file = writeSharedText(File(externalCacheDir), fileName, body)
+        return FileProvider.getUriForFile(context, OptionsProvider.fileProviderAuthority, file)
     }
+
+    override fun deleteExternalCacheFile(fileName: String): Boolean =
+        deleteSharedCopies(internalCacheDir, { externalCacheDir }) { directory ->
+            deleteSharedText(File(directory), fileName)
+        }
+}
+
+// A previous launch may have used the internal fallback. A failure there
+// must not prevent a cleanup attempt in the current external directory.
+internal inline fun deleteSharedCopies(
+    fallback: String,
+    currentDirectory: () -> String,
+    delete: (String) -> Boolean,
+): Boolean {
+    val internal: Boolean
+    val external: Boolean
+    try {
+        internal = delete(fallback)
+    } finally {
+        val current = currentDirectory()
+        external = current != fallback && delete(current)
+    }
+    return internal || external
+}
+
+private fun sharedTextFile(directory: File, fileName: String): File {
+    require(fileName.isNotBlank() && fileName != "." && fileName != ".." && fileName == File(fileName).name) {
+        "INVALID_EXTERNAL_CACHE_FILE_NAME"
+    }
+    return File(directory, fileName)
+}
+
+internal fun writeSharedText(directory: File, fileName: String, body: String): File {
+    val target = sharedTextFile(directory, fileName)
+    val path = target.toPath()
+    if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) Files.delete(path)
+    // Never append a new backup to an entry that could not be removed.
+    Files.write(path, body.toByteArray(Charsets.UTF_8), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+    return target
+}
+
+internal fun deleteSharedText(directory: File, fileName: String): Boolean {
+    val path = sharedTextFile(directory, fileName).toPath()
+    if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return false
+    return Files.deleteIfExists(path)
 }
