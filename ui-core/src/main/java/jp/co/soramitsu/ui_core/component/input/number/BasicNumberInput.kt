@@ -17,23 +17,16 @@ import androidx.compose.material.TextFieldColors
 import androidx.compose.material.TextFieldDefaults
 import androidx.compose.material.TextFieldDefaults.indicatorLine
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -43,33 +36,22 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import jp.co.soramitsu.ui_core.modifier.applyIf
 import jp.co.soramitsu.ui_core.theme.customColors
 import jp.co.soramitsu.ui_core.theme.customTypography
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.launchIn
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.mapLatest
-import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.delay
 import java.math.BigDecimal
 import java.text.DecimalFormatSymbols
 import java.util.Locale
 
-private enum class BasicNumberInputSource {
-    KEYBOARD_CHANGE, OUTSIDE_CHANGE
-}
+/** How long the client can take to return a typed amount. */
+private const val ANSWER_MILLIS = 1_000L
 
 enum class DefaultCursorPosition {
     START, END
 }
 
-@OptIn(ExperimentalMaterialApi::class, ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalMaterialApi::class)
 @Composable
 fun BasicNumberInput(
     modifier: Modifier,
@@ -113,15 +95,6 @@ fun BasicNumberInput(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
 
-    val decimalSeparator = remember(decimalFormatSymbols) {
-        decimalFormatSymbols.decimalSeparator
-    }
-
-    val minusSign = remember(decimalFormatSymbols) {
-        decimalFormatSymbols.minusSign
-    }
-
-    // The lifecycle observer stays attached while the user selects another token.
     // Always validate the next edit with the current token's precision.
     val decimalFormatSymbolsValueFormatter by rememberUpdatedState(
         remember(precision) {
@@ -131,174 +104,35 @@ fun BasicNumberInput(
         }
     )
     val currentOnValueChanged by rememberUpdatedState(onValueChanged)
+    val currentSymbols by rememberUpdatedState(decimalFormatSymbols)
 
-    /*
-        CurrentFieldState holds two important pieces of information:
-        1) raw TextFieldValue that SHOULD NOT be set to InputField
-        2) source of that changes
-
-        So, if user will paste, or enter some data that does not fit
-        our constraints on Input texts, then it will saved here,
-        AND handled(filtered) in specific snapshot flow (look below)
-        before actually being set as InputField value for user observation
-    */
-    var currentFieldState by remember {
-        mutableStateOf(
-            value = TextFieldValue(
-                text = DEFAULT_INPUT_VALUE_AS_STRING,
-                selection = TextRange(DEFAULT_INPUT_VALUE_LENGTH)
-            ) to BasicNumberInputSource.OUTSIDE_CHANGE
-        )
+    val state = remember {
+        NumberInputState().apply {
+            show(initial, defaultCursorPosition, decimalFormatSymbolsValueFormatter, decimalFormatSymbols)
+        }
     }
 
     /*
-        NewFieldValue also a holder of TextFieldValue (similar to CurrentFieldState)
-        but now it's filtered out data that can safely be shown to user
-
-        Thus, exactly this field is used in BasicTextField (meaning,
-        it is actually shown to user)
+        The typed amount goes to the client and comes back as initial, a frame later or more.
+        By then the next digits can be here, and an older amount must not replace them
      */
-    var newFieldValue by remember {
-        mutableStateOf(
-            value =  TextFieldValue(
-                text = DEFAULT_INPUT_VALUE_AS_STRING,
-                selection = TextRange(DEFAULT_INPUT_VALUE_LENGTH)
-            )
-        )
-    }
-
     LaunchedEffect(initial, precision) {
-        /*
-            Omission of inputs that are now shown on user screen
-
-            Important: comparison is done on BigDecimal type for the following reason:
-            - when user inputs "10." of string type it gets converted to 10
-            of bigDecimal type (without the dot), then passed to client via
-            onValueChanged lambda, and after returned as initial parameter
-            So, if initial will then be compared to currently displayed text, we'll get
-            this: "10"(initialAsString) == "10."(currently displayed text),
-            which should be true, but will be false, so both values should
-            firstly get converted to the same format via convertFromString method
-            and then get compared to obtain correct results
-         */
-        val isInputAlreadyShown =
-            decimalFormatSymbolsValueFormatter.convertFromString(
-                newFieldValue.text,
-                decimalFormatSymbols
-            ).equals(initial)
-
-        if (isInputAlreadyShown) {
-            // A rejected paste is still in the raw state. It must be possible to retry
-            // the same text after selecting a token with more decimal places.
-            if (currentFieldState.first.text != newFieldValue.text) {
-                currentFieldState = newFieldValue to BasicNumberInputSource.OUTSIDE_CHANGE
-            }
-            return@LaunchedEffect
+        when (state.compare(initial, decimalFormatSymbolsValueFormatter, decimalFormatSymbols)) {
+            ScreenAmount.SHOWN -> return@LaunchedEffect
+            /* A newer answer starts this effect again. Without one the client stays at this amount, and so does the field */
+            ScreenAmount.LATE_ANSWER -> do {
+                val told = state.toldCount
+                delay(ANSWER_MILLIS)
+            } while (told != state.toldCount)
+            ScreenAmount.NEW -> Unit
         }
 
-        /* Now, we can convert initial to string, if it truly is a new value to be displayed */
-        val initialAsString =
-            decimalFormatSymbolsValueFormatter.convertToString(
-                value = initial,
-                decimalFormatSymbols = decimalFormatSymbols
-            )
-
-        /*
-            When a new input value comes, it's hard to understand
-            in which position cursor position must be placed because
-            length of the new input can be much greater or much smaller
-            than previous input value; so, we want to control it by setting to 0 (that is Start)
-            or to length of the new input (that is the end of the new input)
-        */
-        val textRangeSelection = if(defaultCursorPosition == DefaultCursorPosition.END)
-            TextRange(index = initialAsString.length) else TextRange(index = 0)
-
-        currentFieldState = TextFieldValue(
-            text = initialAsString,
-            selection = textRangeSelection
-        ) to BasicNumberInputSource.OUTSIDE_CHANGE
+        state.show(initial, defaultCursorPosition, decimalFormatSymbolsValueFormatter, decimalFormatSymbols)
     }
 
-    /* Lifecycle of composable that will tell when composable is on screen and off of it */
-    val lifecycleOwner = LocalLifecycleOwner.current
-
-    /* Local coroutineScope used to start jobs and cancel them based on lifecycle events */
-    val coroutineScope = rememberCoroutineScope()
-
-    /* Using disposable effect to cancel snapshot flow when BasicNumberInput is not on screen */
-    DisposableEffect(lifecycleOwner) {
-        val jobsToDisposeOf = mutableListOf<Job>()
-
-        val plainZeroCase = "0"
-        val zeroWithDecSeparatorCase = "0$decimalSeparator"
-        val negativeZeroWithDecSeparatorEdgeCase = "${minusSign}0$decimalSeparator"
-
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                jobsToDisposeOf += snapshotFlow { currentFieldState }
-                    .mapLatest { (currentFieldValue, inputSource) ->
-                        val formattedValue = decimalFormatSymbolsValueFormatter.formatStringValueOrAbort(
-                            stringValue = currentFieldValue.text,
-                            decimalFormatSymbols = decimalFormatSymbols
-                        ) ?: return@mapLatest null
-
-                        return@mapLatest formattedValue to inputSource
-                    }.filterNotNull().onEach { (newValueString, _) ->
-                        val shouldUserBeForcedToAppendOnlyInTheEnd =
-                            newValueString.isEmpty() ||
-                            newValueString == plainZeroCase ||
-                            newValueString == zeroWithDecSeparatorCase ||
-                            newValueString == negativeZeroWithDecSeparatorEdgeCase
-
-                        val selection = if (shouldUserBeForcedToAppendOnlyInTheEnd)
-                            TextRange(newValueString.length) else
-                                currentFieldState.first.selection
-
-                        TextFieldValue(
-                            text = newValueString,
-                            selection = selection
-                        ).apply { newFieldValue = this }
-                    }.distinctUntilChanged().filter {  (_, inputSource) ->
-                        /*
-                            We want to update client only if the change has come from IME,
-                            any other change most probably is already known to client,
-                            so by updating client with this repeated information
-                            we will only recompose this view one more time
-                            and execute so value
-                         */
-                        inputSource === BasicNumberInputSource.KEYBOARD_CHANGE
-                    }.map { (newValueString, _) ->
-                        /*
-                            We want to omit sending client the same info that
-                            he already supplied us with; so we'll be using distinctUntilChanged()
-                            on formatted string to obtain only necessary changes
-
-                            Possible case: selection has been changed by user
-                            but the value has not been changed -> we should omit client update
-                         */
-                        return@map newValueString
-                    }.onEach { newValueString ->
-                        /*
-                            Now, given a NEW transformed string value we need to convert it back
-                            to BigDecimal before updating a client
-                         */
-                        val newValueBigDecimal =
-                            decimalFormatSymbolsValueFormatter.convertFromString(
-                                stringValue = newValueString,
-                                decimalFormatSymbols = decimalFormatSymbols
-                            )
-
-                        currentOnValueChanged(newValueBigDecimal)
-                    }.launchIn(coroutineScope)
-            } else if (event == Lifecycle.Event.ON_PAUSE) {
-                jobsToDisposeOf.forEach { it.cancel() }
-                jobsToDisposeOf.clear()
-            }
-        }
-
-        lifecycleOwner.lifecycle.addObserver(observer)
-
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    LaunchedEffect(state.toldCount) {
+        delay(ANSWER_MILLIS)
+        state.stopWaiting()
     }
 
     /* Using remember to prevent creation of new modifiers between recompositions */
@@ -328,7 +162,9 @@ fun BasicNumberInput(
 
     /* Using remember to prevent creation of new lambdas between recompositions */
     val reusableOnValueChange: (TextFieldValue) -> Unit = remember {
-        { currentFieldState = it to BasicNumberInputSource.KEYBOARD_CHANGE }
+        { typed ->
+            state.type(typed, decimalFormatSymbolsValueFormatter, currentSymbols)?.let { currentOnValueChanged(it) }
+        }
     }
 
     /* Using remember to prevent creation of new objects between recompositions */
@@ -352,7 +188,7 @@ fun BasicNumberInput(
     }
 
     BasicTextField(
-        value = newFieldValue,
+        value = state.value,
         onValueChange = reusableOnValueChange,
         modifier = reusableModifier,
         enabled = enabled,
@@ -365,7 +201,7 @@ fun BasicNumberInput(
         cursorBrush = reusableCursorColor,
     ) { innerTextField: @Composable () -> Unit ->
         TextFieldDefaults.TextFieldDecorationBox(
-            value = newFieldValue.text,
+            value = state.value.text,
             visualTransformation = visualTransformation,
             innerTextField = innerTextField,
             placeholder = placeholder,

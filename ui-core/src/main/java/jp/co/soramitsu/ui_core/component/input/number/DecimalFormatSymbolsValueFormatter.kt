@@ -5,7 +5,6 @@ import java.math.BigDecimal
 import java.text.DecimalFormatSymbols
 
 internal val DEFAULT_INPUT_VALUE_AS_STRING = BigDecimal.ZERO.toString()
-internal const val DEFAULT_INPUT_VALUE_LENGTH = 1
 
 interface DecimalFormatSymbolsValueFormatter<Value> {
 
