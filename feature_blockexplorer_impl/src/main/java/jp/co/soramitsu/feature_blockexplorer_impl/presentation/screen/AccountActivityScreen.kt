@@ -74,6 +74,9 @@ internal fun AccountActivityScreen(
                     contentPadding = PaddingValues(horizontal = Dimens.x3, vertical = Dimens.x2),
                     verticalArrangement = Arrangement.spacedBy(Dimens.x2),
                 ) {
+                    soraHistory?.lastDays?.let { stats ->
+                        item("last-days") { ActivityStatsCard(stats) }
+                    }
                     items(entries, key = { it.key }) { entry ->
                         Column(verticalArrangement = Arrangement.spacedBy(Dimens.x1)) {
                             when (entry) {

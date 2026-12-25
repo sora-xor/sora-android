@@ -573,6 +573,40 @@ class TransactionHistoryHandlerTest {
             .filterIsInstance<EventUiModel.EventTxUiModel>().map { it.txHash }
 
     @Test
+    fun `the last 30 days are counted from the account's own loaded pages`() = runTest {
+        val now = System.currentTimeMillis()
+        val old = transfer(3, timestamp = now - 40L * 86_400_000)
+        val handler = historyHandlerFor { page ->
+            when (page) {
+                1L -> TransactionsInfo(listOf(transfer(1, timestamp = now), transfer(2, timestamp = now - 5L * 86_400_000)), false)
+                // The list shifted by one: row 2 comes again and is still one transaction.
+                else -> TransactionsInfo(listOf(transfer(2, timestamp = now - 5L * 86_400_000), old), false)
+            }
+        }
+        fun lastDays() = (handler.historyState.value as HistoryState.History).lastDays
+        handler.refreshHistoryEvents()
+        // Row 2's day may go on in the next page, so only the days after it are sure.
+        assertEquals(1, lastDays()!!.sum.sent)
+        assertFalse(lastDays()!!.isComplete)
+        handler.onMoreHistoryEventsRequested()
+        assertEquals(2, lastDays()!!.sum.sent)
+        assertTrue(lastDays()!!.isComplete)
+        handler.refreshHistoryEvents(TestTokens.valToken.id)
+        assertEquals(null, lastDays())
+    }
+
+    @Test
+    fun `rows of this phone alone are not counted as the account's history`() = runTest {
+        val handler = historyHandlerFor {
+            TransactionsInfo(listOf(transfer(1, timestamp = System.currentTimeMillis())), true, "offline")
+        }
+        handler.refreshHistoryEvents()
+        val state = handler.historyState.value as HistoryState.History
+        assertTrue(state.hasErrorLoadingNew)
+        assertEquals(null, state.lastDays)
+    }
+
+    @Test
     fun `an empty token filtered first page cannot hide a match on page two`() = runTest {
         val pages = mutableListOf<Long>()
         val handler = historyHandlerFor { page ->

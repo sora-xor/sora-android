@@ -35,6 +35,7 @@ import jp.co.soramitsu.feature_blockexplorer_api.domain.TransactionHistoryHandle
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.EventUiModel
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.Transaction
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.TransactionMappers
+import jp.co.soramitsu.feature_blockexplorer_api.stats.ActivityStats
 import jp.co.soramitsu.feature_blockexplorer_impl.data.canonicalTransactionHashOrNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -69,6 +70,8 @@ class TransactionHistoryHandlerImpl @Inject constructor(
     }
 
     private val historyEvents = mutableListOf<EventUiModel.EventTxUiModel>()
+    /** What [historyEvents] were made of, by the same identity. */
+    private val historyTransactions = HashMap<String, Transaction>()
     // Last successfully loaded page. Failed reads must leave their page available for retry.
     private var historyPage: Long = 0
     private var historyEndReached: Boolean = false
@@ -142,6 +145,7 @@ class TransactionHistoryHandlerImpl @Inject constructor(
         historyPage = 0
         historyEndReached = false
         historyEvents.clear()
+        historyTransactions.clear()
     }
 
     /** The rows, page number and end marker all belong to one wallet and token filter. */
@@ -217,6 +221,9 @@ class TransactionHistoryHandlerImpl @Inject constructor(
             )
             val mappedRows = transactionsInfo.transactions
                 .map { transactionMappers.mapTransaction(it, curAccount.substrateAddress) }
+            transactionsInfo.transactions.forEach {
+                historyTransactions[canonicalTransactionHashOrNull(it.base.txHash) ?: it.base.txHash] = it
+            }
             var newRowCount = 0
             mappedRows.forEach { row ->
                 val identity = row.historyIdentity()
@@ -263,6 +270,10 @@ class TransactionHistoryHandlerImpl @Inject constructor(
                 events = insertHistoryTimeSeparators(historyEvents),
                 hasErrorLoadingNew = hasError,
                 pullToRefresh = false,
+                // Rows of this phone alone, before any page was read, are not the account's history.
+                lastDays = if (tokenIdFilter != null || historyPage == 0L) null else {
+                    ActivityStats.of(historyTransactions.values, historyEndReached, System.currentTimeMillis())
+                },
             )
         }
     }
