@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -22,6 +23,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.math.BigDecimal
 import java.time.LocalDate
+import java.time.ZoneId
 import java.util.Locale
 import jp.co.soramitsu.common.domain.DEFAULT_ICON_URI
 import jp.co.soramitsu.common.presentation.compose.neon.NeonBackground
@@ -33,7 +35,7 @@ import jp.co.soramitsu.feature_blockexplorer_api.stats.ActivityDay
 import jp.co.soramitsu.feature_blockexplorer_api.stats.ActivityStats
 import jp.co.soramitsu.feature_blockexplorer_impl.presentation.screen.AccountActivityScreen
 import jp.co.soramitsu.feature_blockexplorer_impl.presentation.screen.NetworkActivityState
-import jp.co.soramitsu.sora.testutil.NativeDisplayCapture
+import jp.co.soramitsu.sora.testutil.captureDrawnBitmap
 import org.junit.Assume
 import org.junit.Before
 import org.junit.Rule
@@ -70,9 +72,12 @@ class StatsCaptureTest {
             }
         }
         compose.waitForIdle()
-        Thread.sleep(2_500)
-        val bitmap = NativeDisplayCapture.capture()
+        val bitmap = compose.onRoot().captureDrawnBitmap()
         try {
+            val background = bitmap.getPixel(0, 0)
+            check((1..15).any { bitmap.getPixel(bitmap.width / 2, it * bitmap.height / 16) != background }) {
+                "The Activity frame was blank"
+            }
             File(directory, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         } finally {
             bitmap.recycle()
@@ -87,15 +92,20 @@ class StatsCaptureTest {
         feesXor = fees?.toBigDecimal(),
     )
 
+    private val yesterday = LocalDate.now().minusDays(1)
+
+    private fun sampleTime(hour: Int, minute: Int) =
+        yesterday.atTime(hour, minute).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+
     @Composable
     private fun Activity(stats: ActivityStats) = AccountActivityScreen(
         modifier = Modifier.fillMaxSize(),
         historyState = HistoryState.History(
             endReached = stats.isComplete,
             events = listOf(
-                EventUiModel.EventTimeSeparatorUiModel("Dec 25, 2026"),
-                EventUiModel.EventTxUiModel.EventTransferOutUiModel("a", DEFAULT_ICON_URI, "cnVkoGs3rEMq…SRe8qm", "14:02", 1, "12.5 XOR", "~$0.03", TransactionStatus.COMMITTED),
-                EventUiModel.EventTxUiModel.EventTransferInUiModel("b", 1, TransactionStatus.COMMITTED, DEFAULT_ICON_URI, "cnTQ1kbv7PBN…bbTZqK", "11:40", "+25 000 XOR", "~$0.05"),
+                EventUiModel.EventTimeSeparatorUiModel(yesterday.toString()),
+                EventUiModel.EventTxUiModel.EventTransferOutUiModel("a", DEFAULT_ICON_URI, "cnVkoGs3rEMq…SRe8qm", "14:02", sampleTime(14, 2), "12.5 XOR", "~$0.03", TransactionStatus.COMMITTED),
+                EventUiModel.EventTxUiModel.EventTransferInUiModel("b", sampleTime(11, 40), TransactionStatus.COMMITTED, DEFAULT_ICON_URI, "cnTQ1kbv7PBN…bbTZqK", "11:40", "+25 000 XOR", "~$0.05"),
             ),
             lastDays = stats,
         ),
