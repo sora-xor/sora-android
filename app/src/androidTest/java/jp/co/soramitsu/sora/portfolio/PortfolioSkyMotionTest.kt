@@ -29,6 +29,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.graphics.HardwareRendererCompat
 import jp.co.soramitsu.common.nexus.WalletNetworkId
 import jp.co.soramitsu.common.presentation.compose.theme.SoraAppTheme
 import jp.co.soramitsu.common.presentation.compose.theme.neon.FxPolicy
@@ -44,15 +45,17 @@ import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.SkyIntro
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.SkyRipples
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.motion.TiltState
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.rememberSkyIntro
+import jp.co.soramitsu.sora.testutil.captureDrawnBitmap
 import jp.co.soramitsu.ui_core.lit.HeaderMarginsCanvas
 import jp.co.soramitsu.ui_core.lit.PearlChartRenderer
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import jp.co.soramitsu.sora.testutil.captureDrawnBitmap
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -68,6 +71,18 @@ private val PAGE = Color(0xFF1B3A8F)
 @RunWith(AndroidJUnit4::class)
 class PortfolioSkyMotionTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private var restoreDrawing = false
+
+    @Before fun enableDrawing() {
+        // On automated test devices the renderer can be off. Keep it on across the intro and both frames.
+        restoreDrawing = !HardwareRendererCompat.isDrawingEnabled()
+        if (restoreDrawing) compose.runOnUiThread { HardwareRendererCompat.setDrawingEnabled(true) }
+    }
+
+    @After fun restoreRenderer() {
+        if (restoreDrawing) compose.runOnUiThread { HardwareRendererCompat.setDrawingEnabled(false) }
+    }
 
     // XOR on both networks, VAL on one; VAL is highlighted.
     private val rings = PortfolioRings.lay(
