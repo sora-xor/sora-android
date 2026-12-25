@@ -16,6 +16,7 @@ uniform float4 state;
 uniform float4 info;
 uniform float4 bands;
 uniform float4 discs;
+uniform float4 ripples;
 uniform float4 groupArcs[12];
 uniform float4 groupInks[12];
 uniform float4 networkArcs[4];
@@ -30,6 +31,8 @@ const float WIDTH = 25.0;
 const float WIDENING = 1.0;
 const float CORNER = 2.6;
 const float GAP = 2.2;
+// A disc the ripple lifts comes nearer, and looks that much wider.
+const float SWELL = 0.032;
 
 float sat(float x) { return clamp(x, 0.0, 1.0); }
 
@@ -98,6 +101,24 @@ float pulseAt(float index, float clock) {
     float head = fract(clock / 1.9) * 14.0 - 2.5;
     float x = head - index;
     return exp(-x * x * 0.9) * ss(0.0, 0.2, clock) * ss(11.0, 7.0, index);
+}
+
+// A wave that runs out once, from the mark to the header's edge: how far it lifts what lies `at` this far out. The
+// shell sinks a little behind the crest.
+float rippleLift(float at, float4 waves) {
+    float a = (waves.x - at) / 30.0;
+    float b = (waves.z - at) / 30.0;
+    return waves.y * (exp(-a * a) - 0.38 * exp(-(a - 1.7) * (a - 1.7)))
+        + waves.w * (exp(-b * b) - 0.38 * exp(-(b - 1.7) * (b - 1.7)));
+}
+
+// x: the light on the crest, a narrow band of it; y: how steeply the shell rises there, outwards.
+float2 rippleCrest(float at, float4 waves) {
+    float a = (waves.x - at) / 15.0;
+    float b = (waves.z - at) / 15.0;
+    float ca = waves.y * exp(-a * a);
+    float cb = waves.w * exp(-b * b);
+    return float2(ca + cb, a * ca + b * cb);
 }
 
 // The shell's films at a point: the colours they send back (mean taken out) and how bright the silk is.
@@ -264,8 +285,9 @@ half4 main(float2 fragCoord) {
         for (int n = 0; n < 24; n++) {
             float j = float(n);
             if (uppermost < 98.0 || j > widest + 0.5) break;
-            float spreadJ = discSpread(j, rise);
-            float hereJ = (widest - j) * STEP * ss(0.0, 0.55, spreadJ) + 2.0 * pulseAt(j + 1.0, clock);
+            float liftJ = rippleLift(discRadius(j, discs), ripples);
+            float spreadJ = discSpread(j, rise) * (1.0 + SWELL * liftJ);
+            float hereJ = (widest - j) * STEP * ss(0.0, 0.55, spreadJ) + 2.0 * pulseAt(j + 1.0, clock) + 3.0 * liftJ;
             if (length(frag - mid - lean * (hereJ - top)) < discRadius(j, discs) * spreadJ - 1.0) uppermost = j;
         }
 
@@ -285,9 +307,11 @@ half4 main(float2 fragCoord) {
         for (int n = 0; n < 5; n++) {
             float i = lowest - float(n);
             if (i < -0.5) break;
-            float spread = discSpread(i, rise);
+            float lift = rippleLift(discRadius(i, discs), ripples);
+            float spread = discSpread(i, rise) * (1.0 + SWELL * lift);
             float wave = pulseAt(i + 1.0, clock);
-            float here = (widest - i) * STEP * ss(0.0, 0.55, spread) + 2.0 * wave;
+            float here = (widest - i) * STEP * ss(0.0, 0.55, spread) + 2.0 * wave + 3.0 * lift;
+            wave += 0.55 * lift;
             float radius = discRadius(i, discs) * spread;
             float2 off = frag - mid - lean * (here - top);
             float dist = length(off);
@@ -300,7 +324,7 @@ half4 main(float2 fragCoord) {
 
             // The shadow it throws on what is under it: a soft one with the light, a tight one all round.
             float soft = i < 3.5 ? 5.7 : 4.9;
-            float thrown = ss(soft, -soft, length(off - fall * 4.4) - radius);
+            float thrown = ss(soft, -soft, length(off - fall * (4.4 + 3.4 * lift)) - radius);
             float contact = exp(-max(dist - radius, 0.0) / 2.6);
             float sa = (0.26 * thrown + 0.10 * contact) * body;
             col = shade * sa + col * (1.0 - sa);
@@ -316,14 +340,18 @@ half4 main(float2 fragCoord) {
                 float ahead = (turn - PI) / 0.55;
                 float behind = (turn - 0.35 * PI) / 0.4;
                 float sheen = sheenPower * (exp(-ahead * ahead) + 0.45 * exp(-behind * behind));
+                float2 crest = rippleCrest(dist, ripples);
+                sheen += 1.1 * crest.x;
                 float2 look = glance + 0.10 * sheen * dirn;
                 float4 f = films(flow, fibre, look, i, dirn, wave);
                 f.w = min(f.w + 0.28 * sheen + 0.5 * bloom, 1.35);
+                // Lifted to the light, the shell's own colours come up.
+                f.xyz *= 1.0 + 1.1 * crest.x;
 
                 // A polished disc, very slightly domed, its rim rounded over.
                 float rim = ss(2.4, 0.0, radius - dist);
                 float dome = 0.11 * dist / max(radius, 1.0);
-                float3 nrm = normalize(float3(dirn * (dome + 0.9 * rim * rim), 1.0));
+                float3 nrm = normalize(float3(dirn * (dome + 0.9 * rim * rim - 1.15 * crest.y), 1.0));
                 float lit = dot(nrm, light) - light.z;
                 float glint = pow(sat(dot(nrm, h)), 60.0) * rim;
                 float3 face = whiteShell(f, dark) * (1.0 + mix(0.38, 0.8, dark) * lit) + mix(0.34, 0.5, dark) * glint;

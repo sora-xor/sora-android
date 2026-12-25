@@ -2,6 +2,7 @@ package jp.co.soramitsu.feature_wallet_impl.presentation.portfolio
 
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.LinearEasing
@@ -25,6 +26,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -64,11 +66,13 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.drawText
@@ -95,6 +99,7 @@ import jp.co.soramitsu.ui_core.lit.PearlChartGeometry
 import jp.co.soramitsu.ui_core.lit.PearlChartPerformance
 import jp.co.soramitsu.ui_core.lit.PearlChartPiece
 import jp.co.soramitsu.ui_core.lit.PearlChartRenderer
+import jp.co.soramitsu.ui_core.lit.PearlRipple
 import jp.co.soramitsu.ui_core.theme.customTypography
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -149,6 +154,14 @@ internal object SkyGeometry {
     const val SWELL_PULL = 140f
     const val SWELL = 0.14f
 
+    /** A wave of a new total, against one of a tap, and the least time between two of them. */
+    const val TOTAL_WAVE = 0.8f
+    const val TOTAL_WAVE_MS = 20_000L
+
+    /** A coin hops this much as a wave passes under it, for this long. */
+    const val HOP = 0.16f
+    const val HOP_SECONDS = 0.34f
+
     /** How far the stack moves at full deflection, x then y (y is 0.65 × x). Its own leaning does the rest. */
     const val STACK = 4f
     const val Y_RATIO = 0.65f
@@ -168,6 +181,8 @@ internal enum class ChartRing(val middle: Float, val half: Float, val disc: Int)
  * [center] is the mark's centre, which the stack leans about, and [unit] a dp in pixels.
  */
 internal class RingPose(val center: Offset, private val tiltX: Float, private val tiltY: Float, private val unit: Float) {
+
+    fun isOnMark(p: Offset): Boolean = (p - center).let { hypot(it.x, it.y) } <= PearlChartGeometry.COLLAR_RADIUS * unit
 
     /** The centre of disc [index], counted from the collar: the lower it lies, the further the lean carries it. */
     fun disc(index: Int): Offset {
@@ -220,7 +235,7 @@ internal class RingPose(val center: Offset, private val tiltX: Float, private va
     }
 }
 
-/** The piece under a tap, or nothing: the mark, its collar and the sky round the rings take no taps. */
+/** The piece under a tap, or nothing: the mark, its collar and the sky round the rings are no pieces. */
 internal fun ringPieceAt(rings: PortfolioRings, pose: RingPose, tap: Offset): RingPiece? {
     if (rings.isEmpty) return null
     val (ring, turn) = pose.place(tap, SkyGeometry.TAP_SLOP) ?: return null
@@ -332,7 +347,8 @@ private const val HIGHLIGHT_MS = 220
  * every edge of the header, under the status bar too ([HeaderMargins]). Two of its discs are the chart: pieces of
  * dyed shell let into the outer one for what is held, into the inner one for the networks it is held on, each laid
  * along its network. A sheen goes round them while the home is on screen, and a pulse runs out through them while
- * balances are read. Where the shader cannot be had, a plain drawing shows the same scene.
+ * balances are read. A wave runs out through the shell when another [total] is shown, and when the mark is tapped.
+ * Where the shader cannot be had, a plain drawing shows the same scene.
  * [overlay] (scope chip and buttons) never moves. Decorative for accessibility; the legend chips are the real buttons.
  */
 @Composable
@@ -350,6 +366,8 @@ internal fun PortfolioSky(
     pullDp: () -> Float = { 0f },
     capture: GraphicsLayer? = null,
     intro: SkyIntro = rememberSkyIntro(),
+    total: String? = null,
+    ripples: SkyRipples = remember { SkyRipples() },
     overlay: @Composable BoxScope.() -> Unit,
 ) {
     val dark = isDarkTheme
@@ -364,11 +382,22 @@ internal fun PortfolioSky(
     val running = chart.isAvailable && heroVisible && !covered && fx.litMotion && !PearlChartPerformance.isSlow
     val motion = rememberRingMotion(running, pulsing = running && reading && animate)
     val bloom = rememberBloom(reading, enabled = chart.isAvailable && animate)
+    RunRipples(ripples, enabled = running && animate, total)
     LaunchedEffect(PearlChartPerformance.isSlow) {
         if (PearlChartPerformance.isSlow) PearlChartPerformance.restThenRetry()
     }
     val groups = pieceStates(rings.groups, rings, highlighted)
     val networks = pieceStates(rings.networks, rings, highlighted)
+    val haptics = LocalHapticFeedback.current
+    // Where the sky stands in the window with the page at its top. The scroll itself is read as the margins are
+    // drawn: they are drawn before this page is laid out again, and would trail it by a frame.
+    var resting by remember { mutableStateOf<Rect?>(null) }
+    val screen = LocalDensity.current
+    // From the mark to the sky's farthest corner, the same for the rings beside it.
+    val reach = {
+        val low = SkyGeometry.HEIGHT + SkyGeometry.SKIRT - SkyGeometry.CENTER_Y
+        with(screen) { hypot((resting?.width ?: 0f).toDp().value / 2f, maxOf(low, SkyGeometry.CENTER_Y).value) }
+    }
     val currentRings by rememberUpdatedState(rings)
     val currentTap by rememberUpdatedState(onPieceTap)
     val currentScroll by rememberUpdatedState(scrollDp)
@@ -397,6 +426,8 @@ internal fun PortfolioSky(
                     bloom = bloom.value,
                     dark = dark,
                     zoom = zoom,
+                    ripples = ripples.uniform(reach()),
+                    mark = ripples.mark,
                 ),
             )
         } else {
@@ -415,10 +446,6 @@ internal fun PortfolioSky(
     }
     val currentStack by rememberUpdatedState(stack)
     val currentVisible by rememberUpdatedState(heroVisible)
-    val screen = LocalDensity.current
-    // Where the sky stands in the window with the page at its top. The scroll itself is read as the margins are
-    // drawn: they are drawn before this page is laid out again, and would trail it by a frame.
-    var resting by remember { mutableStateOf<Rect?>(null) }
     // The rings under the status bar, beside a cutout and beside the page's column: the same stack, seen from there.
     val view = LocalView.current
     val margins = remember(screen, view) {
@@ -495,7 +522,7 @@ internal fun PortfolioSky(
             ) {
                 if (heroVisible) stack(Offset(size.width / 2f, SkyGeometry.CENTER_Y.toPx()), 1f)
             }
-            RingCoins(groups, look, tilt, laid)
+            RingCoins(groups, look, tilt, laid) { ripples.hop(reach()) }
             RingNames(networks, tilt, laid)
         }
         Box(
@@ -506,8 +533,12 @@ internal fun PortfolioSky(
                         // The rings are where they are drawn: lower than their rest, once the page has scrolled.
                         val lag = (currentScroll() * SkyGeometry.SCROLL_LAG).dp.toPx()
                         val rest = Offset(size.width / 2f, SkyGeometry.CENTER_Y.toPx() + lag)
-                        ringPieceAt(currentRings, RingPose.at(rest, tilt.x, tilt.y, density), position)
-                            ?.let { currentTap(it.key) }
+                        val pose = RingPose.at(rest, tilt.x, tilt.y, density)
+                        if (pose.isOnMark(position)) {
+                            if (ripples.start(1f)) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        } else {
+                            ringPieceAt(currentRings, pose, position)?.let { currentTap(it.key) }
+                        }
                     }
                 }
         )
@@ -536,7 +567,13 @@ private fun DrawScope.drawSinking(top: Float) {
 
 /** A coin of the token on each piece of the outer ring that has room for it, set down as the laying reaches it. */
 @Composable
-private fun BoxScope.RingCoins(groups: List<PieceState>, look: RingLook, tilt: TiltState, laid: () -> Float) {
+private fun BoxScope.RingCoins(
+    groups: List<PieceState>,
+    look: RingLook,
+    tilt: TiltState,
+    laid: () -> Float,
+    hop: () -> Float,
+) {
     groups.forEach { state ->
         val piece = state.piece
         val token = look.tokens[piece.key]
@@ -553,7 +590,7 @@ private fun BoxScope.RingCoins(groups: List<PieceState>, look: RingLook, tilt: T
                             translationX = at.x
                             translationY = at.y - SkyGeometry.COIN.toPx() / 2f
                             val shown = ((laid() - piece.middle.toFloat() * 0.92f) / 0.08f).coerceIn(0f, 1f)
-                            scaleX = 0.4f + 0.6f * shown
+                            scaleX = (0.4f + 0.6f * shown) * hop()
                             scaleY = scaleX
                             alpha = shown * (SkyGeometry.DIMMED_COIN + (1f - SkyGeometry.DIMMED_COIN) * state.strength.value)
                         },
@@ -684,6 +721,105 @@ private const val NAME_SIZE = 9.5f
 private const val NAME_TRACKING = 0.7f
 private const val NAME_MARGIN = 10f
 private const val CAP_HEIGHT = 0.72f
+
+/**
+ * The waves on their way out through the shell. A second one runs beside the first; a third takes the place of the
+ * one that is further on.
+ */
+@Stable
+internal class SkyRipples {
+    private class Wave {
+        /** Negative while there is none. */
+        var seconds by mutableFloatStateOf(-1f)
+        var strength = 0f
+    }
+
+    private val waves = List(PearlRipple.LIMIT) { Wave() }
+
+    /** Set by the sky: waves run only while its motion does. */
+    var enabled by mutableStateOf(false)
+
+    val isAlive: Boolean get() = waves.any { it.seconds >= 0f }
+
+    /** Sends a wave out, if waves may run. */
+    fun start(strength: Float): Boolean {
+        if (!enabled) return false
+        val wave = waves.firstOrNull { it.seconds < 0f } ?: waves.maxBy { it.seconds }
+        wave.strength = strength
+        wave.seconds = 0f
+        return true
+    }
+
+    fun step(dt: Float) = waves.forEach {
+        if (it.seconds >= 0f) it.seconds = (it.seconds + dt).takeIf { now -> now < PearlRipple.SECONDS } ?: -1f
+    }
+
+    fun rest() = waves.forEach { it.seconds = -1f }
+
+    /** What the shader reads: how far each wave has come and its strength. */
+    fun uniform(reach: Float): FloatArray {
+        if (!isAlive) return PearlChartFrame.NO_RIPPLES
+        val values = FloatArray(PearlRipple.LIMIT * 2)
+        waves.forEachIndexed { index, wave ->
+            if (wave.seconds < 0f) return@forEachIndexed
+            values[index * 2] = PearlRipple.distance(wave.seconds, reach)
+            values[index * 2 + 1] = PearlRipple.strength(wave.seconds) * wave.strength
+        }
+        return values
+    }
+
+    val mark: Float get() = waves.fold(1f) { size, wave -> size * PearlRipple.mark(wave.seconds, wave.strength) }
+
+    /** The size of a coin on the outer ring: it hops as a crest passes under it. */
+    fun hop(reach: Float): Float {
+        if (!isAlive) return 1f
+        val passing = PearlRipple.secondsTo(PearlChartGeometry.GROUP_MIDDLE, reach)
+        return 1f + waves.maxOf { wave ->
+            val t = (wave.seconds - passing) / SkyGeometry.HOP_SECONDS
+            if (wave.seconds < 0f || t !in 0f..1f) 0f else SkyGeometry.HOP * wave.strength * sin(PI.toFloat() * t)
+        }
+    }
+}
+
+/** Runs the waves frame by frame while there are any, and sends one out for a new [total], now and then. */
+@Composable
+private fun RunRipples(ripples: SkyRipples, enabled: Boolean, total: String?) {
+    val shown = remember { arrayOf<String?>(null) }
+    val sentAt = remember { longArrayOf(0L) }
+    LaunchedEffect(ripples, enabled) {
+        ripples.enabled = enabled
+        if (!enabled) ripples.rest()
+    }
+    LaunchedEffect(total) {
+        if (total == null) return@LaunchedEffect
+        val before = shown[0]
+        shown[0] = total
+        val now = SystemClock.elapsedRealtime()
+        if (before == null || before == total || (sentAt[0] != 0L && now - sentAt[0] < SkyGeometry.TOTAL_WAVE_MS)) return@LaunchedEffect
+        if (ripples.start(SkyGeometry.TOTAL_WAVE)) sentAt[0] = now
+    }
+    // A wave's every step changes it; only its coming and going matter here.
+    val alive by remember(ripples) { derivedStateOf { ripples.isAlive } }
+    if (alive) {
+        LaunchedEffect(ripples) {
+            var last = 0L
+            while (ripples.isAlive) {
+                withFrameNanos { now ->
+                    // Sixty steps a second, also on a faster screen.
+                    if (last == 0L) {
+                        last = now
+                    } else if (now - last >= RIPPLE_STEP_NANOS) {
+                        ripples.step(((now - last) / 1_000_000_000f).coerceAtMost(0.1f))
+                        last = now
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** A sixtieth of a second, less what frame times are inexact by. */
+private const val RIPPLE_STEP_NANOS = 15_000_000L
 
 /** The sheen that laps the rings while the sky is on screen, and the pulses that run out while balances are read. */
 @Stable

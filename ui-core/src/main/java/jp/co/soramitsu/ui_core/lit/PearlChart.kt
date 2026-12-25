@@ -11,9 +11,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import kotlin.math.PI
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlinx.coroutines.delay
 
 /**
@@ -94,6 +97,45 @@ object PearlChartGeometry {
 }
 
 /**
+ * A wave that runs out once through the shell, from the mark to the header's farthest corner, [reach] dp away. Seconds
+ * count from when it set out; both apps run the same curves.
+ */
+object PearlRipple {
+    const val SECONDS = 1.5f
+
+    /** The most waves on their way at once. */
+    const val LIMIT = 2
+
+    private const val START = 10f
+    private const val BEYOND = 40f
+    private const val PACE = 1.45f
+    private const val SLOWING = 0.45f
+
+    /** How far from the mark's centre the crest is, in dp. It slows down on its way. */
+    fun distance(seconds: Float, reach: Float): Float {
+        val t = seconds / SECONDS
+        return START + (reach + BEYOND) * t * (PACE - SLOWING * t)
+    }
+
+    fun strength(seconds: Float): Float {
+        val t = seconds / SECONDS
+        return min(t / 0.05f, 1f) * (1f - ((t - 0.5f) / 0.5f).coerceIn(0f, 1f))
+    }
+
+    /** When the crest passes [distance] dp from the mark's centre. */
+    fun secondsTo(distance: Float, reach: Float): Float {
+        val way = ((distance - START) / (reach + BEYOND)).coerceIn(0f, 1f)
+        return SECONDS * (PACE - sqrt(PACE * PACE - 4f * SLOWING * way)) / (2f * SLOWING)
+    }
+
+    /** The mark is pressed as the wave leaves it, and swings back: its size, 1 at rest. */
+    fun mark(seconds: Float, strength: Float): Float =
+        if (seconds < 0f || seconds >= MARK_SECONDS) 1f else 1f - 0.13f * strength * exp(-6.5f * seconds) * sin(15f * seconds)
+
+    private const val MARK_SECONDS = 0.9f
+}
+
+/**
  * One piece of shell on a ring. Angles in radians from the top, clockwise. [strength] 1 keeps its dye; 0 is plain
  * shell, as the others are while one is chosen. [lift] 1 stands up from the ring: the chosen one.
  */
@@ -149,7 +191,15 @@ class PearlChartFrame(
     val dark: Boolean,
     /** How much larger than life the scene is drawn. [center] is in dp of the drawn size. */
     val zoom: Float = 1f,
-)
+    /** For each wave that runs out how far it has come, in dp, and its strength; zeros when there is none. */
+    val ripples: FloatArray = NO_RIPPLES,
+    /** The size of the mark, which a wave that leaves it presses: 1 at rest. */
+    val mark: Float = 1f,
+) {
+    companion object {
+        val NO_RIPPLES = FloatArray(PearlRipple.LIMIT * 2)
+    }
+}
 
 /**
  * The chart traced per pixel, on Android 13 and later. [isAvailable] is false below that or if the shader does not
@@ -235,7 +285,7 @@ class PearlChartRenderer {
             val y = frame.center.y / frame.zoom
             val widest = PearlChartGeometry.widestDisc(x, y, width, height)
             shader.setFloatUniform("view", width, height, density, widest.toFloat())
-            shader.setFloatUniform("center", x, y, PearlChartGeometry.MARK_RADIUS, if (frame.dark) 1f else 0f)
+            shader.setFloatUniform("center", x, y, PearlChartGeometry.MARK_RADIUS * frame.mark, if (frame.dark) 1f else 0f)
             shader.setFloatUniform(
                 "pose",
                 frame.tiltX * PearlChartGeometry.LEAN,
@@ -261,6 +311,7 @@ class PearlChartRenderer {
                 PearlChartGeometry.GROUP_DISC,
                 PearlChartGeometry.BASE_RADIUS,
             )
+            shader.setFloatUniform("ripples", frame.ripples)
             shader.setFloatUniform("groupArcs", groups.arcs)
             shader.setFloatUniform("groupInks", groups.inks)
             shader.setFloatUniform("networkArcs", networks.arcs)

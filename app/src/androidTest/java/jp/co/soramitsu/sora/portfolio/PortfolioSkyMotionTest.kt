@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -23,8 +24,10 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -40,6 +43,7 @@ import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.PortfolioSky
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.RingLook
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.SkyGeometry
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.SkyIntro
+import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.SkyRipples
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.motion.TiltState
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.rememberSkyIntro
 import jp.co.soramitsu.ui_core.lit.HeaderMarginsCanvas
@@ -86,6 +90,8 @@ class PortfolioSkyMotionTest {
     private var visible by mutableStateOf(true)
     private var screens by mutableStateOf<Rect?>(null)
     private var intro: SkyIntro? = null
+    private var total by mutableStateOf<String?>(null)
+    private val ripples = SkyRipples()
 
     private fun sky(fx: FxPolicy) {
         compose.mainClock.autoAdvance = false
@@ -100,6 +106,8 @@ class PortfolioSkyMotionTest {
                         onPieceTap = {},
                         reading = reading,
                         intro = rememberSkyIntro().also { intro = it },
+                        total = total,
+                        ripples = ripples,
                     ) {}
                 }
             }
@@ -309,6 +317,54 @@ class PortfolioSkyMotionTest {
         assertEquals(1f, intro!!.rise.value)
         settle()
         assertEquals(1f, intro!!.laid.value)
+    }
+
+    private fun tapTheMark() = compose.onRoot().performTouchInput {
+        click(Offset(width / 2f, SkyGeometry.CENTER_Y.toPx()))
+    }
+
+    @Test fun aTapOnTheMarkSendsAWaveOutOnce() {
+        needsTheTracedChart()
+        sky(motion)
+        settle()
+        tapTheMark()
+        compose.mainClock.advanceTimeBy(300L)
+        assertTrue(ripples.isAlive)
+        assertTrue(ripples.uniform(200f).any { it > 0f })
+        compose.mainClock.advanceTimeBy(1_600L)
+        assertFalse(ripples.isAlive)
+        assertEquals(1f, ripples.mark)
+        assertEquals(1f, ripples.hop(200f))
+    }
+
+    @Test fun aNewTotalSendsAWaveTheFirstOneDoesNot() {
+        needsTheTracedChart()
+        sky(motion)
+        settle()
+        compose.runOnIdle { total = "$10" }
+        compose.mainClock.advanceTimeBy(100L)
+        assertFalse(ripples.isAlive)
+        compose.runOnIdle { total = "$12" }
+        compose.mainClock.advanceTimeBy(100L)
+        assertTrue(ripples.isAlive)
+        compose.mainClock.advanceTimeBy(2_000L)
+        // Another one right after it is not worth a second wave.
+        compose.runOnIdle { total = "$13" }
+        compose.mainClock.advanceTimeBy(100L)
+        assertFalse(ripples.isAlive)
+    }
+
+    @Test fun withoutLitMotionNoWaveRuns() {
+        sky(still)
+        settle()
+        val before = frame()
+        tapTheMark()
+        compose.runOnIdle { total = "$10" }
+        compose.mainClock.advanceTimeBy(100L)
+        compose.runOnIdle { total = "$12" }
+        compose.mainClock.advanceTimeBy(300L)
+        assertFalse(ripples.isAlive)
+        assertTrue(before.sameAs(frame()))
     }
 
     @Test fun aPulseRunsOutWhileBalancesAreRead() {

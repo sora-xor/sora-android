@@ -300,6 +300,8 @@ internal fun PortfolioHero(
             scrollDp = scrollDp,
             pullDp = pullDp,
             capture = sky,
+            // Not while the balances are still being read: a read ends with one new total, not with several.
+            total = if (model.totals.known && !model.isReading) format.fiat(model.totals.fiat) else null,
         ) {
             ScopeChip(
                 model = model,
