@@ -40,6 +40,7 @@ import jp.co.soramitsu.common.util.BuildUtils
 import jp.co.soramitsu.common.util.Flavor
 import jp.co.soramitsu.common.util.UnlockJourneyTrace
 import jp.co.soramitsu.core_db.WalletUpgradeBackup
+import jp.co.soramitsu.feature_main_impl.presentation.MainActivity
 import jp.co.soramitsu.feature_select_node_api.NodeManager
 import jp.co.soramitsu.feature_wallet_impl.bridge.HashiBridgeService
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.PortfolioPreload
@@ -118,15 +119,10 @@ open class SoraApp : Application(), Configuration.Provider, ImageLoaderFactory {
         darkThemeManager.updateUiModeFromCache()
     }
 
-    /**
-     * While the upgrade gate blocks startup, the wallet database stays closed and the node cannot
-     * be started. Recovery on the splash screen (Try again, Check again, Continue read-only) can
-     * clear the gate without a restart, so every later activity creation or resume tries again
-     * until the node connection has started.
-     */
-    /** Someone is opening the app, not a background job waking it: get the Wallet home's materials ready. */
+    /** Warm the portfolio once, only when a wallet opens. Onboarding needs no chart or asset tiles. */
     private inner class PrepareWalletHomeOnFirstActivity : ActivityLifecycleCallbacks {
         override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+            if (activity !is MainActivity) return
             unregisterActivityLifecycleCallbacks(this)
             PortfolioPreload.start(this@SoraApp)
         }
@@ -139,6 +135,12 @@ open class SoraApp : Application(), Configuration.Provider, ImageLoaderFactory {
         override fun onActivityDestroyed(activity: Activity) = Unit
     }
 
+    /**
+     * While the upgrade gate blocks startup, the wallet database stays closed and the node cannot
+     * be started. Recovery on the splash screen (Try again, Check again, Continue read-only) can
+     * clear the gate without a restart, so every later activity creation or resume tries again
+     * until the node connection has started.
+     */
     private inner class StartNodeManagerWhenWalletReady : ActivityLifecycleCallbacks {
         private fun startWhenReady() {
             if (WalletUpgradeBackup.blockingFailure() != null) return

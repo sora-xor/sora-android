@@ -939,7 +939,7 @@ private class LitCutGlassNode(var spec: LitCutGlassElement) :
             }
             val slab = bar
             if (slab == null) {
-                drawRoundRect(spec.color, cornerRadius = CornerRadius(r, r))
+                drawRoundRect(LitBake.barFallback(spec.color, spec.pressed), cornerRadius = CornerRadius(r, r))
             } else {
                 val m = slab.marginDp * scale
                 drawStretchedAcross(slab, -m, -m, w + 2f * m, h + 2f * m)

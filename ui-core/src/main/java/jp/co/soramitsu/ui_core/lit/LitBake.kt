@@ -80,6 +80,7 @@ internal class LitMask(val width: Int, val height: Int, val scale: Float, val a:
  * raised things; by night nothing glows: edges catch a tenth of the light and shadows are black.
  */
 internal object LitBake {
+    private const val PRESSED_LIGHT = 0.86f
     private val cache = LruCache<String, Any>(200)
 
     /**
@@ -548,7 +549,7 @@ internal object LitBake {
                         c[i] = mix(red[i] * 0.90f, red[i] * 1.14f + 0.006f, down) + bright * 0.30f * glow
                     }
                 }
-                if (pressed) for (i in 0..2) c[i] *= 0.86f
+                if (pressed) for (i in 0..2) c[i] *= PRESSED_LIGHT
                 face.r = srgb(film(c[0] * 1.02f))
                 face.g = srgb(film(c[1] * 1.02f))
                 face.b = srgb(film(c[2] * 1.02f))
@@ -582,6 +583,13 @@ internal object LitBake {
         val lit = 0.80f + 0.26f * (nx * KEY_X + ny * KEY_Y + nz * KEY_Z - KEY_Z)
         val grain = 0.985f + 0.03f * hash((x * crisp.scale).toInt(), (y * crisp.scale).toInt())
         pixel.over(srgb(base[0] * lit * grain), srgb(base[1] * lit * grain), srgb(base[2] * lit * grain), a)
+    }
+
+    /** A cold button must still show touch feedback with motion disabled. */
+    fun barFallback(base: Color, pressed: Boolean): Color {
+        if (!pressed) return base
+        val shade = srgb(PRESSED_LIGHT)
+        return base.copy(red = base.red * shade, green = base.green * shade, blue = base.blue * shade)
     }
 
     private fun barKey(height: Float, radius: Float, base: Color, pressed: Boolean, scale: Float, dark: Boolean) =

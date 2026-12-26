@@ -12,6 +12,7 @@ import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.MutableLiveData
 import androidx.test.core.app.ActivityScenario
@@ -289,7 +290,9 @@ class SplashActivityFlowTest {
     @Test fun publishedLauncherAliasStillStartsWalletVerification() {
         launch(legacyLauncher = true).onMainActivity { activity ->
             assertEquals(WalletStartupActivity::class.java, activity.javaClass)
-            assertEquals(View.GONE, activity.findViewById<View>(R.id.walletRecoveryCompose).visibility)
+            val recovery = activity.findViewById<ComposeView>(R.id.walletRecoveryCompose)
+            assertEquals(View.GONE, recovery.visibility)
+            assertFalse(recovery.hasComposition)
         }
         verify(exactly = 1) { splashModel.start() }
     }
@@ -305,7 +308,9 @@ class SplashActivityFlowTest {
 
     @Test fun ordinaryLaunchStartsWalletVerificationAndKeepsRecoveryHidden() {
         launch().onMainActivity { activity ->
-            assertEquals(View.GONE, activity.findViewById<View>(R.id.walletRecoveryCompose).visibility)
+            val recovery = activity.findViewById<ComposeView>(R.id.walletRecoveryCompose)
+            assertEquals(View.GONE, recovery.visibility)
+            assertFalse(recovery.hasComposition)
             assertEquals(0, activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE)
         }
         verify(exactly = 1) { splashModel.start() }
@@ -323,7 +328,9 @@ class SplashActivityFlowTest {
     @Test fun recoveryPanelHidesAnimationAndLoadingIndicators() {
         launch(); instrumentation.runOnMainSync { safe.value = SafeModeUiState(visible = true, panel = panel()) }
         drainMainQueue(); scenario!!.onMainActivity { activity ->
-            assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.walletRecoveryCompose).visibility)
+            val recovery = activity.findViewById<ComposeView>(R.id.walletRecoveryCompose)
+            assertEquals(View.VISIBLE, recovery.visibility)
+            assertTrue(recovery.hasComposition)
             val scene = activity.findViewById<ViewGroup>(R.id.launchScene)
             assertEquals(View.GONE, scene.visibility)
             assertEquals("the launch scene is taken out", 0, scene.childCount)

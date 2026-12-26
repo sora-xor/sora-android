@@ -258,7 +258,7 @@ class WalletStartupActivity : AppCompatActivity() {
         }
     }
 
-    private fun setUpSafeMode() {
+    private fun bindRecoveryContent() {
         viewBinding.walletRecoveryCompose.setContent {
             val dark by darkThemeManager.darkModeStatusFlow.collectAsStateWithLifecycle()
             val state by safeModeViewModel.state.collectAsStateWithLifecycle()
@@ -301,13 +301,25 @@ class WalletStartupActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    private fun setUpSafeMode() {
+        // Creating a composition also initializes Compose when the view is GONE. Keep observing
+        // recovery from creation, but pay that cost only if the panel actually needs to appear.
+        var contentInstalled = false
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.CREATED) {
                 safeModeViewModel.state.collect { state ->
+                    setSecureWindow(state.reveal != null)
+                    if (state.visible) {
+                        if (!contentInstalled) {
+                            bindRecoveryContent()
+                            contentInstalled = true
+                        }
+                        hideStartAnimation()
+                    }
                     viewBinding.walletRecoveryCompose.visibility =
                         if (state.visible) View.VISIBLE else View.GONE
-                    if (state.visible) hideStartAnimation()
-                    setSecureWindow(state.reveal != null)
                 }
             }
         }

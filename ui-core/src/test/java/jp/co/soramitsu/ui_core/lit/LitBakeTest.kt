@@ -10,6 +10,15 @@ import org.junit.Test
 class LitBakeTest {
     private val scale = 2f
 
+    @Test
+    fun coldButtonShowsPressFeedbackBeforeItsTextureIsReady() {
+        val base = Color(0xBBDD3344)
+        assertEquals(base, LitBake.barFallback(base, pressed = false))
+        val pressed = LitBake.barFallback(base, pressed = true)
+        assertEquals(base.alpha, pressed.alpha, 0f)
+        assertTrue(pressed.red < base.red && pressed.green < base.green && pressed.blue < base.blue)
+    }
+
     private fun alpha(argb: Int) = argb ushr 24
 
     private fun color(argb: Int) = Color(argb or (0xFF shl 24))
