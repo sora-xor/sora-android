@@ -256,6 +256,13 @@ internal object LitBake {
     /** An image that stretches in its centre: [cornerDp] of each side stays as baked. */
     class Stretch(val image: ImageBitmap, val marginDp: Float, val cornerDp: Float, val sideDp: Float)
 
+    /** Constructing a request and checking the cache are cheap. Only render() can wait or compute pixels. */
+    class StretchRecipe(private val key: String, private val make: () -> Stretch) {
+        fun peek(): Stretch? = cache.get(key) as? Stretch
+
+        fun render(): Stretch = cached(key, make)
+    }
+
     /** An image of a fixed size that adds [marginDp] round the thing it shows. */
     class Piece(val image: ImageBitmap, val marginDp: Float)
 
@@ -296,13 +303,13 @@ internal object LitBake {
         }
     }
 
-    fun glassShadow(radius: Float, lift: Float, scale: Float, dark: Boolean): Stretch {
+    fun glassShadow(radius: Float, lift: Float, scale: Float, dark: Boolean): StretchRecipe {
         val margin = glassShadowMargin(lift)
         val bakeScale = min(scale, 2f)
-        val image: ImageBitmap = cached("glassShadow|$radius|$lift|$bakeScale|$dark") {
-            glassShadowPixels(radius, lift, bakeScale, dark).toImage()
+        return StretchRecipe("glassShadow|$radius|$lift|$bakeScale|$dark") {
+            val image = glassShadowPixels(radius, lift, bakeScale, dark).toImage()
+            Stretch(image, margin, radius + margin, 2f * (radius + margin) + 2f)
         }
-        return Stretch(image, margin, radius + margin, 2f * (radius + margin) + 2f)
     }
 
     /** How far an edge overlay reaches into a face. */
@@ -340,9 +347,11 @@ internal object LitBake {
         }
     }
 
-    fun glassEdge(radius: Float, scale: Float, dark: Boolean): Stretch {
-        val image: ImageBitmap = cached("glassEdge|$radius|$scale|$dark") { glassEdgePixels(radius, scale, dark).toImage() }
-        return Stretch(image, 0f, radius + EDGE_INSET, 2f * radius + 2f * EDGE_INSET + 2f)
+    fun glassEdge(radius: Float, scale: Float, dark: Boolean): StretchRecipe {
+        return StretchRecipe("glassEdge|$radius|$scale|$dark") {
+            val image = glassEdgePixels(radius, scale, dark).toImage()
+            Stretch(image, 0f, radius + EDGE_INSET, 2f * radius + 2f * EDGE_INSET + 2f)
+        }
     }
 
     // Soft pads
@@ -381,12 +390,12 @@ internal object LitBake {
         }
     }
 
-    fun padShadow(radius: Float, lift: Float, scale: Float, dark: Boolean): Stretch {
+    fun padShadow(radius: Float, lift: Float, scale: Float, dark: Boolean): StretchRecipe {
         val margin = padShadowMargin(lift)
-        val image: ImageBitmap = cached("padShadow|$radius|$lift|$scale|$dark") {
-            padShadowPixels(radius, lift, scale, dark).toImage()
+        return StretchRecipe("padShadow|$radius|$lift|$scale|$dark") {
+            val image = padShadowPixels(radius, lift, scale, dark).toImage()
+            Stretch(image, margin, radius + margin, 2f * (radius + margin) + 2f)
         }
-        return Stretch(image, margin, radius + margin, 2f * (radius + margin) + 2f)
     }
 
     /** A raised pad's soft quarter-round edge, as an overlay on its face. */
@@ -410,9 +419,11 @@ internal object LitBake {
         }
     }
 
-    fun padEdge(radius: Float, scale: Float, dark: Boolean): Stretch {
-        val image: ImageBitmap = cached("padEdge|$radius|$scale|$dark") { padEdgePixels(radius, scale, dark).toImage() }
-        return Stretch(image, 0f, radius + EDGE_INSET, 2f * radius + 2f * EDGE_INSET + 2f)
+    fun padEdge(radius: Float, scale: Float, dark: Boolean): StretchRecipe {
+        return StretchRecipe("padEdge|$radius|$scale|$dark") {
+            val image = padEdgePixels(radius, scale, dark).toImage()
+            Stretch(image, 0f, radius + EDGE_INSET, 2f * radius + 2f * EDGE_INSET + 2f)
+        }
     }
 
     /** The corner a well's image stretches from. */
@@ -577,12 +588,12 @@ internal object LitBake {
         "cutBar|$height|$radius|${base.value}|$pressed|$scale|$dark"
 
     /** A filled button's face in cut glass, stretched in its centre along its length. */
-    fun cutGlassBar(height: Float, radius: Float, base: Color, inlay: Color, pressed: Boolean, scale: Float, dark: Boolean): Stretch {
+    fun cutGlassBar(height: Float, radius: Float, base: Color, inlay: Color, pressed: Boolean, scale: Float, dark: Boolean): StretchRecipe {
         val width = 2f * (radius + CUT_GLASS_CAP) + 2f
-        val image: ImageBitmap = cached(barKey(height, radius, base, pressed, scale, dark)) {
-            cutGlassPixels(width, height, radius, base, inlay, pressed, null, scale, dark).toImage()
+        return StretchRecipe(barKey(height, radius, base, pressed, scale, dark)) {
+            val image = cutGlassPixels(width, height, radius, base, inlay, pressed, null, scale, dark).toImage()
+            Stretch(image, CUT_GLASS_MARGIN, CUT_GLASS_MARGIN + radius + CUT_GLASS_CAP, width + 2f * CUT_GLASS_MARGIN)
         }
-        return Stretch(image, CUT_GLASS_MARGIN, CUT_GLASS_MARGIN + radius + CUT_GLASS_CAP, width + 2f * CUT_GLASS_MARGIN)
     }
 
     private val warming = HashSet<String>()
@@ -600,7 +611,13 @@ internal object LitBake {
         val key = barKey(height, radius, base, true, scale, dark)
         if (cache.get(key) != null) return
         synchronized(warming) { if (!warming.add(key)) return }
-        warmer.execute { cutGlassBar(height, radius, base, inlay, true, scale, dark) }
+        warmer.execute {
+            try {
+                cutGlassBar(height, radius, base, inlay, true, scale, dark).render()
+            } finally {
+                synchronized(warming) { warming.remove(key) }
+            }
+        }
     }
 
     /** A cut-glass piece of a fixed size with a glyph inlaid in white. [mask] is asked for only when it is baked. */

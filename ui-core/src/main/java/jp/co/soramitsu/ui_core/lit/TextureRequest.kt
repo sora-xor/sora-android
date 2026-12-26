@@ -6,8 +6,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** A draw node may reuse a ready tile immediately, but must never wait on the preloader's lock. */
-internal class PageTileRequest<T : Any> {
+/** A draw node may reuse a ready texture immediately, but must never wait on the preloader's lock. */
+internal class TextureRequest<T : Any> {
     private var pending: Job? = null
 
     fun load(scope: CoroutineScope, cached: T?, render: () -> T, ready: (T) -> Unit) {

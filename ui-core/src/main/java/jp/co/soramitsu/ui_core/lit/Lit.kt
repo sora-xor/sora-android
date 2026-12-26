@@ -536,9 +536,13 @@ private data class LitPlateElement(
 private class LitPlateNode(var spec: LitPlateElement) :
     Modifier.Node(), DrawModifierNode, CompositionLocalConsumerModifierNode {
     private val clip = Path()
-    private val bakes = PlateBakes()
+    private val bakes = PlateBakes(this)
     private val well = WellBake()
     private val corner = ShapeCorner()
+
+    override fun onDetach() {
+        bakes.clear()
+    }
 
     override fun ContentDrawScope.draw() {
         val spec = spec
@@ -594,7 +598,8 @@ private class ShapeCorner {
  * A surface's baked shadow and edge, kept by the node that draws them. They are the same from one draw to the next,
  * so only a new size, scale or theme asks the bakery again (asking builds a text key each time).
  */
-private class PlateBakes {
+private class PlateBakes(private val owner: LitPlateNode) {
+    private val request = TextureRequest<Pair<LitBake.Stretch, LitBake.Stretch>>()
     private var radius = Float.NaN
     private var lift = Float.NaN
     private var scale = 0f
@@ -605,15 +610,32 @@ private class PlateBakes {
     var edge: LitBake.Stretch? = null
         private set
 
+    fun clear() {
+        request.cancel()
+        radius = Float.NaN
+        cast = null
+        edge = null
+    }
+
     fun update(radius: Float, lift: Float, scale: Float, dark: Boolean, glass: Boolean) {
-        if (cast != null && radius == this.radius && lift == this.lift && scale == this.scale && dark == this.dark && glass == this.glass) return
+        if (radius == this.radius && lift == this.lift && scale == this.scale && dark == this.dark && glass == this.glass) return
         this.radius = radius
         this.lift = lift
         this.scale = scale
         this.dark = dark
         this.glass = glass
-        cast = if (glass) LitBake.glassShadow(radius, lift, scale, dark) else LitBake.padShadow(radius, lift, scale, dark)
-        edge = if (glass) LitBake.glassEdge(radius, scale, dark) else LitBake.padEdge(radius, scale, dark)
+        val shadow = if (glass) LitBake.glassShadow(radius, lift, scale, dark) else LitBake.padShadow(radius, lift, scale, dark)
+        val rim = if (glass) LitBake.glassEdge(radius, scale, dark) else LitBake.padEdge(radius, scale, dark)
+        cast = shadow.peek()
+        edge = rim.peek()
+        request.cancel()
+        if (cast == null || edge == null) {
+            request.load(owner.coroutineScope, null, { shadow.render() to rim.render() }) { (newCast, newEdge) ->
+                cast = newCast
+                edge = newEdge
+                owner.invalidateDraw()
+            }
+        }
     }
 }
 
@@ -672,10 +694,11 @@ private fun DrawScope.drawPlate(
     bakes.update(rDp, liftDp, px, dark, glass)
 
     // The shadow shifts against the light.
-    val cast = bakes.cast ?: return
-    val reach = elevation * (if (glass) 0.26f else 0.18f)
-    val m = cast.marginDp * px
-    drawStretched(cast, -m - lx * reach, -m - ly * reach, w + 2f * m, h + 2f * m)
+    bakes.cast?.let { cast ->
+        val reach = elevation * (if (glass) 0.26f else 0.18f)
+        val m = cast.marginDp * px
+        drawStretched(cast, -m - lx * reach, -m - ly * reach, w + 2f * m, h + 2f * m)
+    }
 
     val corner = CornerRadius(r, r)
     val plain = glass && face == null && palette.contrastEdge == null
@@ -877,6 +900,14 @@ private class LitCutGlassNode(var spec: LitCutGlassElement) :
     private var barPressed = false
     private var barDark = false
 
+    private val request = TextureRequest<LitBake.Stretch>()
+
+    override fun onDetach() {
+        request.cancel()
+        barHeight = Float.NaN
+        bar = null
+    }
+
     override fun ContentDrawScope.draw() {
         val spec = spec
         val palette = currentValueOf(LocalLitPalette)
@@ -887,13 +918,17 @@ private class LitCutGlassNode(var spec: LitCutGlassElement) :
             val r = min(spec.radius.toPx(), h / 2f)
             val heightDp = h / scale
             val rDp = step(r / scale)
-            var slab = bar
-            if (slab == null || heightDp != barHeight || rDp != barRadius || scale != barScale || spec.color != barColor ||
+            if (heightDp != barHeight || rDp != barRadius || scale != barScale || spec.color != barColor ||
                 palette.inlay != barInlay || spec.pressed != barPressed || palette.dark != barDark
             ) {
-                slab = LitBake.cutGlassBar(heightDp, rDp, spec.color, palette.inlay, spec.pressed, scale, palette.dark)
+                val recipe = LitBake.cutGlassBar(heightDp, rDp, spec.color, palette.inlay, spec.pressed, scale, palette.dark)
+                val cached = recipe.peek()
+                bar = null
+                request.load(coroutineScope, cached, recipe::render) { result ->
+                    bar = result
+                    if (cached == null) invalidateDraw()
+                }
                 if (!spec.pressed) LitBake.warmPressedBar(heightDp, rDp, spec.color, palette.inlay, scale, palette.dark)
-                bar = slab
                 barHeight = heightDp
                 barRadius = rDp
                 barScale = scale
@@ -902,8 +937,13 @@ private class LitCutGlassNode(var spec: LitCutGlassElement) :
                 barPressed = spec.pressed
                 barDark = palette.dark
             }
-            val m = slab.marginDp * scale
-            drawStretchedAcross(slab, -m, -m, w + 2f * m, h + 2f * m)
+            val slab = bar
+            if (slab == null) {
+                drawRoundRect(spec.color, cornerRadius = CornerRadius(r, r))
+            } else {
+                val m = slab.marginDp * scale
+                drawStretchedAcross(slab, -m, -m, w + 2f * m, h + 2f * m)
+            }
             clip.reset()
             clip.addRoundRect(RoundRect(0f, 0f, w, h, CornerRadius(r, r)))
             clipPath(clip) {
@@ -1141,7 +1181,7 @@ private object LitPageElement : ModifierNodeElement<LitPageNode>() {
  * straight on it.
  */
 private class LitPageNode : Modifier.Node(), DrawModifierNode, CompositionLocalConsumerModifierNode {
-    private val tiles = PageTileRequest<Pair<ImageBitmap, ImageBitmap>>()
+    private val tiles = TextureRequest<Pair<ImageBitmap, ImageBitmap>>()
     private var paper: ShaderBrush? = null
     private var print: PagePrint? = null
     private var page = Color.Unspecified
@@ -1263,11 +1303,11 @@ class LitPreload(private val scale: Float, dark: Boolean) {
     /** A sheet of glass, or a pad when [elevation] is under 12 dp. */
     fun plate(radius: Dp, elevation: Dp) {
         if (elevation.value >= 12f) {
-            LitBake.glassShadow(radius.value, elevation.value, scale, palette.dark)
-            LitBake.glassEdge(radius.value, scale, palette.dark)
+            LitBake.glassShadow(radius.value, elevation.value, scale, palette.dark).render()
+            LitBake.glassEdge(radius.value, scale, palette.dark).render()
         } else {
-            LitBake.padShadow(radius.value, elevation.value, scale, palette.dark)
-            LitBake.padEdge(radius.value, scale, palette.dark)
+            LitBake.padShadow(radius.value, elevation.value, scale, palette.dark).render()
+            LitBake.padEdge(radius.value, scale, palette.dark).render()
         }
     }
 
@@ -1279,8 +1319,8 @@ class LitPreload(private val scale: Float, dark: Boolean) {
     fun cutGlass(height: Dp, radius: Dp = Lit.ControlRadius) {
         val measured = (height.value * scale).roundToInt() / scale
         val r = step(min(radius.value, measured / 2f))
-        LitBake.cutGlassBar(measured, r, palette.red, palette.inlay, false, scale, palette.dark)
-        LitBake.cutGlassBar(measured, r, palette.red, palette.inlay, true, scale, palette.dark)
+        LitBake.cutGlassBar(measured, r, palette.red, palette.inlay, false, scale, palette.dark).render()
+        LitBake.cutGlassBar(measured, r, palette.red, palette.inlay, true, scale, palette.dark).render()
     }
 
     /** A coin is measured, so its size is whole pixels. */
