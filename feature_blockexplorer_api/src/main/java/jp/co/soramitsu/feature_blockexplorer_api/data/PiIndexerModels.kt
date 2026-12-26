@@ -44,6 +44,8 @@ data class PiIndexerHealth(
     val workerLastError: String?,
     @Serializable(with = NullableCanonicalUnsignedIntegerLexemeSerializer::class)
     val workerLastErrorTimestamp: String?,
+    /** What the indexer certifies while [ok] is false; null when it did not say, or not clearly. */
+    val capabilities: PiIndexerCapabilities? = null,
 )
 
 data class PiMobileChainNode(

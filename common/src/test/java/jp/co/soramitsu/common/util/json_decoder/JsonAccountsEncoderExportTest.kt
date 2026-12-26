@@ -14,6 +14,7 @@ import jp.co.soramitsu.xsubstrate.encrypt.json.coders.type.TypeCoderFactory
 import jp.co.soramitsu.xsubstrate.encrypt.json.coders.type.decode
 import jp.co.soramitsu.xsubstrate.encrypt.json.coders.type.encode
 import org.bouncycastle.util.encoders.Base64
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -91,6 +92,62 @@ class JsonAccountsEncoderExportTest {
     )
 
     @Test
+    fun `batch count must be readable before any account is encoded`() {
+        for (count in listOf(0, 101)) {
+            val accounts = object : AbstractList<JsonAccountsEncoder.ExportAccount>() {
+                override val size = count
+                override fun get(index: Int): JsonAccountsEncoder.ExportAccount =
+                    error("Unexpected account read")
+            }
+            val error = assertThrows(IllegalArgumentException::class.java) {
+                encoder.generate(accounts, PASSWORD, GENESIS)
+            }
+            assertEquals("JSON_EXPORT_BATCH_SIZE", error.message)
+        }
+        Mockito.verifyNoInteractions(jsonSeedEncoder, cryptoAssistant)
+    }
+
+    @Test
+    fun `failed batch encryption clears the actual password and derived key buffers`() {
+        lateinit var pass: ByteArray
+        lateinit var secret: ByteArray
+        val key = ByteArray(32) { 7 }
+        Mockito.doAnswer { call ->
+            pass = call.getArgument(0)
+            assertArrayEquals(PASSWORD.encodeToByteArray(), pass)
+            CryptoAssistant.ScryptNaclKeyResult(ByteArray(0), ByteArray(0), ByteArray(0), key, ByteArray(0))
+        }.`when`(cryptoAssistant).generateKeyForJson(anyOrNull())
+        Mockito.doAnswer { call ->
+            secret = call.getArgument(1)
+            assertArrayEquals(ByteArray(32) { 7 }, secret)
+            assertArrayEquals(ByteArray(pass.size), pass)
+            error("encryption failed")
+        }.`when`(cryptoAssistant).encryptNaCl(anyString(), anyOrNull())
+
+        val failure = assertThrows(IllegalStateException::class.java) {
+            encoder.generate(listOf(account("First", FIRST_ADDRESS)), PASSWORD, GENESIS)
+        }
+        assertEquals("encryption failed", failure.message)
+        assertArrayEquals(ByteArray(32), key)
+        assertArrayEquals(ByteArray(32), secret)
+    }
+
+    @Test
+    fun `failed batch key derivation clears its password buffer`() {
+        lateinit var pass: ByteArray
+        Mockito.doAnswer { call ->
+            pass = call.getArgument(0)
+            assertArrayEquals(PASSWORD.encodeToByteArray(), pass)
+            error("derivation failed")
+        }.`when`(cryptoAssistant).generateKeyForJson(anyOrNull())
+        val failure = assertThrows(IllegalStateException::class.java) {
+            encoder.generate(listOf(account("First", FIRST_ADDRESS)), PASSWORD, GENESIS)
+        }
+        assertEquals("derivation failed", failure.message)
+        assertArrayEquals(ByteArray(PASSWORD.length), pass)
+    }
+
+    @Test
     fun `the batch export is written without reflection and holds every key the import reads`() {
         val json = encoder.generate(
             listOf(account("First", FIRST_ADDRESS), account("Second", SECOND_ADDRESS)),
@@ -104,19 +161,24 @@ class JsonAccountsEncoderExportTest {
         val root = gson.fromJson(json, JsonObject::class.java)
         assertEquals(setOf("accounts", "encoded", "encoding"), root.keySet())
 
-        // The format polkadot.js and this app's import read: batch-pkcs8, scrypt and
-        // xsalsa20-poly1305, version 3.
+        assertEquals(JsonArray(), root.get("accounts"))
         val encoding = root.getAsJsonObject("encoding")
         assertEquals(setOf("content", "type", "version"), encoding.keySet())
         assertEquals(listOf("batch-pkcs8"), encoding.getAsJsonArray("content").map { it.asString })
         assertEquals(ENCRYPTION, encoding.getAsJsonArray("type").map { it.asString })
         assertEquals("3", encoding.get("version").asString)
 
-        // The accounts in the clear: address, name and chain of each, in the order chosen.
-        val accounts = root.getAsJsonArray("accounts").map { it.asJsonObject }
+        // Each complete single-account file, including its metadata, survives inside the seal.
+        val plain = requireNotNull(TypeCoderFactory.getDecoder(ENCRYPTION))
+            .decode(Base64.decode(root.get("encoded").asString), PASSWORD.encodeToByteArray())
+        assertNotNull(plain)
+        val accounts = gson.fromJson(requireNotNull(plain).decodeToString(), JsonArray::class.java)
+            .map { it.asJsonObject }
+        assertEquals(2, accountExports.size)
+        assertEquals(accountExports.map { gson.fromJson(it, JsonObject::class.java) }, accounts)
         assertEquals(listOf(FIRST_ADDRESS, SECOND_ADDRESS), accounts.map { it.get("address").asString })
         accounts.forEach { account ->
-            assertEquals(setOf("address", "meta"), account.keySet())
+            assertEquals(setOf("address", "meta", "encoded", "encoding"), account.keySet())
             assertEquals(
                 setOf("name", "genesisHash", "whenCreated"),
                 account.getAsJsonObject("meta").keySet(),
@@ -128,17 +190,20 @@ class JsonAccountsEncoderExportTest {
             listOf("First", "Second"),
             accounts.map { it.getAsJsonObject("meta").get("name").asString },
         )
+    }
 
-        // The sealed part opens with the password and holds each account's own export, whole.
-        val plain = requireNotNull(TypeCoderFactory.getDecoder(ENCRYPTION))
-            .decode(Base64.decode(root.get("encoded").asString), PASSWORD.encodeToByteArray())
-        assertNotNull(plain)
-        val sealed = gson.fromJson(requireNotNull(plain).decodeToString(), JsonArray::class.java)
-        assertEquals(2, accountExports.size)
-        assertEquals(
-            accountExports.map { gson.fromJson(it, JsonObject::class.java) },
-            sealed.map { it.asJsonObject },
-        )
+    @Test
+    fun `even the smallest and largest batches have an empty public account list`() {
+        for (count in listOf(1, 100)) {
+            val entries = List(count) { account("Private name #$it", FIRST_ADDRESS) }
+            val json = encoder.generate(entries, PASSWORD, GENESIS)
+            val root = gson.fromJson(json, JsonObject::class.java)
+            assertEquals(setOf("accounts", "encoded", "encoding"), root.keySet())
+            assertEquals(JsonArray(), root.get("accounts"))
+            assertFalse(json.contains("Private name"))
+            assertFalse(json.contains(FIRST_ADDRESS))
+            assertFalse(json.contains(GENESIS))
+        }
     }
 
     @Test

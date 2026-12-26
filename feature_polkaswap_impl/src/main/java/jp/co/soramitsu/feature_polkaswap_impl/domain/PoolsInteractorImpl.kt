@@ -37,6 +37,7 @@ import jp.co.soramitsu.common_wallet.presentation.compose.util.PolkaswapFormulas
 import jp.co.soramitsu.common_wallet.presentation.compose.util.PolkaswapFormulas.estimateAddingShareOfPool
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsRepository
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserRepository
+import jp.co.soramitsu.feature_account_api.domain.interfaces.withKeyPair
 import jp.co.soramitsu.feature_assets_api.data.AssetsRepository
 import jp.co.soramitsu.feature_blockexplorer_api.data.TransactionHistoryRepository
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.Transaction
@@ -130,11 +131,6 @@ class PoolsInteractorImpl(
             }
     }
 
-    override fun subscribePoolsChanges(): Flow<String> =
-        userRepository.flowCurSoraAccount().flatMapLatest { soraAccount ->
-            subscribePoolsChangesOfAccount(soraAccount.substrateAddress)
-        }
-
     override suspend fun calcLiquidityDetails(
         tokenFrom: Token,
         tokenTo: Token,
@@ -203,7 +199,6 @@ class PoolsInteractorImpl(
         confirmedDuplicate: Boolean,
     ): TransactionOutcome {
         val soraAccount = userRepository.getCurSoraAccount()
-        val keypair = credentialsRepository.retrieveKeyPair(soraAccount)
         val networkFee = getLiquidityNetworkFee(
             tokenFrom,
             tokenTo,
@@ -214,26 +209,28 @@ class PoolsInteractorImpl(
             slippageTolerance
         )
 
-        val outcome = sora2TransactionOutcome {
-            polkaswapExtrinsicRepository.observeAddLiquidity(
-                soraAccount.substrateAddress,
-                keypair,
-                tokenFrom,
-                tokenTo,
-                amountFrom,
-                amountTo,
-                enabled,
-                presented,
-                slippageTolerance,
-                Sora2SubmissionActivity.liquidity(
-                    add = true,
-                    token1Id = tokenFrom.id,
-                    token2Id = tokenTo.id,
-                    amount1 = amountFrom,
-                    amount2 = amountTo,
-                    fee = networkFee,
-                ).copy(duplicateConfirmed = confirmedDuplicate),
-            )
+        val outcome = credentialsRepository.withKeyPair(soraAccount) { keypair ->
+            sora2TransactionOutcome {
+                polkaswapExtrinsicRepository.observeAddLiquidity(
+                    soraAccount.substrateAddress,
+                    keypair,
+                    tokenFrom,
+                    tokenTo,
+                    amountFrom,
+                    amountTo,
+                    enabled,
+                    presented,
+                    slippageTolerance,
+                    Sora2SubmissionActivity.liquidity(
+                        add = true,
+                        token1Id = tokenFrom.id,
+                        token2Id = tokenTo.id,
+                        amount1 = amountFrom,
+                        amount2 = amountTo,
+                        fee = networkFee,
+                    ).copy(duplicateConfirmed = confirmedDuplicate),
+                )
+            }
         }
         saveToActivityBestEffort(soraAccount.substrateAddress) {
             transactionBuilder.buildLiquidity(
@@ -362,29 +359,32 @@ class PoolsInteractorImpl(
         markerAssetDesired: BigDecimal,
         firstAmountMin: BigDecimal,
         secondAmountMin: BigDecimal,
+        firstAmount: BigDecimal,
+        secondAmount: BigDecimal,
         networkFee: BigDecimal,
         confirmedDuplicate: Boolean,
     ): TransactionOutcome {
         val soraAccount = userRepository.getCurSoraAccount()
-        val keypair = credentialsRepository.retrieveKeyPair(soraAccount)
-        val outcome = sora2TransactionOutcome {
-            polkaswapExtrinsicRepository.observeRemoveLiquidity(
-                soraAccount.substrateAddress,
-                keypair,
-                token1,
-                token2,
-                markerAssetDesired,
-                firstAmountMin,
-                secondAmountMin,
-                Sora2SubmissionActivity.liquidity(
-                    add = false,
-                    token1Id = token1.id,
-                    token2Id = token2.id,
-                    amount1 = firstAmountMin,
-                    amount2 = secondAmountMin,
-                    fee = networkFee,
-                ).copy(duplicateConfirmed = confirmedDuplicate),
-            )
+        val outcome = credentialsRepository.withKeyPair(soraAccount) { keypair ->
+            sora2TransactionOutcome {
+                polkaswapExtrinsicRepository.observeRemoveLiquidity(
+                    soraAccount.substrateAddress,
+                    keypair,
+                    token1,
+                    token2,
+                    markerAssetDesired,
+                    firstAmountMin,
+                    secondAmountMin,
+                    Sora2SubmissionActivity.liquidity(
+                        add = false,
+                        token1Id = token1.id,
+                        token2Id = token2.id,
+                        amount1 = firstAmount,
+                        amount2 = secondAmount,
+                        fee = networkFee,
+                    ).copy(duplicateConfirmed = confirmedDuplicate),
+                )
+            }
         }
         saveToActivityBestEffort(soraAccount.substrateAddress) {
             transactionBuilder.buildLiquidity(
@@ -395,8 +395,8 @@ class PoolsInteractorImpl(
                 date = Date().time,
                 token1 = token1,
                 token2 = token2,
-                amount1 = firstAmountMin,
-                amount2 = secondAmountMin,
+                amount1 = firstAmount,
+                amount2 = secondAmount,
                 type = TransactionLiquidityType.WITHDRAW,
             )
         }

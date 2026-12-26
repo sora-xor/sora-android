@@ -400,6 +400,34 @@ class SafeModeVaultTest {
     }
 
     @Test
+    fun `moving the clock forward and restarting the phone does not lift a lock`() {
+        val dir = Files.createTempDirectory("safe-mode").toFile()
+        val file = File(dir, SafeModePinAttempts.FILE_NAME)
+        var now = 1_000_000L
+        var uptime = 500_000L
+        repeat(3) { SafeModePinAttempts(file, { now }, { uptime }).recordFailure() }
+        // The date is moved a day forward and the phone restarts.
+        now += 24 * 60 * 60_000L
+        uptime = 20_000L
+        assertEquals(60_000L, SafeModePinAttempts(file, { now }, { uptime }).lockRemainingMillis())
+        // The step runs once from there, also when the app is started again meanwhile.
+        uptime += 45_000L
+        assertEquals(15_000L, SafeModePinAttempts(file, { now }, { uptime }).lockRemainingMillis())
+        uptime += 15_000L
+        assertEquals(0L, SafeModePinAttempts(file, { now }, { uptime }).lockRemainingMillis())
+    }
+
+    @Test
+    fun `a lock saved without the uptime keeps its clock`() {
+        val dir = Files.createTempDirectory("safe-mode").toFile()
+        val file = File(dir, SafeModePinAttempts.FILE_NAME).apply { writeText("4,2000000") }
+        assertEquals(SafeModePinAttempts.State(4, 2_000_000L), SafeModePinAttempts(file).read())
+        assertEquals(50_000L, SafeModePinAttempts(file, { 1_950_000L }, { 7L }).lockRemainingMillis())
+        assertEquals("4,2000000", file.readText())
+        assertEquals(0L, SafeModePinAttempts(file, { 2_000_000L }, { 7L }).lockRemainingMillis())
+    }
+
+    @Test
     fun `wrong pins still lock when the attempts file cannot be written`() {
         val dir = Files.createTempDirectory("safe-mode").toFile()
         // The parent is a regular file, so nothing can be written below it (like a full disk).

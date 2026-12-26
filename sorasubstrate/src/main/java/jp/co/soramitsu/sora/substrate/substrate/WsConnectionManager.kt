@@ -113,9 +113,6 @@ class WsConnectionManager(
     override val networkState: StateFlow<SocketStateMachine.State> =
         socketState.asStateFlow()
 
-    override val isStarted: Boolean
-        get() = socket.started()
-
     override fun switchUrl(url: String) {
         mutationTransport.requestSwitch(url)?.let(socket::switchUrl)
     }
@@ -136,6 +133,10 @@ class WsConnectionManager(
  * A connection manager can now be constructed after the process has already reached ON_RESUME.
  * In that case there was no observer for ON_CREATE, so resume() alone cannot start a disconnected
  * socket. Keep the ordinary resume path for an existing socket and bootstrap only when necessary.
+ *
+ * The app is in front here, so the new socket connects at once. A socket started paused waits for
+ * the next [SocketService.resume], and none comes until the app has been in the background and
+ * back: a wallet just created would stay on "Connecting…" until then.
  */
 internal fun resumeOrStartSocket(
     socket: SocketService,
@@ -144,6 +145,6 @@ internal fun resumeOrStartSocket(
     if (socket.started()) {
         socket.resume()
     } else {
-        requestedAddress?.let { socket.start(it, true) }
+        requestedAddress?.let { socket.start(it, remainPaused = false) }
     }
 }

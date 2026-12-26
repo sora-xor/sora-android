@@ -35,7 +35,25 @@ internal data class PiIndexerCacheEntry(
     val savedAtEpochMillis: Long,
     val qualification: PiIndexerCacheQualification,
     val responseJson: String,
+    /** The accounts the request asked about; absent in files of earlier builds. */
+    val accounts: List<String>? = null,
 )
+
+/** A SORA mainnet account address (SS58 prefix 69). */
+internal val SORA_ADDRESS = Regex("\\bcn[1-9A-HJ-NP-Za-km-z]{47}\\b")
+
+/**
+ * The accounts that were left when one was removed. A read that was already running then answers
+ * within [LATE_ANSWER_MILLIS]; what it says about a removed account is not saved again.
+ */
+internal class AccountRemoval(private val left: Set<String>, private val atEpochMillis: Long) {
+    fun dropsAnswer(about: List<String>, nowEpochMillis: Long): Boolean =
+        about.isNotEmpty() && about.none(left::contains) && nowEpochMillis - atEpochMillis < LATE_ANSWER_MILLIS
+
+    companion object {
+        const val LATE_ANSWER_MILLIS = 2L * 60 * 1_000
+    }
+}
 
 internal interface PiIndexerResponseCache {
     suspend fun load(
@@ -49,6 +67,9 @@ internal interface PiIndexerResponseCache {
     )
 
     suspend fun remove(key: String)
+
+    /** Deletes what was read about accounts, unless it is about one of [accounts]. */
+    suspend fun retainAccounts(accounts: Set<String>) = Unit
 }
 
 internal object DisabledPiIndexerResponseCache : PiIndexerResponseCache {
@@ -87,6 +108,7 @@ internal class FilePiIndexerResponseCache private constructor(
     ) : this(directory, json, nowEpochMillis)
 
     private val mutex = Mutex()
+    private var removal: AccountRemoval? = null
 
     override suspend fun load(
         key: String,
@@ -197,6 +219,7 @@ internal class FilePiIndexerResponseCache private constructor(
                 return@withLock
             }
             if (encoded.size.toLong() !in 1L..MAXIMUM_FILE_BYTES) return@withLock
+            if (removal?.dropsAnswer(entry.accounts.orEmpty(), now) == true) return@withLock
 
             try {
                 if (!directory.exists() && !directory.mkdirs()) return@withLock
@@ -249,6 +272,31 @@ internal class FilePiIndexerResponseCache private constructor(
         mutex.withLock {
             if (validKey(key)) deleteRegularFile(File(directory, "$key.json"))
         }
+    }
+
+    override suspend fun retainAccounts(accounts: Set<String>) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            removal = AccountRemoval(accounts, nowEpochMillis())
+            if (!directory.isDirectory || Files.isSymbolicLink(directory.toPath())) return@withLock
+            prune()
+            directory.listFiles().orEmpty().filter(File::isFile).forEach { file ->
+                val about = accountsIn(file)
+                if (about == null || (about.isNotEmpty() && about.none(accounts::contains))) {
+                    deleteRegularFile(file)
+                }
+            }
+        }
+    }
+
+    /** The accounts [file] is about (none for market data); null when it is of no use any more. */
+    private fun accountsIn(file: File): List<String>? = try {
+        val entry = json.decodeFromString(PiIndexerCacheEntry.serializer(), file.readText())
+        when {
+            entry.savedAtEpochMillis < nowEpochMillis() - MAXIMUM_CACHE_AGE_MILLIS -> null
+            else -> entry.accounts ?: SORA_ADDRESS.findAll(entry.responseJson).map { it.value }.toList()
+        }
+    } catch (_: Exception) {
+        null
     }
 
     private fun prune() {

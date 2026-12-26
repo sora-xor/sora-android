@@ -31,6 +31,11 @@ data class ExportProtectionScreenState(
      * example the number of words its recovery phrase really has).
      */
     val descriptionText: String? = null,
+    /**
+     * A second paragraph under the description: what this kind of backup does not restore (a raw
+     * seed or a JSON file does not restore the account's Ethereum address of the HASHI bridge).
+     */
+    @StringRes val noteResource: Int? = null,
 )
 
 data class ExportProtectionSelectableModel(val isSelected: Boolean = false, @StringRes val textString: Int)

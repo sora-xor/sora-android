@@ -22,6 +22,7 @@ package jp.co.soramitsu.common.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.SharedPreferencesMigration
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -34,6 +35,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import androidx.datastore.preferences.preferencesDataStoreFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
@@ -75,6 +77,39 @@ class SoraPreferences(
         }
     }
 
+    /** The three encrypted components become visible in the same DataStore transaction. */
+    internal suspend fun putSigningKey(
+        suffix: String,
+        privateKey: String,
+        publicKey: String,
+        nonce: String,
+    ) {
+        dataStore.edit { preferences ->
+            preferences[stringPreferencesKey(WalletPreferenceKeys.PRIVATE_KEY + suffix)] = privateKey
+            preferences[stringPreferencesKey(WalletPreferenceKeys.PUBLIC_KEY + suffix)] = publicKey
+            preferences[stringPreferencesKey(WalletPreferenceKeys.KEY_NONCE + suffix)] = nonce
+        }
+    }
+
+    internal suspend fun stringSnapshot(): (String) -> String {
+        val snapshot = dataStore.data.first()
+        return { field -> snapshot[stringPreferencesKey(field)].orEmpty() }
+    }
+
+    /** Read and replace one string in a single DataStore transaction. Null deletes the key. */
+    suspend fun updateString(field: String, transform: (String?) -> String?) {
+        val key = stringPreferencesKey(field)
+        dataStore.edit { values ->
+            val value = transform(values[key])
+            if (value == null) values.remove(key) else values[key] = value
+        }
+    }
+
+    fun getStringFlow(field: String): Flow<String> {
+        val key = stringPreferencesKey(field)
+        return dataStore.data.map { it[key].orEmpty() }.distinctUntilChanged()
+    }
+
     /**
      * Writes all [values] in one atomic edit, only if none of the keys holds a non-empty value.
      * Used to add wallet credentials without ever overwriting existing key material.
@@ -109,7 +144,16 @@ class SoraPreferences(
         }
     }
 
-    /** Publishes metadata only; original encrypted credentials are never rewritten or removed. */
+    /**
+     * Publishes metadata only; original encrypted credentials are never rewritten or removed.
+     *
+     * Encrypted values stored under [accountAddress] itself are accepted: SORA 2.4.x copied the
+     * release-era phrase and keys under the address before it inserted the account and saved the
+     * selection, so a process stop in between leaves exactly that shape, and this promotion is
+     * the step that run never finished (an update must not stop there). Scoped values of any
+     * other address, or a watch-only marker, still refuse it: they belong to another wallet or
+     * contradict the signing keys the caller just proved.
+     */
     suspend fun completeLegacyAccountUpgrade(accountAddress: String) {
         check(accountAddress.isNotBlank()) { "LEGACY_ACCOUNT_ADDRESS_EMPTY" }
         dataStore.edit { preferences ->
@@ -121,17 +165,22 @@ class SoraPreferences(
             check(preferences[legacyKey].isNullOrBlank() || preferences[legacyKey] == accountAddress) {
                 "LEGACY_ACCOUNT_OWNER_CONFLICT"
             }
+            val ownCopiedCredentials = WalletPreferenceKeys.encryptedCredentialPrefixes
+                .map { prefix -> prefix + accountAddress }
+                .toSet()
             check(preferences.asMap().keys.none { key ->
-                WalletPreferenceKeys.scopedEvidencePrefixes.any { prefix ->
-                    key.name.startsWith(prefix) && key.name.length > prefix.length
-                }
+                key.name !in ownCopiedCredentials &&
+                    WalletPreferenceKeys.scopedEvidencePrefixes.any { prefix ->
+                        key.name.startsWith(prefix) && key.name.length > prefix.length
+                    }
             }) { "LEGACY_ACCOUNT_SCOPED_CREDENTIAL_CONFLICT" }
             listOf(WalletPreferenceKeys.NEEDS_MIGRATION, WalletPreferenceKeys.IS_MIGRATION_FETCHED)
                 .forEach { prefix ->
                     val oldKey = booleanPreferencesKey(prefix)
-                    if (preferences.contains(oldKey)) {
-                        preferences[booleanPreferencesKey(prefix + accountAddress)] =
-                            checkNotNull(preferences[oldKey])
+                    val scopedKey = booleanPreferencesKey(prefix + accountAddress)
+                    // A value the interrupted 2.4.x run already copied stays as it is.
+                    if (preferences.contains(oldKey) && !preferences.contains(scopedKey)) {
+                        preferences[scopedKey] = checkNotNull(preferences[oldKey])
                     }
                 }
             preferences[legacyKey] = accountAddress
@@ -142,6 +191,13 @@ class SoraPreferences(
     suspend fun clear(field: String) {
         dataStore.edit {
             it.remove(stringPreferencesKey(field))
+        }
+    }
+
+    /** Clears [fields] in one edit: all are gone or none is. */
+    suspend fun clear(fields: Collection<String>) {
+        dataStore.edit {
+            fields.forEach { field -> it.remove(stringPreferencesKey(field)) }
         }
     }
 
@@ -243,6 +299,14 @@ class SoraPreferences(
     suspend fun putLong(field: String, value: Long) {
         dataStore.edit {
             it[longPreferencesKey(field)] = value
+        }
+    }
+
+    /** Writes [intField] and [longs] in one edit: all are saved or none is. */
+    suspend fun putIntAndLongs(intField: String, intValue: Int, longs: Map<String, Long>) {
+        dataStore.edit {
+            it[intPreferencesKey(intField)] = intValue
+            longs.forEach { (field, value) -> it[longPreferencesKey(field)] = value }
         }
     }
 
@@ -404,12 +468,21 @@ class SoraPreferences(
         clearAll: Boolean,
         expectedBeforeHash: String,
         expectedAfterHash: String,
+        removedWalletIds: Set<String> = emptySet(),
     ) {
         check(
             WalletPreferenceIntegrity.isSha256(expectedBeforeHash) &&
                 WalletPreferenceIntegrity.isSha256(expectedAfterHash)
         ) { "WALLET_DELETION_PREFERENCE_HASH_INVALID" }
         dataStore.edit { preferences ->
+            // Apply on journal replay as well. A dashboard can have written colours between phases.
+            val chart = stringPreferencesKey(PortfolioChartStorage.KEY)
+            if (clearAll) {
+                preferences.remove(chart)
+            } else if (removedWalletIds.isNotEmpty() && chart in preferences) {
+                val retained = PortfolioChartStorage.retain(preferences[chart]) { it !in removedWalletIds }
+                if (retained == null) preferences.remove(chart) else preferences[chart] = retained
+            }
             val beforeHash = preferences.walletState().hash()
             if (beforeHash != expectedAfterHash) {
                 check(beforeHash == expectedBeforeHash) {
@@ -449,12 +522,38 @@ class SoraPreferences(
                     preferences[
                         stringPreferencesKey(WalletPreferenceKeys.CURRENT_ACCOUNT_ADDRESS)
                     ] = selectedAddress
+                    markReleaseEraSetOfRemovedOwner(preferences, removedWalletIds)
                 }
                 check(preferences.walletState().hash() == expectedAfterHash) {
                     "WALLET_DELETION_PREFERENCES_RESULT_MISMATCH"
                 }
             }
         }
+    }
+
+    /**
+     * Part of a removal edit that keeps the release-era (unsuffixed) key set while its recorded
+     * owner is one of [removedWalletIds] (the set could not be proven to be that account's, for
+     * example a read-only account): the PIN that stays must not bring the removed account back
+     * from it. From now on only its own recovery phrase does, as after "Remove all accounts".
+     * Only the marker is written; earlier marks are kept.
+     */
+    private fun markReleaseEraSetOfRemovedOwner(
+        preferences: MutablePreferences,
+        removedWalletIds: Set<String>,
+    ) {
+        val owner = preferences[stringPreferencesKey(WalletPreferenceKeys.LEGACY_ADDRESS)]
+        if (owner.isNullOrBlank() || owner !in removedWalletIds) return
+        val releaseEraKept = preferences.asMap().keys.any { key ->
+            WalletPreferenceKeys.retainedKeySetId(key.name) ==
+                WalletPreferenceKeys.RETAINED_UNSUFFIXED_ID
+        }
+        if (!releaseEraKept) return
+        val marker = stringPreferencesKey(WalletPreferenceKeys.RETAINED_NEEDS_PHRASE)
+        preferences[marker] = WalletPreferenceKeys.encodeRetainedNeedsPhrase(
+            WalletPreferenceKeys.decodeRetainedNeedsPhrase(preferences[marker]) +
+                WalletPreferenceKeys.RETAINED_UNSUFFIXED_ID
+        )
     }
 
     suspend fun walletDeletionPreferencesMatch(

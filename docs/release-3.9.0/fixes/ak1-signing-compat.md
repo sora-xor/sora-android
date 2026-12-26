@@ -252,17 +252,16 @@ is the only code path that replaces stored credentials, and only `repairWithDraf
 
 ## Historical crypto fixtures [A6]
 
-`scripts/historical-sr25519-vectors/` holds a small Rust tool and a Python script that
-regenerate `feature_account_impl/src/sharedTest/java/.../historical/HistoricalSr25519Vectors.kt`,
-one source file shared by the JVM and the device tests.
+The JVM and device tests share the original
+`feature_account_impl/src/sharedTest/java/.../historical/HistoricalSr25519Vectors.kt`.
+The generation tool used at release is archived at commit `4d4ae675fc287e2af4a159262530d3e4f4befc28`.
 
-- The Rust tool calls schnorrkel 0.9.1 (curve25519-dalek 2.1.3, merlin 2.0.1, sha2 0.8.2)
+- The original Rust tool called schnorrkel 0.9.1 (curve25519-dalek 2.1.3, merlin 2.0.1, sha2 0.8.2)
   exactly as the shipped `sr25519-java` JNI library does:
   `MiniSecretKey::from_bytes(seed).expand_to_keypair(ExpansionMode::Ed25519).to_bytes()`, bytes
   0..32 private key, 32..64 nonce, 64..96 public key; `to_ed25519_bytes()` for the JSON export;
   `sign_simple("substrate", ...)`. These are the pins of fearless-utils `sr25519-java`
   (schnorrkel <= 0.9.1) and of `vendor/soramitsu-maven/build-inputs/xcrypto-1.2.7-Cargo.lock`.
-  It builds offline from the local cargo registry.
 - Phrase to seed is BIP-39 plus PBKDF2-HMAC-SHA512, computed independently (Python `hashlib`)
   and checked against what fearless-utils asserts in its own tests: `sr25519HDKD.json`
   ("bottom drive obey ..." gives public key `46ebddef...` and address `5DfhGy...`), `Bip39Test`
@@ -544,9 +543,10 @@ dependency).
 - **Play Console.** The number of A1 accounts is still unknown; nothing in this change reports
   it. If telemetry for read-only accounts is added, `MigrationManager.lastSecretsReports` holds
   the per-account codes (never key bytes).
-- **Regenerating the vectors** needs a Rust toolchain and the crates in the local cargo registry:
-  `cargo build --release --offline` and `python3 generate.py` in
-  `scripts/historical-sr25519-vectors/`. Only the `signature` fields change between runs.
+- **Checking the vectors.** From the repository root, run
+  `python3 scripts/historical-sr25519-vectors/generate.py --check`. This builds the current
+  xcrypto C sources offline and checks all deterministic fields and both sets of signatures
+  against the preserved archive. See the [verification instructions](../../../scripts/README.md#legacy-wallet-fixtures).
 
 ## Fix round of 12 October (second review)
 

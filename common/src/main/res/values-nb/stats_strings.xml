@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="stats_volume">Volum</string>
+    <string name="stats_volume_day">Volum (24 t)</string>
+    <string name="stats_day_range">24-timersspenn</string>
+    <string name="stats_network_title">SORA-nettverket</string>
+    <string name="stats_last_30_days">Siste 30 dager</string>
+    <string name="stats_transactions">Transaksjoner</string>
+    <string name="stats_transactions_day">Transaksjoner (24 t)</string>
+    <string name="stats_network_fees">Nettverksgebyrer</string>
+    <string name="stats_liquidity">Likviditet</string>
+    <string name="stats_lowest">Lavest</string>
+    <string name="stats_highest">Høyest</string>
+    <string name="stats_value_note">Dine nåværende tokener, til tidligere priser</string>
+</resources>

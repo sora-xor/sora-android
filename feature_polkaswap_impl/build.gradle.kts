@@ -66,6 +66,11 @@ android {
             )
         }
     }
+
+    sourceSets {
+        getByName("test").kotlin.directories.add(rootProject.file("common/src/foundationRule/java").absolutePath)
+        getByName("test").kotlin.directories.add(rootProject.file("common/src/foundationTest/java").absolutePath)
+    }
 }
 
 dependencies {
@@ -81,11 +86,9 @@ dependencies {
     implementation(project(":sorasubstrate"))
     implementation(project(":feature_main_api"))
     implementation(project(":feature_blockexplorer_api"))
-    implementation(project(":network"))
 
-    implementation(libs.xsubstrateDep)
-    implementation(libs.xcryptoDep)
-    implementation(libs.soramitsu.android.foundation)
+    implementation(project(":xsubstrate"))
+    implementation(project(":xcrypto"))
 
     implementation(libs.appcompatDep)
     implementation(libs.materialDep)
@@ -93,11 +96,9 @@ dependencies {
 
     implementation(libs.navigationFragmentDep)
 
-    implementation(libs.insetterDep)
 
     implementation(libs.timberDep)
 
-    implementation(libs.lottieDep)
 
     implementation(libs.coilDep)
     implementation(libs.coilComposeDep)
@@ -119,7 +120,7 @@ dependencies {
     implementation(libs.roomDep)
     implementation(libs.roomKtxDep)
 
-    implementation(libs.uiCoreDep)
+    implementation(project(":ui-core"))
 
     implementation(platform(libs.compose.bom))
     implementation(libs.composeUiDep)

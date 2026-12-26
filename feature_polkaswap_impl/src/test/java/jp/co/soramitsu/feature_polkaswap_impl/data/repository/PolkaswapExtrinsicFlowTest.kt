@@ -73,6 +73,17 @@ class PolkaswapExtrinsicFlowTest {
         repo.observeSwap(a, b, keypair, "owner", emptyList(), WithDesired.OUTPUT, decimal("2.123456789012"), decimal("1.234567"), 3, activity)
         assertEquals(raw("2123456789012"), payload().get<BigInteger>("desired_amount_out")); assertEquals(raw("1234567"), payload().get<BigInteger>("max_amount_in"))
     }
+    @Test fun unrepresentableDraftOrLimitIsNeverTruncatedOnSubmission() = runTest {
+        for (side in listOf(WithDesired.INPUT, WithDesired.OUTPUT)) {
+            val result = runCatching {
+                // The six-decimal asset is fixed for INPUT and is the limit for OUTPUT.
+                repo.observeSwap(a, b, keypair, "owner", emptyList(), side,
+                    decimal("1.2345678"), decimal("1.2345678"), 3, activity)
+            }
+            assertTrue(result.exceptionOrNull() is ArithmeticException)
+        }
+        coVerify(exactly = 0) { manager.submitAndWatchExtrinsic(any(), any(), any(), any(), any()) }
+    }
     @Test fun explicitMarketRestrictionReachesRuntime() = runTest {
         swap(markets = listOf(Market.XYK, Market.TBC))
         assertEquals("AllowSelected", (args()["filter_mode"] as DictEnum.Entry<*>).name)
@@ -100,6 +111,63 @@ class PolkaswapExtrinsicFlowTest {
     @Test fun swapQuoteNeverInvokesSubmission() = runTest {
         repo.calcSwapNetworkFee(a, "owner"); coVerify(exactly = 0) { manager.submitAndWatchExtrinsic(any(), any(), any(), any(), any()) }
     }
+    @Test fun invalidPoolAmountsNeverReachTheEstimatorOrSigner() = runTest {
+        val one = BigDecimal.ONE
+        val huge = BigDecimal(BigInteger.ONE.shiftLeft(129), a.precision)
+        for ((x, y, tolerance) in listOf(
+            Triple(decimal("0.000001"), one, 0.5),
+            Triple(one, decimal("0.000000000001"), 0.5),
+            Triple(huge, one, 0.5),
+            Triple(decimal("1.0000001"), one, 0.5),
+            Triple(one, one, 0.001),
+            Triple(one, one, Double.NaN),
+        )) {
+            assertNull(repo.calcAddLiquidityNetworkFee("owner", a.id to a.precision, b.id to b.precision,
+                x, y, true, true, tolerance))
+            val result = runCatching {
+                repo.observeAddLiquidity("owner", keypair, a, b, x, y, true, true, tolerance, activity)
+            }
+            assertTrue(result.exceptionOrNull() is IllegalArgumentException)
+        }
+        coVerify(exactly = 0) { manager.calcFee(any(), any(), any()) }
+        coVerify(exactly = 0) { manager.submitAndWatchExtrinsic(any(), any(), any(), any(), any()) }
+    }
+
+    @Test fun invalidLpBurnOrOutputMinimumNeverReachesTheSigner() = runTest {
+        val one = BigDecimal.ONE
+        val tooLarge = BigDecimal(BigInteger.ONE.shiftLeft(128), a.precision)
+        for ((burn, x, y) in listOf(
+            Triple(decimal("0.0000009"), one, one),
+            Triple(decimal("1.0000001"), one, one),
+            Triple(one, decimal("0.0000009"), one),
+            Triple(one, one, decimal("0.0000000000009")),
+            Triple(one, tooLarge, one),
+            Triple(tooLarge, one, one),
+        )) {
+            val result = runCatching {
+                repo.observeRemoveLiquidity("owner", keypair, a, b, burn, x, y, activity)
+            }
+            assertTrue(result.exceptionOrNull() is IllegalArgumentException)
+        }
+        coVerify(exactly = 0) { manager.submitAndWatchExtrinsic(any(), any(), any(), any(), any()) }
+    }
+
+    @Test fun twoAtomsKeepAOneAtomMinimumInTheFeeAndBothSubmissions() = runTest {
+        val x = decimal("0.000002")
+        val y = decimal("0.000000000002")
+        assertNotNull(repo.calcAddLiquidityNetworkFee("owner", a.id to a.precision, b.id to b.precision,
+            x, y, true, true, 0.5))
+        val estimated = args()
+        repo.observeAddLiquidity("owner", keypair, a, b, x, y, true, true, 0.5, activity)
+        assertEquals(estimated, args())
+        assertEquals(BigInteger.ONE, args()["input_a_min"])
+        assertEquals(BigInteger.ONE, args()["input_b_min"])
+        repo.observeRemoveLiquidity("owner", keypair, a, b, x,
+            decimal("0.00000199"), decimal("0.00000000000199"), activity)
+        assertEquals(BigInteger.ONE, args()["output_a_min"])
+        assertEquals(BigInteger.ONE, args()["output_b_min"])
+    }
+
     @Test fun newPairRegistersInitializesThenDepositsAtomically() = runTest {
         add(); assertEquals(listOf("register", "initialize_pool", "deposit_liquidity"), calls.map { it.method }); assertEquals(true, submittedBatch)
         assertTrue(calls.all { it.arguments["dex_id"] == raw("3") })
@@ -132,6 +200,24 @@ class PolkaswapExtrinsicFlowTest {
         coVerify { manager.submitAndWatchExtrinsic("owner", keypair, false, activity, any()) }
     }
     @Test fun removeFeeBuildsSampleOutputUsingSecondAssetPrecision() = runTest { removeFee(); assertEquals(raw("1000000000000"), args()["output_b_min"]) }
+    @Test fun removalFeePreservesOneWholeTokenWhenPossibleAndUsesAnAtomAbove38Places() = runTest {
+        val largestSample = BigInteger.TEN.pow(38)
+        assertNotNull(repo.calcRemoveLiquidityNetworkFee(a.id to 38, b.id to 39, "owner"))
+        assertEquals(largestSample, args()["output_a_min"])
+        assertEquals(largestSample, args()["marker_asset_desired"])
+        assertEquals(BigInteger.ONE, args()["output_b_min"])
+        assertNotNull(repo.calcRemoveLiquidityNetworkFee(a.id to 255, b.id to 0, "owner"))
+        assertEquals(BigInteger.ONE, args()["marker_asset_desired"])
+        assertEquals(BigInteger.ONE, args()["output_a_min"])
+        assertEquals(BigInteger.ONE, args()["output_b_min"])
+    }
+
+    @Test fun removalFeeRejectsUnsupportedPrecisionsBeforeTheManager() = runTest {
+        assertNull(repo.calcRemoveLiquidityNetworkFee(a.id to -1, b.id to 18, "owner"))
+        assertNull(repo.calcRemoveLiquidityNetworkFee(a.id to 18, b.id to 256, "owner"))
+        coVerify(exactly = 0) { manager.calcFee(any(), any(), any()) }
+    }
+
     @Test fun removeFeeUsesXorUnitsRatherThanPoolBaseUnits() = runTest { equalDecimal("0.025", removeFee()) }
     @Test fun unknownRemoveFeeRemainsUnknown() = runTest { fee = null; assertNull(removeFee()) }
     @Test fun poolLookupFailureNeverStartsSubmission() = runTest {

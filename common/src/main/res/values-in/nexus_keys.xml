@@ -1,0 +1,25 @@
+<resources>
+    <string name="nexus_key_title">Kunci penandatanganan</string>
+    <string name="nexus_key_compare">Bandingkan kunci</string>
+    <string name="nexus_key_active">Digunakan</string>
+    <string name="nexus_key_unavailable">Tidak tersedia</string>
+    <string name="nexus_key_checking">Memeriksa kunci ML-DSA yang diterima Taira…</string>
+    <string name="nexus_key_admission">Beberapa kunci ML-DSA tidak tersedia. Taira dan node-nya harus menerima kunci tersebut sebelum Anda dapat menggunakannya.</string>
+    <string name="nexus_key_denied">Taira atau node-nya tidak menerima kunci ini. Pilih kunci yang didukung sebelum mengirim atau menerima.</string>
+    <string name="nexus_key_policy_failed">Tidak dapat memverifikasi kunci ML-DSA yang diterima Taira. Periksa koneksi Anda dan coba lagi.</string>
+    <string name="nexus_key_use">Gunakan %1$s</string>
+    <string name="nexus_key_scope">Setiap kunci memiliki alamat sendiri di %1$s. Setelah beralih, dana dan riwayat tetap berada di alamat lama. Beralih kembali untuk melihatnya lagi.</string>
+    <string name="nexus_key_restore">Saat memulihkan dompet ini, gunakan frasa pemulihan yang sama dan pilih jenis kunci yang sama di jaringan ini.</string>
+    <string name="nexus_key_ed">Bawaan untuk penggunaan sehari-hari. Tanda tangan ringkas, kode QR, dan IrohaConnect. Tanpa perlindungan pascakuantum.</string>
+    <string name="nexus_key_secp">Tanda tangan ECDSA ringkas untuk aplikasi yang memerlukan kurva ini. Mendukung kode QR. Tanpa IrohaConnect dan perlindungan pascakuantum.</string>
+    <string name="nexus_key_ml65">Tanda tangan pascakuantum dengan data lebih sedikit daripada ML-DSA-87. Alamat yang panjang membatasi dukungan aplikasi.</string>
+    <string name="nexus_key_ml87">Kategori keamanan pascakuantum lebih tinggi daripada ML-DSA-65. Tanda tangan terbesar dan alamat terpanjang.</string>
+    <string name="nexus_key_sizes">Kunci publik %1$,d byte · tanda tangan %2$,d byte</string>
+    <string name="nexus_key_text_only">Alamat ini terlalu panjang untuk satu kode QR. Salin sebagai teks. IrohaConnect memerlukan Ed25519.</string>
+    <string name="nexus_key_show_full">Tampilkan alamat lengkap</string>
+    <string name="nexus_key_hide_full">Persingkat alamat</string>
+    <string name="nexus_key_pending">Tunggu hingga transfer tertunda di jaringan ini selesai sebelum beralih kunci.</string>
+    <string name="nexus_key_legacy">Dompet ini tidak dapat membuat ulang alamat saat ini dari frasa pemulihan standar. Agar akses tetap terjaga, kunci harus tetap sama.</string>
+    <string name="nexus_key_error">Tidak dapat memverifikasi alamat baru. Periksa dompet yang dipilih dan coba lagi.</string>
+    <string name="nexus_key_connect">IrohaConnect memerlukan Ed25519. Buka jaringan ini di dompet Anda dan ganti kunci penandatanganannya ke Ed25519 untuk terhubung.</string>
+</resources>

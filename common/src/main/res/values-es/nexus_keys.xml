@@ -1,0 +1,25 @@
+<resources>
+    <string name="nexus_key_title">Clave de firma</string>
+    <string name="nexus_key_compare">Comparar claves</string>
+    <string name="nexus_key_active">En uso</string>
+    <string name="nexus_key_unavailable">No disponible</string>
+    <string name="nexus_key_checking">Comprobando qué claves ML-DSA acepta Taira…</string>
+    <string name="nexus_key_admission">Algunas claves ML-DSA no están disponibles. Taira y su nodo deben aceptar la clave para que puedas usarla.</string>
+    <string name="nexus_key_denied">Taira o su nodo no acepta esta clave. Elige una clave compatible antes de enviar o recibir.</string>
+    <string name="nexus_key_policy_failed">No se pudo comprobar qué claves ML-DSA acepta Taira. Comprueba tu conexión e inténtalo de nuevo.</string>
+    <string name="nexus_key_use">Usar %1$s</string>
+    <string name="nexus_key_scope">Cada clave tiene su propia dirección en %1$s. Al cambiar, los fondos y el historial quedan en la dirección anterior. Vuelve a la clave anterior para verlos de nuevo.</string>
+    <string name="nexus_key_restore">Al restaurar esta cartera, usa la misma frase de recuperación y selecciona el mismo tipo de clave en esta red.</string>
+    <string name="nexus_key_ed">Opción predeterminada para el uso diario. Firmas compactas, códigos QR e IrohaConnect. Sin protección poscuántica.</string>
+    <string name="nexus_key_secp">Firmas ECDSA compactas para aplicaciones que exigen esta curva. Admite códigos QR. Sin IrohaConnect ni protección poscuántica.</string>
+    <string name="nexus_key_ml65">Firmas poscuánticas con menos datos que ML-DSA-87. Las direcciones largas limitan la compatibilidad con aplicaciones.</string>
+    <string name="nexus_key_ml87">Categoría de seguridad poscuántica superior a ML-DSA-65. Las firmas más grandes y las direcciones más largas.</string>
+    <string name="nexus_key_sizes">Clave pública de %1$,d bytes · firma de %2$,d bytes</string>
+    <string name="nexus_key_text_only">Esta dirección es demasiado larga para un solo código QR. Cópiala como texto. IrohaConnect requiere Ed25519.</string>
+    <string name="nexus_key_show_full">Mostrar dirección completa</string>
+    <string name="nexus_key_hide_full">Acortar dirección</string>
+    <string name="nexus_key_pending">Espera a que terminen las transferencias pendientes en esta red antes de cambiar de clave.</string>
+    <string name="nexus_key_legacy">Esta cartera no puede recrear la dirección actual a partir de la frase de recuperación estándar. Para conservar el acceso, la clave debe seguir siendo la misma.</string>
+    <string name="nexus_key_error">No se pudo comprobar la nueva dirección. Revisa la cartera seleccionada e inténtalo de nuevo.</string>
+    <string name="nexus_key_connect">IrohaConnect requiere Ed25519. Abre esta red en tu cartera y cambia su clave de firma a Ed25519 para conectarte.</string>
+</resources>

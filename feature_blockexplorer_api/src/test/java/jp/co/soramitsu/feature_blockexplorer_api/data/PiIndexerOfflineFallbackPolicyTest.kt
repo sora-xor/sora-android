@@ -6,7 +6,6 @@ import java.net.ProtocolException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import jp.co.soramitsu.common.network.BoundedHttpTextException
-import jp.co.soramitsu.xnetworking.lib.engines.rest.api.models.RestClientException
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerializationException
 import org.junit.Test
@@ -131,7 +130,7 @@ class PiIndexerOfflineFallbackPolicyTest {
                 SocketTimeoutException("nested transient failure"),
             ),
         )
-        val restSerialization = RestClientException.WhileSerialization(
+        val restSerialization = SerializationException(
             "response decoding failed",
             SocketTimeoutException("nested transient failure"),
         )

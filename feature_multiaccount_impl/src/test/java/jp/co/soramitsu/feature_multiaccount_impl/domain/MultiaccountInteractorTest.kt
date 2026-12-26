@@ -34,11 +34,13 @@ import android.net.Uri
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.impl.annotations.MockK
 import io.mockk.junit4.MockKRule
 import io.mockk.mockk
 import jp.co.soramitsu.androidfoundation.testing.MainCoroutineRule
 import jp.co.soramitsu.common.account.SoraAccount
+import jp.co.soramitsu.common.account.WalletMutationCoordinator
 import jp.co.soramitsu.common.io.FileManager
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsRepository
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserRepository
@@ -47,6 +49,9 @@ import jp.co.soramitsu.feature_wallet_api.domain.interfaces.WalletRepository
 import jp.co.soramitsu.sora.substrate.runtime.RuntimeManager
 import jp.co.soramitsu.xsubstrate.encrypt.keypair.substrate.Sr25519Keypair
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -90,6 +95,7 @@ class MultiaccountInteractorTest {
     /** The PIN screen's persistent counter and lock timer, as the repository stores them. */
     private var pinTries = 0
     private var pinLockStartedAt = 0L
+    private var pinLockStartedElapsed = -1L
 
     @Before
     fun setup() {
@@ -111,7 +117,16 @@ class MultiaccountInteractorTest {
         coEvery { userRepository.resetTriesUsed() } answers { pinTries = 0 }
         coEvery { userRepository.retrieveTimerStartedTimestamp() } answers { pinLockStartedAt }
         coEvery { userRepository.saveTimerStartedTimestamp(any()) } answers { pinLockStartedAt = firstArg() }
-        coEvery { userRepository.resetTimerStartedTimestamp() } answers { pinLockStartedAt = 0 }
+        coEvery { userRepository.retrieveTimerStartedElapsed() } answers { pinLockStartedElapsed }
+        coEvery { userRepository.savePinTriesAndTimerStarted(any(), any(), any()) } answers {
+            pinTries = firstArg()
+            pinLockStartedAt = secondArg()
+            pinLockStartedElapsed = thirdArg()
+        }
+        coEvery { userRepository.resetTimerStartedTimestamp() } answers {
+            pinLockStartedAt = 0
+            pinLockStartedElapsed = -1
+        }
         multiaccountInteractor = MultiaccountInteractor(
             userRepository,
             credentialsRepository,
@@ -562,7 +577,7 @@ class MultiaccountInteractorTest {
         coEvery { userRepository.retrievePin() } returns "135790"
         coEvery { userRepository.retainedWallets() } returns
             listOf(RetainedWallet("cnA", needsRecoveryPhrase = false))
-        multiaccountInteractor.now = { 1_000_000L }
+        multiaccountInteractor.pinVerifier.now = { 1_000_000L }
 
         repeat(2) {
             val error = runCatching {
@@ -804,6 +819,71 @@ class MultiaccountInteractorTest {
         listOf(broken, orphan, fine, other).forEach { assertTrue(it.isDestroyedForTest()) }
     }
 
+    /** A read-only account with other keys stored for it, as the JSON repair finds it. */
+    private fun conflictingReadOnlyAccount() {
+        coEvery { userRepository.accountExists("cnConflict") } returns true
+        coEvery { userRepository.unavailableWalletIds() } returns setOf("cnConflict")
+        coEvery { credentialsRepository.repairWithDraft(any()) } returns
+            SoraAccount("cnConflict", "Name")
+        coEvery { userRepository.completeUnavailableWallet("cnConflict") } returns
+            SoraAccount("cnConflict", "Kept name")
+    }
+
+    @Test
+    fun `a JSON repair is confirmed again after the file is opened`() = runTest {
+        // Opening the file (scrypt) runs outside the wallet lock, so what confirmed the repair
+        // can change meanwhile. Nothing is replaced on a confirmation that no longer holds.
+        conflictingReadOnlyAccount()
+        var storedPin = ""
+        coEvery { userRepository.retrievePin() } answers { storedPin }
+        // No PIN when the repair was asked for (nothing to confirm); one is set meanwhile.
+        coEvery { credentialsRepository.draftsFromJson(any(), any(), any()) } answers {
+            storedPin = "135790"
+            listOf(jsonDraft("cnConflict", "Name"))
+        }
+
+        val error = runCatching {
+            multiaccountInteractor.repairFromJson("{json}", "password", "Name", pin = "")
+        }.exceptionOrNull()
+
+        assertEquals(
+            "a repair went on with no PIN while a PIN was set",
+            ResponseCode.WRONG_PIN_CODE,
+            (error as? SoraException)?.errorResponseCode,
+        )
+        coVerify(exactly = 0) { credentialsRepository.repairWithDraft(any()) }
+    }
+
+    @Test
+    fun `a batch JSON repair is confirmed again after the file is opened`() = runTest {
+        conflictingReadOnlyAccount()
+        coEvery { userRepository.retrievePin() } returns "135790"
+        multiaccountInteractor.pinVerifier.now = { 1_000_000L }
+        // The right PIN; while the file is opened, wrong entries on the PIN screen lock PIN
+        // entry.
+        coEvery { credentialsRepository.draftsFromJson(any(), any(), any()) } answers {
+            pinTries = 3
+            pinLockStartedAt = 1_000_000L
+            listOf(jsonDraft("cnConflict", "Name"))
+        }
+
+        val error = runCatching {
+            multiaccountInteractor.repairFromJsonBatch(
+                json = "{batch}",
+                password = "password",
+                accountName = "",
+                pin = "135790",
+                addresses = listOf("cnConflict"),
+            )
+        }.exceptionOrNull()
+
+        assertTrue(
+            "a batch repair went on while PIN entry was locked: $error",
+            error is RepairPinLockedException,
+        )
+        coVerify(exactly = 0) { credentialsRepository.repairWithDraft(any()) }
+    }
+
     @Test
     fun `a batch repair that names an account the file does not hold replaces nothing`() = runTest {
         val broken = jsonDraft("cnBroken", "Broken")
@@ -825,6 +905,24 @@ class MultiaccountInteractorTest {
     }
 
     @Test
+    fun `repair saturates the shared PIN count and keeps a positive timer start`() = runTest {
+        coEvery { userRepository.retrievePin() } returns "135790"
+        multiaccountInteractor.pinVerifier.now = { 0L }
+        pinTries = Int.MAX_VALUE
+        val failure = runCatching {
+            multiaccountInteractor.repairFromMnemonic("mnemonic", "Name", "000000")
+        }.exceptionOrNull() as RepairPinLockedException
+        assertEquals(1_800_000L, failure.remainingMillis)
+        assertEquals(Int.MAX_VALUE, pinTries)
+        assertEquals(1L, pinLockStartedAt)
+        val blocked = runCatching {
+            multiaccountInteractor.repairFromMnemonic("mnemonic", "Name", "135790")
+        }.exceptionOrNull() as RepairPinLockedException
+        assertEquals(1_800_000L, blocked.remainingMillis)
+        coVerify(exactly = 0) { credentialsRepository.repairWithDraft(any()) }
+    }
+
+    @Test
     fun `wrong repair PINs count through the PIN screen's counter and lock PIN entry`() = runTest {
         val draft = draft("cnBroken", "Name")
         coEvery { credentialsRepository.draftFromMnemonic(any(), any()) } returns draft
@@ -832,7 +930,8 @@ class MultiaccountInteractorTest {
         coEvery { userRepository.accountExists("cnBroken") } returns true
         coEvery { userRepository.unavailableWalletIds() } returns setOf("cnBroken")
         var clock = 1_000_000L
-        multiaccountInteractor.now = { clock }
+        multiaccountInteractor.pinVerifier.now = { clock }
+        multiaccountInteractor.pinVerifier.elapsed = { clock }
         // One wrong entry was already made on the PIN screen.
         pinTries = 1
 
@@ -881,6 +980,65 @@ class MultiaccountInteractorTest {
         assertEquals(0, pinTries)
         assertEquals(0L, pinLockStartedAt)
     }
+
+    /** The app is stopped (killed) during a preferences edit: nothing of that edit is saved. */
+    private class AppStopped : RuntimeException("APP_STOPPED")
+
+    @Test
+    fun `a stop while a locking wrong repair PIN is saved never leaves the lock without its start`() =
+        runTest {
+            coEvery { userRepository.retrievePin() } returns "135790"
+            coEvery { userRepository.retainedWallets() } returns
+                listOf(RetainedWallet("cnA", needsRecoveryPhrase = false))
+            multiaccountInteractor.pinVerifier.now = { 1_000_000L }
+            // Two wrong entries are saved; the third locks PIN entry. The app is stopped at the
+            // first and then at the second preferences edit of that third entry.
+            for (stopAt in 1..2) {
+                pinTries = 2
+                pinLockStartedAt = 0L
+                var edits = 0
+                fun edit(write: () -> Unit) {
+                    edits += 1
+                    if (edits == stopAt) throw AppStopped()
+                    write()
+                }
+                coEvery { userRepository.savePinTriesUsed(any()) } answers {
+                    val value = firstArg<Int>()
+                    edit { pinTries = value }
+                }
+                coEvery { userRepository.saveTimerStartedTimestamp(any()) } answers {
+                    val value = firstArg<Long>()
+                    edit { pinLockStartedAt = value }
+                }
+                coEvery { userRepository.savePinTriesAndTimerStarted(any(), any(), any()) } answers {
+                    val count = firstArg<Int>()
+                    val at = secondArg<Long>()
+                    edit {
+                        pinTries = count
+                        pinLockStartedAt = at
+                    }
+                }
+
+                runCatching { multiaccountInteractor.restoreRetainedWallets("000000", "Restored") }
+
+                // What the next start reads: a count that locks PIN entry always has its start
+                // time, so neither this repair nor the PIN screen compares another entry.
+                assertFalse(
+                    "stop at edit $stopAt saved $pinTries wrong entries with no lock start",
+                    pinTries >= 3 && pinLockStartedAt == 0L,
+                )
+                if (pinTries >= 3) {
+                    assertTrue(
+                        runCatching {
+                            multiaccountInteractor.restoreRetainedWallets("135790", "Restored")
+                        }.exceptionOrNull() is RepairPinLockedException
+                    )
+                } else {
+                    assertEquals(2, pinTries)
+                }
+            }
+            coVerify(exactly = 0) { userRepository.adoptRetainedWallet(any(), any(), any()) }
+        }
 
     @Test
     fun `a stored PIN that cannot be read is never treated as no PIN`() = runTest {
@@ -1029,6 +1187,77 @@ class MultiaccountInteractorTest {
         assertEquals(ResponseCode.JSON_BACKUP_INVALID, (error as? SoraException)?.errorResponseCode)
         coVerify(exactly = 0) { credentialsRepository.commitDraft(any()) }
         assertTrue(other.isDestroyedForTest())
+    }
+
+    @Test
+    fun `duplicate target drafts are rejected before even checking for a local account`() = runTest {
+        val drafts = listOf(jsonDraft("cnA", "First"), jsonDraft("cnB", "Other"), jsonDraft("cnA", "Last"))
+        coEvery { credentialsRepository.draftsFromJson(any(), any(), any()) } returns drafts
+
+        val error = runCatching {
+            multiaccountInteractor.importFromJson("{batch}", "password", "", expectedAddress = "cnA")
+        }.exceptionOrNull()
+
+        assertEquals(ResponseCode.JSON_BACKUP_INVALID, (error as? SoraException)?.errorResponseCode)
+        coVerify(exactly = 0) {
+            userRepository.accountExists(any())
+            credentialsRepository.commitDraft(any())
+            credentialsRepository.addMissingBackup(any())
+        }
+        assertTrue(drafts.all { it.isDestroyedForTest() })
+    }
+
+    @Test
+    fun `only the selected JSON account is committed and every draft is destroyed`() = runTest {
+        val chosen = jsonDraft("cnB", "Selected")
+        val drafts = listOf(jsonDraft("cnA", "Other"), chosen, jsonDraft("cnC", "Other"))
+        val imported = SoraAccount("cnB", "Selected")
+        coEvery { credentialsRepository.draftsFromJson(any(), any(), any()) } returns drafts
+        coEvery { userRepository.accountExists("cnB") } returns false
+        coEvery { credentialsRepository.commitDraft(chosen) } returns imported
+
+        val result = multiaccountInteractor.importFromJson("{batch}", "password", "", expectedAddress = "cnB")
+
+        assertEquals(listOf(imported), result.imported)
+        coVerify(exactly = 1) { credentialsRepository.commitDraft(chosen) }
+        coVerify(exactly = 0) { userRepository.accountExists(match { it != "cnB" }) }
+        assertTrue(drafts.all { it.isDestroyedForTest() })
+    }
+
+    @Test
+    fun `phrase and seed drafts are checked under the lock on import and repair`() = runTest {
+        val drafts = List(4) { draft("cnWrong", "Other") }
+        coEvery { credentialsRepository.draftFromMnemonic(any(), any()) } returnsMany drafts.take(2)
+        coEvery { credentialsRepository.draftFromRawSeed(any(), any()) } returnsMany drafts.drop(2)
+        coEvery { userRepository.retrievePin() } returns ""
+
+        val errors = listOf(
+            runCatching { multiaccountInteractor.importFromMnemonic("words", "Name", "cnSelected") },
+            runCatching { multiaccountInteractor.repairFromMnemonic("words", "Name", "", expectedAddress = "cnSelected") },
+            runCatching { multiaccountInteractor.importFromRawSeed("seed", "Name", "cnSelected") },
+            runCatching { multiaccountInteractor.repairFromRawSeed("seed", "Name", "", expectedAddress = "cnSelected") },
+        )
+        errors.forEach {
+            assertEquals(ResponseCode.GOOGLE_BACKUP_UNREADABLE, (it.exceptionOrNull() as? SoraException)?.errorResponseCode)
+        }
+        coVerify(exactly = 0) {
+            userRepository.accountExists(any())
+            credentialsRepository.addMissingBackup(any())
+            credentialsRepository.commitDraft(any())
+            credentialsRepository.repairWithDraft(any())
+        }
+        assertTrue(drafts.all { it.isDestroyedForTest() })
+    }
+
+    @Test
+    fun `backup identity is the SORA reencoding of a successfully decoded key`() {
+        val key = ByteArray(32) { it.toByte() }
+        every { runtimeManager.soraPublicKeyOrNull("unknown") } returns null
+        every { runtimeManager.soraPublicKeyOrNull("alias") } returns key
+        every { runtimeManager.toSoraAddressOrNull(key) } returns "cnA"
+
+        assertEquals(null, multiaccountInteractor.backupAddressOrNull("unknown"))
+        assertEquals("cnA", multiaccountInteractor.backupAddressOrNull("alias"))
     }
 
     private fun jsonDraft(address: String, name: String) = WalletDraft(
@@ -1230,6 +1459,52 @@ class MultiaccountInteractorTest {
         coEvery { credentialsRepository.retrieveKeyPair(soraAccount) } returns keypair
         val result = multiaccountInteractor.getKeypair(address)
         assertEquals(keypair, result)
+    }
+
+    @Test
+    fun `empty selection never overwrites an existing batch export`() = runTest {
+        val error = runCatching { multiaccountInteractor.getJsonFileUri(emptyList(), "password") }.exceptionOrNull()
+        assertTrue(error is IllegalArgumentException)
+        coVerify(exactly = 0) { fileManager.writeExternalCacheText(any(), any()) }
+    }
+
+    @Test
+    fun `the export filename follows the encoded accounts across a caller edit`() = runTest {
+        val selection = mutableListOf("chosen")
+        val chosen = SoraAccount("chosen", "Account")
+        coEvery { userRepository.getSoraAccount("chosen") } returns chosen
+        coEvery { credentialsRepository.generateJson(listOf(chosen), "password") } answers {
+            selection[0] = "other"
+            "encrypted"
+        }
+        multiaccountInteractor.getJsonFileUri(selection, "password")
+        coVerify { fileManager.writeExternalCacheText("chosen.json", "encrypted") }
+    }
+
+    @Test
+    fun `removal cannot finish between export encoding and cache publication`() = runTest {
+        val chosen = SoraAccount("chosen", "Account")
+        val encoding = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        coEvery { userRepository.getSoraAccount("chosen") } returns chosen
+        coEvery { credentialsRepository.generateJson(listOf(chosen), "password") } coAnswers {
+            encoding.complete(Unit)
+            release.await()
+            "encrypted"
+        }
+        val published = CompletableDeferred<Unit>()
+        coEvery { fileManager.writeExternalCacheText("chosen.json", "encrypted") } answers {
+            published.complete(Unit)
+            uri
+        }
+        val export = async { multiaccountInteractor.getJsonFileUri(listOf("chosen"), "password") }
+        encoding.await()
+        val removal = async(start = CoroutineStart.UNDISPATCHED) {
+            WalletMutationCoordinator.withLock { published.isCompleted }
+        }
+        release.complete(Unit)
+        export.await()
+        assertTrue(removal.await())
     }
 
     @Test

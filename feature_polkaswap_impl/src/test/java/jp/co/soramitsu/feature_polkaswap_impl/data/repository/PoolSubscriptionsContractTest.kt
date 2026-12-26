@@ -1,5 +1,6 @@
 package jp.co.soramitsu.feature_polkaswap_impl.data.repository
 
+import jp.co.soramitsu.common.domain.AssetHolder
 import com.google.gson.Gson
 import io.mockk.*
 import jp.co.soramitsu.common.domain.Market
@@ -54,7 +55,10 @@ class PoolSubscriptionsContractTest {
     private val explorer = mockk<BlockExplorerManager>()
     private val runtime = mockk<RuntimeManager>()
     private val socket = mockk<SocketService>()
-    private val subject = PolkaswapSubscriptionRepositoryImpl(db, api, SwapMarketMapper(), calls, explorer, runtime, socket)
+    private val whitelist = mockk<jp.co.soramitsu.common.domain.WhitelistTokensManager>().also {
+        every { it.blacklistIds } returns emptySet()
+    }
+    private val subject = PolkaswapSubscriptionRepositoryImpl(db, api, SwapMarketMapper(), calls, explorer, runtime, socket, whitelist)
     private val xor = TestTokens.xorToken.id
     private val valId = TestTokens.valToken.id
     private val reserve = ByteArray(32) { 17 }
@@ -76,8 +80,6 @@ class PoolSubscriptionsContractTest {
         coEvery { pools.getBasicPools() } returns emptyList()
         coEvery { pools.getPoolBaseTokens() } returns listOf(base)
         coEvery { pools.getPoolBaseToken(xor) } returns base.base
-        coEvery { pools.deleteBasicPools(any()) } just Runs
-        coEvery { pools.insertBasicPools(any()) } just Runs
         every { pools.subscribePool(valId, xor) } returns flowOf(emptyList())
         coEvery { assets.getWhitelistOfToken(any()) } returns "SORA"
         coEvery { assets.getPrecisionOfToken(xor) } returns 18
@@ -92,6 +94,14 @@ class PoolSubscriptionsContractTest {
             catch (error: Throwable) { callback.onError(error) }
             mockk(relaxed = true)
         }
+    }
+    @Test fun `liquidity the account owns stays listed in a pair Polkaswap's blacklist hides`() {
+        assertTrue(ownedPoolKept(AssetHolder.DEFAULT_WHITE_LIST_NAME, valId, emptySet()))
+        // Stored outside the whitelist because the blacklist hides it: the account's own liquidity stays.
+        assertTrue(ownedPoolKept("", "pepe", setOf("pepe")))
+        // On neither list: left out, as before.
+        assertFalse(ownedPoolKept("", "other", setOf("pepe")))
+        assertFalse(ownedPoolKept(null, "other", setOf("pepe")))
     }
     @Test fun `remote reserves keep both independent token precisions and percentage APY`() = runTest {
         coEvery { api.getPoolReserves(xor, valId) } returns (BigInteger("1234567890123456789") to BigInteger("2345678"))
@@ -117,7 +127,7 @@ class PoolSubscriptionsContractTest {
     }
     @Test fun `swap quote uses exact decimal units source filter dex and route`() = runTest {
         rpcReply = { mapOf("amount" to "9876543210987654321", "route" to listOf(xor, valId)) }
-        val quote = subject.getSwapQuote(xor, valId, BigDecimal("1.234567890123456789"), WithDesired.INPUT, listOf(Market.XYK), TestTokens.xorToken, 1)!!
+        val quote = subject.getSwapQuote(TestTokens.xorToken, TestTokens.valToken, BigDecimal("1.234567890123456789"), WithDesired.INPUT, listOf(Market.XYK), 1)!!
         assertDecimal("9.876543210987654321", quote.amount)
         assertEquals(listOf(xor, valId), quote.route)
         assertEquals("liquidityProxy_quote", requests.single().method)
@@ -125,17 +135,45 @@ class PoolSubscriptionsContractTest {
     }
     @Test fun `smart quote uses disabled source filtering and desired output`() = runTest {
         rpcReply = { mapOf("amount" to "7") }
-        val quote = subject.getSwapQuote(xor, valId, BigDecimal("0.000007"), WithDesired.OUTPUT, listOf(Market.SMART), TestTokens.xorToken.copy(precision = 6), 0)!!
+        val quote = subject.getSwapQuote(
+            TestTokens.xorToken.copy(precision = 6), TestTokens.valToken.copy(precision = 6),
+            BigDecimal("0.000007"), WithDesired.OUTPUT, listOf(Market.SMART), 0,
+        )!!
         assertDecimal("0.000007", quote.amount); assertNull(quote.route)
         assertEquals(listOf(0, xor, valId, "7", WithDesired.OUTPUT.backString, emptyList<String>(), "Disabled"), requests.single().params)
     }
+    @Test fun `exact input uses the pay token units and decodes the receive token units`() = runTest {
+        rpcReply = { mapOf("amount" to "2345678") }
+        val quote = subject.getSwapQuote(
+            TestTokens.xorToken, TestTokens.valToken.copy(precision = 6),
+            BigDecimal("1.234567890123456789"), WithDesired.INPUT, emptyList(), 0,
+        )!!
+        assertEquals("1234567890123456789", requests.single().params[3])
+        assertDecimal("2.345678", quote.amount)
+    }
+    @Test fun `exact output uses the receive token units and decodes the pay token units`() = runTest {
+        rpcReply = { mapOf("amount" to "1234567890123456789") }
+        val quote = subject.getSwapQuote(
+            TestTokens.xorToken, TestTokens.valToken.copy(precision = 6),
+            BigDecimal("2.345678"), WithDesired.OUTPUT, emptyList(), 0,
+        )!!
+        assertEquals("2345678", requests.single().params[3])
+        assertDecimal("1.234567890123456789", quote.amount)
+    }
+    @Test fun `quote never silently truncates an amount carried to a lower precision token`() = runTest {
+        val token = TestTokens.valToken.copy(precision = 6)
+        val amount = BigDecimal("1.2345678")
+        assertNull(subject.getSwapQuote(token, TestTokens.xorToken, amount, WithDesired.INPUT, emptyList(), 0))
+        assertNull(subject.getSwapQuote(TestTokens.xorToken, token, amount, WithDesired.OUTPUT, emptyList(), 0))
+        assertTrue(requests.isEmpty())
+    }
     @Test fun `absent swap quote is not replaced with zero output`() = runTest {
         rpcReply = { null }
-        assertNull(subject.getSwapQuote(xor, valId, BigDecimal.ONE, WithDesired.INPUT, emptyList(), TestTokens.xorToken, 0))
+        assertNull(subject.getSwapQuote(TestTokens.xorToken, TestTokens.valToken, BigDecimal.ONE, WithDesired.INPUT, emptyList(), 0))
     }
     @Test fun `swap quote cancellation cannot be converted into absent quote`() = runTest {
         rpcReply = { throw CancellationException("wallet changed") }
-        try { subject.getSwapQuote(xor, valId, BigDecimal.ONE, WithDesired.INPUT, emptyList(), TestTokens.xorToken, 0); fail("Cancellation swallowed") }
+        try { subject.getSwapQuote(TestTokens.xorToken, TestTokens.valToken, BigDecimal.ONE, WithDesired.INPUT, emptyList(), 0); fail("Cancellation swallowed") }
         catch (_: CancellationException) { }
     }
     @Test fun `enabled source list preserves recognized order and ignores unknown runtime source`() = runTest {
@@ -166,9 +204,10 @@ class PoolSubscriptionsContractTest {
         assertTrue(subject.isPairPresentedInNetwork(xor, valId, owner).first())
         assertFalse(subject.isPairPresentedInNetwork(xor, valId, owner).first())
     }
-    @Test fun `ordinary pair presence lookup failure retains unavailable fallback`() = runTest {
+    @Test fun `a pair presence lookup that failed is not a pair without a pool`() = runTest {
         coEvery { api.getPoolReserveAccount(xor, any()) } throws IllegalStateException("offline")
-        assertFalse(subject.isPairPresentedInNetwork(xor, valId, owner).first())
+        try { val answer = subject.isPairPresentedInNetwork(xor, valId, owner).first(); fail("Answered $answer") }
+        catch (failure: IllegalStateException) { assertEquals("offline", failure.message) }
     }
     @Test fun `cancelled pair presence lookup propagates cancellation`() = runTest {
         coEvery { api.getPoolReserveAccount(xor, any()) } throws CancellationException("screen closed")
@@ -242,14 +281,6 @@ class PoolSubscriptionsContractTest {
         assertEquals("combined", subject.subscribeToBasicPools().first())
         assertEquals(setOf(key, stateKey(Storage.TOTAL_ISSUANCES, reserve)), storage.keys)
     }
-    @Test fun `xyk observation uses the exact ordered reserve storage key`() = runTest {
-        assertEquals("initial", subject.observePoolXYKReserves(xor, valId).first())
-        assertEquals(setOf(snapshot.reservesKey(xor, valId.fromHex())), storage.keys)
-    }
-    @Test fun `bonding curve observation uses the collateral reserve key`() = runTest {
-        assertEquals("initial", subject.observePoolTBCReserves(valId).first())
-        assertEquals(setOf(snapshot.poolTBCReserves(valId.fromHex())), storage.keys)
-    }
     @Test fun `block observation debounces bursts and keeps the latest head`() = runTest {
         val values = mutableListOf<String>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { subject.subscribeEachBlock().toList(values) }
@@ -260,51 +291,9 @@ class PoolSubscriptionsContractTest {
         assertEquals(listOf("head2"), values)
         assertEquals(snapshot.metadata.module(Pallete.SYSTEM.palletName).storage(Storage.PARENT_HASH.storageName).storageKey(), key)
     }
-    @Test fun `pool refresh scales target reserves using target precision`() = runTest {
-        val key = snapshot.reservesKey(xor, valId.fromHex())
-        coEvery { calls.getStateKeys(any()) } returns listOf(key)
-        coEvery { calls.getStorageHex(key) } returns "0x" + u128(BigInteger("1234567890123456789")) + u128(BigInteger("2345678"))
-        coEvery { api.getPoolReserveAccount(xor, any()) } returns reserve
-        coEvery { api.getPoolTotalIssuances(reserve) } returns BigInteger("3000000000000000000")
-        val written = slot<List<BasicPoolLocal>>()
-        coEvery { pools.insertBasicPools(capture(written)) } just Runs
-        subject.updateBasicPools()
-        val result = written.captured.single()
-        assertEquals(xor, result.tokenIdBase); assertEquals(valId, result.tokenIdTarget)
-        assertDecimal("1.234567890123456789", result.reserveBase); assertDecimal("2.345678", result.reserveTarget)
-        assertDecimal("3", result.totalIssuance); assertEquals(reserveAddress, result.reservesAccount)
-    }
-    @Test fun `pool refresh never reads unwhitelisted target storage`() = runTest {
-        coEvery { calls.getStateKeys(any()) } returns listOf(snapshot.reservesKey(xor, valId.fromHex()))
-        coEvery { assets.getWhitelistOfToken(valId) } returns ""
-        subject.updateBasicPools()
-        coVerify(exactly = 0) { calls.getStorageHex(any()) }
-        coVerify { pools.insertBasicPools(emptyList()) }
-    }
-    @Test fun `pool refresh removes only entries absent from the new snapshot`() = runTest {
-        coEvery { calls.getStateKeys(any()) } returns emptyList()
-        coEvery { pools.getBasicPools() } returns listOf(basic)
-        subject.updateBasicPools()
-        coVerify { pools.deleteBasicPools(listOf(basic)); pools.insertBasicPools(emptyList()) }
-    }
-    @Test fun `pool refresh failure cannot erase a previously saved pool snapshot`() = runTest {
-        coEvery { calls.getStateKeys(any()) } throws IllegalStateException("node unavailable")
-        try { subject.updateBasicPools(); fail("Expected failure") } catch (_: IllegalStateException) { }
-        coVerify(exactly = 0) { pools.deleteBasicPools(any()); pools.insertBasicPools(any()) }
-    }
-    @Test fun `missing target precision cannot write a wrongly scaled pool`() = runTest {
-        val key = snapshot.reservesKey(xor, valId.fromHex())
-        coEvery { calls.getStateKeys(any()) } returns listOf(key)
-        coEvery { calls.getStorageHex(key) } returns "0x" + u128(BigInteger.TEN) + u128(BigInteger.ONE)
-        coEvery { assets.getPrecisionOfToken(valId) } returns null
-        coEvery { api.getPoolReserveAccount(xor, any()) } returns reserve
-        coEvery { api.getPoolTotalIssuances(reserve) } returns BigInteger.TEN
-        subject.updateBasicPools()
-        coVerify { pools.insertBasicPools(emptyList()) }
-    }
     companion object {
         private fun repoFile(path: String): String = listOf(File("../$path"), File(path)).first(File::isFile).readText()
-        private val snapshot: RuntimeSnapshot by lazy {
+        internal val snapshot: RuntimeSnapshot by lazy {
             val reader = RuntimeMetadataReader.read(repoFile("sorasubstrate/src/test/resources/sora2_metadata_mainnet_133").trim())
             val types = repoFile("common/src/production/assets/types_scalecodec_mobile.json")
             val parsed = TypeDefinitionParser.parseNetworkVersioning(

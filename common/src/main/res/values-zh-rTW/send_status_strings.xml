@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="send_status_preparing">準備中</string>
+    <string name="send_status_signing">簽署中</string>
+    <string name="send_status_sending">傳送中</string>
+    <string name="send_status_confirming">確認中</string>
+    <string name="send_status_checking">仍在檢查</string>
+    <string name="send_status_expired">已過期</string>
+    <string name="send_status_details">詳細資料</string>
+    <string name="send_status_seconds">%1$s 秒</string>
+</resources>

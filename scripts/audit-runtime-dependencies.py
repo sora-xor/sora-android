@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Query OSV for the exact Android production Maven runtime lock inventory.
+"""Query OSV for the Android Maven runtime lock or the full module lock inventory.
 
-Only public Maven package names and versions leave the machine. A match establishes
-an affected version, not exploit reachability. Native/vendored sources require a
-separate audit. Exit 0: no matches; 1: matches; 2: incomplete/error.
+Soramitsu coordinates and SORA forks stay local. A match establishes an affected
+version, not exploit reachability. Native/vendored sources require a separate
+audit. Exit 0: no matches; 1: matches; 2: incomplete/error.
 """
 
 import argparse
@@ -11,6 +11,7 @@ import datetime
 import hashlib
 import json
 import pathlib
+import re
 import sys
 import urllib.request
 
@@ -26,20 +27,29 @@ def request_json(endpoint, payload=None):
         return json.load(response)
 
 
-def runtime_coordinates(lock_text):
+def lock_coordinates(lock_text, *, runtime_only):
     coordinates = set()
     for line in lock_text.splitlines():
-        if not line or line.startswith("#") or "=" not in line:
+        if not line or line.startswith(("#", "empty=")):
             continue
-        coordinate, configurations = line.split("=", 1)
-        if "productionReleaseRuntimeClasspath" not in configurations.split(","):
+        coordinate, _, configurations = line.partition("=")
+        if not configurations or not re.fullmatch(r"[\w.-]+:[\w.-]+:[\w.+-]+", coordinate, re.ASCII):
+            raise ValueError("Malformed Maven lock entry")
+        if runtime_only and "productionReleaseRuntimeClasspath" not in configurations.split(","):
             continue
-        if len(coordinate.split(":")) != 3:
-            raise ValueError("Malformed runtime coordinate")
         coordinates.add(coordinate)
     if not coordinates:
-        raise ValueError("No production runtime coordinates found; refusing an empty audit")
+        raise ValueError("No matching coordinates found; refusing an empty audit")
     return sorted(coordinates)
+
+
+def runtime_coordinates(lock_text):
+    return lock_coordinates(lock_text, runtime_only=True)
+
+
+def is_local_coordinate(coordinate):
+    group, _, version = coordinate.split(":")
+    return group == "jp.co.soramitsu" or group.startswith("jp.co.soramitsu.") or "-sora." in version
 
 
 def validate_result(result):
@@ -72,11 +82,25 @@ def advisory_ids(query, result):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lock", type=pathlib.Path, default=pathlib.Path(__file__).resolve().parents[1] / "app/gradle.lockfile")
+    project = pathlib.Path(__file__).resolve().parents[1]
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--lock", type=pathlib.Path, default=project / "app/gradle.lockfile")
+    source.add_argument("--all-locks", action="store_true", help="Include compile, test and processor dependencies from every module lock")
     parser.add_argument("--output", type=pathlib.Path, required=True)
     args = parser.parse_args()
-    lock = args.lock.read_bytes()
-    coordinates = runtime_coordinates(lock.decode("utf-8"))
+    paths = sorted(project.glob("*/gradle.lockfile")) if args.all_locks else [args.lock]
+    if args.all_locks and args.lock not in paths:
+        raise ValueError("Missing app lock")
+    inventory = set()
+    hashes = {}
+    for path in paths:
+        lock = path.read_bytes()
+        inventory.update(lock_coordinates(lock.decode("utf-8"), runtime_only=not args.all_locks))
+        hashes[path.parent.name] = hashlib.sha256(lock).hexdigest()
+    local = {c for c in inventory if is_local_coordinate(c)}
+    coordinates = sorted(inventory - local)
+    if not coordinates:
+        raise ValueError("No public coordinates found; refusing an empty audit")
     findings = []
     for offset in range(0, len(coordinates), 100):
         batch = coordinates[offset:offset + 100]
@@ -97,9 +121,10 @@ def main():
     report = {
         "schemaVersion": 1,
         "assessedAtUtc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        "scope": "app:productionReleaseRuntimeClasspath",
+        "scope": "all module lockfiles" if args.all_locks else "app:productionReleaseRuntimeClasspath",
         "source": "https://api.osv.dev/v1/querybatch",
-        "lockSha256": hashlib.sha256(lock).hexdigest(),
+        **({"lockSha256ByModule": hashes} if args.all_locks else {"lockSha256": hashes[args.lock.parent.name]}),
+        "excludedLocalCoordinates": sorted(local),
         "coordinateCount": len(coordinates),
         "coordinates": coordinates,
         "affectedCoordinateCount": len(findings),
@@ -108,7 +133,7 @@ def main():
         "limitations": ["Affected-version matches do not establish exploit reachability", "Native binaries, source forks, and repackaged vendor components are not covered by Maven coordinates"],
     }
     args.output.write_text(json.dumps(report, indent=2) + "\n")
-    print(f"Scanned {len(coordinates)} runtime coordinates: {len(findings)} affected; report: {args.output}")
+    print(f"Scanned {len(coordinates)} coordinates, {len(local)} local exclusions: {len(findings)} affected; report: {args.output}")
     return 1 if findings else 0
 
 

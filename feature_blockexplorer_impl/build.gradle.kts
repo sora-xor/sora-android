@@ -66,6 +66,11 @@ android {
             )
         }
     }
+
+    sourceSets {
+        getByName("test").kotlin.directories.add(rootProject.file("common/src/foundationRule/java").absolutePath)
+        getByName("test").kotlin.directories.add(rootProject.file("common/src/foundationTest/java").absolutePath)
+    }
 }
 
 dependencies {
@@ -78,7 +83,6 @@ dependencies {
     implementation(project(":feature_account_api"))
     implementation(project(":feature_main_api"))
     implementation(project(":feature_wallet_api"))
-    implementation(project(":network"))
 
     implementation(libs.roomDep)
     implementation(libs.appcompatDep)
@@ -92,8 +96,7 @@ dependencies {
     implementation(libs.coroutineDep)
     implementation(libs.viewmodelKtxDep)
 
-    implementation(libs.uiCoreDep)
-    implementation(libs.soramitsu.android.foundation)
+    implementation(project(":ui-core"))
     implementation(libs.navigationComposeDep)
 
     implementation(platform(libs.compose.bom))

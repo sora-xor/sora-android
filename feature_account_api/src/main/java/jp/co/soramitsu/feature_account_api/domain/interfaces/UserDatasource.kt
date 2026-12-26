@@ -49,6 +49,9 @@ interface UserDatasource {
 
     suspend fun needsMigration(suffixAddress: String): Boolean
 
+    /** The saved "a claim is waiting" flag of one account, and every later change of it. */
+    fun flowNeedsMigration(suffixAddress: String): kotlinx.coroutines.flow.Flow<Boolean>
+
     suspend fun isMigrationStatusFetched(suffixAddress: String): Boolean
 
     suspend fun saveIsMigrationFetched(it: Boolean, suffixAddress: String)
@@ -64,9 +67,15 @@ interface UserDatasource {
 
     suspend fun saveTimerStartedTimestamp(timer: Long)
 
+    /** Saves the wrong-entry count and the start (clock, uptime) of the lock it begins in one edit. */
+    suspend fun savePinTriesAndTimerStarted(triesUsed: Int, timer: Long, elapsed: Long)
+
     suspend fun retrievePinTriesUsed(): Int
 
     suspend fun retrieveTimerStartedTimestamp(): Long
+
+    /** The uptime at the start of the lock, or PIN_LOCK_NO_ELAPSED. */
+    suspend fun retrieveTimerStartedElapsed(): Long
 
     suspend fun resetPinTriesUsed()
 

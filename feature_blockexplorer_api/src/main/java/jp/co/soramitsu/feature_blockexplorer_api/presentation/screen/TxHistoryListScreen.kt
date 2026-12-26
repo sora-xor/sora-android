@@ -106,12 +106,6 @@ private fun TxHistoryScreen(
         }
 
         is HistoryState.History -> {
-            val list =
-                if (historyState.endReached || historyState.hasErrorLoadingNew) historyState.events else buildList {
-                    addAll(historyState.events)
-                    add(EventUiModel.EventUiLoading)
-                }
-
             Column(
                 modifier = Modifier
                     .background(color = MaterialTheme.customColors.bgSurface)
@@ -144,7 +138,9 @@ private fun TxHistoryScreen(
                     )
                 }
                 TxHistoryList(
-                    listItems = list,
+                    listItems = historyState.events,
+                    canLoadMore = !historyState.endReached && !historyState.hasErrorLoadingNew &&
+                        !historyState.pullToRefresh,
                     onItemClick = onHistoryItemClick,
                     onLoadMore = onMoreHistoryItemRequested
                 )
@@ -209,6 +205,7 @@ fun ReceivedTransfersNote(modifier: Modifier = Modifier) {
 @Composable
 private fun TxHistoryList(
     listItems: List<EventUiModel>,
+    canLoadMore: Boolean,
     onLoadMore: () -> Unit,
     onItemClick: (String) -> Unit,
 ) {
@@ -236,10 +233,24 @@ private fun TxHistoryList(
                 }
             }
         }
+        // A whole batch can have no matches for this token. The scroll position then never
+        // changes and cannot trigger another read. Leave the same action as on Activity.
+        if (canLoadMore) {
+            item("show-more") {
+                Box(Modifier.fillMaxWidth().padding(vertical = Dimens.x2), contentAlignment = Alignment.Center) {
+                    FilledButton(
+                        text = stringResource(R.string.show_more),
+                        onClick = onLoadMore,
+                        size = Size.ExtraSmall,
+                        order = Order.SECONDARY,
+                    )
+                }
+            }
+        }
     }
 
-    LoadMoreHandler(state = listState) {
-        onLoadMore()
+    if (canLoadMore && listItems.isNotEmpty()) {
+        LoadMoreHandler(state = listState) { onLoadMore() }
     }
 }
 

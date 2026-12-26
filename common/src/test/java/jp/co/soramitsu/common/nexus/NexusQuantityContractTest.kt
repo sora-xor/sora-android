@@ -1,5 +1,8 @@
 package jp.co.soramitsu.common.nexus
 
+import java.math.BigDecimal
+import kotlin.random.Random
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -69,6 +72,25 @@ class NexusQuantityContractTest {
         assertTrue(NexusQuantityContract.isTairaXorQuantity("0.000000001"))
         assertFalse(NexusQuantityContract.isTairaXorQuantity("0.0000000001"))
         assertFalse(NexusQuantityContract.isTairaXorQuantity("1.0000000000"))
+    }
+
+    @Test
+    fun `normalization agrees with exact decimal arithmetic across the admitted wire grammar`() {
+        val random = Random(82017)
+        val values = mutableListOf(
+            "0", "0.00", "12000", "12000.00", "10.0100", "0.00001", "1.", "01.00", "1e2",
+            "9".repeat(4096), "1" + "0".repeat(4092) + ".00", quantityWithScale(255), quantityWithScale(256),
+        )
+        repeat(256) {
+            val whole = if (it % 3 == 0) "0" else random.nextInt(1, Int.MAX_VALUE).toString()
+            val fraction = buildString { repeat(random.nextInt(1, 251)) { append(random.nextInt(10)) } }
+            values += "$whole.$fraction" + "0".repeat(random.nextInt(7))
+        }
+        val wire = Regex("(?:0|[1-9][0-9]*)(?:\\.[0-9]{1,255})?")
+        for (value in values) {
+            val expected = if (value.length <= 4096 && wire.matches(value)) BigDecimal(value).stripTrailingZeros().toPlainString() else null
+            assertEquals(value, expected, NexusQuantityContract.canonicalWireQuantityOrNull(value))
+        }
     }
 
     private fun quantityWithScale(scale: Int): String =

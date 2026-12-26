@@ -72,23 +72,27 @@ class ClaimDemeterViewModelTest {
     private var feeOffline = false
     private var feeNeedsAppUpdate = false
 
-    private fun TestScope.screen(): ClaimDemeterViewModel {
+    private fun TestScope.screen(
+        staked: BigDecimal = BigDecimal.ONE,
+        reward: BigDecimal = BigDecimal.ONE,
+        rewardToken: jp.co.soramitsu.common.domain.Token = TestTokens.pswapToken,
+    ): ClaimDemeterViewModel {
         coEvery { walletInteractor.getFeeToken() } returns TestTokens.xorToken
         coEvery { demeter.calcClaimDemeterRewards(ids) } coAnswers {
             if (feeOffline) throw IOException("BOUNDED_HTTP_IO")
             if (feeNeedsAppUpdate) throw appUpdateRequired()
             fee
         }
-        coEvery { assetsInteractor.getXorBalance(any()) } returns mockk<XorAssetBalance>().also {
+        coEvery { assetsInteractor.getXorBalance(any(), false) } returns mockk<XorAssetBalance>().also {
             every { it.transferable } returns BigDecimal.TEN
         }
         coEvery { demeter.getFarmedPool(ids) } returns DemeterFarmingPool(
             tokenBase = TestTokens.xorToken,
             tokenTarget = TestTokens.valToken,
-            tokenReward = TestTokens.pswapToken,
+            tokenReward = rewardToken,
             apr = 1.0,
-            amount = BigDecimal.ONE,
-            amountReward = BigDecimal.ONE,
+            amount = staked,
+            amountReward = reward,
         )
         val viewModel = ClaimDemeterViewModel(
             walletInteractor,
@@ -115,6 +119,25 @@ class ClaimDemeterViewModelTest {
         coEvery {
             demeter.claimDemeterRewards(ids, BigDecimal.ONE, fee, confirmedDuplicate)
         } answers { answer() }
+    }
+
+    @Test
+    fun `the dollar value and the recorded amount are those of the reward on screen`() = runTest {
+        // The screen was opened with the reward read a while ago (1); it reads the farm again.
+        val reward = BigDecimal("2.5")
+        val viewModel = screen(
+            staked = BigDecimal("40"),
+            reward = reward,
+            rewardToken = TestTokens.pswapToken.copy(fiatPrice = 3.0, fiatSymbol = "$"),
+        )
+        val state = viewModel.state.value
+        assertEquals("2.5 PSWAP", state.amountTitle)
+        assertTrue(state.fiatAmountTitle, state.fiatAmountTitle.contains("7.5"))
+
+        coEvery { demeter.claimDemeterRewards(ids, any(), any(), any()) } returns TransactionOutcome.Confirmed(txHash, "0xblock")
+        viewModel.onClaim()
+        advanceUntilIdle()
+        coVerify(exactly = 1) { demeter.claimDemeterRewards(ids, reward, fee, false) }
     }
 
     @Test

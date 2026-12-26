@@ -201,7 +201,7 @@ class SwapInteractorTest {
             )
         )
         verify(polkaswapSubscriptionRepository, never()).getSwapQuote(
-            any(), any(), any(), any(), any(), any(), any(),
+            any(), any(), any(), any(), any(), any(),
         )
     }
 }

@@ -66,6 +66,11 @@ android {
             )
         }
     }
+
+    sourceSets {
+        getByName("test").kotlin.directories.add(rootProject.file("common/src/foundationRule/java").absolutePath)
+        getByName("test").kotlin.directories.add(rootProject.file("common/src/foundationTest/java").absolutePath)
+    }
 }
 
 dependencies {
@@ -76,7 +81,6 @@ dependencies {
     implementation(project(":feature_blockexplorer_api"))
     implementation(project(":feature_main_api"))
     implementation(project(":feature_account_api"))
-    implementation(project(":feature_ethereum_api"))
     implementation(project(":feature_wallet_api"))
     implementation(project(":feature_polkaswap_api"))
     implementation(project(":feature_multiaccount_api"))
@@ -89,8 +93,7 @@ dependencies {
     implementation(libs.constraintDep)
     implementation(libs.biometricDep)
 
-    implementation(libs.uiCoreDep)
-    implementation(libs.soramitsu.android.foundation)
+    implementation(project(":ui-core"))
 
     implementation(libs.coreKtxDep)
     implementation(libs.zXingEmbeddedDep)
@@ -99,7 +102,7 @@ dependencies {
     implementation(libs.navigationUiDep)
     implementation(libs.insetterDep)
 
-    implementation(libs.xbackupDep)
+    implementation(project(":xbackup"))
 
     implementation(platform(libs.compose.bom))
     implementation(libs.composeUiDep)
@@ -134,7 +137,6 @@ dependencies {
 
     implementation(libs.lifecycleProcessDep)
 
-    implementation(libs.insetterDep)
 
     testImplementation(project(":test_data"))
     testImplementation(libs.coroutineTestDep)

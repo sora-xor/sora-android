@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="stats_volume">Volume</string>
+    <string name="stats_volume_day">Volume (24 h)</string>
+    <string name="stats_day_range">Intervalo de 24 h</string>
+    <string name="stats_network_title">Rede SORA</string>
+    <string name="stats_last_30_days">Últimos 30 dias</string>
+    <string name="stats_transactions">Transações</string>
+    <string name="stats_transactions_day">Transações (24 h)</string>
+    <string name="stats_network_fees">Taxas de rede</string>
+    <string name="stats_liquidity">Liquidez</string>
+    <string name="stats_lowest">Mínimo</string>
+    <string name="stats_highest">Máximo</string>
+    <string name="stats_value_note">Os seus tokens atuais, a preços passados</string>
+</resources>

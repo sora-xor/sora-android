@@ -20,10 +20,10 @@ limitations under the License.
 package jp.co.soramitsu.feature_polkaswap_impl.domain
 
 import java.math.BigDecimal
+import java.math.MathContext
 import java.math.RoundingMode
 import java.util.Date
 import jp.co.soramitsu.androidfoundation.coroutine.SuspendableProperty
-import jp.co.soramitsu.androidfoundation.format.isZero
 import jp.co.soramitsu.common.domain.Market
 import jp.co.soramitsu.common.domain.PoolDex
 import jp.co.soramitsu.common.domain.Token
@@ -31,6 +31,7 @@ import jp.co.soramitsu.common.domain.TransactionOutcome
 import jp.co.soramitsu.common_wallet.domain.model.WithDesired
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsRepository
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserRepository
+import jp.co.soramitsu.feature_account_api.domain.interfaces.withKeyPair
 import jp.co.soramitsu.feature_assets_api.data.AssetsRepository
 import jp.co.soramitsu.feature_blockexplorer_api.data.TransactionHistoryRepository
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.Transaction
@@ -43,7 +44,6 @@ import jp.co.soramitsu.feature_polkaswap_api.domain.interfaces.SwapInteractor
 import jp.co.soramitsu.feature_polkaswap_api.domain.model.SwapDetails
 import jp.co.soramitsu.sora.substrate.substrate.Sora2SubmissionActivity
 import jp.co.soramitsu.sora.substrate.substrate.sora2TransactionOutcome
-import kotlin.math.max
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -68,16 +68,11 @@ class SwapInteractorImpl(
     private var swapNetworkFee: BigDecimal? = null
 
     override suspend fun fetchSwapNetworkFee(feeToken: Token): BigDecimal {
-        return swapNetworkFee ?: (
-            (
-                polkaswapExtrinsicRepository.calcSwapNetworkFee(
-                    feeToken,
-                    userRepository.getCurSoraAccount().substrateAddress,
-                ) ?: BigDecimal.ZERO
-                ).also {
-                swapNetworkFee = it
-            }
-            )
+        val fee = polkaswapExtrinsicRepository.calcSwapNetworkFee(
+            feeToken,
+            userRepository.getCurSoraAccount().substrateAddress,
+        )
+        return checkNotNull(fee) { "Swap network fee unavailable" }.also { swapNetworkFee = it }
     }
 
     override suspend fun calcDetails(
@@ -95,18 +90,17 @@ class SwapInteractorImpl(
         }
         val quotes = dexs.mapNotNull {
             polkaswapSubscriptionRepository.getSwapQuote(
-                tokenFrom.id,
-                tokenTo.id,
+                tokenFrom,
+                tokenTo,
                 amount,
                 desired,
                 curMarkets,
-                feeToken,
                 it.dexId,
             )?.let { quote ->
                 quote to it
             }
         }.filter {
-            it.first.amount.isZero().not()
+            it.first.amount.signum() > 0
         }
 
         if (quotes.isEmpty()) return null
@@ -116,20 +110,19 @@ class SwapInteractorImpl(
             it.first.amount
         }
 
-        val minMax =
-            (swapQuote.first.amount * BigDecimal.valueOf(slippageTolerance / 100)).let {
-                if (desired == WithDesired.INPUT)
-                    swapQuote.first.amount - it
-                else
-                    swapQuote.first.amount + it
-            }
-
-        val scale = max(swapQuote.first.amount.scale(), amount.scale())
-        val networkFee = fetchSwapNetworkFee(feeToken)
+        // Only whole units of the quoted token can be spent as slippage. Rounding the
+        // allowance down keeps both the minimum and maximum within the user's tolerance.
+        val quotedAmount = swapQuote.first.amount
+        val precision = if (desired == WithDesired.INPUT) tokenTo.precision else tokenFrom.precision
+        val allowance = (quotedAmount * BigDecimal.valueOf(slippageTolerance).movePointLeft(2))
+            .setScale(precision, RoundingMode.DOWN)
+        val minMax = if (desired == WithDesired.INPUT) quotedAmount - allowance else quotedAmount + allowance
+        // A quote is made with every block; the fee is asked for once each time the screen opens.
+        val networkFee = swapNetworkFee ?: fetchSwapNetworkFee(feeToken)
         return SwapDetails(
-            swapQuote.first.amount,
-            amount.divide(swapQuote.first.amount, scale, RoundingMode.HALF_EVEN),
-            swapQuote.first.amount.divide(amount, scale, RoundingMode.HALF_EVEN),
+            quotedAmount,
+            amount.divide(quotedAmount, MathContext.DECIMAL128),
+            quotedAmount.divide(amount, MathContext.DECIMAL128),
             minMax,
             networkFee,
             swapQuote.second,
@@ -156,12 +149,14 @@ class SwapInteractorImpl(
         desired: WithDesired,
         swapDetails: SwapDetails,
     ): Token? {
-        if (fromAmount > fromTokenBalance) return fromToken
-        if (fromToken.id == feeToken.id && fromAmount + swapFee > feeBalance) return feeToken
+        // With fixed output the estimate can rise as far as the reviewed maximum sold.
+        val requiredInput = if (desired == WithDesired.OUTPUT) swapDetails.minmax else fromAmount
+        if (requiredInput > fromTokenBalance) return fromToken
+        if (fromToken.id == feeToken.id && requiredInput + swapFee > feeBalance) return feeToken
         if (swapFee > feeBalance) {
             val toAmountFuture =
                 toTokenBalance + if (desired == WithDesired.INPUT) swapDetails.minmax else toAmount
-            return if (toToken.id == feeToken.id && toAmountFuture > swapFee) null else feeToken
+            return if (toToken.id == feeToken.id && toAmountFuture >= swapFee) null else feeToken
         }
         return null
     }
@@ -282,30 +277,31 @@ class SwapInteractorImpl(
         confirmedDuplicate: Boolean,
     ): TransactionOutcome {
         val soraAccount = userRepository.getCurSoraAccount()
-        val keypair = credentialsRepository.retrieveKeyPair(soraAccount)
         val market = selectedSwapMarket.value
         val amountFrom = if (desired == WithDesired.INPUT) amount else amount2
         val amountTo = if (desired == WithDesired.INPUT) amount2 else amount
-        val outcome = sora2TransactionOutcome {
-            polkaswapExtrinsicRepository.observeSwap(
-                tokenInput,
-                tokenOutput,
-                keypair,
-                soraAccount.substrateAddress,
-                if (market == Market.SMART) emptyList() else listOf(market),
-                desired,
-                amount,
-                limit,
-                dexId,
-                Sora2SubmissionActivity.swap(
-                    tokenFromId = tokenInput.id,
-                    tokenToId = tokenOutput.id,
-                    amountFrom = amountFrom,
-                    amountTo = amountTo,
-                    fee = networkFee,
-                    market = market.name,
-                ).copy(duplicateConfirmed = confirmedDuplicate),
-            )
+        val outcome = credentialsRepository.withKeyPair(soraAccount) { keypair ->
+            sora2TransactionOutcome {
+                polkaswapExtrinsicRepository.observeSwap(
+                    tokenInput,
+                    tokenOutput,
+                    keypair,
+                    soraAccount.substrateAddress,
+                    if (market == Market.SMART) emptyList() else listOf(market),
+                    desired,
+                    amount,
+                    limit,
+                    dexId,
+                    Sora2SubmissionActivity.swap(
+                        tokenFromId = tokenInput.id,
+                        tokenToId = tokenOutput.id,
+                        amountFrom = amountFrom,
+                        amountTo = amountTo,
+                        fee = networkFee,
+                        market = market.name,
+                    ).copy(duplicateConfirmed = confirmedDuplicate),
+                )
+            }
         }
         if (outcome !is TransactionOutcome.RefusedByNode) {
             // The amounts are cleared once a swap is on its way, so it is not sent again by habit.

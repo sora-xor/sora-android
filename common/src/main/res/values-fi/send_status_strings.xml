@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="send_status_preparing">Valmistellaan</string>
+    <string name="send_status_signing">Allekirjoitetaan</string>
+    <string name="send_status_sending">Lähetetään</string>
+    <string name="send_status_confirming">Vahvistetaan</string>
+    <string name="send_status_checking">Tarkistetaan yhä</string>
+    <string name="send_status_expired">Vanhentunut</string>
+    <string name="send_status_details">Tiedot</string>
+    <string name="send_status_seconds">%1$s s</string>
+</resources>

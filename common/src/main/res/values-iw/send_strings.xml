@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="send_paste">הדבקה</string>
+    <string name="send_amount">שליחת %1$s</string>
+    <string name="send_other_network">כתובת %1$s</string>
+    <string name="send_not_enough">אין מספיק %1$s</string>
+    <string name="send_address_invalid">כתובת לא תקינה</string>
+    <string name="send_checking">בבדיקה…</string>
+    <string name="send_total">סה״כ</string>
+</resources>
