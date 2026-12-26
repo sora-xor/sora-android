@@ -66,9 +66,10 @@ class CoverageGateTest(unittest.TestCase):
         self.assertNotIn("wallet/Fixture.kt", gate.source_files(self.root))
 
     def test_vendored_upstream_libraries_are_not_application_code(self):
-        self.assertEqual({"xcrypto", "polkaj-scale", "xsubstrate", "ui-core"}, gate.VENDORED_LIBRARY_MODULES)
+        self.assertEqual({"xcrypto", "polkaj-scale", "xsubstrate", "ui-core", "graphics-path"}, gate.VENDORED_LIBRARY_MODULES)
         for module, name in (("xcrypto", "Bip39.kt"), ("polkaj-scale", "ScaleCodec.java"),
-                             ("xsubstrate", "Extrinsic.kt"), ("ui-core", "Button.kt")):
+                             ("xsubstrate", "Extrinsic.kt"), ("ui-core", "Button.kt"),
+                             ("graphics-path", "PathIterator.kt")):
             source = self.root / f"{module}/src/main/java/vendor/{name}"
             source.parent.mkdir(parents=True)
             source.write_text("package vendor\nfun upstream() = 1\n")

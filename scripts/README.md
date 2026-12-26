@@ -7,6 +7,7 @@ for build inputs and the commands to validate a signed release.
 | Script | What it does | Local use |
 |---|---|---|
 | `audit-runtime-dependencies.py --output REPORT.json [--all-locks]` | Queries OSV for the app's release runtime. Add `--all-locks` for every module lock, including processor, compile and test dependencies. Soramitsu groups and local `-sora.` forks appear only in the local exclusions list. Other Maven names and versions go to OSV. Review vendored binaries and native sources separately. | Verify lock coverage first, then run with `python3`. Exit 1 indicates matches. Exit 2 indicates an incomplete audit. |
+| `test-vendor-provenance.py` | Checks the AndroidX source inventory and confirms the retired Maven overlay is absent. | After a vendor update, offline. |
 | `verify-android-native-16kb.py APK_OR_AAB` | Fails if a 64-bit native library is not aligned for 16 KB pages. | After building APKs and AABs |
 | `verify-release-signing.py ARTIFACT...` | Fails unless each APK/AAB is signed by `uploadCertificateSha256` in `config/android-production-signing-identity.json`. | After building signed artifacts |
 | `verify-release-json-export.py ARTIFACT...` | Fails unless the DEX code of each APK/AAB has one method that writes every key of the several-account JSON backup file as a string constant (`JsonAccountsEncoder.generate`). A minified build that serialises a model class through Gson reflection writes that file as `{}`, and has no such method. | After building signed APKs and AABs |
@@ -25,6 +26,23 @@ for build inputs and the commands to validate a signed release.
 The release-qualification scripts (receipts, controllers, canaries, rollout gates and
 `verify-production-modernization.mjs`) were removed in 3.9.0. Their documentation is in
 `docs/history/modernization/`.
+
+## JSON backup compatibility
+
+Batch exports and imports share the wallet's SecretBox implementation. The export
+test compares synthetic UTF-8 payloads with fixed results from the former Android
+wrapper and libsodium. Production exports request a fresh nonce each time.
+The device tests exercise the production encoder with single and multiple
+accounts, including a legacy export. Use a disposable test device.
+
+```sh
+./gradlew :common:testProductionDebugUnitTest --tests '*JsonExportCompatibilityTest'
+./gradlew :common:connectedProductionDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=jp.co.soramitsu.common.util.json_decoder.JsonAccountsExportRoundTripTest
+```
+
+For a minified release, also run `python3 scripts/verify-release-json-export.py ARTIFACT`.
+See the [graphics library checks](../graphics-path/README.md#verification) for JNI and page alignment.
 
 ## Legacy wallet fixtures
 

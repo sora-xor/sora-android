@@ -21,6 +21,11 @@ class RuntimeDependencyAuditTest(unittest.TestCase):
         unwanted = {
             "jp.co.soramitsu:android-foundation",
             "jp.co.soramitsu.xnetworking:lib-android",
+            "com.goterl:lazysodium-android",
+            "net.java.dev.jna:jna",
+            "androidx.graphics:graphics-path",
+            "androidx.compose.ui:ui-tooling",
+            "androidx.compose.ui:ui-tooling-android",
             "junit:junit",
             "org.mockito:mockito-core",
             "io.mockk:mockk",

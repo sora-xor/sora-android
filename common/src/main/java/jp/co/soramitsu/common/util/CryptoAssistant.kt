@@ -19,20 +19,16 @@ limitations under the License.
 
 package jp.co.soramitsu.common.util
 
-import com.goterl.lazysodium.LazySodiumAndroid
-import com.goterl.lazysodium.interfaces.SecretBox
-import com.goterl.lazysodium.utils.Key
 import java.security.KeyPair
 import java.security.SecureRandom
 import jp.co.soramitsu.crypto.ed25519.Ed25519Sha3
+import jp.co.soramitsu.xcrypto.encryption.xsalsa20poly1305.SecretBox
 import org.bouncycastle.crypto.generators.SCrypt
 import org.bouncycastle.jcajce.provider.digest.SHA3
-import org.bouncycastle.util.encoders.Base64
 
 class CryptoAssistant(
     private val secureRandom: SecureRandom,
     private val ed25519Sha3: Ed25519Sha3,
-    private val lazySodiumAndroid: LazySodiumAndroid,
 ) {
 
     companion object {
@@ -56,9 +52,15 @@ class CryptoAssistant(
     }
 
     fun encryptNaCl(message: String, secret: ByteArray): ByteArray {
-        val nonce: ByteArray = lazySodiumAndroid.nonce(SecretBox.NONCEBYTES)
-        val key = Key.fromBytes(secret)
-        return nonce + Base64.decode(lazySodiumAndroid.cryptoSecretBoxEasy(message, nonce, key))
+        // Batch JSON uses the same nonce-prefixed SecretBox payload as the wallet importer.
+        val box = SecretBox(secret)
+        val nonce = ByteArray(SecretBox.NONCE_SIZE).also(secureRandom::nextBytes)
+        val plaintext = message.toByteArray(Charsets.UTF_8)
+        return try {
+            nonce + box.seal(nonce, plaintext)
+        } finally {
+            plaintext.fill(0)
+        }
     }
 
     fun generateKeyForJson(passphrase: ByteArray): ScryptNaclKeyResult {

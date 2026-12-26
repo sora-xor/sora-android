@@ -64,14 +64,9 @@ subprojects {
                 substitute(module("junit:junit:4.12"))
                     .using(module("junit:junit:4.13.2"))
                     .because("Use the patched TemporaryFolder implementation (CVE-2020-15250)")
-                // Retain device previews with controls matching SORA's Material2 theme.
-                // The pinned, reproducible patch changes only PreviewActivity and its dependency.
-                substitute(module("androidx.compose.ui:ui-tooling"))
-                    .using(module("androidx.compose.ui:ui-tooling-android:1.11.1-sora.1"))
-                    .because("Keep preview parameter controls in the app's Material2 theme")
-                substitute(module("androidx.compose.ui:ui-tooling-android"))
-                    .using(module("androidx.compose.ui:ui-tooling-android:1.11.1-sora.1"))
-                    .because("Keep preview parameter controls in the app's Material2 theme")
+                substitute(module("androidx.graphics:graphics-path"))
+                    .using(project(":graphics-path"))
+                    .because("Build AndroidX path iteration from source with 16 KB page alignment")
                 // xcrypto is built from source in this repository (:xcrypto); vendored libraries
                 // that name the jp.co.soramitsu:xcrypto coordinate get the in-repo module.
                 substitute(module("jp.co.soramitsu:xcrypto"))

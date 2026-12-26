@@ -25,15 +25,11 @@ import android.graphics.Color
 import android.os.Vibrator
 import coil.decode.SvgDecoder
 import com.google.gson.Gson
-import com.goterl.lazysodium.LazySodiumAndroid
-import com.goterl.lazysodium.SodiumAndroid
-import com.goterl.lazysodium.utils.Base64MessageEncoder
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
-import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
 import javax.inject.Singleton
 import jp.co.soramitsu.androidfoundation.coroutine.CoroutineManager
@@ -153,16 +149,8 @@ class CommonModule {
 
     @Singleton
     @Provides
-    fun provideCryptoAssistant(secureRandom: SecureRandom): CryptoAssistant {
-        return CryptoAssistant(
-            secureRandom, Ed25519Sha3(),
-            LazySodiumAndroid(
-                SodiumAndroid(),
-                StandardCharsets.UTF_8,
-                Base64MessageEncoder()
-            )
-        )
-    }
+    fun provideCryptoAssistant(secureRandom: SecureRandom): CryptoAssistant =
+        CryptoAssistant(secureRandom, Ed25519Sha3())
 
     @Provides
     @Singleton

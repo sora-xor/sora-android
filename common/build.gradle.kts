@@ -167,18 +167,6 @@ dependencies {
     api(libs.gsonDep)
     implementation(libs.zXingCoreDep)
 
-    implementation(libs.lazySodiumDep) {
-        artifact {
-            type = "aar"
-        }
-        exclude(group = "net.java.dev.jna", module = "jna")
-    }
-    implementation(libs.jnaDep) {
-        artifact {
-            type = "aar"
-        }
-    }
-
     implementation(libs.coilDep)
     implementation(libs.coilComposeDep)
 
@@ -200,6 +188,7 @@ dependencies {
     testImplementation(libs.mockitoDep)
     testImplementation(libs.archCoreTestDep)
     testImplementation(libs.coroutineTestDep)
+    androidTestImplementation(project(":graphics-path"))
     androidTestImplementation(libs.androidxTestExtJunitDep)
     androidTestImplementation(libs.androidxTestEspressoCoreDep)
 }

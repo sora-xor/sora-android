@@ -7,10 +7,6 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.ReflectionAccessFilter
 import com.google.gson.ReflectionAccessFilter.FilterResult
-import com.goterl.lazysodium.LazySodiumAndroid
-import com.goterl.lazysodium.SodiumAndroid
-import com.goterl.lazysodium.utils.Base64MessageEncoder
-import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
 import jp.co.soramitsu.common.util.CryptoAssistant
 import jp.co.soramitsu.common.util.json_decoder.JsonAccountsEncoder.JsonImportException
@@ -59,7 +55,6 @@ class JsonAccountsExportRoundTripTest {
         CryptoAssistant(
             SecureRandom(),
             Ed25519Sha3(),
-            LazySodiumAndroid(SodiumAndroid(), StandardCharsets.UTF_8, Base64MessageEncoder()),
         ),
         JsonSeedEncoder(gson),
     )

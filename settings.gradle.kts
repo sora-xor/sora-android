@@ -9,23 +9,6 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        exclusiveContent {
-            forRepository {
-                maven {
-                    name = "SourceQualifiedSoramitsu"
-                    url = uri(rootDir.resolve("vendor/soramitsu-maven"))
-                    metadataSources {
-                        gradleMetadata()
-                        mavenPom()
-                    }
-                }
-            }
-            filter {
-                includeModule("androidx.graphics", "graphics-path")
-                includeModule("androidx.compose.ui", "ui-tooling-android")
-                includeModule("com.goterl", "lazysodium-android")
-            }
-        }
         google()
         mavenCentral()
         exclusiveContent {
@@ -69,6 +52,7 @@ include(":feature_select_node_api")
 include(":feature_select_node_impl")
 include(":feature_wallet_api")
 include(":feature_wallet_impl")
+include(":graphics-path")
 include(":xbackup")
 include(":xcrypto")
 include(":polkaj-scale")
