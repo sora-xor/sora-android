@@ -28,18 +28,35 @@ The release-qualification scripts (receipts, controllers, canaries, rollout gate
 
 ## Legacy wallet fixtures
 
-`historical-sr25519-vectors/` is a standalone, unpublished Cargo workspace for
-reproducing historical test data. Gradle consumes the checked-in Kotlin vectors
-in `feature_account_impl/src/sharedTest`. Building or testing the app does not
-invoke this generator. Android builds its native library from [xcrypto source](../xcrypto/README.md).
+The JVM and device tests share eight immutable vectors generated with the legacy
+Rust implementation at commit `4d4ae675fc287e2af4a159262530d3e4f4befc28`. The original
+Cargo tool and its retired dependencies are archived in Git history. Gradle reads
+the original Kotlin file directly, so running tests still works offline.
 
-The historical dependency versions are intentional. OSV flags
-`curve25519-dalek 2.1.3` ([RUSTSEC-2024-0344](https://rustsec.org/advisories/RUSTSEC-2024-0344.html)
-and [RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620.html)) and
-`rand 0.7.3` ([RUSTSEC-2026-0097](https://rustsec.org/advisories/RUSTSEC-2026-0097.html)).
-The locked default build uses the serial backend and omits Rand's logging feature.
-Keep this tool offline and use only its public synthetic inputs. The generator
-prints secret key material for each fixture. Never use real wallet data.
+To check the archive independently from the repository root, both hashes below
+should equal `4d5e25b61fe8623a272b2db369a261084fb185875cfc4f9e87d823c3b3c9235d`.
+
+```sh
+file=feature_account_impl/src/sharedTest/java/jp/co/soramitsu/feature_account_impl/historical/HistoricalSr25519Vectors.kt
+git show "4d4ae675fc287e2af4a159262530d3e4f4befc28:$file" | shasum -a 256
+shasum -a 256 "$file"
+```
+
+To regenerate **comparison data**, use Python 3 and a host C compiler with
+`arc4random_buf` available. The command compiles the same [xcrypto sources](../xcrypto/README.md)
+as Android in a temporary directory and runs entirely offline.
+
+```sh
+python3 scripts/historical-sr25519-vectors/generate.py --check
+./gradlew --offline :feature_account_impl:testProductionDebugUnitTest --tests '*HistoricalSr25519VectorsTest'
+```
+
+The generator checks the archive digest, recomputes every deterministic field,
+and verifies both the archived signatures and newly randomized signatures. Omit
+`--check` to print a fresh Kotlin candidate to stdout for inspection. Preserve the
+original Kotlin file as the independent reference. On a device,
+`HistoricalSr25519NativeParityTest` checks the JNI path against that same archive.
+Use only the bundled, public synthetic fixtures. The output contains test secrets.
 
 ## Device tests
 

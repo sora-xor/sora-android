@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
-"""Regenerates the historical sr25519 key vectors used by the wallet-upgrade tests.
+"""Check the historical sr25519 test vectors with the wallet's current C library.
 
-    cargo build --release --locked --offline   (in this directory)
-    python3 generate.py > vectors.kt.tmp && mv vectors.kt.tmp ../../feature_account_impl/src/sharedTest/java/jp/co/soramitsu/feature_account_impl/historical/HistoricalSr25519Vectors.kt
+    python3 generate.py --check
+    python3 generate.py > /tmp/candidate.kt
 
-These deliberately historical dependencies are only for the synthetic test fixtures below.
-Never provide wallet secrets to the generator.
-
-The output is a Kotlin file of constants shared by the JVM tests and the device tests of
-:feature_account_impl (src/sharedTest/java).
+Use only the synthetic fixtures below. Never supply real wallet secrets or replace the
+archived Kotlin file. It was generated independently with schnorrkel 0.9.1. Its eight
+signatures must verify, and all deterministic fields must match before any output is emitted.
 
 What produces each value:
   * phrase -> entropy -> seed: BIP-39 word list (read from the in-tree xcrypto module) and
@@ -16,27 +14,35 @@ What produces each value:
     used (fearless-utils Bip39.generateSeed, x-crypto SeedCreator.deriveSeed). Python's hashlib is
     an independent implementation; the result is checked against the vectors fearless-utils
     asserts in its own tests.
-  * seed -> private key, nonce, public key, ed25519 expanded secret, signature: the Rust tool in
-    this directory, which calls schnorrkel 0.9.1 exactly as the released `sr25519-java` JNI
-    library does (see src/main.rs).
+  * seed -> private key, nonce, public key, ed25519 expanded secret, signature: the same
+    in-tree C library that Android uses, compiled for the host without JNI.
   * addresses: SS58 with prefix 69 (SORA) and 42 (generic), blake2b-512 checksum.
 
 Every field is deterministic except `signature` (sr25519 signatures are randomised); a
 regenerated file differs only there.
 """
+import argparse
 import hashlib
+import io
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.normpath(os.path.join(HERE, "..", ".."))
 WORD_LIST = os.path.join(
     REPO, "xcrypto/src/main/java/jp/co/soramitsu/xcrypto/seed/EnglishWordList.kt"
 )
-TOOL = os.path.join(HERE, "target/release/historical-sr25519-vectors")
+NATIVE = Path(REPO) / "xcrypto/src/main/jni/sr25519"
+ARCHIVE = (Path(REPO) / "feature_account_impl/src/sharedTest/java/jp/co/soramitsu"
+           / "feature_account_impl/historical/HistoricalSr25519Vectors.kt")
+# Original fixture in commit 4d4ae675fc287e2af4a159262530d3e4f4befc28.
+ARCHIVE_SHA256 = "4d5e25b61fe8623a272b2db369a261084fb185875cfc4f9e87d823c3b3c9235d"
+SIGNATURE = re.compile(r'            signature = "([0-9a-f]{64})" \+\n                "([0-9a-f]{64})",')
 MESSAGE = "sora-wallet-historical-sr25519-vector-v1"
 
 # (id, phrase, where the phrase comes from)
@@ -89,7 +95,8 @@ def word_list():
     with open(WORD_LIST, encoding="utf-8") as source:
         text = source.read()
     words = re.findall(r'^\s*"([a-z]+)",?\s*$', text, flags=re.M)
-    assert len(words) == 2048, len(words)
+    if len(words) != 2048:
+        raise ValueError("Unexpected BIP-39 word list length")
     return words
 
 
@@ -98,7 +105,8 @@ def entropy_of(phrase, words):
     entropy_bits = len(bits) * 32 // 33
     entropy = int(bits[:entropy_bits], 2).to_bytes(entropy_bits // 8, "big")
     checksum = format(int.from_bytes(hashlib.sha256(entropy).digest(), "big"), "0256b")
-    assert bits[entropy_bits:] == checksum[: len(bits) - entropy_bits], phrase
+    if bits[entropy_bits:] != checksum[: len(bits) - entropy_bits]:
+        raise ValueError("Invalid BIP-39 fixture checksum")
     return entropy
 
 
@@ -128,7 +136,40 @@ def ss58(public_key, prefix):
     return base58(body + checksum)
 
 
+def native_vectors(entries, archive):
+    signatures = SIGNATURE.findall(archive)
+    if len(signatures) != len(entries):
+        raise ValueError("Unexpected archived signature count")
+    frames = b"".join(
+        bytes.fromhex(entry["seed"] + first + second)
+        for entry, (first, second) in zip(entries, signatures)
+    )
+    # Match the source list and portable implementation in xcrypto/src/main/jni/Android.mk.
+    with tempfile.TemporaryDirectory() as build:
+        tool = Path(build) / "fixture"
+        subprocess.run([
+            os.environ.get("CC", "cc"), "-std=gnu11", "-O2", "-DED25519_NO_INLINE_ASM",
+            "-I", NATIVE, "-I", NATIVE / "include",
+            "-Wno-incompatible-pointer-types", "-Wno-macro-redefined",
+            Path(HERE) / "fixture.c", NATIVE / "sr25519.c",
+            *(NATIVE / "donna" / name for name in ("merlin.c", "ristretto255.c", "sha2.c", "memzero.c")),
+            "-o", tool,
+        ], check=True)
+        result = subprocess.run([tool, MESSAGE], input=frames, stdout=subprocess.PIPE, check=True)
+    lines = result.stdout.decode("ascii").splitlines()
+    if len(lines) != len(entries):
+        raise ValueError("Unexpected native vector count")
+    return lines
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="Verify without emitting Kotlin")
+    options = parser.parse_args()
+    original = ARCHIVE.read_bytes()
+    if hashlib.sha256(original).hexdigest() != ARCHIVE_SHA256:
+        raise ValueError("Historical test fixture changed, check its provenance before proceeding")
+    archive = original.decode("utf-8")
     words = word_list()
     entries = []
     for ident, phrase, source in PHRASES:
@@ -142,15 +183,11 @@ def main():
         entries.append({"id": ident, "source": source, "phrase": None, "entropy": None,
                         "fullSeed": None, "seed": seed})
 
-    result = subprocess.run(
-        [TOOL], input="\n".join(entry["seed"] for entry in entries) + "\n",
-        capture_output=True, text=True, check=True,
-    )
-    lines = result.stdout.strip().split("\n")
-    assert len(lines) == len(entries)
+    lines = native_vectors(entries, archive)
     for entry, line in zip(entries, lines):
         seed, private_key, nonce, public_key, ed25519, signature = line.split(" ")
-        assert seed == entry["seed"]
+        if seed != entry["seed"]:
+            raise ValueError("Unexpected seed in generated fixture")
         entry.update({
             "privateKey": private_key, "nonce": nonce, "publicKey": public_key,
             "ed25519ExpandedSecret": ed25519, "signature": signature,
@@ -158,12 +195,14 @@ def main():
             "genericAddress": ss58(bytes.fromhex(public_key), 42),
         })
         for field, value in EXPECT.get(entry["id"], {}).items():
-            assert entry[field] == value, (entry["id"], field, entry[field], value)
+            if entry[field] != value:
+                raise ValueError(f"Reference mismatch for {entry['id']} {field}")
 
     with_passphrase = substrate_seed(entropy_of(PHRASES[2][1], words), "Substrate")[:32].hex()
-    assert with_passphrase == FEARLESS_SEED_WITH_PASSPHRASE, with_passphrase
+    if with_passphrase != FEARLESS_SEED_WITH_PASSPHRASE:
+        raise ValueError("Reference seed with passphrase differs")
 
-    out = sys.stdout
+    out = io.StringIO()
     out.write(KOTLIN_HEADER)
     for entry in entries:
         out.write("        HistoricalSr25519Vector(\n")
@@ -176,6 +215,17 @@ def main():
             out.write("            %s = %s,\n" % (field, literal))
         out.write("        ),\n")
     out.write("    )\n}\n")
+
+    candidate = out.getvalue()
+    if SIGNATURE.sub("", candidate) != SIGNATURE.sub("", archive):
+        raise ValueError("Generated deterministic fields differ from the historical release")
+    if options.check:
+        print(f"Verified {len(entries)} historical vectors, including archived and fresh signatures")
+    else:
+        sys.stdout.write(candidate.replace(
+            "sr25519 key vectors made by the native code path of the released SORA Wallet apps.",
+            "Candidate generated by xcrypto. The historical provenance below refers to the archive.",
+        ))
 
 
 FIELDS = [
