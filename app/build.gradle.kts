@@ -77,6 +77,9 @@ android {
         abortOnError = true
         checkDependencies = true
         warningsAsErrors = true
+        // The detector treats debug-only ui-tooling as wallet usage. The root build rejects
+        // Material 3 on all compile classpaths and in release builds.
+        informational += "UsingMaterialAndMaterial3Libraries"
     }
 
     signingConfigs {

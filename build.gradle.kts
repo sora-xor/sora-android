@@ -39,7 +39,7 @@ subprojects {
 
     // Update-availability advisories report what was published upstream after the dependency
     // graph was pinned and verified, so with warningsAsErrors they fail lint on unchanged source.
-    // Dependency upgrades are reviewed on their own; every other lint check stays an error.
+    // Dependency upgrades are reviewed separately.
     listOf("com.android.application", "com.android.library", "com.android.test").forEach { pluginId ->
         pluginManager.withPlugin(pluginId) {
             extensions.configure<com.android.build.api.dsl.CommonExtension>("android") {
@@ -51,6 +51,17 @@ subprojects {
     configurations.configureEach {
         val configurationName = name
         resolutionStrategy {
+            // Google's debug preview controls use Material 3 at runtime. The wallet uses
+            // Material 2. Block even transitive M3 dependencies at compile time and in releases.
+            if (configurationName.endsWith("CompileClasspath") || configurationName.endsWith("ReleaseRuntimeClasspath")) {
+                componentSelection {
+                    all {
+                        if (candidate.group == "androidx.compose.material3") {
+                            reject("Material 3 is only for debug preview controls")
+                        }
+                    }
+                }
+            }
             dependencySubstitution {
                 // KSP and Hilt resolve processor classpaths separately from :common's
                 // Android constraints. Upgrade the affected JRE pins without changing

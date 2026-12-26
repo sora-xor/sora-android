@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -94,7 +95,7 @@ private fun NexusKeySheet(
     var saving by remember { mutableStateOf(false) }
     val active = selected == balance.keyAlgorithm
     val taira = balance.networkId == WalletNetworkId.TAIRA
-    var retry by remember { mutableStateOf(0) }
+    var retry by remember { mutableIntStateOf(0) }
     var policy by remember(retry) { mutableStateOf<TairaSigningPolicy?>(null) }
     var lookupFailed by remember(retry) { mutableStateOf(false) }
     LaunchedEffect(retry) {
