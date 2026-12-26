@@ -61,10 +61,8 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.retryWhen
@@ -209,11 +207,6 @@ sealed interface PortfolioEffect {
     data class Message(@param:StringRes val text: Int, val argument: String? = null) : PortfolioEffect
 }
 
-/**
- * The Portfolio view on the Wallet tab (portfolio-view SPEC). It reads every wallet's balances
- * read-only and only hands off: Move and Swap open the app's existing Send, Nexus send and
- * Polkaswap screens with the parameters filled in. It never builds or signs a transaction.
- */
 /** What of a group is counted, at one price. */
 private val PortfolioGroup.price: Double?
     get() = holdings.firstNotNullOfOrNull { holding ->
@@ -230,6 +223,10 @@ internal fun PortfolioModel.heldNow(): HeldNow? {
     return HeldNow("${scope.key}:${walletIds.joinToString()}", held, totals.fiat)
 }
 
+/**
+ * The Portfolio view on the Wallet tab (portfolio-view SPEC). It reads every wallet's balances
+ * and hands off to Send, Nexus send and Polkaswap. It never builds or signs a transaction.
+ */
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class PortfolioViewModel @Inject constructor(
@@ -319,37 +316,27 @@ class PortfolioViewModel @Inject constructor(
         else valuePortfolio(picture.snapshot, active.isSample, request.orElse(null), clock.value)
     }
 
-    private fun dashboard(): Flow<PortfolioModel?> = flow {
-        // Only this collection uses these references. Drop them when the dashboard unsubscribes.
-        // Ticks advance freshness from its last value. A tap reuses the same wallet summaries.
-        var previousValue: PortfolioModel? = null
-        var previousSlots: PortfolioSlotState? = null
-        var dated: PortfolioModel? = null
-        val updates = combine(valuation, slotMaps, clock, interaction, disclaimerPending) { value, slots, now, selection, disclaimer ->
-            if (value !== previousValue || slots !== previousSlots) {
-                previousValue = value
-                previousSlots = slots
-                val colors = value?.let { assignColors(it, slots) }
-                dated = colors?.model
-                val stored = colors?.storedSlots
-                if (stored != null && colors.slotUpdates.isNotEmpty()) {
-                    viewModelScope.launch { persistColors(colors, stored) }
-                }
-            }
-            val current = dated?.atTime(now)
-            dated = current
-            current?.copy(
-                highlighted = selection.highlight?.takeIf { key ->
-                    current.fan.any { (it.key ?: OTHER_KEY) == key } || current.rings.isNetwork(key)
-                },
-                expanded = selection.expanded,
-                swapDisclaimerPending = disclaimer,
-            )
+    // Ticks and taps reuse the chart and never submit another colour write.
+    private val colored = valuation.combine(slotMaps) { value, slots ->
+        val colors = assignColors(value ?: return@combine null, slots)
+        val stored = colors.storedSlots
+        if (stored != null && colors.slotUpdates.isNotEmpty()) {
+            viewModelScope.launch { persistColors(colors, stored) }
         }
-        emitAll(updates)
+        colors.model
     }
 
-    val model: StateFlow<PortfolioModel?> = dashboard().stateIn(
+    private val dated = colored.combine(clock) { value, now -> value?.atTime(now) }
+
+    val model: StateFlow<PortfolioModel?> = combine(dated, interaction, disclaimerPending) { current, selection, disclaimer ->
+        current?.copy(
+            highlighted = selection.highlight?.takeIf { key ->
+                current.fan.any { (it.key ?: OTHER_KEY) == key } || current.rings.isNetwork(key)
+            },
+            expanded = selection.expanded,
+            swapDisclaimerPending = disclaimer,
+        )
+    }.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
         savedPicture?.let { picture ->
@@ -458,27 +445,26 @@ class PortfolioViewModel @Inject constructor(
     }
 
     private fun assignColors(model: PortfolioModel, stored: PortfolioSlotState?): Colored {
-        val maps = stored?.maps.orEmpty()
-        val walletKey = PortfolioSlots.mapKey(PortfolioScope.ALL, null, PortfolioLens.WALLETS)
-        val walletRanking = PortfolioCalculator.walletSlotRanking(model.wallets)
-        val walletSlots = PortfolioSlots.assign(maps[walletKey], walletRanking, PortfolioSlots.seed(PortfolioLens.WALLETS))
-        val key = PortfolioSlots.mapKey(model.scope, model.selectedWallet?.id, PortfolioLens.TOKENS)
-        val tokenSeed = PortfolioSlots.seed(PortfolioLens.TOKENS)
-        val ranked = model.fan.mapNotNull { it.key }
-        val slots = PortfolioSlots.assign(maps[key], ranked, tokenSeed)
-        val networkKey = PortfolioSlots.mapKey(model.scope, model.selectedWallet?.id, PortfolioLens.NETWORKS)
-        val networkSeed = PortfolioSlots.seed(PortfolioLens.NETWORKS)
-        val networkSlots = PortfolioSlots.assign(maps[networkKey], model.networkFan.mapNotNull { it.key }, networkSeed)
-        val updates = buildMap {
-            if (networkSlots.isNotEmpty() && networkSlots != (maps[networkKey] ?: networkSeed)) put(networkKey, networkSlots)
-            if (model.wallets.isNotEmpty() && walletSlots != maps[walletKey]) put(walletKey, walletSlots)
-            // An absent v1 token map already assigns the full seed on every reader.
-            if (slots.isNotEmpty() && slots != (maps[key] ?: tokenSeed)) put(key, slots)
+        val updates = linkedMapOf<String, Map<String, Int>>()
+        fun assign(lens: PortfolioLens, ranked: List<String>): Map<String, Int> {
+            // A wallet keeps its colour across scopes. Tokens and networks belong to the active scope.
+            val scope = if (lens == PortfolioLens.WALLETS) PortfolioScope.ALL else model.scope
+            val key = PortfolioSlots.mapKey(scope, model.selectedWallet?.id, lens)
+            val previous = stored?.maps?.get(key)
+            val seed = PortfolioSlots.seed(lens)
+            val slots = PortfolioSlots.assign(previous, ranked, seed)
+            if (slots.isNotEmpty() && slots != (previous ?: seed)) updates[key] = slots
+            return slots
         }
+        val colored = model.copy(
+            networkSlots = assign(PortfolioLens.NETWORKS, model.networkFan.mapNotNull { it.key }),
+            walletSlots = assign(PortfolioLens.WALLETS, PortfolioCalculator.walletSlotRanking(model.wallets)),
+            slots = assign(PortfolioLens.TOKENS, model.fan.mapNotNull { it.key }),
+        )
         val writable = stored?.takeIf {
             !model.sample && !model.snapshot.saved && it.generation != null && it.generation == model.snapshot.accountGeneration
         }
-        return Colored(model.copy(slots = slots, walletSlots = walletSlots, networkSlots = networkSlots), writable, updates)
+        return Colored(colored, writable, updates)
     }
 
     private suspend fun persistColors(result: Colored, stored: PortfolioSlotState) {
@@ -604,21 +590,14 @@ class PortfolioViewModel @Inject constructor(
 
     // ── Quick actions ─────────────────────────────────────────────────────────────────────────
 
-    fun onQuickSend() {
-        val current = model.value ?: return
-        if (current.scope == PortfolioScope.ALL) {
-            openSheet(PortfolioSheet.PickWallet(WalletAction.SEND))
-        } else {
-            assetsRouter.showSend(AssetHolder.XOR_ASSET_ID, anyNetwork = true)
-        }
-    }
+    fun onQuickSend() = quickAction(WalletAction.SEND)
 
-    fun onQuickReceive() {
-        val current = model.value ?: return
-        if (current.scope == PortfolioScope.ALL) {
-            openSheet(PortfolioSheet.PickWallet(WalletAction.RECEIVE))
-        } else {
-            walletRouter.openQrCodeFlow()
+    fun onQuickReceive() = quickAction(WalletAction.RECEIVE)
+
+    private fun quickAction(action: WalletAction) {
+        when (model.value?.scope ?: return) {
+            PortfolioScope.ALL -> openSheet(PortfolioSheet.PickWallet(action))
+            PortfolioScope.SELECTED -> openSora2Action(action)
         }
     }
 

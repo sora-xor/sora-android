@@ -101,18 +101,15 @@ data class PortfolioRings(val groups: List<RingPiece>, val networks: List<RingPi
          */
         fun of(groups: List<PortfolioGroup>, fan: List<FanSlice>, networkFan: List<FanSlice>): PortfolioRings {
             val named = fan.mapNotNullTo(mutableSetOf()) { it.key }
+            // The fan uses a null key for Other. Partition once for all networks.
+            val bySlice = groups.groupBy { it.key.takeIf(named::contains) }
             val stretches = networkFan.mapNotNull { slice ->
                 val network = WalletNetworkId.entries.firstOrNull { it.wireId == slice.key } ?: return@mapNotNull null
-                fun valueOf(members: List<PortfolioGroup>): Double = members.sumOf { group ->
-                    group.holdings.filter { it.network == network }.sumOf { PortfolioCalculator.countedFiat(it) ?: 0.0 }
-                }
                 val entries = fan.map { part ->
-                    val key = part.key
-                    if (key == null) {
-                        OTHER to valueOf(groups.filter { it.key !in named })
-                    } else {
-                        key to valueOf(groups.filter { it.key == key })
+                    val value = bySlice[part.key].orEmpty().sumOf { group ->
+                        group.holdings.sumOf { if (it.network == network) it.fiatContribution else 0.0 }
                     }
+                    (part.key ?: OTHER) to value
                 }
                 RingStretch(network, entries.filter { it.second > 0.0 })
             }

@@ -80,6 +80,21 @@ class PortfolioRingsTest {
     }
 
     @Test
+    fun `Other includes only the smaller holdings on each network`() {
+        val top = (1..5).map { holding(MAIN, token("t$it", "T$it", 1.0), "10") }
+        val small = token("a", "A", 1.0)
+        val rings = rings(top + listOf(
+            holding(MAIN, small, "2"),
+            holding(MAIN, small, "3", network = MINAMOTO),
+            holding(MAIN, token("b", "B", 1.0), "1", network = MINAMOTO),
+        ))
+        val other = rings.groups.filter { it.key == PortfolioRings.OTHER }
+        assertEquals(listOf(SORA2, MINAMOTO), other.map { it.network })
+        assertEquals(2.0 / 56, other.first().sweep, 1e-9)
+        assertEquals(4.0 / 56, other.last().sweep, 1e-9)
+    }
+
+    @Test
     fun `pieces too narrow to see are left out and the rest closes the ring`() {
         val rings = PortfolioRings.lay(listOf(stretch(SORA2, 900.0, 97.0, 0.5, 0.0), stretch(MINAMOTO, 2.5)))
         assertEquals(listOf("sora2-0", "sora2-1").map { it.replace("sora2", SORA2.wireId) }, rings.groups.map { it.key })

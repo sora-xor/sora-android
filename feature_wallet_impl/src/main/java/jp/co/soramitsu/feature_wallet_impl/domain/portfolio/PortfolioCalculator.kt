@@ -449,21 +449,15 @@ object PortfolioCalculator {
         walletIds: List<String>,
         tokenId: String,
     ): TokenLocations? {
-        val visible = visibleHoldings(snapshot, walletIds)
-        val holdings = visible.filter { it.token.id == tokenId }
+        val walletOrder = GroupWalletOrder(walletIds)
+        val holdings = ArrayList<PortfolioHolding>()
+        var total = 0.0
+        forEachVisibleHolding(snapshot, walletIds, walletOrder) { holding ->
+            total += holding.fiatContribution
+            if (holding.token.id == tokenId) holdings.add(holding)
+        }
         if (holdings.isEmpty()) return null
-        val total = visible.sumOf { it.fiatContribution }
-        val counted = holdings.sumOf { it.fiatContribution }
-        val token = holdings.firstOrNull { !it.network.isTestnet }?.token ?: holdings.first().token
-        return TokenLocations(
-            token = token,
-            holdings = sortHoldings(holdings),
-            countedAmount = holdings.filter { !it.network.isTestnet }
-                .fold(BigDecimal.ZERO) { acc, h -> acc + h.total },
-            countedFiat = counted,
-            share = if (total > 0.0) counted / total else 0.0,
-            networks = PORTFOLIO_NETWORKS.filter { network -> holdings.any { it.network == network } },
-        )
+        return makeGroup(tokenId, PortfolioLens.TOKENS, holdings, total, walletOrder).tokenLocations()
     }
 }
 

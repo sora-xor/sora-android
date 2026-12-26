@@ -682,6 +682,18 @@ class PortfolioViewModelTest {
         coVerify { preferences.updateSlots(any(), match { it["all|tokens"] == mapOf(rows.first().token.id to 0) }) }
     }
 
+    @Test fun `wallet colours are global while network and token colours follow the selected scope`() = runTest {
+        coEvery { preferences.scope() } returns PortfolioScope.SELECTED
+        val wallets = mapOf(MAIN to 3, SAVINGS to 1)
+        val networks = mapOf(WalletNetworkId.SORA2.wireId to 2, WalletNetworkId.MINAMOTO.wireId to 1)
+        val stored = PortfolioSlotState(mapOf("all|wallets" to wallets, "wallet:$MAIN|networks" to networks), 1L)
+        every { preferences.observeSlots() } returns flowOf(stored)
+        val model = viewModel(source()).model.value!!
+        assertEquals(wallets, model.walletSlots)
+        assertEquals(networks, model.networkSlots)
+        coVerify(exactly = 1) { preferences.updateSlots(stored, mapOf("wallet:$MAIN|tokens" to mapOf(xor.id to 0))) }
+    }
+
     @Test fun `only matching live account and colour generations may save the chart`() = runTest {
         val source = source()
         val snap = source.snapshots.value

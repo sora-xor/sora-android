@@ -66,6 +66,7 @@ class PortfolioCalculatorTest {
         for (group in PortfolioCalculator.groups(snapshot, ids, PortfolioLens.TOKENS)) {
             val locations = group.tokenLocations()!!
             assertEquals(PortfolioCalculator.tokenLocations(snapshot, ids, group.key), locations)
+            assertSame(if (group.testnetOnly) dai else xor, locations.token)
             assertSame(group.holdings, locations.holdings)
             assertSame(group.networks, locations.networks)
             if (group.testnetOnly) assertEquals(BigDecimal.ZERO, locations.countedAmount)
