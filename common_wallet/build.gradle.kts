@@ -83,7 +83,6 @@ dependencies {
     implementation(libs.coroutineDep)
 
     implementation(project(":ui-core"))
-    implementation(libs.soramitsu.android.foundation)
 
     implementation(libs.coilSvgDep)
 

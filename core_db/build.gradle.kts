@@ -66,6 +66,7 @@ android {
     // byte-for-byte into jp.co.soramitsu.core_db.AppDatabase/{74,75,76}.json, this source set makes
     // those canonical artifacts available to every flavored Android-test APK.
     sourceSets {
+        getByName("androidTest").kotlin.directories.add(rootProject.file("common/src/foundationRule/java").absolutePath)
         getByName("androidTest").assets.directories.add(File(projectDir, "schemas").absolutePath)
     }
 }
@@ -100,7 +101,6 @@ dependencies {
     add("kspAndroidTest", libs.roomCompilerDep)
 
     androidTestImplementation(project(":test_data"))
-    androidTestImplementation(libs.soramitsu.android.foundation)
     androidTestImplementation(libs.androidxTestExtJunitDep)
     androidTestImplementation(libs.androidxTestEspressoCoreDep)
     androidTestImplementation(libs.archCoreTestDep)

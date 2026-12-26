@@ -84,7 +84,6 @@ dependencies {
     implementation(libs.viewmodelKtxDep)
 
     implementation(project(":ui-core"))
-    implementation(libs.soramitsu.android.foundation)
     implementation(libs.navigationComposeDep)
 
     implementation(platform(libs.compose.bom))

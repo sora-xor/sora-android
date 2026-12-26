@@ -87,7 +87,6 @@ dependencies {
     implementation(libs.coroutineAndroidDep)
 
     implementation(project(":xsubstrate"))
-    implementation(libs.soramitsu.android.foundation)
 
     implementation(platform(libs.compose.bom))
     implementation(libs.composeRuntimeDep)

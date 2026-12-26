@@ -82,6 +82,8 @@ android {
 
     // Ancient-language fixtures stay available in non-production builds only.
     sourceSets {
+        getByName("test").kotlin.directories.add(rootProject.file("common/src/foundationRule/java").absolutePath)
+        getByName("test").kotlin.directories.add(rootProject.file("common/src/foundationTest/java").absolutePath)
         // Run the same bounded Torii wire/HTTP contracts on the JVM and Android runtime.
         // Keeping these fixtures shared prevents platform checks from drifting apart.
         getByName("test").kotlin.directories.add(file("src/contractTest/java").absolutePath)
@@ -105,7 +107,6 @@ android {
 
 dependencies {
     api(platform(libs.jackson.bom))
-    api(platform("io.ktor:ktor-bom:${libs.versions.ktor.get()}"))
     // Keep transitive backup dependencies on patched, API-compatible lines.
     // Export constraints so every consumer resolves the same compile/runtime versions.
     constraints {
@@ -116,7 +117,6 @@ dependencies {
             because("Fix insecure temporary-directory handling (CVE-2023-2976)")
         }
     }
-    api(libs.xnetworkingLibDep)
 
     implementation(libs.activityKtxDep)
     implementation(libs.coreKtxDep)
@@ -129,16 +129,15 @@ dependencies {
     implementation(libs.coroutineDep)
 
     implementation(project(":ui-core"))
-    api(libs.soramitsu.android.foundation)
 
     api(libs.kotlinxSerializationJsonDep)
 
     api(libs.coilSvgDep)
 
     implementation(libs.webSocketLibDep)
-    implementation(project(":ui-core"))
 
     implementation(libs.lifecycleProcessDep)
+    api(libs.liveDataCore)
 
     implementation(libs.timberDep)
     implementation(libs.svgDep)
@@ -158,7 +157,10 @@ dependencies {
         // Ed25519Sha3 uses only the digest provider, never PKIX/TLS utilities.
         exclude(group = "com.madgag.spongycastle", module = "bcpkix-jdk15on")
     }
-    implementation(libs.spongycastle.provider)
+    implementation(libs.spongycastle.provider) {
+        // The published POM declares JUnit as a compile dependency. The provider uses no JUnit API.
+        exclude(group = "junit", module = "junit")
+    }
     implementation(libs.bcprovDep)
     implementation(libs.xercesDep)
 

@@ -5,6 +5,7 @@ import jp.co.soramitsu.androidfoundation.coroutine.CoroutineManager
 import jp.co.soramitsu.common.account.SoraAccount
 import jp.co.soramitsu.common.data.network.dto.TokenInfoDto
 import jp.co.soramitsu.common.domain.AssetHolder
+import jp.co.soramitsu.common.domain.TokenListClient
 import jp.co.soramitsu.common.domain.WhitelistTokensManager
 import jp.co.soramitsu.common.io.FileManager
 import jp.co.soramitsu.common_wallet.data.AssetLocalToAssetMapper
@@ -17,7 +18,6 @@ import jp.co.soramitsu.feature_blockexplorer_api.data.models.SoraCurrency
 import jp.co.soramitsu.sora.substrate.runtime.SubstrateOptionsProvider
 import jp.co.soramitsu.sora.substrate.substrate.ExtrinsicManager
 import jp.co.soramitsu.sora.substrate.substrate.SubstrateCalls
-import jp.co.soramitsu.xnetworking.lib.engines.rest.api.RestClient
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.test.*
@@ -507,13 +507,13 @@ class AssetCatalogAndBalancesContractTest {
 
     @Test fun `a blacklisted token is stored outside the whitelist and returns when the server clears it`() = runTest {
         val listed = "0x" + "aa".repeat(32); val scam = "0x" + "bb".repeat(32); val other = "0x" + "cc".repeat(32)
-        val rest = mockk<RestClient>(); val files = mockk<FileManager>(relaxed = true)
+        val rest = mockk<TokenListClient>(); val files = mockk<FileManager>(relaxed = true)
         every { files.readInternalFile(any()) } returns null
         every { files.readInternalCacheFileAsUri(any()) } returns null
         val icon = JsonPrimitive("data:image/svg+xml,%3Csvg%2F%3E")
-        coEvery { rest.get<JsonArray>(match { it.url.endsWith("/whitelist.json") }) } returns
+        coEvery { rest.get(match { it.endsWith("/whitelist.json") }) } returns
             JsonArray(listOf(listed, scam).map { JsonObject(mapOf("address" to JsonPrimitive(it), "icon" to icon)) })
-        coEvery { rest.get<JsonArray>(match { it.url.endsWith("/blacklist.json") }) } returns JsonArray(listOf(JsonPrimitive(scam)))
+        coEvery { rest.get(match { it.endsWith("/blacklist.json") }) } returns JsonArray(listOf(JsonPrimitive(scam)))
         // The blacklisted token was a listed favourite before; the other one was never listed.
         catalog = listOf(TokenWithFiatLocal(token(scam), null))
         coEvery { calls.fetchAssetsList() } returns listOf(listed, scam, other).map { TokenInfoDto(it, it, "T", 18, false) }
@@ -527,7 +527,7 @@ class AssetCatalogAndBalancesContractTest {
         assertFalse(repo.isWhitelistedToken(scam))
 
         // The next start reads a blacklist without it: it is a whitelisted token again.
-        coEvery { rest.get<JsonArray>(match { it.url.endsWith("/blacklist.json") }) } returns JsonArray(emptyList())
+        coEvery { rest.get(match { it.endsWith("/blacklist.json") }) } returns JsonArray(emptyList())
         tokenUpdates.clear()
         AssetsRepositoryImpl(db, AssetLocalToAssetMapper(tokens, config), extrinsics, calls, config, manager, tokens)
         runCurrent()

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline regression checks: incomplete OSV responses must never report clean."""
+"""Offline checks for the app runtime inventory and OSV response handling."""
 
 import importlib.util
 import json
@@ -14,6 +14,22 @@ spec.loader.exec_module(audit)
 
 
 class RuntimeDependencyAuditTest(unittest.TestCase):
+    def test_production_lock_excludes_retired_libraries_and_test_helpers(self):
+        lock = pathlib.Path(__file__).resolve().parents[1] / "app" / "gradle.lockfile"
+        runtime = {item.rsplit(":", 1)[0] for item in audit.runtime_coordinates(lock.read_text())}
+        # Local Maven coordinates bypass OSV. Check the complete runtime before filtering.
+        unwanted = {
+            "jp.co.soramitsu:android-foundation",
+            "jp.co.soramitsu.xnetworking:lib-android",
+            "junit:junit",
+            "org.mockito:mockito-core",
+            "io.mockk:mockk",
+            "io.mockk:mockk-jvm",
+            "org.jetbrains.kotlinx:kotlinx-coroutines-test",
+            "org.jetbrains.kotlinx:kotlinx-coroutines-test-jvm",
+        }
+        self.assertEqual(runtime & unwanted, set())
+
     def test_all_locks_include_processors_once_but_never_send_local_coordinates(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)

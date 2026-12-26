@@ -66,6 +66,11 @@ android {
             )
         }
     }
+
+    sourceSets {
+        getByName("test").kotlin.directories.add(rootProject.file("common/src/foundationRule/java").absolutePath)
+        getByName("test").kotlin.directories.add(rootProject.file("common/src/foundationTest/java").absolutePath)
+    }
 }
 
 dependencies {
@@ -92,7 +97,6 @@ dependencies {
     implementation(libs.viewmodelKtxDep)
 
     implementation(project(":ui-core"))
-    implementation(libs.soramitsu.android.foundation)
     implementation(libs.navigationComposeDep)
 
     implementation(platform(libs.compose.bom))

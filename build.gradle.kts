@@ -33,26 +33,6 @@ plugins {
 }
 
 subprojects {
-    dependencies {
-        components {
-            // This exact vendor build publishes unused test dependencies at runtime.
-            // Source and bytecode evidence: docs/security/android-test-dependency-usage-20261024.json.
-            withModule("jp.co.soramitsu:android-foundation") {
-                if (id.version == "0.0.4") {
-                    allVariants {
-                        withDependencies {
-                            // Its bundled testing API still references JUnit, Mockito and coroutine-test.
-                            removeIf { it.group == "io.mockk" && it.name == "mockk" }
-                            // The only Material3 references are in the unused BottomSheetExt API.
-                            // SORA uses its own Material2 sheets and theme throughout.
-                            removeIf { it.group == "androidx.compose.material3" && it.name == "material3" }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     dependencyLocking {
         lockMode.set(LockMode.STRICT)
     }

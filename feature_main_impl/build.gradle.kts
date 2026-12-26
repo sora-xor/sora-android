@@ -66,6 +66,11 @@ android {
             )
         }
     }
+
+    sourceSets {
+        getByName("test").kotlin.directories.add(rootProject.file("common/src/foundationRule/java").absolutePath)
+        getByName("test").kotlin.directories.add(rootProject.file("common/src/foundationTest/java").absolutePath)
+    }
 }
 
 dependencies {
@@ -89,7 +94,6 @@ dependencies {
     implementation(libs.biometricDep)
 
     implementation(project(":ui-core"))
-    implementation(libs.soramitsu.android.foundation)
 
     implementation(libs.coreKtxDep)
     implementation(libs.zXingEmbeddedDep)

@@ -71,7 +71,6 @@ dependencies {
 
     implementation(project(":xsubstrate"))
     implementation(project(":xcrypto"))
-    implementation(libs.soramitsu.android.foundation)
     implementation(libs.roomDep)
 
     implementation(libs.gsonDep)

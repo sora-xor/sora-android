@@ -66,6 +66,10 @@ android {
             )
         }
     }
+
+    sourceSets {
+        getByName("test").kotlin.directories.add(rootProject.file("common/src/foundationRule/java").absolutePath)
+    }
 }
 
 dependencies {
@@ -107,7 +111,6 @@ dependencies {
     implementation(libs.lifecycleProcessDep)
 
     implementation(project(":ui-core"))
-    implementation(libs.soramitsu.android.foundation)
 
     implementation(platform(libs.compose.bom))
     implementation(libs.composeUiDep)

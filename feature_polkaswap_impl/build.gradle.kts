@@ -66,6 +66,11 @@ android {
             )
         }
     }
+
+    sourceSets {
+        getByName("test").kotlin.directories.add(rootProject.file("common/src/foundationRule/java").absolutePath)
+        getByName("test").kotlin.directories.add(rootProject.file("common/src/foundationTest/java").absolutePath)
+    }
 }
 
 dependencies {
@@ -84,7 +89,6 @@ dependencies {
 
     implementation(project(":xsubstrate"))
     implementation(project(":xcrypto"))
-    implementation(libs.soramitsu.android.foundation)
 
     implementation(libs.appcompatDep)
     implementation(libs.materialDep)

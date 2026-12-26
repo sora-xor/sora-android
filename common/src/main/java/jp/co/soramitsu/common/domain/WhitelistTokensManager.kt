@@ -19,15 +19,13 @@ limitations under the License.
 
 package jp.co.soramitsu.common.domain
 
-import io.ktor.http.decodeURLPart
+import java.net.URLDecoder
 import java.util.Base64
 import javax.inject.Inject
 import javax.inject.Singleton
 import jp.co.soramitsu.common.io.FileManager
 import jp.co.soramitsu.common.logger.WalletDiagnostics
-import jp.co.soramitsu.xnetworking.lib.engines.rest.api.RestClient
-import jp.co.soramitsu.xnetworking.lib.engines.utils.JsonGetRequest
-import jp.co.soramitsu.xnetworking.lib.engines.utils.fieldOrNull
+import jp.co.soramitsu.common.network.BoundedHttpTextClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -38,6 +36,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 
@@ -49,7 +48,7 @@ private data class TokenDto(
 
 @Singleton
 class WhitelistTokensManager @Inject constructor(
-    private val restClient: RestClient,
+    private val restClient: TokenListClient,
     private val fileManager: FileManager,
 ) {
 
@@ -140,12 +139,7 @@ class WhitelistTokensManager @Inject constructor(
     suspend fun updateWhitelistStorage() {
         try {
             currentCoroutineContext().ensureActive()
-            val dtoList = restClient.get(
-                JsonGetRequest(
-                    url = "https://whitelist.polkaswap2.io/whitelist.json",
-                    responseDeserializer = JsonArray.serializer()
-                )
-            )
+            val dtoList = restClient.get("https://whitelist.polkaswap2.io/whitelist.json")
             val ids = mutableListOf<TokenDto>()
             dtoList.forEach { dto ->
                 val address = dto.fieldOrNull("address") ?: return@forEach
@@ -164,7 +158,12 @@ class WhitelistTokensManager @Inject constructor(
                 // A bad image is isolated to its row. Storage failures, in contrast,
                 // abort publication so the last usable membership stays in memory.
                 val content = try {
-                    if (base64) Base64.getDecoder().decode(iconRaw) else iconRaw.decodeURLPart().toByteArray()
+                    if (base64) {
+                        Base64.getDecoder().decode(iconRaw)
+                    } else {
+                        // A data URL is not form-encoded. Preserve literal plus signs.
+                        URLDecoder.decode(iconRaw.replace("+", "%2B"), "UTF-8").toByteArray()
+                    }
                 } catch (error: IllegalArgumentException) {
                     WalletDiagnostics.recordException(error)
                     return@forEach
@@ -197,7 +196,7 @@ class WhitelistTokensManager @Inject constructor(
         try {
             currentCoroutineContext().ensureActive()
             val ids = blacklistOf(
-                restClient.get(JsonGetRequest(url = BLACKLIST_URL, responseDeserializer = JsonArray.serializer()))
+                restClient.get(BLACKLIST_URL)
             )
             currentCoroutineContext().ensureActive()
             fileManager.writeInternalFile(BLACKLIST_FILE_NAME, JsonArray(ids.map { JsonPrimitive(it) }).toString())
@@ -209,3 +208,14 @@ class WhitelistTokensManager @Inject constructor(
         }
     }
 }
+
+/** Only accept JSON arrays over the wallet's existing size- and time-limited HTTPS transport. */
+class TokenListClient @Inject constructor(private val http: BoundedHttpTextClient) {
+    suspend fun get(url: String): JsonArray {
+        val text = http.getUtf8(url, BoundedHttpTextClient.MAXIMUM_ALLOWED_BYTES)
+        return Json.decodeFromString(JsonArray.serializer(), text)
+    }
+}
+
+private fun JsonElement.fieldOrNull(name: String): String? =
+    ((this as? JsonObject)?.get(name) as? JsonPrimitive)?.takeIf { it.isString }?.content

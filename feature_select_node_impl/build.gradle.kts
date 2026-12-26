@@ -66,6 +66,11 @@ android {
             )
         }
     }
+
+    sourceSets {
+        getByName("test").kotlin.directories.add(rootProject.file("common/src/foundationRule/java").absolutePath)
+        getByName("test").kotlin.directories.add(rootProject.file("common/src/foundationTest/java").absolutePath)
+    }
 }
 
 dependencies {
@@ -90,7 +95,6 @@ dependencies {
     implementation(libs.navigationUiDep)
 
     implementation(project(":xsubstrate"))
-    implementation(libs.soramitsu.android.foundation)
 
     implementation(libs.roomDep)
     implementation(libs.roomKtxDep)

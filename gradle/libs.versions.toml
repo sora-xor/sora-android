@@ -36,7 +36,6 @@ composeLifecycle = "2.10.0"
 composeConstraintLayout = "1.1.1"
 tripletVersion = "4.0.0"
 timber = "5.0.1"
-ktor = "2.3.13"
 ed = "2.0.1"
 xerces = "2.9.0"
 bouncycastle = "1.86"
@@ -54,8 +53,6 @@ room = "2.8.4"
 lazySodium = "5.0.2"
 jna = "5.17.0"
 kover = "0.9.8"
-soramitsuXnetworking = "1.0.15-K2"
-soramitsuAndroidFoundation = "0.0.4"
 okhttp = "4.12.0"
 web3jCrypto = "4.8.7-android"
 lz4Java = "1.12.1"
@@ -65,8 +62,6 @@ savedstate = "1.4.0"
 jackson-bom = { module = "com.fasterxml.jackson:jackson-bom", version = "2.22.4" }
 spongycastle-provider = { module = "com.madgag.spongycastle:prov", version = "1.58.0.0" }
 core-splashscreen = { module = "androidx.core:core-splashscreen", version = "1.2.0" }
-soramitsu-android-foundation = { module = "jp.co.soramitsu:android-foundation", version.ref = "soramitsuAndroidFoundation" }
-xnetworkingLibDep = { module = "jp.co.soramitsu.xnetworking:lib-android", version.ref = "soramitsuXnetworking" }
 roomDep = { module = "androidx.room:room-runtime", version.ref = "room" }
 roomCompilerDep = { module = "androidx.room:room-compiler", version.ref = "room" }
 roomKtxDep = { module = "androidx.room:room-ktx", version.ref = "room" }
@@ -147,6 +142,7 @@ composeUiTestJunit4Dep = { group = "androidx.compose.ui", name = "ui-test-junit4
 #androidx-test-ext-junit = { group = "androidx.test.ext", name = "junit", version.ref = "androidx-test-ext-junit" }
 #espresso-core = { group = "androidx.test.espresso", name = "espresso-core", version.ref = "espresso-core" }
 lifecycleProcessDep = { group = "androidx.lifecycle", name = "lifecycle-process", version.ref = "archComponents" }
+liveDataCore = { group = "androidx.lifecycle", name = "lifecycle-livedata-core", version.ref = "archComponents" }
 viewmodelKtxDep = { group = "androidx.lifecycle", name = "lifecycle-viewmodel-ktx", version.ref = "archComponents" }
 runtimeKtxDep = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "archComponents" }
 fragmentKtxDep = { group = "androidx.fragment", name = "fragment-ktx", version.ref = "fragmentKtx" }

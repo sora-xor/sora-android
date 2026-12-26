@@ -52,7 +52,6 @@ import jp.co.soramitsu.common.interfaces.WithProgress
 import jp.co.soramitsu.common.io.FileManager
 import jp.co.soramitsu.common.io.FileManagerImpl
 import jp.co.soramitsu.common.resourses.LanguagesHolder
-import jp.co.soramitsu.common.util.BuildUtils
 import jp.co.soramitsu.common.util.CryptoAssistant
 import jp.co.soramitsu.common.util.EncryptionUtil
 import jp.co.soramitsu.common.util.NumbersFormatter
@@ -62,9 +61,6 @@ import jp.co.soramitsu.common.vibration.DeviceVibrator
 import jp.co.soramitsu.crypto.ed25519.Ed25519Sha3
 import jp.co.soramitsu.xbackup.BackupService
 import jp.co.soramitsu.common.backup.CloudBackupProvider
-import jp.co.soramitsu.xnetworking.lib.engines.rest.api.RestClient
-import jp.co.soramitsu.xnetworking.lib.engines.rest.api.models.AbstractRestClientConfig
-import jp.co.soramitsu.xnetworking.lib.engines.rest.impl.RestClientImpl
 import jp.co.soramitsu.xsubstrate.encrypt.json.JsonSeedEncoder
 import kotlinx.serialization.json.Json
 
@@ -117,18 +113,6 @@ class CommonModule {
         isLenient = true
         ignoreUnknownKeys = true
     }
-
-    @Singleton
-    @Provides
-    fun provideRestClient(json: Json): RestClient = RestClientImpl(
-        restClientConfig = object : AbstractRestClientConfig() {
-            override fun getConnectTimeoutMillis(): Long = 30_000L
-            override fun getOrCreateJsonConfig(): Json = json
-            override fun getRequestTimeoutMillis(): Long = 30_000L
-            override fun getSocketTimeoutMillis(): Long = 30_000L
-            override fun isLoggingEnabled(): Boolean = BuildUtils.isPlayMarket().not()
-        }
-    )
 
     @Singleton
     @Provides

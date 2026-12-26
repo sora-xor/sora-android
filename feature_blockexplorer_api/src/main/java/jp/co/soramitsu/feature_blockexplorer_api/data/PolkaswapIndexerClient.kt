@@ -13,8 +13,6 @@ import jp.co.soramitsu.common.data.network.dto.PolkamarktMarketId
 import jp.co.soramitsu.common.domain.OptionsProvider
 import jp.co.soramitsu.common.network.BoundedHttpTextClient
 import jp.co.soramitsu.common.network.requireStrictJsonDocumentWithoutDuplicateKeys
-import jp.co.soramitsu.xnetworking.lib.engines.rest.api.RestClient
-import jp.co.soramitsu.xnetworking.lib.engines.rest.api.models.AbstractRestServerRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -27,7 +25,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -327,11 +324,11 @@ class PolkaswapIndexerClient private constructor(
     )
 
     internal constructor(
-        restClient: RestClient,
+        restClient: FixtureTransport,
         json: Json,
         @Suppress("UNUSED_PARAMETER") disableChainIdentityPreflightForTests: Unit,
     ) : this(
-        graphQlTransport = RestClientGraphQlTransport(restClient, json),
+        graphQlTransport = FixtureGraphQlTransport(restClient, json),
         json = json,
         enforceChainIdentityPreflight = false,
         enforceResponseCheckpointPostflight = false,
@@ -341,10 +338,10 @@ class PolkaswapIndexerClient private constructor(
     )
 
     internal constructor(
-        restClient: RestClient,
+        restClient: FixtureTransport,
         json: Json,
     ) : this(
-        graphQlTransport = RestClientGraphQlTransport(restClient, json),
+        graphQlTransport = FixtureGraphQlTransport(restClient, json),
         json = json,
         enforceChainIdentityPreflight = true,
         enforceResponseCheckpointPostflight = false,
@@ -354,11 +351,11 @@ class PolkaswapIndexerClient private constructor(
     )
 
     internal constructor(
-        restClient: RestClient,
+        restClient: FixtureTransport,
         json: Json,
         enforceResponseCheckpointPostflight: Boolean,
     ) : this(
-        graphQlTransport = RestClientGraphQlTransport(restClient, json),
+        graphQlTransport = FixtureGraphQlTransport(restClient, json),
         json = json,
         enforceChainIdentityPreflight = true,
         enforceResponseCheckpointPostflight = enforceResponseCheckpointPostflight,
@@ -368,14 +365,14 @@ class PolkaswapIndexerClient private constructor(
     )
 
     internal constructor(
-        restClient: RestClient,
+        restClient: FixtureTransport,
         json: Json,
         responseCache: PiIndexerResponseCache,
         nowEpochMillis: () -> Long,
         nowMonotonicNanos: () -> Long,
         enforceResponseCheckpointPostflight: Boolean = false,
     ) : this(
-        graphQlTransport = RestClientGraphQlTransport(restClient, json),
+        graphQlTransport = FixtureGraphQlTransport(restClient, json),
         json = json,
         enforceChainIdentityPreflight = true,
         enforceResponseCheckpointPostflight = enforceResponseCheckpointPostflight,
@@ -2898,14 +2895,9 @@ class PolkaswapIndexerClient private constructor(
             else -> json.encodeToString(JsonElement.serializer(), this)
         }
 
-    private class GraphQlPostRequest<Deserializer>(
-        override val url: String = OptionsProvider.polkaswapIndexerEndpoint,
-        override val userAgent: String? = OptionsProvider.header,
-        override val bearerToken: String? = null,
-        override val responseDeserializer: DeserializationStrategy<Deserializer>,
-        override val body: Any,
-        override val requestContentType: RestClient.ContentType = RestClient.ContentType.JSON,
-    ) : AbstractRestServerRequest.WithBody<Deserializer>()
+    internal fun interface FixtureTransport {
+        suspend fun post(url: String, jsonBody: String): String
+    }
 
     private class GraphQlExchange<Wire>(
         val response: GraphQlResponse<Wire>,
@@ -2958,20 +2950,19 @@ class PolkaswapIndexerClient private constructor(
     }
 
     /** Test-only compatibility transport; production DI always uses bounded raw HTTPS. */
-    private class RestClientGraphQlTransport(
-        private val restClient: RestClient,
+    private class FixtureGraphQlTransport(
+        private val restClient: FixtureTransport,
         private val json: Json,
     ) : GraphQlTransport {
         override suspend fun <Wire> post(
             body: GraphQlBody,
             responseSerializer: KSerializer<GraphQlResponse<Wire>>,
         ): GraphQlExchange<Wire> {
-            val response: GraphQlResponse<Wire> = restClient.post(
-                GraphQlPostRequest(
-                    responseDeserializer = responseSerializer,
-                    body = body,
-                )
+            val payload = restClient.post(
+                OptionsProvider.polkaswapIndexerEndpoint,
+                json.encodeToString(GraphQlBody.serializer(), body),
             )
+            val response = json.decodeFromString(responseSerializer, payload)
             val encoded = try {
                 json.encodeToString(responseSerializer, response)
                     .takeIf {

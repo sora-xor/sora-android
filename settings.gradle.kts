@@ -23,8 +23,6 @@ dependencyResolutionManagement {
             filter {
                 includeModule("androidx.graphics", "graphics-path")
                 includeModule("androidx.compose.ui", "ui-tooling-android")
-                includeModule("jp.co.soramitsu", "android-foundation")
-                includeModule("jp.co.soramitsu.xnetworking", "lib-android")
                 includeModule("com.goterl", "lazysodium-android")
             }
         }

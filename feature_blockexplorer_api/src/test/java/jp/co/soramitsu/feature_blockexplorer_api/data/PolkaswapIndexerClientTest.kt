@@ -8,13 +8,13 @@ import java.net.UnknownHostException
 import jp.co.soramitsu.common.domain.OptionsProvider
 import jp.co.soramitsu.common.network.BoundedHttpTextClient
 import jp.co.soramitsu.common.network.BoundedHttpTextResponse
-import jp.co.soramitsu.xnetworking.lib.engines.rest.api.RestClient
-import jp.co.soramitsu.xnetworking.lib.engines.rest.api.models.AbstractRestServerRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Test
 
 class PolkaswapIndexerClientTest {
@@ -110,7 +110,6 @@ class PolkaswapIndexerClientTest {
 
         val request = restClient.singleRequest()
         assertThat(request.url).isEqualTo(OptionsProvider.polkaswapIndexerEndpoint)
-        assertThat(request.contentType).isEqualTo(RestClient.ContentType.JSON)
         assertThat(request.query).contains("historyElements")
         assertThat(request.query).contains("blockHeight")
         // The deployed indexer's HistoryCallConnection has no arguments and no totalCount.
@@ -3630,12 +3629,11 @@ class PolkaswapIndexerClientTest {
 
     private data class CapturedGraphQlRequest(
         val url: String,
-        val contentType: RestClient.ContentType,
         val query: String,
         val variables: JsonObject,
     )
 
-    private class CapturingRestClient : RestClient() {
+    private class CapturingRestClient : PolkaswapIndexerClient.FixtureTransport {
         val requests = mutableListOf<CapturedGraphQlRequest>()
         private val responses = ArrayDeque<Any>()
 
@@ -3649,35 +3647,15 @@ class PolkaswapIndexerClientTest {
 
         fun singleRequest(): CapturedGraphQlRequest = requests.single()
 
-        override suspend fun <T> post(request: AbstractRestServerRequest.WithBody<T>): T {
-            requests += CapturedGraphQlRequest(
-                url = request.url,
-                contentType = request.requestContentType,
-                query = request.body.readField("query") as String,
-                variables = request.body.readField("variables") as JsonObject,
-            )
-
-            val response = if (responses.isEmpty()) {
-                error("No queued response for ${request.body.readField("query")}")
-            } else {
-                responses.removeFirst()
-            }
-
+        override suspend fun post(url: String, jsonBody: String): String {
+            val body = testJson.parseToJsonElement(jsonBody).jsonObject
+            val query = body.getValue("query").jsonPrimitive.content
+            requests += CapturedGraphQlRequest(url, query, body.getValue("variables").jsonObject)
+            check(responses.isNotEmpty()) { "No queued response for $query" }
+            val response = responses.removeFirst()
             if (response is Throwable) throw response
-            return testJson.decodeFromString(
-                request.responseDeserializer,
-                response as String,
-            )
+            return response as String
         }
-
-        override suspend fun postAsString(request: AbstractRestServerRequest.WithBody<String>): String =
-            error("postAsString is not used by PolkaswapIndexerClient")
-
-        override suspend fun <T> get(request: AbstractRestServerRequest<T>): T =
-            error("get is not used by PolkaswapIndexerClient")
-
-        override suspend fun getAsString(request: AbstractRestServerRequest<String>): String =
-            error("getAsString is not used by PolkaswapIndexerClient")
     }
 
     private fun polkamarktMarket(closeBlock: Long) = PolkamarktMarket(
@@ -3916,12 +3894,6 @@ class PolkaswapIndexerClientTest {
         val testJson = Json {
             isLenient = true
             ignoreUnknownKeys = true
-        }
-
-        fun Any.readField(name: String): Any? {
-            val field = javaClass.getDeclaredField(name)
-            field.isAccessible = true
-            return field.get(this)
         }
     }
 

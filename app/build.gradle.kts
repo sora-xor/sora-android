@@ -166,6 +166,8 @@ android {
     // instrumentation assets; never approximate the old database by opening
     // the current entity model first.
     sourceSets {
+        getByName("test").kotlin.directories.add(rootProject.file("common/src/foundationRule/java").absolutePath)
+        getByName("test").kotlin.directories.add(rootProject.file("common/src/foundationTest/java").absolutePath)
         getByName("androidTest").assets.directories.add(file("../core_db/schemas").absolutePath)
         configureEach {
             if (name in setOf("develop", "soralution")) {
@@ -373,7 +375,6 @@ dependencies {
     implementation(libs.roomDep)
     implementation(project(":xcrypto"))
     implementation(project(":xsubstrate"))
-    implementation(libs.soramitsu.android.foundation)
 
     implementation(libs.daggerDep)
     ksp(libs.hiltCompilerDep)

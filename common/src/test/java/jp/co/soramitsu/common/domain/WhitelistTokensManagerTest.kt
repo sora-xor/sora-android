@@ -7,9 +7,10 @@ import io.mockk.verify
 import java.io.IOException
 import java.util.Base64
 import jp.co.soramitsu.common.io.FileManager
-import jp.co.soramitsu.xnetworking.lib.engines.rest.api.RestClient
+import jp.co.soramitsu.common.network.BoundedHttpTextClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -22,7 +23,7 @@ import org.junit.Test
 
 class WhitelistTokensManagerTest {
     private val files = mockk<FileManager>(relaxed = true)
-    private val rest = mockk<RestClient>()
+    private val rest = mockk<TokenListClient>()
     private val xor = AssetHolder.XOR_ASSET_ID
     private val other = "0x" + "ab".repeat(32)
     private val third = "0x" + "cd".repeat(32)
@@ -40,7 +41,7 @@ class WhitelistTokensManagerTest {
 
     // Declared after response(), so it answers the blacklist request only.
     private fun blacklisted(answer: JsonArray) {
-        coEvery { rest.get<JsonArray>(match { it.url == "https://whitelist.polkaswap2.io/blacklist.json" }) } returns answer
+        coEvery { rest.get(match { it == "https://whitelist.polkaswap2.io/blacklist.json" }) } returns answer
     }
 
     private fun row(id: String, icon: String): JsonObject = JsonObject(mapOf(
@@ -48,10 +49,32 @@ class WhitelistTokensManagerTest {
     ))
 
     private fun response(vararg rows: JsonObject) {
-        coEvery { rest.get<JsonArray>(any()) } returns JsonArray(rows.toList())
+        coEvery { rest.get(any()) } returns JsonArray(rows.toList())
     }
 
     private fun stored(id: String = other, type: String = "svg") = """[{"id":"$id","type":"$type"}]"""
+
+    @Test
+    fun `token lists require a JSON array from bounded HTTPS`() = runTest {
+        val http = mockk<BoundedHttpTextClient>()
+        val client = TokenListClient(http)
+        val url = "https://example.invalid/tokens"
+        coEvery { http.getUtf8(url, BoundedHttpTextClient.MAXIMUM_ALLOWED_BYTES) } returnsMany
+            listOf("""["one"]""", "{}", "[] trailing")
+        assertEquals(ids("one"), client.get(url))
+        repeat(2) {
+            assertTrue(runCatching { client.get(url) }.exceptionOrNull() is SerializationException)
+        }
+    }
+
+    @Test
+    fun `percent decoding keeps literal plus signs and skips invalid escapes`() = runTest {
+        val manager = manager()
+        response(row(other, "data:image/svg+xml,%3Csvg%3E+%2B%3C%2Fsvg%3E"), row(third, "data:image/svg+xml,%ZZ"))
+        manager.updateWhitelistStorage()
+        assertEquals(listOf(other), manager.whitelistIds)
+        verify { files.writeInternalCacheFile("$other.svg", "<svg>++</svg>") }
+    }
 
     @Test
     fun `first launch has built in tokens before a remote request`() {
@@ -62,7 +85,7 @@ class WhitelistTokensManagerTest {
     @Test
     fun `valid cached tokens remain available offline`() = runTest {
         val manager = manager(stored())
-        coEvery { rest.get<JsonArray>(any()) } throws IOException("offline")
+        coEvery { rest.get(any()) } throws IOException("offline")
         manager.updateWhitelistStorage()
         assertEquals(listOf(other), manager.whitelistIds)
         verify(exactly = 0) { files.writeInternalFile(any(), any()) }
@@ -151,7 +174,7 @@ class WhitelistTokensManagerTest {
     @Test
     fun `refresh failure retains the previous list even if its backing file disappeared`() = runTest {
         val manager = manager(stored())
-        coEvery { rest.get<JsonArray>(any()) } throws IOException("offline")
+        coEvery { rest.get(any()) } throws IOException("offline")
         manager.updateWhitelistStorage()
         assertEquals(listOf(other), manager.whitelistIds)
     }
@@ -169,7 +192,7 @@ class WhitelistTokensManagerTest {
     fun `cancelled refresh propagates cancellation without changing membership`() = runTest {
         val manager = manager(stored())
         val cancellation = CancellationException("screen closed")
-        coEvery { rest.get<JsonArray>(any()) } throws cancellation
+        coEvery { rest.get(any()) } throws cancellation
         assertSame(cancellation, runCatching { manager.updateWhitelistStorage() }.exceptionOrNull())
         assertEquals(listOf(other), manager.whitelistIds)
         verify(exactly = 0) { files.writeInternalFile(any(), any()) }
@@ -280,7 +303,7 @@ class WhitelistTokensManagerTest {
         }
         verify(exactly = 0) { files.writeInternalFile(blacklistCache, any()) }
 
-        coEvery { rest.get<JsonArray>(match { it.url.endsWith("/blacklist.json") }) } throws IOException("offline")
+        coEvery { rest.get(match { it.endsWith("/blacklist.json") }) } throws IOException("offline")
         manager.updateWhitelistStorage()
         assertEquals(setOf(other), manager.blacklistIds)
 
@@ -293,7 +316,7 @@ class WhitelistTokensManagerTest {
     @Test
     fun `a failed whitelist fetch still refreshes the blacklist`() = runTest {
         val manager = manager(stored())
-        coEvery { rest.get<JsonArray>(any()) } throws IOException("whitelist unreachable")
+        coEvery { rest.get(any()) } throws IOException("whitelist unreachable")
         blacklisted(ids(third))
         manager.updateWhitelistStorage()
         assertEquals(listOf(other), manager.whitelistIds)
@@ -305,7 +328,7 @@ class WhitelistTokensManagerTest {
         val manager = manager(blacklist = """["$other"]""")
         response()
         val cancellation = CancellationException("screen closed")
-        coEvery { rest.get<JsonArray>(match { it.url.endsWith("/blacklist.json") }) } throws cancellation
+        coEvery { rest.get(match { it.endsWith("/blacklist.json") }) } throws cancellation
         assertSame(cancellation, runCatching { manager.updateWhitelistStorage() }.exceptionOrNull())
         assertEquals(setOf(other), manager.blacklistIds)
         verify(exactly = 0) { files.writeInternalFile(blacklistCache, any()) }
