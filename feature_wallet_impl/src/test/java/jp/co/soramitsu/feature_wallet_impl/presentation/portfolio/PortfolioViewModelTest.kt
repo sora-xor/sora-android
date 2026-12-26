@@ -46,6 +46,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -249,6 +250,22 @@ class PortfolioViewModelTest {
         coVerify { preferences.setScope(PortfolioScope.ALL) }
     }
 
+    @Test fun `wallet colours stay global while token and network colours follow the selected wallet`() = runTest {
+        val wallets = mapOf(MAIN to 3, SAVINGS to 1)
+        val networks = mapOf(WalletNetworkId.SORA2.wireId to 2, WalletNetworkId.MINAMOTO.wireId to 1)
+        val stored = mapOf("all|wallets" to wallets, "wallet:$MAIN|networks" to networks)
+        coEvery { preferences.scope() } returns PortfolioScope.SELECTED
+        coEvery { preferences.slotMaps() } returns stored
+        val vm = viewModel(source())
+        assertEquals(wallets, vm.model.value!!.walletSlots)
+        assertEquals(mapOf(xor.id to 0), vm.model.value!!.slots)
+        vm.selectLens(PortfolioLens.NETWORKS)
+        advanceUntilIdle()
+        assertEquals(networks, vm.model.value!!.slots)
+        assertEquals(wallets, vm.model.value!!.walletSlots)
+        coVerify(exactly = 1) { preferences.setSlotMaps(stored + ("wallet:$MAIN|tokens" to mapOf(xor.id to 0))) }
+    }
+
     @Test fun `legend highlight opens token distribution only on a repeated token tap`() = runTest {
         val vm = viewModel(source())
         val effects = effectsOf(vm)
@@ -282,8 +299,10 @@ class PortfolioViewModelTest {
         vm.toggleRow(mainXor.key)
         advanceUntilIdle()
         assertEquals(setOf(mainXor.key), vm.model.value?.expanded)
+        val groups = vm.model.value!!.groups
         vm.toggleRow(mainXor.key)
         advanceUntilIdle()
+        assertSame(groups, vm.model.value!!.groups)
         assertTrue(vm.model.value!!.expanded.isEmpty())
     }
 

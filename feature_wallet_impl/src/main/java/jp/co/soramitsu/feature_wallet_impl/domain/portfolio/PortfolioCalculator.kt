@@ -169,8 +169,8 @@ object PortfolioCalculator {
         lens: PortfolioLens,
     ): List<PortfolioGroup> {
         val visible = visibleHoldings(snapshot, walletIds)
-        val total = visible.sumOf { countedFiat(it) ?: 0.0 }
-        val walletOrder = walletIds.withIndex().associate { it.value to it.index }
+        val total = visible.countedTotal()
+        val walletOrder = walletOrder(walletIds)
         val grouped: List<Pair<String, List<PortfolioHolding>>> = when (lens) {
             PortfolioLens.TOKENS -> visible.groupBy { it.token.id }.toList()
             PortfolioLens.NETWORKS -> visible.groupBy { it.network.wireId }.toList()
@@ -179,30 +179,44 @@ object PortfolioCalculator {
             }
         }
         return grouped.map { (key, holdings) ->
-            val counted = holdings.sumOf { countedFiat(it) ?: 0.0 }
-            val mainnet = holdings.filterNot { it.network.isTestnet }
-            val testnetOnly = holdings.isNotEmpty() && mainnet.isEmpty()
-            PortfolioGroup(
-                key = key,
-                lens = lens,
-                holdings = sortHoldings(holdings),
-                countedFiat = counted,
-                share = if (total > 0.0) counted / total else 0.0,
-                amount = if (lens == PortfolioLens.TOKENS) {
-                    (if (testnetOnly) holdings else mainnet).fold(BigDecimal.ZERO) { acc, h -> acc + h.total }
-                } else {
-                    BigDecimal.ZERO
-                },
-                testnetOnly = testnetOnly,
-                walletIds = holdings.map { it.walletId }.distinct().sortedBy { walletOrder[it] ?: Int.MAX_VALUE },
-                networks = PORTFOLIO_NETWORKS.filter { network -> holdings.any { it.network == network } },
-            )
+            makeGroup(key, lens, holdings, total, walletOrder)
         }.sortedWith(
             compareByDescending<PortfolioGroup> { it.countedFiat }
                 .thenBy { it.testnetOnly }
                 .thenBy { if (lens == PortfolioLens.WALLETS) walletOrder[it.key] ?: Int.MAX_VALUE else 0 }
                 .thenBy { group -> group.holdings.firstOrNull()?.token?.symbol ?: group.key }
                 .thenBy { it.key }
+        )
+    }
+
+    private fun walletOrder(walletIds: List<String>) = walletIds.withIndex().associate { it.value to it.index }
+
+    private fun List<PortfolioHolding>.countedTotal() = sumOf { countedFiat(it) ?: 0.0 }
+
+    private fun makeGroup(
+        key: String,
+        lens: PortfolioLens,
+        holdings: List<PortfolioHolding>,
+        total: Double,
+        walletOrder: Map<String, Int>,
+    ): PortfolioGroup {
+        val counted = holdings.countedTotal()
+        val mainnet = holdings.filterNot { it.network.isTestnet }
+        val testnetOnly = holdings.isNotEmpty() && mainnet.isEmpty()
+        return PortfolioGroup(
+            key = key,
+            lens = lens,
+            holdings = sortHoldings(holdings),
+            countedFiat = counted,
+            share = if (total > 0.0) counted / total else 0.0,
+            amount = if (lens == PortfolioLens.TOKENS) {
+                (if (testnetOnly) holdings else mainnet).fold(BigDecimal.ZERO) { acc, h -> acc + h.total }
+            } else {
+                BigDecimal.ZERO
+            },
+            testnetOnly = testnetOnly,
+            walletIds = holdings.map { it.walletId }.distinct().sortedBy { walletOrder[it] ?: Int.MAX_VALUE },
+            networks = PORTFOLIO_NETWORKS.filter { network -> holdings.any { it.network == network } },
         )
     }
 
@@ -272,17 +286,14 @@ object PortfolioCalculator {
         val visible = visibleHoldings(snapshot, walletIds)
         val holdings = visible.filter { it.token.id == tokenId }
         if (holdings.isEmpty()) return null
-        val total = visible.sumOf { countedFiat(it) ?: 0.0 }
-        val counted = holdings.sumOf { countedFiat(it) ?: 0.0 }
-        val token = holdings.firstOrNull { !it.network.isTestnet }?.token ?: holdings.first().token
+        val group = makeGroup(tokenId, PortfolioLens.TOKENS, holdings, visible.countedTotal(), walletOrder(walletIds))
         return TokenLocations(
-            token = token,
-            holdings = sortHoldings(holdings),
-            countedAmount = holdings.filter { !it.network.isTestnet }
-                .fold(BigDecimal.ZERO) { acc, h -> acc + h.total },
-            countedFiat = counted,
-            share = if (total > 0.0) counted / total else 0.0,
-            networks = PORTFOLIO_NETWORKS.filter { network -> holdings.any { it.network == network } },
+            token = holdings.firstOrNull { !it.network.isTestnet }?.token ?: holdings.first().token,
+            holdings = group.holdings,
+            countedAmount = if (group.testnetOnly) BigDecimal.ZERO else group.amount,
+            countedFiat = group.countedFiat,
+            share = group.share,
+            networks = group.networks,
         )
     }
 }
