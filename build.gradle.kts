@@ -1,5 +1,24 @@
 import org.gradle.api.artifacts.dsl.LockMode
 
+// The Gradle plugins run in a separate JVM classpath from the app and its processors.
+// Use patched transitive releases here without adding these modules to the wallet.
+buildscript {
+    dependencies {
+        constraints {
+            add("classpath", "com.google.guava:guava:33.7.2-jre")
+            add("classpath", "org.apache.commons:commons-lang3:3.18.0")
+            add("classpath", "org.bitbucket.b_c:jose4j:0.9.6")
+            add("classpath", "org.bouncycastle:bcpkix-jdk18on:1.86")
+            add("classpath", "org.bouncycastle:bcprov-jdk18on:1.86")
+            add("classpath", "org.bouncycastle:bcutil-jdk18on:1.86")
+            // Guava no longer pulls these annotations in. Keep the previous plugin version.
+            add("classpath", "org.checkerframework:checker-qual:3.43.0")
+            add("classpath", "org.freemarker:freemarker:2.3.35")
+            add("classpath", "org.jdom:jdom2:2.0.6.1")
+        }
+    }
+}
+
 plugins {
     alias(libs.plugins.androidApplication) apply false
     alias(libs.plugins.androidTest) apply false
@@ -53,6 +72,18 @@ subprojects {
         val configurationName = name
         resolutionStrategy {
             dependencySubstitution {
+                // KSP and Hilt resolve processor classpaths separately from :common's
+                // Android constraints. Upgrade the affected JRE pins without changing
+                // the Guava variant selected for Android consumers.
+                listOf("33.0.0-jre", "33.2.1-jre").forEach { version ->
+                    substitute(module("com.google.guava:guava:$version"))
+                        .using(module("com.google.guava:guava:33.7.2-jre"))
+                        .because("Fix Guava deserialization allocation limits (CVE-2026-102554)")
+                }
+                // A transitive compile-only request bypasses the test runtime's JUnit pin.
+                substitute(module("junit:junit:4.12"))
+                    .using(module("junit:junit:4.13.2"))
+                    .because("Use the patched TemporaryFolder implementation (CVE-2020-15250)")
                 // Retain device previews with controls matching SORA's Material2 theme.
                 // The pinned, reproducible patch changes only PreviewActivity and its dependency.
                 substitute(module("androidx.compose.ui:ui-tooling"))

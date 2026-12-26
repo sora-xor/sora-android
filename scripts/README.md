@@ -6,6 +6,7 @@ for build inputs and the commands to validate a signed release.
 
 | Script | What it does | Local use |
 |---|---|---|
+| `audit-runtime-dependencies.py --output REPORT.json [--all-locks]` | Queries OSV for the app's release runtime. Add `--all-locks` for every module lock, including processor, compile and test dependencies. Soramitsu groups and local `-sora.` forks appear only in the local exclusions list. Other Maven names and versions go to OSV. Review vendored binaries and native sources separately. | Verify lock coverage first, then run with `python3`. Exit 1 indicates matches. Exit 2 indicates an incomplete audit. |
 | `verify-android-native-16kb.py APK_OR_AAB` | Fails if a 64-bit native library is not aligned for 16 KB pages. | After building APKs and AABs |
 | `verify-release-signing.py ARTIFACT...` | Fails unless each APK/AAB is signed by `uploadCertificateSha256` in `config/android-production-signing-identity.json`. | After building signed artifacts |
 | `verify-release-json-export.py ARTIFACT...` | Fails unless the DEX code of each APK/AAB has one method that writes every key of the several-account JSON backup file as a string constant (`JsonAccountsEncoder.generate`). A minified build that serialises a model class through Gson reflection writes that file as `{}`, and has no such method. | After building signed APKs and AABs |
@@ -24,6 +25,21 @@ for build inputs and the commands to validate a signed release.
 The release-qualification scripts (receipts, controllers, canaries, rollout gates and
 `verify-production-modernization.mjs`) were removed in 3.9.0. Their documentation is in
 `docs/history/modernization/`.
+
+## Legacy wallet fixtures
+
+`historical-sr25519-vectors/` is a standalone, unpublished Cargo workspace for
+reproducing historical test data. Gradle consumes the checked-in Kotlin vectors
+in `feature_account_impl/src/sharedTest`. Building or testing the app does not
+invoke this generator. Android builds its native library from [xcrypto source](../xcrypto/README.md).
+
+The historical dependency versions are intentional. OSV flags
+`curve25519-dalek 2.1.3` ([RUSTSEC-2024-0344](https://rustsec.org/advisories/RUSTSEC-2024-0344.html)
+and [RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620.html)) and
+`rand 0.7.3` ([RUSTSEC-2026-0097](https://rustsec.org/advisories/RUSTSEC-2026-0097.html)).
+The locked default build uses the serial backend and omits Rand's logging feature.
+Keep this tool offline and use only its public synthetic inputs. The generator
+prints secret key material for each fixture. Never use real wallet data.
 
 ## Device tests
 
