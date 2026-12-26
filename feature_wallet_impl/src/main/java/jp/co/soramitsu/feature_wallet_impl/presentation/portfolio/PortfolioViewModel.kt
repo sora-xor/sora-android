@@ -49,7 +49,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
@@ -191,26 +190,30 @@ class PortfolioViewModel @Inject constructor(
         val slots: Map<String, Map<String, Int>>?,
     )
 
-    private data class Selection(val highlight: String?, val expanded: Set<String>)
-
     private data class Built(val model: PortfolioModel, val slotUpdates: Map<String, Map<String, Int>>)
 
-    val model: StateFlow<PortfolioModel?> = combine(
+    private val dashboard = combine(
         combine(snapshot, source) { snapshot, source -> snapshot?.let { it to source.isSample } },
         combine(scopeRequest, lensRequest, slotMaps, ::Request),
-        combine(highlight, expandedRows, ::Selection),
         clock,
-        disclaimerPending,
-    ) { data, request, selection, now, disclaimer ->
-        if (data == null || request.slots == null) null else build(data.first, data.second, request, selection, now, disclaimer)
-    }
+    ) { data, request, now ->
+        if (data == null || request.slots == null) return@combine null
+        val (model, updates) = build(data.first, data.second, request, now)
         // The debug sample never writes the device's slot maps.
-        .onEach { built ->
-            val updates = built?.slotUpdates.orEmpty()
-            if (built != null && !built.model.sample && updates.isNotEmpty()) storeSlots(updates)
-        }
-        .map { it?.model }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
+        if (!model.sample && updates.isNotEmpty()) storeSlots(updates)
+        model
+    }
+
+    // Tapping a row or the legend reuses the valuation and never submits another colour write.
+    val model: StateFlow<PortfolioModel?> = combine(
+        dashboard, highlight, expandedRows, disclaimerPending,
+    ) { current, key, expanded, disclaimer ->
+        current?.copy(
+            highlighted = key?.takeIf { id -> current.groups.any { it.key == id } },
+            expanded = expanded,
+            swapDisclaimerPending = disclaimer,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
 
     init {
         viewModelScope.launch {
@@ -240,9 +243,7 @@ class PortfolioViewModel @Inject constructor(
         snapshot: PortfolioSnapshot,
         sample: Boolean,
         request: Request,
-        selection: Selection,
         now: Long,
-        disclaimer: Boolean,
     ): Built {
         val maps = request.slots.orEmpty()
         val scope = PortfolioCalculator.effectiveScope(request.scope, snapshot.wallets.size)
@@ -251,24 +252,26 @@ class PortfolioViewModel @Inject constructor(
         val groups = PortfolioCalculator.groups(snapshot, walletIds, lens)
         val updates = mutableMapOf<String, Map<String, Int>>()
 
-        // A wallet's colour: one map over every wallet (All wallets · Wallets), largest first.
-        val walletKey = PortfolioSlots.mapKey(PortfolioScope.ALL, null, PortfolioLens.WALLETS)
-        val allIds = snapshot.wallets.map { it.id }
-        val walletRanking = PortfolioCalculator
-            .groups(snapshot, allIds, PortfolioLens.WALLETS)
-            .map { it.key }
-        val walletSeed = PortfolioSlots.seed(PortfolioLens.WALLETS)
-        val walletSlots = PortfolioSlots.assign(maps[walletKey], walletRanking, walletSeed)
-        if (snapshot.wallets.isNotEmpty() && walletSlots != maps[walletKey]) updates[walletKey] = walletSlots
+        fun assign(lens: PortfolioLens, ranked: List<String>): Map<String, Int> {
+            // Wallet colours are global. Token and network colours belong to the active scope.
+            val slotScope = if (lens == PortfolioLens.WALLETS) PortfolioScope.ALL else scope
+            val key = PortfolioSlots.mapKey(slotScope, snapshot.selectedWallet?.id, lens)
+            val slots = PortfolioSlots.assign(maps[key], ranked, PortfolioSlots.seed(lens))
+            if (ranked.isNotEmpty() && slots != maps[key]) updates[key] = slots
+            return slots
+        }
 
+        val allIds = PortfolioCalculator.scopeWalletIds(snapshot, PortfolioScope.ALL)
+        val walletGroups = if (lens == PortfolioLens.WALLETS) {
+            groups
+        } else {
+            PortfolioCalculator.groups(snapshot, allIds, PortfolioLens.WALLETS)
+        }
+        val walletSlots = assign(PortfolioLens.WALLETS, walletGroups.map { it.key })
         val slots = if (lens == PortfolioLens.WALLETS) {
             walletSlots
         } else {
-            val key = PortfolioSlots.mapKey(scope, snapshot.selectedWallet?.id, lens)
-            val ranked = groups.filter { it.countedFiat > 0.0 }.map { it.key }
-            PortfolioSlots.assign(maps[key], ranked, PortfolioSlots.seed(lens)).also {
-                if (ranked.isNotEmpty() && it != maps[key]) updates[key] = it
-            }
+            assign(lens, groups.filter { it.countedFiat > 0.0 }.map { it.key })
         }
         val model = PortfolioModel(
             snapshot = snapshot,
@@ -287,9 +290,9 @@ class PortfolioViewModel @Inject constructor(
             wallets = PortfolioCalculator.walletSummaries(snapshot, now),
             allTotals = PortfolioCalculator.scopeTotals(snapshot, allIds),
             allFreshness = PortfolioCalculator.worstFreshness(snapshot, allIds, now),
-            highlighted = selection.highlight?.takeIf { key -> groups.any { it.key == key } },
-            expanded = selection.expanded,
-            swapDisclaimerPending = disclaimer,
+            highlighted = null,
+            expanded = emptySet(),
+            swapDisclaimerPending = true,
         )
         return Built(model, updates)
     }
@@ -400,32 +403,28 @@ class PortfolioViewModel @Inject constructor(
 
     // ── Quick actions ─────────────────────────────────────────────────────────────────────────
 
-    fun onQuickSend() {
-        val current = model.value ?: return
-        if (current.scope == PortfolioScope.ALL) {
-            openSheet(PortfolioSheet.PickWallet(WalletAction.SEND))
-        } else {
-            assetsRouter.showContacts(AssetHolder.XOR_ASSET_ID)
-        }
-    }
+    fun onQuickSend() = quickAction(WalletAction.SEND)
 
-    fun onQuickReceive() {
+    fun onQuickReceive() = quickAction(WalletAction.RECEIVE)
+
+    private fun quickAction(action: WalletAction) {
         val current = model.value ?: return
-        if (current.scope == PortfolioScope.ALL) {
-            openSheet(PortfolioSheet.PickWallet(WalletAction.RECEIVE))
-        } else {
-            walletRouter.openQrCodeFlow()
-        }
+        if (current.scope == PortfolioScope.ALL) openSheet(PortfolioSheet.PickWallet(action))
+        else openWalletAction(action)
     }
 
     fun onPickWallet(action: WalletAction, walletId: String) {
         viewModelScope.launch {
             if (!ensureSelected(walletId)) return@launch
             closeSheet()
-            when (action) {
-                WalletAction.SEND -> assetsRouter.showContacts(AssetHolder.XOR_ASSET_ID)
-                WalletAction.RECEIVE -> walletRouter.openQrCodeFlow()
-            }
+            openWalletAction(action)
+        }
+    }
+
+    private fun openWalletAction(action: WalletAction) {
+        when (action) {
+            WalletAction.SEND -> assetsRouter.showContacts(AssetHolder.XOR_ASSET_ID)
+            WalletAction.RECEIVE -> walletRouter.openQrCodeFlow()
         }
     }
 

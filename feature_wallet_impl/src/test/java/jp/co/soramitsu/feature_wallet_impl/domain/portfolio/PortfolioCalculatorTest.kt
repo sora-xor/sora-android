@@ -18,6 +18,7 @@ import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioFixtures.xo
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioFixtures.xstusd
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -256,7 +257,7 @@ class PortfolioCalculatorTest {
             listOf(
                 holding(MAIN, xor, "1000"),
                 holding(MAIN, xor, "999", network = WalletNetworkId.TAIRA),
-                holding(TRADING, xor, "3000", network = WalletNetworkId.MINAMOTO),
+                holding(TRADING, xor.copy(name = "Minamoto XOR"), "3000", network = WalletNetworkId.MINAMOTO),
                 holding(SAVINGS, xor, "1", hidden = true),
                 holding(SAVINGS, eth, "1"),
             )
@@ -264,12 +265,26 @@ class PortfolioCalculatorTest {
         val ids = snap.wallets.map { it.id }
         val locations = PortfolioCalculator.tokenLocations(snap, ids, AssetHolder.XOR_ASSET_ID)!!
         val order = listOf(WalletNetworkId.MINAMOTO, WalletNetworkId.SORA2, WalletNetworkId.TAIRA)
+        assertSame(xor, locations.token)
         assertEquals(order, locations.holdings.map { it.network })
         assertEquals(0, BigDecimal("4000").compareTo(locations.countedAmount))
         assertEquals(16.0, locations.countedFiat, 1e-9)
         assertEquals(16.0 / 2016.0, locations.share, 1e-12)
         assertEquals(listOf(WalletNetworkId.SORA2, WalletNetworkId.MINAMOTO, WalletNetworkId.TAIRA), locations.networks)
         assertNull(PortfolioCalculator.tokenLocations(snap, listOf(MAIN), PortfolioSlots.ETH_ID))
+    }
+
+    @Test
+    fun `a testnet-only token displays its balance but counts nothing in token details`() {
+        val snap = snapshot(listOf(holding(MAIN, dai, "5", network = WalletNetworkId.TAIRA)))
+        val ids = listOf(MAIN)
+        val group = PortfolioCalculator.groups(snap, ids, PortfolioLens.TOKENS).single()
+        val locations = PortfolioCalculator.tokenLocations(snap, ids, dai.id)!!
+        assertEquals(BigDecimal("5"), group.amount)
+        assertSame(dai, locations.token)
+        assertEquals(group.holdings, locations.holdings)
+        assertEquals(BigDecimal.ZERO, locations.countedAmount)
+        assertEquals(0.0, locations.share, 0.0)
     }
 
     @Test
