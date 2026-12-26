@@ -747,12 +747,24 @@ internal object LitBake {
     /** A tile of paper repeats every this many dp. */
     const val PAPER_TILE = 192f
 
+    private fun washiKey(base: Color, fibres: Int, flecks: Int, strength: Float, seed: Int, scale: Float) =
+        "washi|${base.value}|$fibres|$flecks|$strength|$seed|$scale"
+
+    private fun shippoKey(scale: Float, dark: Boolean) = "shippo|$scale|$dark"
+
+    /** Only look up existing images. The per-image locks are held during the full pixel render. */
+    fun cachedPage(base: Color, fibres: Int, flecks: Int, strength: Float, seed: Int, scale: Float, dark: Boolean): Pair<ImageBitmap, ImageBitmap>? {
+        val paper = cache.get(washiKey(base, fibres, flecks, strength, seed, scale)) as? ImageBitmap ?: return null
+        val print = cache.get(shippoKey(scale, dark)) as? ImageBitmap ?: return null
+        return paper to print
+    }
+
     /**
      * A tile of handmade paper: clouded pulp, long kōzo fibres, a few flecks of bark. [scale] is the tile's own
      * pixels per dp.
      */
     fun washi(base: Color, fibres: Int, flecks: Int, strength: Float, seed: Int, scale: Float): ImageBitmap =
-        cached("washi|${base.value}|$fibres|$flecks|$strength|$seed|$scale") {
+        cached(washiKey(base, fibres, flecks, strength, seed, scale)) {
             val tile = PAPER_TILE
             val cells = tile.toInt()
             val pulp = render(tile, tile, scale) { x, y, out ->
@@ -830,7 +842,7 @@ internal object LitBake {
      * Shippō, interlocked circles, as a print in mica: a lit line and, a hair down and right of it, a shaded one.
      * Clear between the lines; repeats every [PAPER_TILE] dp.
      */
-    fun shippo(scale: Float, dark: Boolean): ImageBitmap = cached("shippo|$scale|$dark") {
+    fun shippo(scale: Float, dark: Boolean): ImageBitmap = cached(shippoKey(scale, dark)) {
         val tile = PAPER_TILE
         val cell = 32f
         val side = ceil(tile * scale).toInt()

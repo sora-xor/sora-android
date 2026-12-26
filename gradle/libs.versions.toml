@@ -57,6 +57,7 @@ lz4Java = "1.12.1"
 savedstate = "1.4.0"
 
 [libraries]
+androidxAnnotationDep = { module = "androidx.annotation:annotation", version = "1.9.1" }
 jackson-bom = { module = "com.fasterxml.jackson:jackson-bom", version = "2.22.4" }
 spongycastle-provider = { module = "com.madgag.spongycastle:prov", version = "1.58.0.0" }
 core-splashscreen = { module = "androidx.core:core-splashscreen", version = "1.2.0" }

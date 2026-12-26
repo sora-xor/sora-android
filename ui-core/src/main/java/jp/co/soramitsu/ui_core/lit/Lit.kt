@@ -1141,11 +1141,35 @@ private object LitPageElement : ModifierNodeElement<LitPageNode>() {
  * straight on it.
  */
 private class LitPageNode : Modifier.Node(), DrawModifierNode, CompositionLocalConsumerModifierNode {
+    private val tiles = PageTileRequest<Pair<ImageBitmap, ImageBitmap>>()
     private var paper: ShaderBrush? = null
     private var print: PagePrint? = null
     private var page = Color.Unspecified
     private var dark = false
     private var scale = 0f
+
+    override fun onDetach() {
+        tiles.cancel()
+        scale = 0f
+        paper = null
+        print = null
+    }
+
+    private fun updateTiles(palette: LitPalette, px: Float) {
+        page = palette.page
+        dark = palette.dark
+        scale = px
+        paper = null
+        print = null
+        val tileScale = min(px, 2f)
+        val zoom = px / tileScale
+        val cached = LitBake.cachedPage(page, PAPER_FIBRES, PAPER_FLECKS, paperStrength(dark), PAPER_SEED, tileScale, dark)
+        tiles.load(coroutineScope, cached, { renderPageTiles(palette, tileScale) }) { (paperImage, printImage) ->
+            paper = ShaderBrush(tile(paperImage, zoom))
+            print = PagePrint(tile(printImage, zoom))
+            if (cached == null) invalidateDraw()
+        }
+    }
 
     override fun ContentDrawScope.draw() {
         val palette = currentValueOf(LocalLitPalette)
@@ -1153,14 +1177,8 @@ private class LitPageNode : Modifier.Node(), DrawModifierNode, CompositionLocalC
         val w = size.width
         val h = size.height
         if (w > 0f && h > 0f) {
-            if (paper == null || palette.page != page || palette.dark != dark || px != scale) {
-                page = palette.page
-                dark = palette.dark
-                scale = px
-                val tileScale = min(px, 2f)
-                paper = ShaderBrush(tile(LitBake.washi(palette.page, PAPER_FIBRES, PAPER_FLECKS, paperStrength(palette.dark), PAPER_SEED, tileScale), px / tileScale))
-                print = PagePrint(tile(LitBake.shippo(tileScale, palette.dark), px / tileScale))
-            }
+            if (palette.page != page || palette.dark != dark || px != scale) updateTiles(palette, px)
+            if (paper == null) drawRect(palette.page)
             drawPage(palette.dark, paper, print)
         }
         drawContent()
@@ -1214,6 +1232,11 @@ private const val PAPER_SEED = 11
 /** By night the paper is matte: its fibres only just show, or they would read as scratches on the charcoal. */
 private fun paperStrength(dark: Boolean) = if (dark) 0.12f else 0.6f
 
+private fun renderPageTiles(palette: LitPalette, tileScale: Float): Pair<ImageBitmap, ImageBitmap> {
+    val paper = LitBake.washi(palette.page, PAPER_FIBRES, PAPER_FLECKS, paperStrength(palette.dark), PAPER_SEED, tileScale)
+    return paper to LitBake.shippo(tileScale, palette.dark)
+}
+
 /** A line ruled into the surface: a dark edge and, just under it, a lit one. */
 @Composable
 fun LitEngravedLine(modifier: Modifier = Modifier) {
@@ -1228,15 +1251,13 @@ fun LitEngravedLine(modifier: Modifier = Modifier) {
 
 /**
  * What the first screens wear, baked ahead of them on a background thread, so their first frame does not pay for it.
- * Each call asks for what the matching draw code will: anything missed here is simply baked when first drawn.
+ * A page that misses the cache draws its base color until its tiles are ready.
  */
 class LitPreload(private val scale: Float, dark: Boolean) {
     private val palette = if (dark) LitNight else LitDay
 
     fun page() {
-        val tileScale = min(scale, 2f)
-        LitBake.washi(palette.page, PAPER_FIBRES, PAPER_FLECKS, paperStrength(palette.dark), PAPER_SEED, tileScale)
-        LitBake.shippo(tileScale, palette.dark)
+        renderPageTiles(palette, min(scale, 2f))
     }
 
     /** A sheet of glass, or a pad when [elevation] is under 12 dp. */
