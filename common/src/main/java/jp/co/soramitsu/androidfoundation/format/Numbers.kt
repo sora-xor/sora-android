@@ -26,9 +26,9 @@ fun BigDecimal.equalTo(a: BigDecimal) = compareTo(a) == 0
 fun <T : Comparable<T>> compareNullDesc(o1: T?, o2: T?): Int = compareValues(o2, o1)
 
 fun BigDecimal.divideBy(divisor: BigDecimal, scale: Int? = null, defaultScale: Int = 18): BigDecimal {
-    // Integer operands still need fractional precision unless the caller explicitly requested zero.
+    // Whole numbers may have negative scales after stripTrailingZeros().
     val operandScale = maxOf(this.scale(), divisor.scale()).coerceAtMost(defaultScale)
-    val precision = scale ?: operandScale.takeUnless { it == 0 } ?: defaultScale
+    val precision = scale ?: operandScale.takeIf { it > 0 } ?: defaultScale
     return divide(divisor, precision, RoundingMode.HALF_EVEN)
 }
 

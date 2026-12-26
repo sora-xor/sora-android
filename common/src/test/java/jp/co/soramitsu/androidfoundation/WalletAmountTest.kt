@@ -24,6 +24,16 @@ class WalletAmountTest {
     }
 
     @Test
+    fun normalizedWholeNumbersKeepFractionalResultsUnlessScaleIsExplicit() {
+        val first = BigDecimal("100").stripTrailingZeros()
+        val second = BigDecimal("200").stripTrailingZeros()
+        assertEquals(BigDecimal("0.500000000000000000"), first.divideBy(second))
+        assertEquals(BigDecimal("-0.5000"), first.negate().divideBy(second, defaultScale = 4))
+        assertEquals(BigDecimal("0.500"), first.safeDivide(BigDecimal("200.000")))
+        assertEquals(BigDecimal.ZERO, first.divideBy(second, scale = 0))
+    }
+
+    @Test
     fun explicitPrecisionRoundsHalfEvenIncludingZeroDecimalPlaces() {
         assertEquals(BigDecimal("0.12"), BigDecimal.ONE.divideBy(BigDecimal("8"), scale = 2))
         assertEquals(BigDecimal("0.38"), BigDecimal("3").divideBy(BigDecimal("8"), scale = 2))
