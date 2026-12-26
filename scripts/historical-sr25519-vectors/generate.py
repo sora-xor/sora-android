@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Regenerates the historical sr25519 key vectors used by the wallet-upgrade tests.
 
-    cargo build --release --offline            (in this directory)
-    python3 generate.py > ../../feature_account_impl/src/sharedTest/java/jp/co/soramitsu/feature_account_impl/historical/HistoricalSr25519Vectors.kt
+    cargo build --release --locked --offline   (in this directory)
+    python3 generate.py > vectors.kt.tmp && mv vectors.kt.tmp ../../feature_account_impl/src/sharedTest/java/jp/co/soramitsu/feature_account_impl/historical/HistoricalSr25519Vectors.kt
+
+These deliberately historical dependencies are only for the synthetic test fixtures below.
+Never provide wallet secrets to the generator.
 
 The output is a Kotlin file of constants shared by the JVM tests and the device tests of
 :feature_account_impl (src/sharedTest/java).
 
 What produces each value:
-  * phrase -> entropy -> seed: BIP-39 word list (read from the vendored x-crypto sources) and
+  * phrase -> entropy -> seed: BIP-39 word list (read from the in-tree xcrypto module) and
     PBKDF2-HMAC-SHA512(entropy, "mnemonic" + passphrase, 2048), the Substrate rule every release
     used (fearless-utils Bip39.generateSeed, x-crypto SeedCreator.deriveSeed). Python's hashlib is
     an independent implementation; the result is checked against the vectors fearless-utils
@@ -27,12 +30,11 @@ import os
 import re
 import subprocess
 import sys
-import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.normpath(os.path.join(HERE, "..", ".."))
-SOURCES_JAR = os.path.join(
-    REPO, "vendor/soramitsu-maven/jp/co/soramitsu/xcrypto/1.2.7/xcrypto-1.2.7-sources.jar"
+WORD_LIST = os.path.join(
+    REPO, "xcrypto/src/main/java/jp/co/soramitsu/xcrypto/seed/EnglishWordList.kt"
 )
 TOOL = os.path.join(HERE, "target/release/historical-sr25519-vectors")
 MESSAGE = "sora-wallet-historical-sr25519-vector-v1"
@@ -84,8 +86,8 @@ FEARLESS_SEED_WITH_PASSPHRASE = "44e9d125f037ac1d51f0a7d3649689d422c2af8b1ec8e00
 
 
 def word_list():
-    with zipfile.ZipFile(SOURCES_JAR) as jar:
-        text = jar.read("jp/co/soramitsu/xcrypto/seed/EnglishWordList.kt").decode("utf-8")
+    with open(WORD_LIST, encoding="utf-8") as source:
+        text = source.read()
     words = re.findall(r'^\s*"([a-z]+)",?\s*$', text, flags=re.M)
     assert len(words) == 2048, len(words)
     return words

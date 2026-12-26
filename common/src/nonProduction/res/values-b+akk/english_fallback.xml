@@ -559,7 +559,7 @@
     <string name="hashi_bridge_speed_up">Speed up</string>
     <string name="hashi_bridge_try_again">Try again</string>
     <string name="hashi_bridge_error_amount">Enter a valid amount</string>
-    <string name="hashi_bridge_error_decimals">Up to %d decimal places</string>
+    <string name="hashi_bridge_error_decimals">Decimal places: up to %d</string>
     <string name="hashi_bridge_error_fee_balance">Not enough XOR for the fee</string>
     <string name="hashi_bridge_error_eth_gas">Not enough ETH for gas</string>
     <string name="hashi_bridge_error_recipient">Invalid Ethereum address</string>
@@ -650,4 +650,16 @@
     <string name="receive_request_title">SORA2 request</string>
     <string name="receive_address_copied">Copied</string>
     <string name="nexus_key_connect">IrohaConnect requires Ed25519. Open this network in your wallet and switch its signing key to Ed25519 to connect.</string>
+    <string name="stats_day_range">24h range</string>
+    <string name="stats_highest">Highest</string>
+    <string name="stats_last_30_days">Last 30 days</string>
+    <string name="stats_liquidity">Liquidity</string>
+    <string name="stats_lowest">Lowest</string>
+    <string name="stats_network_fees">Network fees</string>
+    <string name="stats_network_title">SORA network</string>
+    <string name="stats_transactions">Transactions</string>
+    <string name="stats_transactions_day">Transactions (24h)</string>
+    <string name="stats_value_note">Your tokens now, at past prices</string>
+    <string name="stats_volume">Volume</string>
+    <string name="stats_volume_day">Volume (24h)</string>
 </resources>

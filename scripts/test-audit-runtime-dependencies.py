@@ -2,6 +2,7 @@
 """Offline regression checks: incomplete OSV responses must never report clean."""
 
 import importlib.util
+import json
 import pathlib
 import tempfile
 import unittest
@@ -13,6 +14,43 @@ spec.loader.exec_module(audit)
 
 
 class RuntimeDependencyAuditTest(unittest.TestCase):
+    def test_all_locks_include_processors_once_but_never_send_local_coordinates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            for module in ("app", "common"):
+                (root / module).mkdir()
+                (root / module / "gradle.lockfile").write_text(
+                    "example:processor:2=kspProductionReleaseKotlinProcessorClasspath\n"
+                    "jp.co.soramitsu:private:1=productionReleaseRuntimeClasspath\n"
+                    "jp.co.soramitsu.other:private:1=productionReleaseCompileClasspath\n"
+                    "androidx.test:fork:1.0-sora.1=productionReleaseCompileClasspath\n"
+                    "empty=productionReleaseAnnotationProcessor\n"
+                )
+            output = root / "report.json"
+            with patch.object(audit, "__file__", str(root / "scripts/audit.py")), patch.object(
+                audit.sys, "argv", ["audit", "--all-locks", "--output", str(output)]
+            ), patch.object(audit, "request_json", return_value={"results": [{"vulns": [{"id": "A"}]}]}) as request:
+                self.assertEqual(audit.main(), 1)
+            request.assert_called_once_with("querybatch", {"queries": [
+                {"package": {"ecosystem": "Maven", "name": "example:processor"}, "version": "2"}
+            ]})
+            report = json.loads(output.read_text())
+            self.assertEqual(report["coordinateCount"], 1)
+            self.assertEqual(len(report["excludedLocalCoordinates"]), 3)
+            self.assertEqual(set(report["lockSha256ByModule"]), {"app", "common"})
+
+    def test_local_only_and_malformed_locks_fail_before_query(self):
+        with tempfile.TemporaryDirectory() as directory:
+            lock, output = pathlib.Path(directory) / "lock", pathlib.Path(directory) / "report.json"
+            for line in ["jp.co.soramitsu:private:1", "g:a:", "g:a:1:extra", " bad:a:1"]:
+                lock.write_text(line + "=productionReleaseRuntimeClasspath\n")
+                with self.subTest(line=line), patch.object(audit.sys, "argv", [
+                    "audit", "--lock", str(lock), "--output", str(output)
+                ]), patch.object(audit, "request_json") as request, self.assertRaises(ValueError):
+                    audit.main()
+                request.assert_not_called()
+                self.assertFalse(output.exists())
+
     def test_runtime_scope_and_deduplication(self):
         self.assertEqual(audit.runtime_coordinates(
             "g:a:1=productionReleaseRuntimeClasspath\n"
