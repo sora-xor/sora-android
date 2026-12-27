@@ -36,11 +36,13 @@ import jp.co.soramitsu.feature_assets_api.domain.AssetsInteractor
 import jp.co.soramitsu.feature_assets_impl.presentation.screens.scan.QRCodeScannerActivity
 import jp.co.soramitsu.feature_assets_impl.presentation.screens.scan.QrCodeScannerViewModel
 import jp.co.soramitsu.feature_multiaccount_impl.presentation.OnboardingActivity
+import jp.co.soramitsu.common.account.SoraAccount
 import jp.co.soramitsu.feature_wallet_impl.data.nexus.*
 import jp.co.soramitsu.feature_wallet_impl.domain.CardsHubInteractorImpl
 import jp.co.soramitsu.feature_wallet_impl.presentation.cardshub.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Before
@@ -253,8 +255,12 @@ class WalletUxAcceptanceTest {
                     val action = CardsHubFragment::class.java.getDeclaredMethod("scanNexusRecipient").apply { isAccessible = true }
                     action.invoke(fragment); action.invoke(fragment)
                 }
-                waitUntil { vm.nexusSend.value.recipient == sampleRecipient }
-                assertEquals(1, monitor.hits)
+                assertEquals("A double tap must launch only one scanner", 1, monitor.hits)
+                instrumentation.waitForIdleSync()
+                val recipient = vm.nexusRecipient.state.value
+                assertEquals("Scan result should resolve an address (notice ${recipient.notice})",
+                    sampleRecipient, recipient.chosen?.address)
+                assertEquals(sampleRecipient, vm.nexusSend.value.recipient)
                 assertEquals("12.5", vm.nexusSend.value.amount)
                 scenario.onActivity {
                     CardsHubFragment::class.java.getDeclaredMethod("scanNexusRecipient").apply { isAccessible = true }.invoke(fragment)
@@ -557,13 +563,17 @@ class WalletUxAcceptanceTest {
         }
     }
 
+    private val sampleAccount = MutableStateFlow<SoraAccount?>(null)
+    private val sampleBalances = MutableStateFlow<List<NexusPortfolioBalance>>(emptyList())
+
     private fun realSendViewModel(): CardsHubViewModel {
         val assets = mockk<AssetsInteractor>(relaxed = true)
-        every { assets.flowCurSoraAccount() } returns emptyFlow()
+        every { assets.flowCurSoraAccount() } returns sampleAccount.filterNotNull()
+        every { assets.subscribeAssetOfAccount(any(), any()) } returns emptyFlow()
         val cards = mockk<CardsHubInteractorImpl>(relaxed = true)
         every { cards.subscribeVisibleCardsHubList() } returns emptyFlow()
         val portfolio = mockk<NexusPortfolioRepository>(relaxed = true)
-        every { portfolio.observeCurrentWallet() } returns emptyFlow()
+        every { portfolio.observeCurrentWallet() } returns sampleBalances
         val presentation = mockk<NexusAssetPresentation>(relaxed = true)
         every { presentation.recipients } returns object : jp.co.soramitsu.feature_wallet_api.domain.interfaces.SendRecipientBook {
             override suspend fun suggestions(network: WalletNetworkId, walletId: String, sentTo: List<String>) = emptyList<SendRecipientRow>()
@@ -586,12 +596,11 @@ class WalletUxAcceptanceTest {
         return result.get()
     }
 
-    @Suppress("UNCHECKED_CAST")
     private fun bindSampleWallet(vm: CardsHubViewModel, network: NexusPortfolioBalance) {
-        fun field(name: String) = CardsHubViewModel::class.java.getDeclaredField(name).apply { isAccessible = true }
-        field("selectedPortfolioWalletId").set(vm, network.walletId)
-        (field("_sora2Portfolio").get(vm) as MutableStateFlow<Sora2PortfolioBalance?>).value = Sora2PortfolioBalance(network.walletId, "125.25")
-        (field("_nexusPortfolio").get(vm) as MutableStateFlow<List<NexusPortfolioBalance>>).value = listOf(network)
+        // Drive the same account and balance collectors that reset a draft after a wallet switch.
+        sampleAccount.value = SoraAccount(network.walletId, "Sample")
+        sampleBalances.value = listOf(network)
+        assertTrue(vm.isCurrentNexusBalance(network))
     }
 
     private fun qrPhoto(value: String): File {
