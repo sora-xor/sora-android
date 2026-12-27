@@ -1198,8 +1198,9 @@ class WalletUpgradeScenarioTest {
             launch.assertCiphertextsKept(legacy)
             assertEquals(original.address, launch.credentialsDatasource.getAddress())
 
-            // "Restore wallets found on this phone" brings it back without the phrase.
-            launch.userRepository.adoptRetainedWallet(original.address, "Original")
+            launch.assertRetainedPhraseRequired(original.address, added)
+            launch.assertCiphertextsKept(legacy)
+            launch.importPhrase(TWELVE_WORDS, "Original")
             launch.assertUsable(listOf(original, added), selected = original)
             launch.assertCiphertextsKept(legacy)
         }
@@ -1233,11 +1234,13 @@ class WalletUpgradeScenarioTest {
             launch.assertUsable(listOf(second), selected = second)
             // The unsuffixed keys derive another address: they were not the removed account's
             // and are kept byte for byte.
-            launch.assertCiphertextsKept(
-                legacy.filterKeys { it != "prefs_address_pure" && it != "user_pin_code" }
-            )
-            launch.userRepository.adoptRetainedWallet(stale.address, "Old")
+            val retained = legacy.filterKeys { it != "prefs_address_pure" && it != "user_pin_code" }
+            launch.assertCiphertextsKept(retained)
+            launch.assertRetainedPhraseRequired(stale.address, second)
+            launch.assertCiphertextsKept(retained)
+            launch.importPhrase(TWELVE_WORDS, "Old")
             launch.assertUsable(listOf(stale, second), selected = stale)
+            launch.assertCiphertextsKept(retained)
         }
     }
 
@@ -3642,6 +3645,18 @@ class WalletUpgradeScenarioTest {
             selected?.let {
                 assertEquals(it.address, userRepository.getCurSoraAccount().substrateAddress)
             }
+        }
+
+        // Removing the recorded owner keeps unverified release-era keys, but the remaining
+        // account's PIN must never be sufficient to restore them.
+        suspend fun assertRetainedPhraseRequired(address: String, remaining: Fixture) {
+            assertTrue(
+                WalletPreferenceKeys.RETAINED_UNSUFFIXED_ID in credentialsDatasource.retainedKeySetsNeedingPhrase()
+            )
+            assertFalse(address in interactor.walletsRestorableWithPin())
+            val refusal = runCatching { userRepository.adoptRetainedWallet(address, "Restored") }.exceptionOrNull()
+            assertEquals("RETAINED_WALLET_NEEDS_RECOVERY_PHRASE", refusal?.message)
+            assertUsable(listOf(remaining), selected = remaining)
         }
 
         /** Every value the released app wrote is still present, byte for byte. */
