@@ -202,15 +202,16 @@ class SettingsAndAccountsInteractionTest {
         val vm = mockk<NodeDetailsViewModel>(relaxed = true)
         val state = MutableStateFlow(NodeDetailsState(InputTextState(label = "Node name"), InputTextState(label = "Node address")))
         every { vm.state } returns state
-        show { NodeDetailsScreen(vm) }
+        // NodeDetailsScreen owns its vertical scroll and needs a bounded viewport.
+        show(scroll = false) { NodeDetailsScreen(vm) }
         node(R.string.select_node_add_custom_node).assertIsNotEnabled()
         compose.onAllNodes(hasSetTextAction())[0].performTextReplacement("Private node")
         compose.onAllNodes(hasSetTextAction())[1].performTextReplacement("wss://node.example.test")
         verify { vm.onNameChanged(match { it.text == "Private node" }) }
         verify { vm.onAddressChanged(match { it.text == "wss://node.example.test" }) }
         compose.runOnIdle { state.value = state.value.copy(submitButtonEnabled = true) }
-        node(R.string.select_node_add_custom_node).performClick()
-        node(R.string.select_node_how_to_run_node).performClick()
+        node(R.string.select_node_add_custom_node).performScrollTo().assertIsDisplayed().performClick()
+        node(R.string.select_node_how_to_run_node).performScrollTo().assertIsDisplayed().performClick()
         verify(exactly = 1) { vm.onSubmit() }
         verify(exactly = 1) { vm.onHowToRunNode() }
     }
