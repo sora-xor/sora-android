@@ -9,6 +9,7 @@ import jp.co.soramitsu.androidfoundation.resource.ResourceManager
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.interfaces.WithProgress
 import jp.co.soramitsu.common.vibration.DeviceVibrator
+import jp.co.soramitsu.feature_main_api.domain.model.PinCodeAction
 import jp.co.soramitsu.feature_main_api.launcher.MainRouter
 import jp.co.soramitsu.feature_main_impl.domain.MainInteractor
 import jp.co.soramitsu.feature_main_impl.domain.PinCodeInteractor
@@ -65,6 +66,8 @@ class PinLockoutBehaviorTest {
         val store = ViewModelStore(); lateinit var vm: PinCodeViewModel
         main { vm = model(interactor); store.put("pin", vm) }
         try {
+            // With no remaining wait, there is no timer callback. Opening the screen sets its title.
+            main { vm.startAuth(PinCodeAction.SELECT_NODE) }
             await { vm.state.toolbarTitleString == instrumentation.targetContext.getString(R.string.pincode_enter_pin_code) }
             main { vm.pinCodeNumberClicked("1"); assertEquals(1, vm.state.checkedDotsCount) }
             coVerify(exactly = 0) { interactor.resetTimerStartedTimestamp() }
