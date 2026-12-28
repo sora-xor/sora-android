@@ -1,3 +1,4 @@
+/* SORA uses 32-bit constants for the 32-bit byte-order conversion. */
 #ifndef __SHA2_H__
 #define __SHA2_H__
 
@@ -46,7 +47,7 @@ typedef struct _SHA512_CTX {
 #define REVERSE32(w,x)	{ \
     uint32_t tmp = (w); \
     tmp = (tmp >> 16) | (tmp << 16); \
-    (x) = ((tmp & 0xff00ff00UL) >> 8) | ((tmp & 0x00ff00ffUL) << 8); \
+    (x) = ((tmp & UINT32_C(0xff00ff00)) >> 8) | ((tmp & UINT32_C(0x00ff00ff)) << 8); \
 }
 
 #define REVERSE64(w,x)	{ \

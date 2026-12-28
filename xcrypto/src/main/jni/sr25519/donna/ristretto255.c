@@ -1,3 +1,4 @@
+/* SORA removed unused locals. The existing calls and output values are unchanged. */
 #include "ristretto255.h"
 #include "memzero.h"
 
@@ -145,7 +146,7 @@ static uint8_t bignum25519_is_negative(unsigned char bytes[32]) {
 }
 
 uint8_t curve25519_sqrt_ratio_i(bignum25519 out, const bignum25519 u, const bignum25519 v) {
-    bignum25519 tmp = {0}, v3 = {0}, v7 = {0}, r = {0}, r_prime = {0}, r_negative = {0}, check = {0}, i = {0}, u_neg = {0}, u_neg_i = {0};
+    bignum25519 tmp = {0}, v3 = {0}, v7 = {0}, r = {0}, r_prime = {0}, r_negative = {0}, check = {0}, u_neg = {0}, u_neg_i = {0};
     unsigned char r_bytes[32] = {0};
     uint8_t r_is_negative;
     uint8_t correct_sign_sqrt;
@@ -282,7 +283,7 @@ int ristretto_decode(ge25519 *element, const unsigned char bytes[32]) {
 }
 
 void ristretto_encode(unsigned char bytes[32], const ge25519 element) {
-    bignum25519 u1 = {0}, u2 = {0}, u22 = {0}, i1 = {0}, i2 = {0}, z_inv = {0}, den_inv = {0}, ix = {0}, iy = {0}, invsqrt = {0}, tmp1 = {0}, tmp2 = {0};
+    bignum25519 u1 = {0}, u2 = {0}, u22 = {0}, i1 = {0}, i2 = {0}, z_inv = {0}, ix = {0}, iy = {0}, invsqrt = {0}, tmp1 = {0}, tmp2 = {0};
     bignum25519 x = {0}, y = {0}, y_neg = {0}, s = {0}, s_neg = {0};
     bignum25519 enchanted_denominator = {0};
     unsigned char contracted[32] = {0};
@@ -299,7 +300,7 @@ void ristretto_encode(unsigned char bytes[32], const ge25519 element) {
     curve25519_mul(tmp1, u1, u22);
 
     // This is always square so we don't need to check the return value
-    int ok = curve25519_invsqrt(invsqrt, tmp1);
+    (void)curve25519_invsqrt(invsqrt, tmp1);
 
     curve25519_mul(i1, invsqrt, u1);
     curve25519_mul(i2, invsqrt, u2);
