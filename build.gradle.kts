@@ -48,6 +48,21 @@ subprojects {
         }
     }
 
+    // :ui-core supplies the local path iterator at runtime. Removing only this
+    // pinned transitive edge keeps project substitution off processor classpaths.
+    dependencies.components.withModule("androidx.compose.ui:ui-graphics-android") {
+        if (id.version == "1.11.1") {
+            withVariant("androidRuntimeElements-published") {
+                withDependencies {
+                    removeAll {
+                        it.group == "androidx.graphics" && it.name == "graphics-path" &&
+                            it.versionConstraint.requiredVersion == "1.0.1"
+                    }
+                }
+            }
+        }
+    }
+
     configurations.configureEach {
         val configurationName = name
         resolutionStrategy {
@@ -75,19 +90,6 @@ subprojects {
                 substitute(module("junit:junit:4.12"))
                     .using(module("junit:junit:4.13.2"))
                     .because("Use the patched TemporaryFolder implementation (CVE-2020-15250)")
-                substitute(module("androidx.graphics:graphics-path"))
-                    .using(project(":graphics-path"))
-                    .because("Build AndroidX path iteration from source with 16 KB page alignment")
-                // xcrypto is built from source in this repository (:xcrypto); vendored libraries
-                // that name the jp.co.soramitsu:xcrypto coordinate get the in-repo module.
-                substitute(module("jp.co.soramitsu:xcrypto"))
-                    .using(project(":xcrypto"))
-                    .because("xcrypto and its sr25519 JNI library are built from in-repo source")
-                // The polkaj-scale 0.2.3 jar that xsubstrate depends on came from a fork whose source
-                // was never published; :polkaj-scale is that SCALE codec built from in-repo source.
-                substitute(module("io.emeraldpay.polkaj:polkaj-scale"))
-                    .using(project(":polkaj-scale"))
-                    .because("polkaj-scale is built from in-repo source")
                 // The original coordinate is unmaintained. This continuation preserves the
                 // net.jpountz API used by xcrypto and fixes native/buffer bounds vulnerabilities.
                 substitute(module("org.lz4:lz4-java"))

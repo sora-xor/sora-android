@@ -57,6 +57,8 @@ dependencies {
     implementation(libs.composeLiveDataDep)
     implementation(libs.composeMaterialDep)
     implementation(libs.composeUiGraphicsDep)
+    // Compose needs the local, 16 KB-aligned path iterator at runtime.
+    runtimeOnly(project(":graphics-path"))
     implementation(libs.composeToolingPreviewDep)
     implementation(libs.coilDep)
     implementation(libs.coilComposeDep)

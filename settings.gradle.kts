@@ -9,6 +9,14 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
+        // Only the local source projects may supply these dependencies.
+        configureEach {
+            content {
+                excludeModule("androidx.graphics", "graphics-path")
+                excludeModule("jp.co.soramitsu", "xcrypto")
+                excludeModule("io.emeraldpay.polkaj", "polkaj-scale")
+            }
+        }
         google()
         mavenCentral()
         exclusiveContent {
