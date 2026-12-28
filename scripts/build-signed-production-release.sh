@@ -213,9 +213,9 @@ gradle_build() {
             SORA_VERSION_CODE="$SORA_VERSION_CODE" \
             ${run[@]+"${run[@]}"} ./gradlew --no-daemon --no-build-cache --no-configuration-cache \
                 --dependency-verification=strict --console=plain \
-                -Porg.gradle.java.installations.paths="$JAVA_HOME" \
-                -Porg.gradle.java.installations.auto-detect=false \
-                -Porg.gradle.java.installations.auto-download=false \
+                -Dorg.gradle.java.installations.paths="$JAVA_HOME" \
+                -Dorg.gradle.java.installations.auto-detect=false \
+                -Dorg.gradle.java.installations.auto-download=false \
                 -Pkotlin.compiler.execution.strategy=in-process \
                 :app:bundleProductionRelease :app:assembleProductionRelease
     ) > "$work/gradle.log" 2>&1 || {
