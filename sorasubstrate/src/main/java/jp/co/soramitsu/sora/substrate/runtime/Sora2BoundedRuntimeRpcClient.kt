@@ -529,6 +529,35 @@ class Sora2BoundedRuntimeRpcClient internal constructor(
         return fee
     }
 
+    /**
+     * What the exact signed bytes would do in the best block, without importing them: the SCALE
+     * `ApplyExtrinsicResult` of the runtime API `BlockBuilder_apply_extrinsic`. `system_dryRun`
+     * does the same, but public nodes refuse it as unsafe.
+     */
+    suspend fun applyWithoutImporting(encodedExtrinsic: String): String {
+        if (
+            !HEX_PAYLOAD.matches(encodedExtrinsic) ||
+            (encodedExtrinsic.length - 2) % 2 != 0 ||
+            encodedExtrinsic.length > MAXIMUM_SUBMISSION_EXTRINSIC_HEX_CHARS
+        ) {
+            throw Sora2RuntimeIdentityException("SORA2_DRY_RUN_EXTRINSIC_INVALID")
+        }
+        val applied = readWithFailover { endpoint ->
+            val result = executeOn(
+                target = endpoint,
+                method = METHOD_STATE_CALL,
+                params = listOf(JsonPrimitive(RUNTIME_API_APPLY_EXTRINSIC), JsonPrimitive(encodedExtrinsic)),
+                maximumResponseBytes = MAXIMUM_FEE_RESPONSE_BYTES,
+                resultKind = Sora2RuntimeRpcResultKind.STRING,
+            )
+            result.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+                ?.takeIf { HEX_PAYLOAD.matches(it) && it.length % 2 == 0 }
+                ?: throw Sora2RuntimeIdentityException("SORA2_DRY_RUN_RESULT_INVALID")
+        }
+        currentCoroutineContext().ensureActive()
+        return applied
+    }
+
     private suspend fun getMetadataAt(blockHash: String): String {
         val canonicalFinalizedHash = blockHash.requireCanonicalBlockHash(
             "SORA2_RUNTIME_RPC_FINALIZED_INVALID"
@@ -1170,6 +1199,8 @@ class Sora2BoundedRuntimeRpcClient internal constructor(
         private const val FINALITY_COMPARE_INTERVAL_MILLIS = 2 * 60_000L
         private const val FINALITY_COMPARE_TIMEOUT_MILLIS = 3_000L
         private const val METHOD_QUERY_INFO = "payment_queryInfo"
+        private const val METHOD_STATE_CALL = "state_call"
+        private const val RUNTIME_API_APPLY_EXTRINSIC = "BlockBuilder_apply_extrinsic"
         private const val FIELD_PARTIAL_FEE = "partialFee"
         private const val MAXIMUM_FEE_RESPONSE_BYTES = 16 * 1024
         private const val MAXIMUM_FEE_DIGITS = 39

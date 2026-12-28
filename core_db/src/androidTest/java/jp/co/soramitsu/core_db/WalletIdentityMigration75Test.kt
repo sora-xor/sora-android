@@ -337,6 +337,7 @@ class WalletIdentityMigration75Test {
                     room.walletIdentityDao().observeEnabledNetworkAccounts().first()
                 }.isEmpty()
             )
+            assertTrue(runBlocking { room.walletIdentityDao().observeEnabledNetworkAccounts(PRIMARY_ADDRESS).first() }.isEmpty())
 
             assertEquals(
                 0,
@@ -473,6 +474,10 @@ class WalletIdentityMigration75Test {
                     room.walletIdentityDao().observeEnabledNetworkAccounts().first()
                 }.size,
             )
+            for (wallet in listOf(PRIMARY_ADDRESS, SECONDARY_ADDRESS)) {
+                val routes = runBlocking { room.walletIdentityDao().observeEnabledNetworkAccounts(wallet).first() }
+                assertEquals(listOf(wallet), routes.map { it.walletId })
+            }
             val deletionBase = WalletDeletionOperationLocal(
                 operationId = "11111111-1111-4111-8111-111111111111",
                 activeSlot = WalletDeletionContract.ACTIVE_SLOT,
@@ -574,6 +579,7 @@ class WalletIdentityMigration75Test {
                     room.walletIdentityDao().observeEnabledNetworkAccounts().first()
                 }.isEmpty()
             )
+            assertTrue(runBlocking { room.walletIdentityDao().observeEnabledNetworkAccounts(PRIMARY_ADDRESS).first() }.isEmpty())
             assertEquals(
                 0,
                 runBlocking {
@@ -618,6 +624,10 @@ class WalletIdentityMigration75Test {
                     room.walletIdentityDao().observeEnabledNetworkAccounts().first()
                 }.size,
             )
+            for (wallet in listOf(PRIMARY_ADDRESS, SECONDARY_ADDRESS)) {
+                val routes = runBlocking { room.walletIdentityDao().observeEnabledNetworkAccounts(wallet).first() }
+                assertEquals(listOf(wallet), routes.map { it.walletId })
+            }
             val overMaximumScale = runCatching {
                 runBlocking {
                     room.walletIdentityDao().insertPendingTransaction(

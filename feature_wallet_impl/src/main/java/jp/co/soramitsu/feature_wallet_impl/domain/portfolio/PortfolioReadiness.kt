@@ -60,16 +60,26 @@ object PortfolioReadiness {
 
     /** Other wallets of this user that have an account on the holding's network: Move destinations. */
     fun moveTargets(snapshot: PortfolioSnapshot, holding: PortfolioHolding): List<PortfolioWallet> =
-        snapshot.wallets.filter { wallet ->
-            wallet.id != holding.walletId &&
-                !snapshot.addresses[wallet.id]?.get(holding.network).isNullOrBlank()
-        }
+        snapshot.receivingWallets(holding.network).filter { it.id != holding.walletId }
 
     fun moveBlock(snapshot: PortfolioSnapshot, holding: PortfolioHolding): MoveBlock? = when {
-        moveTargets(snapshot, holding).isEmpty() -> MoveBlock.NO_OTHER_WALLET
+        snapshot.receivingWallets(holding.network).none { it.id != holding.walletId } -> MoveBlock.NO_OTHER_WALLET
         !holding.sendAvailable -> MoveBlock.SEND_UNAVAILABLE
         holding.transferable <= BigDecimal.ZERO -> MoveBlock.NOTHING_TRANSFERABLE
         else -> null
+    }
+
+    /** Resolve only a destination this holding's Move sheet can actually offer. */
+    internal fun moveRecipient(
+        snapshot: PortfolioSnapshot,
+        holding: PortfolioHolding,
+        destinationId: String,
+        amount: BigDecimal?,
+    ): String? {
+        if (holding.hidden || moveBlock(snapshot, holding) != null || destinationId == holding.walletId) return null
+        if (amount != null && (amount.signum() <= 0 || amount > holding.transferable)) return null
+        if (snapshot.receivingWallets(holding.network).none { it.id == destinationId }) return null
+        return snapshot.addresses[destinationId]?.get(holding.network)
     }
 
     fun swapBlock(holding: PortfolioHolding): SwapBlock? = when (readiness(holding)) {

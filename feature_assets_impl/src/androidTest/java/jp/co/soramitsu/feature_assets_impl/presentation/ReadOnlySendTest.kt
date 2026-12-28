@@ -21,6 +21,7 @@ package jp.co.soramitsu.feature_assets_impl.presentation
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -40,8 +41,11 @@ import jp.co.soramitsu.common.presentation.compose.neon.safemode.AccountReadOnly
 import jp.co.soramitsu.common.presentation.compose.neon.safemode.SafeModeTags
 import jp.co.soramitsu.common.presentation.compose.neon.safemode.SelectedAccountSigningHost
 import jp.co.soramitsu.common.presentation.compose.theme.SoraAppTheme
-import jp.co.soramitsu.feature_assets_impl.presentation.components.compose.assetdetails.AssetDetailsBalanceCard
-import jp.co.soramitsu.feature_assets_impl.presentation.components.compose.send.SendScreen
+import jp.co.soramitsu.common_wallet.presentation.compose.assetdetails.AssetDetailsBalanceCard
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendButton
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendRecipientItem
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendRecipientState
+import jp.co.soramitsu.common_wallet.presentation.compose.send.SendScreen
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -100,28 +104,34 @@ class ReadOnlySendTest {
         rule.onNodeWithTag(SafeModeTags.READ_ONLY_REASON).assertDoesNotExist()
     }
 
+    /** A missing recipient or amount is a tap away, but not for a wallet that cannot send. */
+    @Test
+    fun readOnlyModeDisablesTheButtonWhateverItSays() {
+        WalletRecoveryCapabilityGate.enterInspectedRecovery()
+        val button = mutableStateOf<SendButton>(SendButton.EnterRecipient)
+        rule.setContent {
+            SoraAppTheme(darkTheme = false) {
+                SendScreen(
+                    recipient = SendRecipientState(), recipientActions = NoRecipientActions, inputState = previewAssetAmountInputState,
+                    onAmountChange = {}, onSelectToken = {}, onFocusChange = {}, button = button.value, onReviewClick = {},
+                    feeAmount = "", feeFiat = "",
+                )
+            }
+        }
+        for (shown in listOf(SendButton.EnterRecipient, SendButton.EnterAmount, SendButton.Review(true))) {
+            button.value = shown
+            rule.waitForIdle()
+            rule.onNode(tagEndsWith("ReviewButton")).assertIsNotEnabled()
+        }
+    }
+
     @Test
     fun readOnlyModeDisablesReviewOnTheSendForm() {
         WalletRecoveryCapabilityGate.enterInspectedRecovery()
         rule.setContent {
             SoraAppTheme(darkTheme = false) {
                 Column {
-                    SendScreen(
-                        address = "cnVkoGs3rEMqLqY27c2nfVXJRGdzNJk2ns78DcqtppaSRe8qm",
-                        icon = null,
-                        onAddressClick = {},
-                        onAddressLongClick = {},
-                        inputState = previewAssetAmountInputState,
-                        onAmountChange = {},
-                        onSelectToken = {},
-                        onFocusChange = {},
-                        onReviewClick = {},
-                        feeAmount = "0.007 XOR",
-                        feeFiat = "$0.01",
-                        feeLoading = false,
-                        reviewEnabled = true,
-                        shouldTransactionReminderInsufficientWarningBeShown = false,
-                    )
+                    SendForm(onReview = {})
                 }
             }
         }
@@ -134,20 +144,16 @@ class ReadOnlySendTest {
     @Composable
     private fun SendForm(onReview: () -> Unit) {
         SendScreen(
-            address = "cnVkoGs3rEMqLqY27c2nfVXJRGdzNJk2ns78DcqtppaSRe8qm",
-            icon = null,
-            onAddressClick = {},
-            onAddressLongClick = {},
-            inputState = previewAssetAmountInputState,
+            recipient = SendRecipientState(chosen = SendRecipientItem("cnVkoGs3rEMqLqY27c2nfVXJRGdzNJk2ns78DcqtppaSRe8qm")),
+            recipientActions = NoRecipientActions,
+            inputState = previewAssetAmountInputState.copy(amount = java.math.BigDecimal.ONE),
             onAmountChange = {},
             onSelectToken = {},
             onFocusChange = {},
+            button = SendButton.Review(enabled = true),
             onReviewClick = onReview,
             feeAmount = "0.007 XOR",
             feeFiat = "$0.01",
-            feeLoading = false,
-            reviewEnabled = true,
-            shouldTransactionReminderInsufficientWarningBeShown = false,
         )
     }
 

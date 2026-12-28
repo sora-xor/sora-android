@@ -40,6 +40,15 @@ import jp.co.soramitsu.sora.substrate.runtime.Method
 import jp.co.soramitsu.sora.substrate.runtime.Pallete
 import jp.co.soramitsu.sora.substrate.runtime.SubstrateOptionsProvider
 
+private val HISTORY_HASH = Regex("(?:0[xX])?([0-9a-fA-F]{64})")
+
+/** Only full transaction hashes have aliases. Other indexer event IDs are case-sensitive. */
+internal fun canonicalTransactionHashOrNull(value: String): String? {
+    val payload = HISTORY_HASH.matchEntire(value)?.groupValues?.get(1) ?: return null
+    if (payload.all { it == '0' }) return null
+    return "0x${payload.lowercase()}"
+}
+
 fun mapHistoryItemsToTransactions(
     txs: List<IndexerHistoryElement>,
     myAddress: String,
@@ -60,7 +69,7 @@ private fun mapHistoryItemToTransaction(
     feePrecision: Int,
 ): Transaction? {
     val transactionBase = TransactionBase(
-        txHash = tx.id,
+        txHash = canonicalTransactionHashOrNull(tx.id) ?: tx.id,
         blockHash = tx.blockHash,
         fee = mapBalance(tx.networkFee.toNonNegativeBigInteger(), feePrecision),
         status = tx.getSuccess(),

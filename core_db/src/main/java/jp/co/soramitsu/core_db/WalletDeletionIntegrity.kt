@@ -1,6 +1,6 @@
 package jp.co.soramitsu.core_db
 
-import java.security.MessageDigest
+import jp.co.soramitsu.common.data.WalletJournalDigest
 import jp.co.soramitsu.core_db.model.NetworkAccountLocal
 import jp.co.soramitsu.core_db.model.SoraAccountLocal
 import jp.co.soramitsu.core_db.model.WalletDeletionOperationLocal
@@ -21,51 +21,37 @@ object WalletDeletionIntegrity {
         selectedWalletId: String,
         scope: String,
         targetWalletIds: Set<String>,
-    ): String = snapshotHashOfWallets(
-        // A blank or over-long row (left by an old upgrade that could not derive an address) and
-        // the identity/network rows copied from it hold no wallet. They are ignored here exactly
-        // as by the upgrade gate and account removal, and never deleted.
-        accounts = accounts.filter { isWalletId(it.substrateAddress) },
-        identities = identities.filter { isWalletId(it.walletId) },
-        networkAccounts = networkAccounts.filter { isWalletId(it.walletId) },
-        selectedWalletId = selectedWalletId,
-        scope = scope,
-        targetWalletIds = targetWalletIds,
-    )
-
-    private fun isWalletId(walletId: String): Boolean =
-        walletId.isNotBlank() && walletId.length <= MAX_WALLET_ID_LENGTH
-
-    private fun snapshotHashOfWallets(
-        accounts: List<SoraAccountLocal>,
-        identities: List<WalletIdentityLocal>,
-        networkAccounts: List<NetworkAccountLocal>,
-        selectedWalletId: String,
-        scope: String,
-        targetWalletIds: Set<String>,
     ): String {
-        val accountIds = accounts.map(SoraAccountLocal::substrateAddress)
-        check(accountIds.toSet().size == accountIds.size) {
+        // Upgrade placeholders without valid addresses stay in the database, outside the journal.
+        val wallets = accounts.filter { isWalletId(it.substrateAddress) }.sortedBy { it.substrateAddress }
+        val owners = identities.filter { isWalletId(it.walletId) }.sortedBy { it.walletId }
+        val networks = networkAccounts.filter { isWalletId(it.walletId) }
+            .sortedWith(compareBy(NetworkAccountLocal::walletId, NetworkAccountLocal::networkId))
+
+        check((1 until wallets.size).none { wallets[it - 1].substrateAddress == wallets[it].substrateAddress }) {
             "WALLET_DELETION_ACCOUNT_DUPLICATE"
         }
-        check(
-            identities.size == accounts.size &&
-                identities.map(WalletIdentityLocal::walletId).toSet() == accountIds.toSet()
-        ) {
+        check(owners.size == wallets.size && owners.indices.all { owners[it].walletId == wallets[it].substrateAddress }) {
             "WALLET_DELETION_IDENTITY_SET_MISMATCH"
         }
-        check(networkAccounts.all { it.walletId in accountIds }) {
-            "WALLET_DELETION_NETWORK_OWNER_MISMATCH"
+        // Both lists already have to be ordered for the digest. Walk each wallet ID at most once.
+        var walletIndex = 0
+        for (network in networks) {
+            while (walletIndex < wallets.size && wallets[walletIndex].substrateAddress < network.walletId) walletIndex++
+            check(wallets.getOrNull(walletIndex)?.substrateAddress == network.walletId) {
+                "WALLET_DELETION_NETWORK_OWNER_MISMATCH"
+            }
         }
-        check(
-            networkAccounts.map { it.walletId to it.networkId }.toSet().size ==
-                networkAccounts.size
-        ) { "WALLET_DELETION_NETWORK_DUPLICATE" }
-        check(selectedWalletId.isEmpty() || selectedWalletId in accountIds) {
+        check((1 until networks.size).none {
+            val previous = networks[it - 1]
+            val current = networks[it]
+            previous.walletId == current.walletId && previous.networkId == current.networkId
+        }) { "WALLET_DELETION_NETWORK_DUPLICATE" }
+        check(selectedWalletId.isEmpty() || wallets.any { it.substrateAddress == selectedWalletId }) {
             "WALLET_DELETION_SELECTION_MISMATCH"
         }
 
-        return hashFields {
+        return WalletJournalDigest.hash {
             field("wallet-deletion-snapshot-v1")
             field(scope)
             field(selectedWalletId)
@@ -74,12 +60,12 @@ object WalletDeletionIntegrity {
                 field("target")
                 field(target)
             }
-            accounts.sortedBy(SoraAccountLocal::substrateAddress).forEach { account ->
+            wallets.forEach { account ->
                 field("account")
                 field(account.substrateAddress)
                 field(account.accountName)
             }
-            identities.sortedBy(WalletIdentityLocal::walletId).forEach { identity ->
+            owners.forEach { identity ->
                 field("identity")
                 field(identity.walletId)
                 field(identity.displayName)
@@ -87,30 +73,23 @@ object WalletDeletionIntegrity {
                 field(identity.migrationState)
                 field(identity.derivationVersion.toString())
             }
-            networkAccounts
-                .sortedWith(
-                    compareBy(
-                        NetworkAccountLocal::walletId,
-                        NetworkAccountLocal::networkId,
-                    )
-                )
-                .forEach { account ->
-                    field("network")
-                    field(account.walletId)
-                    field(account.networkId)
-                    field(account.publicKey)
-                    field(account.address)
-                    field(account.derivationPath)
-                    field(account.derivationVersion.toString())
-                    field(if (account.enabled) "1" else "0")
-                }
+            networks.forEach { account ->
+                field("network")
+                field(account.walletId)
+                field(account.networkId)
+                field(account.publicKey)
+                field(account.address)
+                field(account.derivationPath)
+                field(account.derivationVersion.toString())
+                field(if (account.enabled) "1" else "0")
+            }
         }
     }
 
     fun requestDigest(
         operation: WalletDeletionOperationLocal,
         targetWalletIds: Set<String>,
-    ): String = hashFields {
+    ): String = WalletJournalDigest.hash {
         field("wallet-deletion-request-v1")
         field(operation.operationId)
         field(operation.activeSlot.toString())
@@ -134,26 +113,6 @@ object WalletDeletionIntegrity {
 
     fun isSha256(value: String): Boolean = HASH.matches(value)
 
-    private inline fun hashFields(block: CanonicalDigest.() -> Unit): String =
-        CanonicalDigest().apply(block).finish()
-
-    private class CanonicalDigest {
-        private val digest = MessageDigest.getInstance("SHA-256")
-
-        fun field(value: String) {
-            val bytes = value.toByteArray(Charsets.UTF_8)
-            var length = bytes.size.toLong()
-            val lengthBytes = ByteArray(Long.SIZE_BYTES)
-            for (index in lengthBytes.indices.reversed()) {
-                lengthBytes[index] = (length and 0xff).toByte()
-                length = length ushr 8
-            }
-            digest.update(lengthBytes)
-            digest.update(bytes)
-        }
-
-        fun finish(): String = digest.digest().joinToString("") {
-            (it.toInt() and 0xff).toString(16).padStart(2, '0')
-        }
-    }
+    private fun isWalletId(walletId: String): Boolean =
+        walletId.isNotBlank() && walletId.length <= MAX_WALLET_ID_LENGTH
 }

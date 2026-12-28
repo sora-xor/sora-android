@@ -30,6 +30,7 @@ import jp.co.soramitsu.common.domain.CardHubType
 import jp.co.soramitsu.common.io.FileManager
 import jp.co.soramitsu.common.util.WalletDecryptionException
 import jp.co.soramitsu.common.util.WalletStorageFailures
+import jp.co.soramitsu.feature_account_api.domain.WalletPinVerifier
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsRepository
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserRepository
 import jp.co.soramitsu.feature_account_api.domain.model.OnboardingState
@@ -37,6 +38,7 @@ import jp.co.soramitsu.feature_account_api.domain.model.RepairPinLockedException
 import jp.co.soramitsu.feature_account_api.domain.model.UnavailableWalletOptions
 import jp.co.soramitsu.feature_account_api.domain.model.WalletBackupMaterial
 import jp.co.soramitsu.feature_account_api.domain.model.WalletDraft
+import jp.co.soramitsu.feature_account_api.domain.model.WalletJsonExport
 import jp.co.soramitsu.feature_account_api.domain.model.WalletRepairAvailableException
 import jp.co.soramitsu.feature_wallet_api.domain.interfaces.WalletRepository
 import jp.co.soramitsu.sora.substrate.runtime.RuntimeManager
@@ -54,26 +56,8 @@ class MultiaccountInteractor @Inject constructor(
     private val walletRepository: WalletRepository,
 ) {
 
-    companion object {
-        private const val MULTIPLE_ACCOUNT_COUNT = 2
-        private const val MINUTE_MILLIS = 60_000L
-
-        /**
-         * How long PIN entry is locked after [triesUsed] wrong entries in a row. The same steps
-         * as the PIN screen (`PinCodeViewModel`): 3 wrong entries lock for 1 minute, then 5, 15
-         * and 30 minutes.
-         */
-        fun pinLockMillis(triesUsed: Int): Long = when {
-            triesUsed >= 6 -> 30 * MINUTE_MILLIS
-            triesUsed == 5 -> 15 * MINUTE_MILLIS
-            triesUsed == 4 -> 5 * MINUTE_MILLIS
-            triesUsed == 3 -> MINUTE_MILLIS
-            else -> 0L
-        }
-    }
-
-    /** Wall-clock time, as the PIN screen's lock timer uses it. Replaced in tests. */
-    internal var now: () -> Long = System::currentTimeMillis
+    /** The PIN screen's own attempt budget and lock. Its clocks are replaced in tests. */
+    internal val pinVerifier = WalletPinVerifier(userRepository)
 
     suspend fun anyBackupStarted() {
         walletRepository.updateCardVisibilityOnCardsHub(CardHubType.BACKUP.hubName, false)
@@ -143,11 +127,20 @@ class MultiaccountInteractor @Inject constructor(
      *
      * Deriving and proving keys is CPU work and never runs on the caller's thread.
      */
-    suspend fun importFromMnemonic(input: String, accountName: String): SoraAccount =
-        importDraft { credentialsRepository.draftFromMnemonic(input, accountName) }
+    suspend fun importFromMnemonic(
+        input: String,
+        accountName: String,
+        expectedAddress: String? = null,
+    ): SoraAccount = importDraft(expectedAddress) {
+        credentialsRepository.draftFromMnemonic(input, accountName)
+    }
 
-    suspend fun importFromRawSeed(input: String, accountName: String): SoraAccount {
-        val soraAccount = importDraft {
+    suspend fun importFromRawSeed(
+        input: String,
+        accountName: String,
+        expectedAddress: String? = null,
+    ): SoraAccount {
+        val soraAccount = importDraft(expectedAddress) {
             credentialsRepository.draftFromRawSeed(input, accountName)
         }
         userRepository.saveNeedsMigration(false, soraAccount)
@@ -171,7 +164,8 @@ class MultiaccountInteractor @Inject constructor(
         accountName: String,
         pin: String,
         screenLockConfirmed: Boolean = false,
-    ): SoraAccount = repairDraft(pin, screenLockConfirmed) {
+        expectedAddress: String? = null,
+    ): SoraAccount = repairDraft(pin, screenLockConfirmed, expectedAddress) {
         credentialsRepository.draftFromMnemonic(input, accountName)
     }
 
@@ -180,8 +174,9 @@ class MultiaccountInteractor @Inject constructor(
         accountName: String,
         pin: String,
         screenLockConfirmed: Boolean = false,
+        expectedAddress: String? = null,
     ): SoraAccount {
-        val soraAccount = repairDraft(pin, screenLockConfirmed) {
+        val soraAccount = repairDraft(pin, screenLockConfirmed, expectedAddress) {
             credentialsRepository.draftFromRawSeed(input, accountName)
         }
         userRepository.saveNeedsMigration(false, soraAccount)
@@ -242,14 +237,12 @@ class MultiaccountInteractor @Inject constructor(
         val drafts = credentialsRepository.draftsFromJson(json, password, accountName)
         try {
             WalletMutationCoordinator.withLock {
-                if (expectedAddress != null && drafts.none { it.address == expectedAddress }) {
-                    throw SoraException.businessError(ResponseCode.JSON_BACKUP_INVALID)
-                }
-                val wanted =
-                    drafts.filter { expectedAddress == null || it.address == expectedAddress }
-                if (wanted.size == 1) {
+                // A targeted restore must find exactly one draft before any wallet is touched.
+                if (expectedAddress != null || drafts.size == 1) {
+                    val draft = drafts.singleOrNull { expectedAddress == null || it.address == expectedAddress }
+                        ?: throw SoraException.businessError(ResponseCode.JSON_BACKUP_INVALID)
                     return@withLock JsonImportResult(
-                        imported = listOf(importJsonDraft(wanted.single())),
+                        imported = listOf(importJsonDraft(draft)),
                         alreadyHere = 0,
                     )
                 }
@@ -258,7 +251,7 @@ class MultiaccountInteractor @Inject constructor(
                 var alreadyHere = 0
                 var pinRequired = false
                 var screenLockRequired = false
-                wanted.forEach { draft ->
+                drafts.forEach { draft ->
                     try {
                         imported += importJsonDraft(draft)
                     } catch (offer: WalletRepairAvailableException) {
@@ -306,6 +299,9 @@ class MultiaccountInteractor @Inject constructor(
         val drafts = credentialsRepository.draftsFromJson(json, password, accountName)
         try {
             WalletMutationCoordinator.withLock {
+                // The file was opened outside the lock: what confirmed the repair is checked
+                // again under the lock that replaces the keys.
+                requireRepairConfirmed(pin, screenLockConfirmed)
                 val draft = drafts
                     .singleOrNull { expectedAddress == null || it.address == expectedAddress }
                     ?: throw SoraException.businessError(ResponseCode.JSON_BACKUP_INVALID)
@@ -335,6 +331,9 @@ class MultiaccountInteractor @Inject constructor(
         val drafts = credentialsRepository.draftsFromJson(json, password, accountName)
         try {
             WalletMutationCoordinator.withLock {
+                // The file was opened outside the lock: what confirmed the repair is checked
+                // again under the lock that replaces the keys.
+                requireRepairConfirmed(pin, screenLockConfirmed)
                 // Every named account must be in the file before anything is replaced.
                 val wanted = addresses.distinct().map { address ->
                     drafts.singleOrNull { it.address == address }
@@ -389,17 +388,27 @@ class MultiaccountInteractor @Inject constructor(
     private suspend fun <T> keyWork(block: suspend () -> T): T =
         withContext(Dispatchers.Default) { block() }
 
-    private suspend fun importDraft(createDraft: suspend () -> WalletDraft): SoraAccount =
-        keyWork {
-            WalletMutationCoordinator.withLock {
-                val draft = createDraft()
-                try {
-                    commitPreparedDraft(draft)
-                } finally {
-                    draft.destroy()
-                }
+    private suspend fun importDraft(
+        expectedAddress: String?,
+        createDraft: suspend () -> WalletDraft,
+    ): SoraAccount = keyWork {
+        WalletMutationCoordinator.withLock {
+            val draft = createDraft()
+            try {
+                requireBackupTarget(draft, expectedAddress)
+                commitPreparedDraft(draft)
+            } finally {
+                draft.destroy()
             }
         }
+    }
+
+    // Check the draft actually used under the lock, before even filling a missing backup.
+    private fun requireBackupTarget(draft: WalletDraft, expectedAddress: String?) {
+        if (expectedAddress != null && draft.address != expectedAddress) {
+            throw SoraException.businessError(ResponseCode.GOOGLE_BACKUP_UNREADABLE)
+        }
+    }
 
     /** Stores [draft] and adds or completes its account. The caller destroys the draft. */
     private suspend fun commitPreparedDraft(draft: WalletDraft): SoraAccount {
@@ -429,12 +438,14 @@ class MultiaccountInteractor @Inject constructor(
     private suspend fun repairDraft(
         pin: String,
         screenLockConfirmed: Boolean,
+        expectedAddress: String?,
         createDraft: suspend () -> WalletDraft,
     ): SoraAccount = keyWork {
         WalletMutationCoordinator.withLock {
             requireRepairConfirmed(pin, screenLockConfirmed)
             val draft = createDraft()
             try {
+                requireBackupTarget(draft, expectedAddress)
                 val exists = requireNotAlreadyUsable(draft)
                 credentialsRepository.repairWithDraft(draft)
                 userRepository.keySetProvenByItsBackup(draft.address)
@@ -491,20 +502,14 @@ class MultiaccountInteractor @Inject constructor(
      * same lock timer, and a correct one resets them.
      */
     private suspend fun requireCountedPin(stored: StoredPin.Set, pin: String) {
-        val locked = pinLockRemainingMillis()
+        val locked = pinVerifier.lockRemainingMillis()
         if (locked > 0) throw RepairPinLockedException(locked)
         if (MessageDigest.isEqual(stored.value.toByteArray(), pin.toByteArray())) {
-            userRepository.resetTriesUsed()
-            userRepository.resetTimerStartedTimestamp()
+            pinVerifier.recordSuccess()
             return
         }
-        val tries = userRepository.retrievePinTriesUsed() + 1
-        userRepository.savePinTriesUsed(tries)
-        val lock = pinLockMillis(tries)
-        if (lock > 0) {
-            userRepository.saveTimerStartedTimestamp(now())
-            throw RepairPinLockedException(lock)
-        }
+        val lock = pinVerifier.recordFailure()
+        if (lock > 0) throw RepairPinLockedException(lock)
         throw SoraException.businessError(ResponseCode.WRONG_PIN_CODE)
     }
 
@@ -575,16 +580,6 @@ class MultiaccountInteractor @Inject constructor(
     private fun isStorageFailure(error: Throwable): Boolean =
         WalletStorageFailures.isTransient(error) ||
             WalletStorageFailures.isKeyMaterialUnavailable(error)
-
-    /** How long PIN entry is still locked by the PIN screen's timer; 0 when it is not. */
-    private suspend fun pinLockRemainingMillis(): Long {
-        val startedAt = userRepository.retrieveTimerStartedTimestamp()
-        if (startedAt <= 0L) return 0L
-        val step = pinLockMillis(userRepository.retrievePinTriesUsed())
-        val elapsed = now() - startedAt
-        // A clock that was set back never shortens the lock; it lasts at most its own step.
-        return if (elapsed < 0L) step else (step - elapsed).coerceAtLeast(0L)
-    }
 
     /**
      * The SORA address a recovery phrase derives, or null when it is not a valid phrase. Nothing
@@ -756,9 +751,6 @@ class MultiaccountInteractor @Inject constructor(
         userRepository.saveRegistrationState(OnboardingState.REGISTRATION_FINISHED)
     }
 
-    suspend fun isMultiAccount(): Boolean =
-        userRepository.getSoraAccountsCount() >= MULTIPLE_ACCOUNT_COUNT
-
     /**
      * Several accounts were chosen for one backup file and [accounts] of them cannot be
      * exported: the keys stored for them on this phone do not prove their address. No file was
@@ -773,27 +765,33 @@ class MultiaccountInteractor @Inject constructor(
      * every chosen account or it is not made: one account ends in `ACCOUNT_KEYS_NOT_EXPORTABLE`,
      * several in [AccountsNotExportableException], which names the accounts to leave out.
      */
-    suspend fun getJsonFileUri(addresses: List<String>, password: String): Uri = keyWork {
-        val accounts = addresses.map { userRepository.getSoraAccount(it) }
+    suspend fun getJsonFileUri(addresses: List<String>, password: String): Uri {
+        val selected = addresses.toList()
+        require(selected.isNotEmpty()) { "NO_ACCOUNTS_SELECTED" }
+        return keyWork {
+            // Serialize lookup through publication with removal, including a resumed removal.
+            WalletMutationCoordinator.withLock {
+                val accounts = selected.map { userRepository.getSoraAccount(it) }
 
-        val filename = if (addresses.size == 1) addresses.first() else "batch_exported_sora_accounts"
-
-        val json = try {
-            credentialsRepository.generateJson(accounts, password)
-        } catch (error: SoraException) {
-            if (
-                accounts.size > 1 &&
-                error.errorResponseCode == ResponseCode.ACCOUNT_KEYS_NOT_EXPORTABLE
-            ) {
-                // Which ones: asked only now that the export was refused. Reads only.
-                val refused = accounts.filterNot {
-                    credentialsRepository.retrieveBackupMaterial(it).canSign
+                val json = try {
+                    credentialsRepository.generateJson(accounts, password)
+                } catch (error: SoraException) {
+                    if (
+                        accounts.size > 1 &&
+                        error.errorResponseCode == ResponseCode.ACCOUNT_KEYS_NOT_EXPORTABLE
+                    ) {
+                        // Which ones: asked only now that the export was refused. Reads only.
+                        val refused = accounts.filterNot {
+                            credentialsRepository.retrieveBackupMaterial(it).canSign
+                        }
+                        if (refused.isNotEmpty()) throw AccountsNotExportableException(refused)
+                    }
+                    throw error
                 }
-                if (refused.isNotEmpty()) throw AccountsNotExportableException(refused)
+                val fileName = WalletJsonExport.fileName(accounts.map { it.substrateAddress })
+                fileManager.writeExternalCacheText(fileName, json)
             }
-            throw error
         }
-        fileManager.writeExternalCacheText("$filename.json", json)
     }
 
     suspend fun generateSubstrateJsonString(accounts: List<SoraAccount>, password: String) =
@@ -832,6 +830,10 @@ class MultiaccountInteractor @Inject constructor(
     }
 
     fun isAddressValid(address: String): Boolean = runtimeManager.isAddressOk(address)
+
+    /** Normalize only addresses that decode as a SORA account, just as new drafts are encoded. */
+    fun backupAddressOrNull(address: String): String? =
+        runtimeManager.soraPublicKeyOrNull(address)?.let(runtimeManager::toSoraAddressOrNull)
 
     fun convertPassphraseToSeed(passphrase: String) = credentialsRepository.convertPassphraseToSeed(passphrase)
 }

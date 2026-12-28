@@ -25,7 +25,7 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 import jp.co.soramitsu.common.domain.AppStateProvider
-import jp.co.soramitsu.common.logger.FirebaseWrapper
+import jp.co.soramitsu.common.logger.WalletDiagnostics
 import jp.co.soramitsu.common.util.mapBalance
 import jp.co.soramitsu.core_db.AppDatabase
 import jp.co.soramitsu.core_db.model.FiatTokenPriceLocal
@@ -64,7 +64,10 @@ class BlockExplorerManager @Inject constructor(
             val resultList = mutableListOf<Pair<String, Double>>()
             val fiats = mutableListOf<FiatTokenPriceLocal>()
 
-            polkaswapIndexerClient.getAssetsInfo(tokenIds).forEach { assetInfo ->
+            // A token without a price has no liquidity in money either, so only the others are
+            // asked for: one request instead of one for every hundred tokens of the catalog.
+            val priced = tokens.filter { it.fiatPrice > 0 }.mapTo(HashSet()) { it.tokenIdFiat }
+            polkaswapIndexerClient.getAssetsInfo(tokenIds.filter(priced::contains)).forEach { assetInfo ->
                 val dbValue = tokens.find { it.tokenIdFiat == assetInfo.id }
                 val priceChangeDay = assetInfo.priceChangeDay
 
@@ -93,7 +96,7 @@ class BlockExplorerManager @Inject constructor(
             resultList
         }.getOrElse {
             if (it is CancellationException) throw it
-            FirebaseWrapper.recordException(it)
+            WalletDiagnostics.recordException(it)
             emptyList()
         }
     }
@@ -107,7 +110,13 @@ class BlockExplorerManager @Inject constructor(
             runCatching {
                 updateFiatPrices(
                     fiatData = polkaswapIndexerClient.getFiat().map {
-                        FiatInfo(it.id, it.priceUSD?.toDoubleNan())
+                        val price = it.priceUSD?.toDoubleNan()
+                        FiatInfo(
+                            id = it.id,
+                            priceUsd = price,
+                            changeDayPercent = it.priceChangeDay,
+                            unreadable = it.priceUSD != null && price == null,
+                        )
                     }
                 )
             }.onFailure {
@@ -128,7 +137,7 @@ class BlockExplorerManager @Inject constructor(
             }
         }.onFailure {
             if (it is CancellationException) throw it
-            FirebaseWrapper.recordException(it)
+            WalletDiagnostics.recordException(it)
         }
     }
 
@@ -149,7 +158,9 @@ class BlockExplorerManager @Inject constructor(
 
         val prices = fiatData.mapNotNull { apy ->
             val dbValue = tokens.find { it.token.id == apy.id }
-            val fiatPrice = apy.priceUsd?.takeIf { it.isFinite() && it >= 0 }
+            // The indexer's 0 means "no price", not "worth nothing".
+            val fiatPrice = apy.priceUsd?.takeIf { it.isFinite() && it > 0 }
+            val change = apy.changeDayPercent?.takeIf(Double::isFinite)?.div(100.0)
             if (dbValue != null && fiatPrice != null) {
                 val dbPrice = dbValue.price
                 if (dbPrice != null) {
@@ -162,7 +173,7 @@ class BlockExplorerManager @Inject constructor(
                         dbPrice.fiatPricePrevHTime,
                         dbPrice.fiatPricePrevD,
                         dbPrice.fiatPricePrevDTime,
-                        dbPrice.fiatChange,
+                        change,
                     )
                 } else {
                     FiatTokenPriceLocal(
@@ -174,7 +185,7 @@ class BlockExplorerManager @Inject constructor(
                         0,
                         0.0,
                         0,
-                        null,
+                        change,
                     )
                 }
             } else {
@@ -182,6 +193,13 @@ class BlockExplorerManager @Inject constructor(
             }
         }
         db.assetDao().insertFiatPrice(prices)
+        // The answer names every token that has a price. A price from an earlier answer would
+        // otherwise stand among today's as if it were one of them.
+        val priced = fiatData.filter { it.priceUsd != 0.0 && (it.priceUsd != null || it.unreadable) }
+            .map(FiatInfo::id)
+        if (prices.isNotEmpty() && priced.size <= MAX_KEPT_PRICES) {
+            db.assetDao().deleteFiatPricesExcept(currencyCode, priced)
+        }
     }
 
     private fun nowInSecond() =
@@ -190,5 +208,17 @@ class BlockExplorerManager @Inject constructor(
     private fun yesterday() =
         TimeUnit.SECONDS.convert(System.currentTimeMillis(), TimeUnit.MILLISECONDS) - 24 * 60 * 60
 
-    private class FiatInfo(val id: String, val priceUsd: Double? = null)
+    private class FiatInfo(
+        val id: String,
+        val priceUsd: Double?,
+        /** Percent: 12.5 is up by an eighth. */
+        val changeDayPercent: Double?,
+        /** The indexer gave a price that this app cannot read, so the last good one stands. */
+        val unreadable: Boolean,
+    )
+
+    private companion object {
+        /** SQLite takes at most 999 values in one statement on the oldest phones. */
+        const val MAX_KEPT_PRICES = 900
+    }
 }

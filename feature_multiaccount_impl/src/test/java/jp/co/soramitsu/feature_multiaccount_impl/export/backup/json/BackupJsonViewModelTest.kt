@@ -22,6 +22,7 @@ package jp.co.soramitsu.feature_multiaccount_impl.export.backup.json
 import android.net.Uri
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.lifecycle.MutableLiveData
 import jp.co.soramitsu.androidfoundation.testing.MainCoroutineRule
 import jp.co.soramitsu.feature_main_api.launcher.MainRouter
 import jp.co.soramitsu.feature_multiaccount_impl.R
@@ -29,17 +30,25 @@ import jp.co.soramitsu.feature_multiaccount_impl.domain.MultiaccountInteractor
 import jp.co.soramitsu.feature_multiaccount_impl.presentation.export_account.backup.json.BackupJsonViewModel
 import jp.co.soramitsu.feature_multiaccount_impl.presentation.export_account.model.BackupJsonScreenState
 import jp.co.soramitsu.ui_core.component.input.InputTextState
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestRule
 import org.junit.runner.RunWith
-import org.mockito.BDDMockito.given
 import org.mockito.Mock
+import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
+import org.mockito.Mockito.verifyNoMoreInteractions
 import org.mockito.junit.MockitoJUnitRunner
+import org.mockito.kotlin.doSuspendableAnswer
+import org.mockito.kotlin.whenever
 
 @ExperimentalCoroutinesApi
 @RunWith(MockitoJUnitRunner::class)
@@ -231,15 +240,91 @@ class BackupJsonViewModelTest {
     }
 
     @Test
-    fun downloadJsonClickedCalled() = runTest {
-        val textFieldValue2 = TextFieldValue("text2")
-        viewModel.confirmationInputChanged(textFieldValue2)
-        given(interactor.getJsonFileUri(addresses, "text2")).willReturn(uri)
+    fun `six matching characters export once even when clicked again while loading`() = runTest {
+        val password = "abc123"
+        enterPasswords(password, password)
+        val result = CompletableDeferred<Uri>()
+        whenever(interactor.getJsonFileUri(addresses, password)).doSuspendableAnswer { result.await() }
 
         viewModel.downloadJsonClicked()
+        testScheduler.runCurrent()
+        assertEquals(true, viewModel.backupJsonScreenState.value?.loading)
+        assertNull(viewModel.jsonTextLiveData.value)
+        viewModel.downloadJsonClicked()
+        result.complete(uri)
+        testScheduler.advanceUntilIdle()
 
-        viewModel.jsonTextLiveData.value?.let {
-            assertEquals(it, uri)
-        }
+        verify(interactor).getJsonFileUri(addresses, password)
+        verifyNoMoreInteractions(interactor)
+        assertSame(uri, viewModel.jsonTextLiveData.value)
+        assertEquals(false, viewModel.backupJsonScreenState.value?.loading)
+    }
+
+    @Test
+    fun `direct click on an empty form does not export`() = runTest {
+        assertDownloadRejected()
+    }
+
+    @Test
+    fun `direct click after clearing a valid confirmation does not export`() = runTest {
+        enterPasswords("abc123", "abc123")
+        assertEquals(true, viewModel.backupJsonScreenState.value?.buttonEnabledState)
+        viewModel.confirmationInputChanged(TextFieldValue(""))
+        assertDownloadRejected()
+
+        viewModel.passwordInputChanged(TextFieldValue(""))
+        assertDownloadRejected()
+    }
+
+    @Test
+    fun `disabled button blocks export even when filtered values match`() = runTest {
+        enterPasswords("abc123", "abc 123")
+        val form = requireNotNull(viewModel.backupJsonScreenState.value)
+        assertEquals("abc123", form.state.value.text)
+        assertEquals("abc123", form.confirmationState.value.text)
+        assertEquals(false, form.buttonEnabledState)
+
+        assertDownloadRejected()
+    }
+
+    @Test
+    fun `direct click rejects five matching characters even with a stale enabled button`() = runTest {
+        enterPasswords("abc12", "abc12")
+        assertDownloadRejected()
+
+        simulateStaleEnabledButton()
+        assertDownloadRejected()
+    }
+
+    @Test
+    fun `direct click rejects mismatched passwords even with a stale enabled button`() = runTest {
+        enterPasswords("abc123", "abc124")
+        assertDownloadRejected()
+
+        simulateStaleEnabledButton()
+        assertDownloadRejected()
+    }
+
+    private fun enterPasswords(password: String, confirmation: String) {
+        viewModel.passwordInputChanged(TextFieldValue(password))
+        viewModel.confirmationInputChanged(TextFieldValue(confirmation))
+    }
+
+    private fun simulateStaleEnabledButton() {
+        // Exercise the click handler's independent checks even when UI validation is stale.
+        val states = viewModel.backupJsonScreenState as MutableLiveData<BackupJsonScreenState>
+        val form = requireNotNull(states.value)
+        assertEquals(false, form.buttonEnabledState)
+        states.value = form.copy(buttonEnabledState = true)
+    }
+
+    private fun TestScope.assertDownloadRejected() {
+        val before = requireNotNull(viewModel.backupJsonScreenState.value)
+        viewModel.downloadJsonClicked()
+        testScheduler.advanceUntilIdle()
+
+        verifyNoInteractions(interactor)
+        assertNull(viewModel.jsonTextLiveData.value)
+        assertEquals(before, viewModel.backupJsonScreenState.value)
     }
 }

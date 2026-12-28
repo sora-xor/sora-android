@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="stats_volume">वॉल्यूम</string>
+    <string name="stats_volume_day">वॉल्यूम (24 घंटे)</string>
+    <string name="stats_day_range">24 घंटे की सीमा</string>
+    <string name="stats_network_title">SORA नेटवर्क</string>
+    <string name="stats_last_30_days">पिछले 30 दिन</string>
+    <string name="stats_transactions">लेनदेन</string>
+    <string name="stats_transactions_day">लेनदेन (24 घंटे)</string>
+    <string name="stats_network_fees">नेटवर्क शुल्क</string>
+    <string name="stats_liquidity">लिक्विडिटी</string>
+    <string name="stats_lowest">न्यूनतम</string>
+    <string name="stats_highest">उच्चतम</string>
+    <string name="stats_value_note">आपके मौजूदा टोकन, पिछली कीमतों पर</string>
+</resources>

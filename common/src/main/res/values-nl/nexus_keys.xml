@@ -1,0 +1,25 @@
+<resources>
+    <string name="nexus_key_title">Ondertekeningssleutel</string>
+    <string name="nexus_key_compare">Sleutels vergelijken</string>
+    <string name="nexus_key_active">In gebruik</string>
+    <string name="nexus_key_unavailable">Niet beschikbaar</string>
+    <string name="nexus_key_checking">Controleren welke ML-DSA-sleutels Taira accepteert…</string>
+    <string name="nexus_key_admission">Sommige ML-DSA-sleutels zijn niet beschikbaar. Zowel Taira als de node moeten de sleutel accepteren voordat u deze kunt gebruiken.</string>
+    <string name="nexus_key_denied">Taira of de node accepteert deze sleutel niet. Kies een ondersteunde sleutel voordat u verzendt of ontvangt.</string>
+    <string name="nexus_key_policy_failed">Kon niet controleren welke ML-DSA-sleutels Taira accepteert. Controleer uw verbinding en probeer het opnieuw.</string>
+    <string name="nexus_key_use">%1$s gebruiken</string>
+    <string name="nexus_key_scope">Elke sleutel heeft een eigen adres op %1$s. Na het wisselen blijven tegoeden en geschiedenis op het oude adres. Wissel terug om ze weer te zien.</string>
+    <string name="nexus_key_restore">Gebruik bij het herstellen van deze portefeuille dezelfde herstelzin en kies op dit netwerk hetzelfde sleuteltype.</string>
+    <string name="nexus_key_ed">Standaard voor dagelijks gebruik. Compacte handtekeningen, QR-codes en IrohaConnect. Geen post-kwantumbescherming.</string>
+    <string name="nexus_key_secp">Compacte ECDSA-handtekeningen voor apps die deze curve vereisen. Ondersteunt QR-codes. Geen IrohaConnect of post-kwantumbescherming.</string>
+    <string name="nexus_key_ml65">Post-kwantumhandtekeningen met minder data dan ML-DSA-87. Lange adressen beperken de ondersteuning in apps.</string>
+    <string name="nexus_key_ml87">Hogere post-kwantumbeveiligingscategorie dan ML-DSA-65. De grootste handtekeningen en de langste adressen.</string>
+    <string name="nexus_key_sizes">Publieke sleutel van %1$,d bytes · handtekening van %2$,d bytes</string>
+    <string name="nexus_key_text_only">Dit adres is te lang voor één QR-code. Kopieer het als tekst. IrohaConnect vereist Ed25519.</string>
+    <string name="nexus_key_show_full">Volledig adres tonen</string>
+    <string name="nexus_key_hide_full">Adres inkorten</string>
+    <string name="nexus_key_pending">Wacht tot openstaande overboekingen op dit netwerk zijn afgerond voordat u van sleutel wisselt.</string>
+    <string name="nexus_key_legacy">Deze portefeuille kan het huidige adres niet opnieuw maken uit de standaard herstelzin. Om de toegang te behouden, moet de sleutel hetzelfde blijven.</string>
+    <string name="nexus_key_error">Kon het nieuwe adres niet controleren. Controleer de geselecteerde portefeuille en probeer het opnieuw.</string>
+    <string name="nexus_key_connect">IrohaConnect vereist Ed25519. Open dit netwerk in uw portefeuille en zet de ondertekeningssleutel op Ed25519 om verbinding te maken.</string>
+</resources>

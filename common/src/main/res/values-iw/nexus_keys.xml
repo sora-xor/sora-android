@@ -1,0 +1,25 @@
+<resources>
+    <string name="nexus_key_title">מפתח חתימה</string>
+    <string name="nexus_key_compare">השוואת מפתחות</string>
+    <string name="nexus_key_active">בשימוש</string>
+    <string name="nexus_key_unavailable">לא זמין</string>
+    <string name="nexus_key_checking">בודקים אילו מפתחות ML-DSA מתקבלים ב-Taira…</string>
+    <string name="nexus_key_admission">חלק ממפתחות ה-ML-DSA אינם זמינים. כדי להשתמש במפתח, גם Taira וגם הצומת שלה צריכים לקבל אותו.</string>
+    <string name="nexus_key_denied">Taira או הצומת שלה אינם מקבלים את המפתח הזה. יש לבחור מפתח נתמך לפני שליחה או קבלה.</string>
+    <string name="nexus_key_policy_failed">לא ניתן לבדוק אילו מפתחות ML-DSA מתקבלים ב-Taira. יש לבדוק את החיבור ולנסות שוב.</string>
+    <string name="nexus_key_use">שימוש ב-%1$s</string>
+    <string name="nexus_key_scope">לכל מפתח יש כתובת משלו ב-%1$s. לאחר ההחלפה, הכספים וההיסטוריה נשארים בכתובת הקודמת. יש לחזור למפתח הקודם כדי לראות אותם שוב.</string>
+    <string name="nexus_key_restore">בעת שחזור הארנק הזה, יש להשתמש באותו ביטוי שחזור ולבחור באותו סוג מפתח ברשת הזו.</string>
+    <string name="nexus_key_ed">ברירת המחדל לשימוש יומיומי. חתימות קומפקטיות, קודי QR ו-IrohaConnect. ללא הגנה פוסט-קוונטית.</string>
+    <string name="nexus_key_secp">חתימות ECDSA קומפקטיות לאפליקציות שדורשות את העקומה הזו. תומך בקודי QR. ללא IrohaConnect וללא הגנה פוסט-קוונטית.</string>
+    <string name="nexus_key_ml65">חתימות פוסט-קוונטיות עם פחות נתונים מ-ML-DSA-87. כתובות ארוכות מגבילות את התמיכה באפליקציות.</string>
+    <string name="nexus_key_ml87">קטגוריית אבטחה פוסט-קוונטית גבוהה יותר מ-ML-DSA-65. החתימות הגדולות והכתובות הארוכות ביותר.</string>
+    <string name="nexus_key_sizes">מפתח ציבורי של %1$,d בתים · חתימה של %2$,d בתים</string>
+    <string name="nexus_key_text_only">הכתובת הזו ארוכה מדי לקוד QR יחיד. יש להעתיק אותה כטקסט. IrohaConnect דורש Ed25519.</string>
+    <string name="nexus_key_show_full">הצגת הכתובת המלאה</string>
+    <string name="nexus_key_hide_full">קיצור הכתובת</string>
+    <string name="nexus_key_pending">יש להמתין לסיום ההעברות הממתינות ברשת הזו לפני החלפת המפתח.</string>
+    <string name="nexus_key_legacy">הארנק הזה לא יכול לשחזר את הכתובת הנוכחית מביטוי השחזור הסטנדרטי. כדי לשמור על הגישה, המפתח חייב להישאר זהה.</string>
+    <string name="nexus_key_error">לא ניתן לאמת את הכתובת החדשה. יש לבדוק את הארנק שנבחר ולנסות שוב.</string>
+    <string name="nexus_key_connect">IrohaConnect דורש Ed25519. כדי להתחבר, יש לפתוח את הרשת הזו בארנק ולהחליף את מפתח החתימה שלה ל-Ed25519.</string>
+</resources>

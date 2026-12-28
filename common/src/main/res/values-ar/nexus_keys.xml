@@ -1,0 +1,25 @@
+<resources>
+    <string name="nexus_key_title">مفتاح التوقيع</string>
+    <string name="nexus_key_compare">مقارنة المفاتيح</string>
+    <string name="nexus_key_active">قيد الاستخدام</string>
+    <string name="nexus_key_unavailable">غير متاح</string>
+    <string name="nexus_key_checking">جارٍ التحقق من مفاتيح ML-DSA التي تقبلها Taira…</string>
+    <string name="nexus_key_admission">بعض مفاتيح ML-DSA غير متاحة. يجب أن تقبل كل من Taira وعقدتها المفتاح قبل أن تتمكن من استخدامه.</string>
+    <string name="nexus_key_denied">لا تقبل Taira أو عقدتها هذا المفتاح. اختر مفتاحًا مدعومًا قبل الإرسال أو الاستلام.</string>
+    <string name="nexus_key_policy_failed">تعذر التحقق من مفاتيح ML-DSA التي تقبلها Taira. تحقق من اتصالك وأعد المحاولة.</string>
+    <string name="nexus_key_use">استخدام %1$s</string>
+    <string name="nexus_key_scope">لكل مفتاح عنوان خاص به على %1$s. عند التبديل تبقى الأموال والسجل على العنوان القديم. عُد إلى المفتاح السابق لرؤيتها مجددًا.</string>
+    <string name="nexus_key_restore">عند استعادة هذه المحفظة، استخدم عبارة الاسترداد نفسها واختر نوع المفتاح نفسه على هذه الشبكة.</string>
+    <string name="nexus_key_ed">الخيار الافتراضي للاستخدام اليومي. توقيعات مدمجة ورموز QR و IrohaConnect. لا توجد حماية ما بعد الكم.</string>
+    <string name="nexus_key_secp">توقيعات ECDSA مدمجة للتطبيقات التي تتطلب هذا المنحنى. يدعم رموز QR. لا يدعم IrohaConnect ولا توجد حماية ما بعد الكم.</string>
+    <string name="nexus_key_ml65">توقيعات ما بعد الكم ببيانات أقل من ML-DSA-87. العناوين الطويلة تحد من دعم التطبيقات.</string>
+    <string name="nexus_key_ml87">فئة أمان ما بعد الكم أعلى من ML-DSA-65. أكبر التوقيعات وأطول العناوين.</string>
+    <string name="nexus_key_sizes">مفتاح عام بحجم %1$,d بايت · توقيع بحجم %2$,d بايت</string>
+    <string name="nexus_key_text_only">هذا العنوان أطول من أن يتسع له رمز QR واحد. انسخه كنص. يتطلب IrohaConnect المفتاح Ed25519.</string>
+    <string name="nexus_key_show_full">عرض العنوان كاملًا</string>
+    <string name="nexus_key_hide_full">تقصير العنوان</string>
+    <string name="nexus_key_pending">انتظر اكتمال التحويلات المعلقة على هذه الشبكة قبل تبديل المفتاح.</string>
+    <string name="nexus_key_legacy">لا يمكن لهذه المحفظة إعادة إنشاء العنوان الحالي من عبارة الاسترداد القياسية. للحفاظ على الوصول، يجب أن يبقى المفتاح كما هو.</string>
+    <string name="nexus_key_error">تعذر التحقق من العنوان الجديد. تحقق من المحفظة المحددة وأعد المحاولة.</string>
+    <string name="nexus_key_connect">يتطلب IrohaConnect المفتاح Ed25519. افتح هذه الشبكة في محفظتك وبدّل مفتاح التوقيع الخاص بها إلى Ed25519 للاتصال.</string>
+</resources>

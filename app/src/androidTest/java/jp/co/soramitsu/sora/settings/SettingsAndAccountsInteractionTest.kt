@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 @file:OptIn(androidx.compose.ui.unit.ExperimentalUnitApi::class)
 
 package jp.co.soramitsu.sora.settings
@@ -14,7 +13,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.mockk.*
@@ -34,7 +33,6 @@ import jp.co.soramitsu.feature_select_node_impl.presentation.select.SelectNodeVi
 import jp.co.soramitsu.feature_select_node_impl.presentation.select.model.*
 import jp.co.soramitsu.feature_select_node_impl.presentation.select.ui.SelectNodeScreen
 import jp.co.soramitsu.feature_select_node_impl.presentation.details.*
-import jp.co.soramitsu.feature_wallet_impl.presentation.contacts.*
 import jp.co.soramitsu.feature_wallet_impl.presentation.claim.*
 import jp.co.soramitsu.ui_core.component.input.InputTextState
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,21 +63,24 @@ class SettingsAndAccountsInteractionTest {
         if (custom) "wss://node.example.test" else "wss://ws.mof.sora.org", !custom, !custom)
 
     @Test fun profileRoutesEachVisibleDestinationIndependently() {
-        show { ProfileItems(profile(), { events += "accounts" }, { events += "markets" }, { events += "nodes" },
-            { events += "settings" }, { events += "login" }, { events += "referral" }, { events += "information" }, { events += "debug" }) }
-        for (label in listOf(R.string.settings_crypto_accounts, R.string.polkamarkt_title, R.string.settings_nodes,
+        show { ProfileItems(profile().copy(hashiBridgeVisible = true), { events += "accounts" }, { events += "markets" }, { events += "nodes" },
+            { events += "settings" }, { events += "login" }, { events += "referral" }, { events += "information" }, { events += "debug" },
+            onHashiBridgeClick = { events += "bridge" }) }
+        for (label in listOf(R.string.settings_crypto_accounts, R.string.polkamarkt_title, R.string.hashi_bridge_title, R.string.settings_nodes,
             R.string.settings_header_app, R.string.settings_login_title, R.string.settings_invite_title, R.string.settings_information_title)) {
             node(label).performScrollTo().performClick()
         }
-        compose.onNodeWithText("Debug Menu").performScrollTo().performClick()
-        compose.runOnIdle { assertEquals(listOf("accounts", "markets", "nodes", "settings", "login", "referral", "information", "debug"), events) }
+        compose.onNodeWithText(compose.activity.getString(R.string.settings_debug)).performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf("accounts", "markets", "bridge", "nodes", "settings", "login", "referral", "information", "debug"), events) }
     }
     @Test fun profileRemovesUnavailableOptionalDestinationsAndUpdatesNodeName() {
-        val state = mutableStateOf(profile())
+        val state = mutableStateOf(profile().copy(hashiBridgeVisible = true))
         show { ProfileItems(state.value, {}, {}, {}, {}, {}, {}, {}, {}) }
-        compose.runOnIdle { state.value = profile().copy(nodeName = "Offline node", nodeConnected = false, isDebugMenuAvailable = false, polkamarktVisible = false) }
+        node(R.string.hashi_bridge_title).assertExists()
+        compose.runOnIdle { state.value = profile().copy(nodeName = "Offline node", nodeConnected = false, isDebugMenuAvailable = false, polkamarktVisible = false, hashiBridgeVisible = false) }
         node(R.string.polkamarkt_title).assertDoesNotExist()
-        compose.onNodeWithText("Debug Menu").assertDoesNotExist()
+        node(R.string.hashi_bridge_title).assertDoesNotExist()
+        compose.onNodeWithText(compose.activity.getString(R.string.settings_debug)).assertDoesNotExist()
         compose.onNodeWithText("SORA mainnet").assertDoesNotExist()
         compose.onNodeWithText("Offline node").assertExists()
     }
@@ -98,18 +99,25 @@ class SettingsAndAccountsInteractionTest {
             "youtube", "instagram", "medium", "wiki", "telegram", "announcements", "email"), events) }
     }
     @Test fun appearanceForwardsSystemDarkAndLightChoices() {
-        show { AppSettingsScreen(true, false, false, false, { events += "system:$it" }, { events += "dark:$it" }, {}) }
+        show { AppSettingsScreen(true, false, false, false, { events += "system:$it" }, { events += "dark:$it" }, {}, true, {}) }
         node(R.string.neon_theme_dark).performClick()
         node(R.string.neon_theme_light).performClick()
         node(R.string.neon_theme_system).performClick()
         node(R.string.test_networks).assertDoesNotExist()
         compose.runOnIdle { assertEquals(listOf("dark:true", "dark:false", "system:true"), events) }
     }
-    @Test fun appearanceTogglesReducedEffectsAndTestNetworks() {
-        show { AppSettingsScreen(false, true, true, false, {}, {}, { events += "test:$it" }, false, { events += "effects:$it" }) }
-        compose.onNodeWithContentDescription(compose.activity.getString(R.string.appearance_reduce_effects)).assertIsOff().performClick()
+    @Test fun sendSoundCanBeSwitchedOffAndOnWithoutTestNetworks() {
+        val enabled = mutableStateOf(true)
+        show { AppSettingsScreen(true, false, false, false, {}, {}, {}, enabled.value, { enabled.value = it }) }
+        val sound = compose.onNodeWithContentDescription(compose.activity.getString(R.string.settings_send_sound))
+        sound.assertIsOn().performClick()
+        sound.assertIsOff().performClick()
+        sound.assertIsOn()
+    }
+    @Test fun appearanceTogglesTestNetworks() {
+        show { AppSettingsScreen(false, true, true, false, {}, {}, { events += "test:$it" }, true, {}) }
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.test_networks)).assertIsOff().performClick()
-        compose.runOnIdle { assertEquals(listOf("effects:true", "test:true"), events) }
+        compose.runOnIdle { assertEquals(listOf("test:true"), events) }
     }
     @Test fun loginSettingsRoutePinAndBiometryWithoutAuthenticating() {
         show { LoginSecurityScreen(true, false, { events += "pin" }, { events += "bio:$it" }) }
@@ -128,6 +136,7 @@ class SettingsAndAccountsInteractionTest {
         node(R.string.account_read_only_list_label).assertIsDisplayed()
         compose.onNodeWithText("Main wallet").performClick()
         compose.onNodeWithText("Read-only wallet").performClick()
+        compose.waitForIdle()
         verify(exactly = 1) { vm.onAccountClicked(addressA) }
         verify(exactly = 1) { vm.onAccountClicked(addressB) }
     }
@@ -135,6 +144,7 @@ class SettingsAndAccountsInteractionTest {
         val vm = mockk<AccountListViewModel>(relaxed = true)
         show(false) { AccountListScreen(accounts(), vm, rememberScrollState()) }
         compose.onNodeWithText("Main wallet").performTouchInput { longClick() }
+        compose.waitForIdle()
         verify(exactly = 1) { vm.onAccountLongClicked(addressA) }
         verify(exactly = 0) { vm.onAccountClicked(any()) }
     }
@@ -143,10 +153,12 @@ class SettingsAndAccountsInteractionTest {
         show(false) { AccountListScreen(accounts(), vm, rememberScrollState()) }
         compose.onAllNodesWithTag("jp.co.soramitsu.sora.develop:id/OpenAccountMenuItem")[1].performClick()
         node(R.string.export_account_options).performClick()
+        compose.waitForIdle()
         verify(exactly = 1) { vm.onAccountOptionsClicked(addressB) }
         node(R.string.export_account_options).assertDoesNotExist()
         compose.onAllNodesWithTag("jp.co.soramitsu.sora.develop:id/OpenAccountMenuItem")[0].performClick()
         node(R.string.export_select_account).performClick()
+        compose.waitForIdle()
         verify(exactly = 1) { vm.onAccountSelected(addressA) }
         node(R.string.export_select_account).assertDoesNotExist()
     }
@@ -154,6 +166,7 @@ class SettingsAndAccountsInteractionTest {
         val vm = mockk<AccountListViewModel>(relaxed = true)
         show(false) { AccountListScreen(accounts().copy(isActionMode = true), vm, rememberScrollState()) }
         compose.onNodeWithText("Read-only wallet").performClick()
+        compose.waitForIdle()
         verify(exactly = 1) { vm.onAccountSelected(addressB) }
         verify(exactly = 0) { vm.onAccountClicked(any()) }
     }
@@ -164,6 +177,7 @@ class SettingsAndAccountsInteractionTest {
         compose.onNodeWithText("Official node").performClick()
         compose.onNodeWithText("Private node").performClick()
         node(R.string.select_node_add_custom_node).performClick()
+        compose.waitForIdle()
         verify(exactly = 1) { vm.onNodeSelected(chainNode()) }
         verify(exactly = 1) { vm.onNodeSelected(chainNode(true)) }
         verify(exactly = 1) { vm.onAddCustomNode() }
@@ -173,9 +187,11 @@ class SettingsAndAccountsInteractionTest {
         every { vm.state } returns SelectNodeState(removeAlertState = RemoveNodeAlertState(chainNode(true)))
         show(false) { SelectNodeScreen(rememberScrollState(), vm) }
         node(R.string.common_cancel).performClick()
+        compose.waitForIdle()
         verify(exactly = 1) { vm.onRemoveNodeCanceled() }
         verify(exactly = 0) { vm.onRemoveNodeConfirmed() }
         node(R.string.common_remove).performClick()
+        compose.waitForIdle()
         verify(exactly = 1) { vm.onRemoveNodeConfirmed() }
     }
     @Test fun nodeSwitchExplainsTheChangeAndRequiresConfirmation() {
@@ -184,43 +200,31 @@ class SettingsAndAccountsInteractionTest {
         show(false) { SelectNodeScreen(rememberScrollState(), vm) }
         node(R.string.select_node_switch_alert_description).assertIsDisplayed()
         node(R.string.common_cancel).performClick()
+        compose.waitForIdle()
         verify(exactly = 1) { vm.onNodeSwitchCanceled() }
         verify(exactly = 0) { vm.onNodeSwitchConfirmed() }
         node(R.string.common_ok).performClick()
+        compose.waitForIdle()
         verify(exactly = 1) { vm.onNodeSwitchConfirmed() }
     }
     @Test fun nodeDetailsForwardEditedFieldsAndRespectSubmitValidation() {
         val vm = mockk<NodeDetailsViewModel>(relaxed = true)
         val state = MutableStateFlow(NodeDetailsState(InputTextState(label = "Node name"), InputTextState(label = "Node address")))
         every { vm.state } returns state
-        show { NodeDetailsScreen(vm) }
+        // NodeDetailsScreen owns its vertical scroll and needs a bounded viewport.
+        show(scroll = false) { NodeDetailsScreen(vm) }
         node(R.string.select_node_add_custom_node).assertIsNotEnabled()
         compose.onAllNodes(hasSetTextAction())[0].performTextReplacement("Private node")
         compose.onAllNodes(hasSetTextAction())[1].performTextReplacement("wss://node.example.test")
+        compose.waitForIdle()
         verify { vm.onNameChanged(match { it.text == "Private node" }) }
         verify { vm.onAddressChanged(match { it.text == "wss://node.example.test" }) }
         compose.runOnIdle { state.value = state.value.copy(submitButtonEnabled = true) }
-        node(R.string.select_node_add_custom_node).performClick()
-        node(R.string.select_node_how_to_run_node).performClick()
+        node(R.string.select_node_add_custom_node).performScrollTo().assertIsDisplayed().performClick()
+        node(R.string.select_node_how_to_run_node).performScrollTo().assertIsDisplayed().performClick()
+        compose.waitForIdle()
         verify(exactly = 1) { vm.onSubmit() }
         verify(exactly = 1) { vm.onHowToRunNode() }
-    }
-    @Test fun contactsForwardTheExactChosenAddressAndEditedSearch() {
-        val edits = mutableListOf<String>()
-        show(false) { ContactsScreen(InputTextState(label = "Find an address"), { edits += it.text }, R.string.address_not_found_1,
-            listOf(ContactsListItem(addressA, ColorDrawable(Color.RED)), ContactsListItem(addressB, ColorDrawable(Color.BLUE))),
-            isMyAddress = false, onScanClick = {}, onCloseSearchClick = {}, onAccountClick = { events += it }) }
-        compose.onNode(hasSetTextAction()).performTextReplacement("Alice")
-        compose.onNodeWithTag("jp.co.soramitsu.sora.develop:id/SearchItemN1").performClick()
-        compose.runOnIdle { assertEquals(listOf("Alice"), edits); assertEquals(listOf(addressB), events) }
-    }
-    @Test fun contactsExplainWhenTheRecipientIsTheCurrentWallet() {
-        val same = mutableStateOf(true)
-        show(false) { ContactsScreen(InputTextState(), {}, R.string.address_not_found_1, emptyList(),
-            isMyAddress = same.value, onScanClick = {}, onCloseSearchClick = {}, onAccountClick = {}) }
-        node(R.string.invoice_scan_error_match).assertExists()
-        compose.runOnIdle { same.value = false }
-        node(R.string.invoice_scan_error_match).assertDoesNotExist()
     }
     @Test fun legacyClaimRequiresExplicitConfirmationAndWritableWallet() {
         show { ClaimScreen(ClaimState(false), { events += "claim" }, {}) }

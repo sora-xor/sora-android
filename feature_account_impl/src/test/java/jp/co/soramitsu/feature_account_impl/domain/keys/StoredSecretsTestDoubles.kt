@@ -3,7 +3,9 @@ package jp.co.soramitsu.feature_account_impl.domain.keys
 import java.security.MessageDigest
 import jp.co.soramitsu.common.data.WalletPreferenceIntegrity
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialField
+import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialInspection
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsDatasource
+import jp.co.soramitsu.feature_account_api.domain.interfaces.SigningKeyRead
 import jp.co.soramitsu.feature_account_api.domain.interfaces.StoredCredential
 import jp.co.soramitsu.xsubstrate.encrypt.keypair.substrate.Sr25519Keypair
 
@@ -68,7 +70,7 @@ fun realSr25519Keypair(seed: ByteArray): Sr25519Keypair {
  * rules that matter to the repository (add-only writes, unreadable values, the one replacing
  * write of the confirmed repair). Every write is recorded.
  */
-class FakeCredentialsDatasource : CredentialsDatasource {
+class FakeCredentialsDatasource : CredentialsDatasource, CredentialInspection {
     val values = linkedMapOf<String, String>()
     val unreadable = mutableSetOf<String>()
     val watchOnly = mutableSetOf<String>()
@@ -109,6 +111,11 @@ class FakeCredentialsDatasource : CredentialsDatasource {
         return values[key].orEmpty()
     }
 
+    override suspend fun inspection(): CredentialInspection = FakeCredentialsDatasource().also {
+        it.values.putAll(values)
+        it.unreadable.addAll(unreadable)
+    }
+
     override suspend fun getAddress(): String = legacyAddress
 
     override suspend fun saveKeys(keyPair: Sr25519Keypair, suffixAddress: String) =
@@ -120,6 +127,15 @@ class FakeCredentialsDatasource : CredentialsDatasource {
         val nonce = read(CredentialField.KEY_NONCE, suffixAddress).hexToBytes()
         return if (private.isEmpty() || public.isEmpty()) null else Sr25519Keypair(private, public, nonce)
     }
+
+    override suspend fun readSigningKey(address: String): SigningKeyRead? {
+        retrieveKeys(address)?.let { return SigningKeyRead(it, fromLegacy = false) }
+        if (address.isEmpty()) return null
+        return retrieveKeys("")?.let { SigningKeyRead(it, fromLegacy = true) }
+    }
+
+    override suspend fun readStoredCredentials(address: String) =
+        CredentialField.entries.associateWith { readStoredCredential(it, address) }
 
     override suspend fun saveMnemonic(mnemonic: String, suffixAddress: String) =
         error("saveMnemonic overwrites: never called")

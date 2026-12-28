@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="stats_volume">נפח מסחר</string>
+    <string name="stats_volume_day">נפח מסחר (24 ש׳)</string>
+    <string name="stats_day_range">טווח 24 שעות</string>
+    <string name="stats_network_title">רשת SORA</string>
+    <string name="stats_last_30_days">30 הימים האחרונים</string>
+    <string name="stats_transactions">עסקאות</string>
+    <string name="stats_transactions_day">עסקאות (24 ש׳)</string>
+    <string name="stats_network_fees">עמלות רשת</string>
+    <string name="stats_liquidity">נזילות</string>
+    <string name="stats_lowest">הנמוך ביותר</string>
+    <string name="stats_highest">הגבוה ביותר</string>
+    <string name="stats_value_note">הטוקנים שלך כעת, במחירי עבר</string>
+</resources>

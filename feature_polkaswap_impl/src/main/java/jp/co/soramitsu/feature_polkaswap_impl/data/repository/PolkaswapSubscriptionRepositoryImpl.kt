@@ -27,7 +27,8 @@ import jp.co.soramitsu.androidfoundation.format.safeCast
 import jp.co.soramitsu.common.data.network.dto.SwapFeeDto
 import jp.co.soramitsu.common.domain.Market
 import jp.co.soramitsu.common.domain.Token
-import jp.co.soramitsu.common.logger.FirebaseWrapper
+import jp.co.soramitsu.common.domain.WhitelistTokensManager
+import jp.co.soramitsu.common.logger.WalletDiagnostics
 import jp.co.soramitsu.common.util.mapBalance
 import jp.co.soramitsu.common_wallet.domain.model.LiquidityData
 import jp.co.soramitsu.common_wallet.domain.model.WithDesired
@@ -46,12 +47,15 @@ import jp.co.soramitsu.sora.substrate.runtime.RuntimeManager
 import jp.co.soramitsu.sora.substrate.runtime.Storage
 import jp.co.soramitsu.sora.substrate.runtime.assetIdFromKey
 import jp.co.soramitsu.sora.substrate.runtime.mapToToken
-import jp.co.soramitsu.sora.substrate.runtime.poolTBCReserves
+import jp.co.soramitsu.sora.substrate.runtime.poolPropertiesKey
+import jp.co.soramitsu.sora.substrate.runtime.poolTotalIssuanceKey
 import jp.co.soramitsu.sora.substrate.runtime.reservesKey
 import jp.co.soramitsu.sora.substrate.runtime.reservesKeyToken
 import jp.co.soramitsu.sora.substrate.runtime.takeInt32
+import jp.co.soramitsu.sora.substrate.substrate.PoolPropertiesResponse
 import jp.co.soramitsu.sora.substrate.substrate.SubstrateApi
 import jp.co.soramitsu.sora.substrate.substrate.SubstrateCalls
+import jp.co.soramitsu.sora.substrate.substrate.TotalIssuance
 import jp.co.soramitsu.xcrypto.util.fromHex
 import jp.co.soramitsu.xcrypto.util.toHexString
 import jp.co.soramitsu.xsubstrate.runtime.definitions.types.composite.Struct
@@ -67,6 +71,9 @@ import jp.co.soramitsu.xsubstrate.wsrpc.mappers.pojo
 import jp.co.soramitsu.xsubstrate.wsrpc.mappers.pojoList
 import jp.co.soramitsu.xsubstrate.wsrpc.request.runtime.RuntimeRequest
 import jp.co.soramitsu.xsubstrate.wsrpc.request.runtime.storage.GetStorageRequest
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
@@ -84,6 +91,7 @@ class PolkaswapSubscriptionRepositoryImpl @Inject constructor(
     private val blockExplorerManager: BlockExplorerManager,
     private val runtimeManager: RuntimeManager,
     private val socketService: SocketService,
+    private val whitelistTokensManager: WhitelistTokensManager,
 ) : PolkaswapSubscriptionRepository,
     PolkaswapBasicRepositoryImpl(db, blockExplorerManager) {
 
@@ -116,12 +124,12 @@ class PolkaswapSubscriptionRepositoryImpl @Inject constructor(
                 }
             }
         }
-            .onFailure(FirebaseWrapper::recordException)
+            .onFailure(WalletDiagnostics::recordException)
             .getOrThrow()
     }
 
-    override suspend fun updateAccountPools(address: String) {
-        blockExplorerManager.updatePoolsSbApy()
+    /** The base token of every DEX of the chain, read anew. A failed read leaves the stored ones. */
+    private suspend fun storePoolBaseTokens() {
         val baseTokens = getPoolBaseTokens()
         db.withTransaction {
             db.poolDao().clearPoolBaseTokens()
@@ -134,6 +142,11 @@ class PolkaswapSubscriptionRepositoryImpl @Inject constructor(
                 }
             )
         }
+    }
+
+    override suspend fun updateAccountPools(address: String) {
+        blockExplorerManager.updatePoolsSbApy()
+        storePoolBaseTokens()
         // pools
         val pools = mutableListOf<UserPoolJoinedLocal>()
         val tokensIds = wsConnection.getUserPoolsTokenIds(address)
@@ -148,8 +161,12 @@ class PolkaswapSubscriptionRepositoryImpl @Inject constructor(
 
             wsConnection.getUserPoolsData(address, pair.first, pair.second)
                 .forEach { poolDataDto ->
-                    if (db.assetDao().getWhitelistOfToken(poolDataDto.assetId).isNullOrEmpty()
-                            .not()
+                    if (
+                        ownedPoolKept(
+                            whitelistName = db.assetDao().getWhitelistOfToken(poolDataDto.assetId),
+                            tokenId = poolDataDto.assetId,
+                            blacklist = whitelistTokensManager.blacklistIds,
+                        )
                     ) {
                         db.assetDao().getPrecisionOfToken(poolDataDto.assetId)
                             ?.let { tokenPrecision ->
@@ -243,22 +260,25 @@ class PolkaswapSubscriptionRepositoryImpl @Inject constructor(
     }
 
     override suspend fun getSwapQuote(
-        tokenId1: String,
-        tokenId2: String,
+        tokenFrom: Token,
+        tokenTo: Token,
         amount: BigDecimal,
         swapVariant: WithDesired,
         markets: List<Market>,
-        feeToken: Token,
         dexId: Int,
     ): SwapQuote? {
+        // The RPC accepts the fixed side in atomic units and returns the other side.
+        val fixed = if (swapVariant == WithDesired.INPUT) tokenFrom else tokenTo
+        val quoted = if (swapVariant == WithDesired.INPUT) tokenTo else tokenFrom
+        if (amount.signum() <= 0 || amount.stripTrailingZeros().scale() > fixed.precision) return null
         val response = socketService.executeAsyncMapped(
             request = RuntimeRequest(
                 "liquidityProxy_quote",
                 listOf(
                     dexId,
-                    tokenId1,
-                    tokenId2,
-                    mapBalance(amount, feeToken.precision).toString(),
+                    tokenFrom.id,
+                    tokenTo.id,
+                    mapBalance(amount, fixed.precision).toString(),
                     swapVariant.backString,
                     marketMapper.mapMarketsToStrings(markets),
                     marketMapper.mapMarketsToFilter(markets),
@@ -268,58 +288,78 @@ class PolkaswapSubscriptionRepositoryImpl @Inject constructor(
         ).result
         return response?.let {
             SwapQuote(
-                mapBalance(it.amount, feeToken.precision),
+                mapBalance(it.amount, quoted.precision),
                 it.route,
             )
         }
     }
 
+    /**
+     * Every listed pool of the chain, as one snapshot of its reserves. The reads are batched: the chain
+     * has more than 400 pools, and three reads for each, one after the other, took minutes on a first
+     * launch. Nothing stored changes unless the whole read succeeded.
+     */
     override suspend fun updateBasicPools() {
-        val storage = runtimeManager.getRuntimeSnapshot().metadata
-            .module(Pallete.POOL_XYK.palletName)
-            .storage(Storage.RESERVES.storageName)
-        val list = mutableListOf<BasicPoolLocal>()
-        db.poolDao().getPoolBaseTokens().forEach { token ->
-            val key = runtimeManager.getRuntimeSnapshot().reservesKeyToken(token.base.tokenId)
-            substrateCalls.getStateKeys(key).forEach pool@{ storageKey ->
-                val targetToken = storageKey.assetIdFromKey()
-                val whitelisted =
-                    db.assetDao().getWhitelistOfToken(targetToken).isNullOrEmpty().not()
-                if (whitelisted) {
-                    val targetPrecision = db.assetDao().getPrecisionOfToken(targetToken)
-                        ?: return@pool
-                    substrateCalls.getStorageHex(storageKey)?.let { storageHex ->
-                        storage.type.value
-                            ?.fromHex(runtimeManager.getRuntimeSnapshot(), storageHex)
-                            ?.safeCast<List<BigInteger>>()?.let { reserves ->
-                                val reserveAccount = wsConnection.getPoolReserveAccount(
-                                    token.base.tokenId,
-                                    targetToken.fromHex()
-                                )
-                                val total = reserveAccount?.let { wsConnection.getPoolTotalIssuances(it) }?.let {
-                                    mapBalance(it, token.token.precision)
-                                }
-                                list.add(
-                                    BasicPoolLocal(
-                                        token.base.tokenId,
-                                        targetToken,
-                                        mapBalance(reserves[0], token.token.precision),
-                                        mapBalance(reserves[1], targetPrecision),
-                                        total ?: BigDecimal.ZERO,
-                                        reserveAccount?.let { runtimeManager.toSoraAddress(it) } ?: "",
-                                    )
-                                )
-                            }
-                    }
+        val runtime = runtimeManager.getRuntimeSnapshot()
+        // Without the DEXes no pool can be asked for, and an empty list would say that there are none.
+        if (db.poolDao().getPoolBaseTokens().isEmpty()) storePoolBaseTokens()
+        val listed = db.poolDao().getPoolBaseTokens().flatMap { base ->
+            substrateCalls.getStateKeys(runtime.reservesKeyToken(base.base.tokenId)).mapNotNull { reservesKey ->
+                val target = reservesKey.assetIdFromKey()
+                if (db.assetDao().getWhitelistOfToken(target).isNullOrEmpty()) return@mapNotNull null
+                db.assetDao().getPrecisionOfToken(target)?.let { precision ->
+                    ListedPool(reservesKey, base.base.tokenId, base.token.precision, target, precision)
                 }
             }
         }
-        val minus = db.poolDao().getBasicPools().filter { db ->
-            list.find { it.tokenIdBase == db.tokenIdBase && it.tokenIdTarget == db.tokenIdTarget } == null
+        val (reserves, properties) = coroutineScope {
+            listOf(
+                listed.map { it.reservesKey },
+                listed.map { runtime.poolPropertiesKey(it.base, it.target.fromHex()) },
+            ).map { keys -> async { substrateCalls.getStorageValues(keys) } }.awaitAll()
         }
-        db.poolDao().deleteBasicPools(minus)
-        db.poolDao().insertBasicPools(list)
+        val accounts = properties.map { hex ->
+            hex?.let { PoolPropertiesResponse.read(it.fromHex())[PoolPropertiesResponse.first] }
+        }
+        val known = accounts.filterNotNull()
+        val issuances = known.map(ByteArray::toHexString)
+            .zip(substrateCalls.getStorageValues(known.map(runtime::poolTotalIssuanceKey))).toMap()
+        val reservesType = runtime.metadata.module(Pallete.POOL_XYK.palletName)
+            .storage(Storage.RESERVES.storageName).type.value
+        val list = listed.mapIndexedNotNull { index, pool ->
+            val (base, target) = reserves[index]
+                ?.let { reservesType?.fromHex(runtime, it) }
+                ?.safeCast<List<BigInteger>>() ?: return@mapIndexedNotNull null
+            val account = accounts[index]
+            val issuance = account?.let { issuances[it.toHexString()] }
+                ?.let { TotalIssuance.read(it.fromHex())[TotalIssuance.totalIssuance] }
+            BasicPoolLocal(
+                pool.base,
+                pool.target,
+                mapBalance(base, pool.basePrecision),
+                mapBalance(target, pool.targetPrecision),
+                issuance?.let { mapBalance(it, pool.basePrecision) } ?: BigDecimal.ZERO,
+                account?.let { runtimeManager.toSoraAddress(it) } ?: "",
+            )
+        }
+        // A pool an account has liquidity in is kept, listed or not: its row holds the account's. In one
+        // transaction, because the account's pools are stored at the same time on a first launch.
+        db.withTransaction {
+            val kept = (list + db.poolDao().getOwnedBasicPools()).mapTo(HashSet()) { it.tokenIdBase to it.tokenIdTarget }
+            db.poolDao().deleteBasicPools(
+                db.poolDao().getBasicPools().filterNot { (it.tokenIdBase to it.tokenIdTarget) in kept }
+            )
+            db.poolDao().insertBasicPools(list)
+        }
     }
+
+    private class ListedPool(
+        val reservesKey: String,
+        val base: String,
+        val basePrecision: Int,
+        val target: String,
+        val targetPrecision: Int,
+    )
 
     override fun subscribeToBasicPools(): Flow<String> = flow {
         val flows = db.poolDao().getPoolBaseTokens().map { token ->
@@ -425,10 +465,7 @@ class PolkaswapSubscriptionRepositoryImpl @Inject constructor(
             runtimeManager.getRuntimeSnapshot().reservesKey(baseTokenId, tokenId)
         val reservesFlow = substrateCalls.observeStorage(reservesKey)
 
-        val totalIssuanceKey =
-            runtimeManager.getRuntimeSnapshot().metadata.module(Pallete.POOL_XYK.palletName)
-                .storage(Storage.TOTAL_ISSUANCES.storageName)
-                .storageKey(runtimeManager.getRuntimeSnapshot(), reservesAccount)
+        val totalIssuanceKey = runtimeManager.getRuntimeSnapshot().poolTotalIssuanceKey(reservesAccount)
         val totalIssuanceFlow = substrateCalls.observeStorage(totalIssuanceKey)
 
         val resultFlow = reservesFlow
@@ -437,24 +474,6 @@ class PolkaswapSubscriptionRepositoryImpl @Inject constructor(
             }
 
         emitAll(resultFlow)
-    }
-
-    override fun observePoolXYKReserves(
-        baseTokenId: String,
-        tokenId: String
-    ): Flow<String> = flow {
-        val key = runtimeManager.getRuntimeSnapshot()
-            .reservesKey(
-                baseTokenId = baseTokenId,
-                tokenId = tokenId.fromHex()
-            )
-        emitAll(substrateCalls.observeStorage(key))
-    }
-
-    override fun observePoolTBCReserves(tokenId: String): Flow<String> = flow {
-        val key =
-            runtimeManager.getRuntimeSnapshot().poolTBCReserves(tokenId.fromHex())
-        emitAll(substrateCalls.observeStorage(key))
     }
 
     override suspend fun isSwapAvailable(tokenId1: String, tokenId2: String, dexId: Int): Boolean {
@@ -494,17 +513,9 @@ class PolkaswapSubscriptionRepositoryImpl @Inject constructor(
             if (pool != null) {
                 true
             } else {
-                runCatching {
-                    val reserveAccount = wsConnection.getPoolReserveAccount(
-                        baseTokenId,
-                        tokenId.fromHex()
-                    )
-                    reserveAccount != null
-                }
-                    .getOrElse {
-                        if (it is kotlinx.coroutines.CancellationException) throw it
-                        false
-                    }
+                // A read that failed is not a pair without a pool: that answer would put the
+                // creation of a pool that exists into the deposit, which then fails for its fee.
+                wsConnection.getPoolReserveAccount(baseTokenId, tokenId.fromHex()) != null
             }
         }
     }
@@ -526,3 +537,11 @@ class PolkaswapSubscriptionRepositoryImpl @Inject constructor(
             ?: wsConnection.getPoolReserveAccount(baseToken, targetToken.fromHex())
     }
 }
+
+/**
+ * Whether the account's own liquidity in a pair with [tokenId] is kept on the phone: a token on
+ * Polkaswap's whitelist, and also one its blacklist hides, so liquidity the wallet already owns
+ * stays listed and can be removed. A token on neither list is left out as before.
+ */
+internal fun ownedPoolKept(whitelistName: String?, tokenId: String, blacklist: Set<String>): Boolean =
+    !whitelistName.isNullOrEmpty() || tokenId in blacklist

@@ -54,6 +54,7 @@ android {
 
     // The wallet-upgrade device tests build released Room databases from the exported schemas.
     sourceSets {
+        getByName("test").kotlin.directories.add(rootProject.file("common/src/foundationRule/java").absolutePath)
         getByName("androidTest").assets.directories.add(file("../core_db/schemas").absolutePath)
         // Key vectors of the released native sr25519 library (generated, see
         // scripts/historical-sr25519-vectors): one copy for the JVM and the device tests.
@@ -79,9 +80,8 @@ dependencies {
     implementation(project(":core_db"))
     implementation(project(":sorasubstrate"))
 
-    implementation(libs.xcryptoDep)
-    implementation(libs.xsubstrateDep)
-    implementation(libs.soramitsu.android.foundation)
+    implementation(project(":xcrypto"))
+    implementation(project(":xsubstrate"))
 
     implementation(libs.daggerDep)
     ksp(libs.hiltCompilerDep)
@@ -94,6 +94,7 @@ dependencies {
     implementation(libs.viewmodelKtxDep)
 
     testImplementation(libs.coroutineTestDep)
+    testImplementation(libs.datastoreDep)
     testImplementation(libs.junitDep)
     testImplementation(libs.mockkDep)
     testImplementation(libs.mockitoKotlinDep)

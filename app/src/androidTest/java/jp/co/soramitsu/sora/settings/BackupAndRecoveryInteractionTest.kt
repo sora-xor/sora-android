@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package jp.co.soramitsu.sora.settings
 
 import android.graphics.Color
@@ -10,7 +9,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import jp.co.soramitsu.common.R
@@ -45,8 +44,13 @@ class BackupAndRecoveryInteractionTest {
         BackupScreen(state.value, { events += "primary" }, if (google) ({ events += "google" }) else null, { events += "json" })
     }
     private fun details() = AccountDetailsScreenState(InputTextState(TextFieldValue("My wallet"), label = "Account name"), true, false, false, "exact-account-address")
-    private fun showDetails(state: State<AccountDetailsScreenState>) = show {
-        AccountDetailsScreenBasic(state.value, { events += "name:${it.text}" }, { events += "phrase" }, { events += "seed" }, { events += "json" },
+    private fun showDetails(state: MutableState<AccountDetailsScreenState>) = show {
+        AccountDetailsScreenBasic(state.value, { value ->
+            // Feed the edit back to the controlled field just as AccountDetailsViewModel does.
+            val previous = state.value.accountNameState
+            state.value = state.value.copy(accountNameState = previous.copy(value = value))
+            if (previous.value.text != value.text) events += "name:${value.text}"
+        }, { events += "phrase" }, { events += "seed" }, { events += "json" },
             { events += "google" }, { events += "remove" }, { events += "address" }, { events += "restore-phrase" }, { events += "restore-google" },
             { events += "saved-backup" }, { events += "restore-other" })
     }
@@ -119,6 +123,7 @@ class BackupAndRecoveryInteractionTest {
         showDetails(mutableStateOf(details()))
         compose.onNode(hasSetTextAction()).performTextReplacement("My second wallet")
         compose.onNode(hasSetTextAction()).performImeAction()
+        compose.onNode(hasSetTextAction()).assertTextContains("My second wallet")
         compose.runOnIdle { assertEquals(listOf("name:My second wallet"), events) }
     }
     @Test fun unavailableMnemonicAndCloudBackupRemoveTheirActions() {

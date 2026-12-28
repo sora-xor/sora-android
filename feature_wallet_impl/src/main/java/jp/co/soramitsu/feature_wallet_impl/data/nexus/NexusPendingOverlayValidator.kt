@@ -1,6 +1,5 @@
 package jp.co.soramitsu.feature_wallet_impl.data.nexus
 
-import java.math.BigDecimal
 import jp.co.soramitsu.common.nexus.IrohaAddressCodec
 import jp.co.soramitsu.common.nexus.NexusAssetDefinitionIdentity
 import jp.co.soramitsu.common.nexus.NexusQuantityContract
@@ -39,6 +38,17 @@ internal object NexusPendingOverlayValidator {
         expectedChainId: String,
         discriminant: Int,
     ) {
+        validate(transaction, expectedWalletId, expectedNetworkId, expectedChainId, discriminant, null)
+    }
+
+    private fun validate(
+        transaction: PendingNetworkTransactionLocal,
+        expectedWalletId: String,
+        expectedNetworkId: String,
+        expectedChainId: String,
+        discriminant: Int,
+        validatedRecipients: MutableMap<String, String>?,
+    ): String {
         check(
             transaction.walletId == expectedWalletId &&
                 transaction.networkId == expectedNetworkId
@@ -57,11 +67,13 @@ internal object NexusPendingOverlayValidator {
         check(hash != null && NexusTransactionHash.normalized(hash) == hash) {
             "NEXUS_PENDING_HASH_INVALID"
         }
-        check(
-            IrohaAddressCodec.parse(transaction.recipient, discriminant).address ==
-                transaction.recipient
-        ) { "NEXUS_PENDING_RECIPIENT_INVALID" }
-        check(canonicalPositiveQuantity(transaction.amount) == transaction.amount) {
+        val address = transaction.recipient
+        val recipients = validatedRecipients?.takeIf { address.length <= IrohaAddressCodec.MAX_ADDRESS_CHARACTERS }
+        val recipient = recipients?.get(address) ?: IrohaAddressCodec.requireCanonicalAddress(address, discriminant).also {
+            recipients?.put(address, it)
+        }
+        val amount = transaction.amount
+        check(amount != "0" && NexusQuantityContract.canonicalWireQuantityOrNull(amount) == amount) {
             "NEXUS_PENDING_AMOUNT_INVALID"
         }
         check(
@@ -75,6 +87,7 @@ internal object NexusPendingOverlayValidator {
             transaction.createdAt > 0 &&
                 transaction.updatedAt >= transaction.createdAt
         ) { "NEXUS_PENDING_TIMESTAMP_INVALID" }
+        return recipient
     }
 
     /**
@@ -88,23 +101,27 @@ internal object NexusPendingOverlayValidator {
         expectedChainId: String,
         discriminant: Int,
     ): Projection = try {
+        // Every row in this batch is checked against the same discriminant.
+        val recipients = if (transactions.size > 1) HashMap<String, String>() else null
         Projection.Valid(
             transactions.map { transaction ->
-                requireValid(
+                val recipient = validate(
                     transaction = transaction,
                     expectedWalletId = expectedWalletId,
                     expectedNetworkId = expectedNetworkId,
                     expectedChainId = expectedChainId,
                     discriminant = discriminant,
+                    validatedRecipients = recipients,
                 )
                 NexusPendingTransaction(
                     localId = transaction.localId,
                     transactionHash = transaction.transactionHash,
                     assetDefinitionId = transaction.assetId,
                     amount = transaction.amount,
-                    recipient = transaction.recipient,
+                    recipient = recipient,
                     state = transaction.state,
                     submissionIsAmbiguous = transaction.submissionIsAmbiguous,
+                    createdAtMillis = transaction.createdAt,
                 )
             }
         )
@@ -112,16 +129,6 @@ internal object NexusPendingOverlayValidator {
         Projection.RecoveryRequired
     } catch (_: IllegalStateException) {
         Projection.RecoveryRequired
-    }
-
-    private fun canonicalPositiveQuantity(value: String): String {
-        check(NexusQuantityContract.isWireQuantity(value)) {
-            "NEXUS_PENDING_AMOUNT_INVALID"
-        }
-        val decimal = runCatching { BigDecimal(value) }
-            .getOrElse { throw IllegalArgumentException("NEXUS_PENDING_AMOUNT_INVALID") }
-        check(decimal.signum() > 0) { "NEXUS_PENDING_AMOUNT_INVALID" }
-        return decimal.stripTrailingZeros().toPlainString()
     }
 }
 
@@ -150,6 +157,7 @@ internal object NexusPendingJournalPresentationContract {
         maximumTransactions: Int,
     ): Boolean {
         require(maximumTransactions > 0)
+        if (transactions.isEmpty()) return false
         if (transactions.size > maximumTransactions) return true
         val accountRoutes = networkAccounts.mapTo(mutableSetOf()) {
             it.walletId to it.networkId

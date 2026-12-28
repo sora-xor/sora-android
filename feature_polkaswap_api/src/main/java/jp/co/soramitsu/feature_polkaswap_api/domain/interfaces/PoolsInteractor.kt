@@ -54,8 +54,6 @@ interface PoolsInteractor : PolkaswapInteractor {
         assetId: String
     ): Flow<LiquidityData?>
 
-    fun subscribePoolsChanges(): Flow<String>
-
     fun subscribePoolsChangesOfAccount(address: String): Flow<String>
 
     suspend fun updatePools()
@@ -107,6 +105,9 @@ interface PoolsInteractor : PolkaswapInteractor {
         markerAssetDesired: BigDecimal,
         firstAmountMin: BigDecimal,
         secondAmountMin: BigDecimal,
+        /** The amounts the review showed. Activity lists these, not the least the pool may pay. */
+        firstAmount: BigDecimal,
+        secondAmount: BigDecimal,
         networkFee: BigDecimal,
         /** True only after the user confirmed sending the same action again while one is waiting. */
         confirmedDuplicate: Boolean = false,

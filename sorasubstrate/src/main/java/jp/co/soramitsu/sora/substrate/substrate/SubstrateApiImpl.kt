@@ -22,7 +22,7 @@ package jp.co.soramitsu.sora.substrate.substrate
 import java.math.BigInteger
 import javax.inject.Inject
 import jp.co.soramitsu.common.data.network.dto.PoolDataDto
-import jp.co.soramitsu.common.logger.FirebaseWrapper
+import jp.co.soramitsu.common.logger.WalletDiagnostics
 import jp.co.soramitsu.sora.substrate.request.IsPairEnabledRequest
 import jp.co.soramitsu.sora.substrate.request.StateKeys
 import jp.co.soramitsu.sora.substrate.runtime.Pallete
@@ -31,7 +31,8 @@ import jp.co.soramitsu.sora.substrate.runtime.Storage
 import jp.co.soramitsu.sora.substrate.runtime.accountPoolsKey
 import jp.co.soramitsu.sora.substrate.runtime.assetIdFromKey
 import jp.co.soramitsu.sora.substrate.runtime.getTokenId
-import jp.co.soramitsu.sora.substrate.runtime.mapCodeToken
+import jp.co.soramitsu.sora.substrate.runtime.poolPropertiesKey
+import jp.co.soramitsu.sora.substrate.runtime.poolTotalIssuanceKey
 import jp.co.soramitsu.sora.substrate.runtime.reservesKey
 import jp.co.soramitsu.xcrypto.util.fromHex
 import jp.co.soramitsu.xcrypto.util.toHexString
@@ -63,7 +64,7 @@ class SubstrateApiImpl @Inject constructor(
                 mapper = pojoList<String>().nonNull()
             )
         }.onFailure(
-            FirebaseWrapper::recordException
+            WalletDiagnostics::recordException
         ).getOrThrow()
     }
 
@@ -95,7 +96,7 @@ class SubstrateApiImpl @Inject constructor(
                     }
             }
         }.onFailure(
-            FirebaseWrapper::recordException
+            WalletDiagnostics::recordException
         ).getOrThrow()
     }
 
@@ -154,13 +155,7 @@ class SubstrateApiImpl @Inject constructor(
         baseTokenId: String,
         tokenId: ByteArray
     ): ByteArray? {
-        val storageKey =
-            runtimeManager.getRuntimeSnapshot().metadata.module(Pallete.POOL_XYK.palletName)
-                .storage(Storage.PROPERTIES.storageName).storageKey(
-                    runtimeManager.getRuntimeSnapshot(),
-                    baseTokenId.mapCodeToken(),
-                    tokenId.mapCodeToken(),
-                )
+        val storageKey = runtimeManager.getRuntimeSnapshot().poolPropertiesKey(baseTokenId, tokenId)
         return socketService.executeAsyncMapped(
             request = GetStorageRequest(listOf(storageKey)),
             mapper = scale(PoolPropertiesResponse),
@@ -199,10 +194,7 @@ class SubstrateApiImpl @Inject constructor(
     override suspend fun getPoolTotalIssuances(
         reservesAccountId: ByteArray,
     ): BigInteger? {
-        val storageKey =
-            runtimeManager.getRuntimeSnapshot().metadata.module(Pallete.POOL_XYK.palletName)
-                .storage(Storage.TOTAL_ISSUANCES.storageName)
-                .storageKey(runtimeManager.getRuntimeSnapshot(), reservesAccountId)
+        val storageKey = runtimeManager.getRuntimeSnapshot().poolTotalIssuanceKey(reservesAccountId)
         return socketService.executeAsyncMapped(
             request = GetStorageRequest(listOf(storageKey)),
             mapper = scale(TotalIssuance),
@@ -235,7 +227,7 @@ class SubstrateApiImpl @Inject constructor(
                     } ?: BigInteger.ZERO
                 }
         }.getOrElse {
-            FirebaseWrapper.recordException(it)
+            WalletDiagnostics.recordException(it)
             throw it
         }
     }

@@ -139,12 +139,16 @@ object StoredSecretHex {
     /** Both values decode to the same bytes (prefix and letter case ignored). */
     fun sameBytes(left: String, right: String): Boolean {
         val first = decodeOrNull(left) ?: return false
-        val second = decodeOrNull(right)
+        var second: ByteArray? = null
         return try {
+            second = decodeOrNull(right)
             second != null && MessageDigest.isEqual(first, second)
         } finally {
-            first.fill(0)
-            second?.fill(0)
+            try {
+                first.fill(0)
+            } finally {
+                second?.fill(0)
+            }
         }
     }
 
@@ -158,10 +162,14 @@ object StoredSecretHex {
         val full = phrase.fullSeed()
         return try {
             val matches = when (storedSeed.size) {
-                RecoveryPhrase.MINI_SEED_BYTES -> MessageDigest.isEqual(
-                    storedSeed,
-                    full.copyOfRange(0, RecoveryPhrase.MINI_SEED_BYTES),
-                )
+                RecoveryPhrase.MINI_SEED_BYTES -> {
+                    val comparison = full.copyOfRange(0, RecoveryPhrase.MINI_SEED_BYTES)
+                    try {
+                        MessageDigest.isEqual(storedSeed, comparison)
+                    } finally {
+                        comparison.fill(0)
+                    }
+                }
                 RecoveryPhrase.FULL_SEED_BYTES -> MessageDigest.isEqual(storedSeed, full)
                 else -> false
             }

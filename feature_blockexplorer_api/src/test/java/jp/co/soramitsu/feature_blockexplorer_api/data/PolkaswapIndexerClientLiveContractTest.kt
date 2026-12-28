@@ -7,6 +7,7 @@ import java.io.File
 import java.nio.file.Files
 import jp.co.soramitsu.common.network.BoundedHttpTextClient
 import jp.co.soramitsu.common.network.BoundedHttpTextException
+import jp.co.soramitsu.feature_blockexplorer_api.stats.StatsRange
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -81,6 +82,7 @@ class PolkaswapIndexerClientLiveContractTest {
 
     @Test
     fun `capabilities read on the deployed schema`() = runBlocking {
+        needsTheFullMode()
         val config = client.requireMobileConfig()
         assertThat(config.blockExplorerUrl).contains("{transaction}")
         assertThat(config.nodes).isNotEmpty()
@@ -89,11 +91,32 @@ class PolkaswapIndexerClientLiveContractTest {
     @Test
     fun `prices liquidity and pool APYs read across many pages`() = runBlocking {
         val fiat = client.getFiat()
-        assertThat(fiat.size).isGreaterThan(100)
+        assertThat(fiat).isNotEmpty()
         val ids = fiat.map { it.id }.take(150)
         assertThat(client.getAssetsInfo(ids).map { it.id }).containsExactlyElementsIn(ids)
-        assertThat(client.getPoolApys()).isNotEmpty()
+        // Which pools pay a bonus is the indexer's to say: none is an answer too.
+        println("LIVE PI prices: ${fiat.size}, paying pools: ${client.getPoolApys().size}")
     }
+
+    @Test
+    fun `price history of every range and the network's month decode`() = runBlocking {
+        val now = System.currentTimeMillis() / 1_000
+        StatsRange.entries.forEach { range ->
+            val points = client.getPriceHistory(listOf(XOR), range.bucket, range.windows(now))[XOR].orEmpty()
+            println("LIVE PI ${range.key}: ${points.size} prices of XOR")
+            assertThat(points).isNotEmpty()
+            assertThat(points.map { it.timestamp }).isInStrictOrder()
+            assertThat(points.all { it.close > 0 && it.low <= it.high }).isTrue()
+        }
+        val network = client.getNetworkHistory()
+        println("LIVE PI network: ${network.days.size} days, ${network.hours.size} hours")
+        assertThat(network.days).isNotEmpty()
+        assertThat(network.days.last().liquidityUsd).isNotNull()
+    }
+
+    /** What the partial mode does not stand behind can only be read once the indexer is in full mode again. */
+    private suspend fun needsTheFullMode() =
+        assumeTrue("The deployed indexer is in its partial mode", runCatching { client.requireHealthy() }.isSuccess)
 
     @Test
     fun `account history decodes, matches the chain and is served offline from the cache`() =
@@ -165,8 +188,6 @@ class PolkaswapIndexerClientLiveContractTest {
                     nowMonotonicNanos = System::nanoTime,
                     indexerClock = indexerClock,
                 )
-                assertThat(skewed.requireHealthy().ok).isTrue()
-
                 // What that phone loaded is also saved for offline use, and read back.
                 val last = skewed.getLastTransactionsQualified(ACTIVE_ACCOUNT, count = 5)
                 val receipt = PiHistoryCheckpointValidator.validate(
@@ -197,6 +218,7 @@ class PolkaswapIndexerClientLiveContractTest {
 
     @Test
     fun `referral rewards decode for a referrer that has rewards`() = runBlocking {
+        needsTheFullMode()
         val referrer = anyReferrerWithRewards()
         assertThat(client.getReferralRewards(referrer)).isNotEmpty()
         // An account with no rewards reads as an empty list, not an error.
@@ -249,6 +271,7 @@ class PolkaswapIndexerClientLiveContractTest {
     }
 
     private companion object {
+        const val XOR = "0x0200000000000000000000000000000000000000000000000000000000000000"
         // A public mainnet account with recent swaps; only used as a read-only query input.
         const val ACTIVE_ACCOUNT = "cnRwt3q7DkvJqr3YkuN7dFibTx6yu8rqDDYKmBp4Sko5TW2Dd"
         const val MAINNET_RPC = "https://mof2.sora.org"

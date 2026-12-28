@@ -5,7 +5,7 @@ import android.view.ViewGroup
 import android.webkit.WebView as AndroidWebView
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.navigation.compose.*
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import jp.co.soramitsu.common.base.theOnlyRoute

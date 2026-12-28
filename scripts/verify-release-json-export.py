@@ -6,9 +6,10 @@ matching recovery phrase. It must be written key by key (JsonAccountsEncoder.gen
 was written by handing a model class to Gson, R8 removed the fields that only reflection read
 and the release build wrote the file as "{}".
 
-Class and field names do not survive minification, string constants do. So this check reads the
-DEX code of the artifact and requires one method that loads every key of the batch file as a
-string constant. A build that goes back to a reflective model has no such method and fails.
+This check looks for a method loading every public batch key as a string constant in DEX.
+It rejects the old writer that also loaded account metadata. Single-account exports and
+sealed entries still need those fields in other methods. Runtime round-trip tests check
+the actual empty public array and the sealed contents.
 
 Usage: verify-release-json-export.py APK_OR_AAB...
 """
@@ -20,20 +21,19 @@ import zipfile
 from pathlib import Path
 
 
-# Every key JsonAccountsEncoder.generate(List) writes, as polkadot.js and the import read them.
+# The outer object and its encoding descriptor in JsonAccountsEncoder.generate(List).
 BATCH_EXPORT_KEYS = (
     "accounts",
-    "address",
-    "meta",
-    "name",
-    "genesisHash",
-    "whenCreated",
     "encoded",
     "encoding",
     "content",
     "type",
     "version",
 )
+# Kotlin also loads "genesisHash" as a parameter name for checkNotNullParameter.
+# The shape tests check its absence in the file. These four literals belong only
+# to the old public list within the batch writer.
+ACCOUNT_METADATA = ("address", "meta", "name", "whenCreated")
 DEX_PATH = re.compile(r"(?:[^/]+/dex/)?classes\d*[.]dex\Z")
 TYPE_CODE_ITEM = 0x2001
 CONST_STRING = 0x1A
@@ -122,8 +122,8 @@ def code_items(data: bytes):
 def loaded_strings(code: bytes) -> set[int]:
     """Every string index a const-string instruction could load at any position of [code].
 
-    Positions are not decoded as an instruction stream, so this is a superset. Requiring eleven
-    particular indexes in one method leaves no room for an accidental match.
+    Scanning all positions gives a conservative set of candidate constants. This gate
+    checks the string pattern only, without reconstructing the JSON or following calls.
     """
     found = set()
     units = len(code) // 2
@@ -139,11 +139,19 @@ def loaded_strings(code: bytes) -> set[int]:
 def writes_batch_export(data: bytes) -> bool:
     if data[:4] != b"dex\n":
         raise ValueError("not a DEX file")
-    indexes = string_indexes(data, BATCH_EXPORT_KEYS)
-    if len(indexes) != len(BATCH_EXPORT_KEYS):
+    indexes = string_indexes(data, BATCH_EXPORT_KEYS + ACCOUNT_METADATA)
+    if any(key not in indexes for key in BATCH_EXPORT_KEYS):
         return False
-    wanted = set(indexes.values())
-    return any(wanted <= loaded_strings(code) for code in code_items(data))
+    wanted = {indexes[key] for key in BATCH_EXPORT_KEYS}
+    found = False
+    for code in code_items(data):
+        loaded = loaded_strings(code)
+        if wanted <= loaded:
+            leaked = [key for key in ACCOUNT_METADATA if indexes.get(key) in loaded]
+            if leaked:
+                raise ValueError("batch writer loads account metadata keys: " + ", ".join(leaked))
+            found = True
+    return found
 
 
 def inspect(path: Path) -> list[str]:
@@ -152,10 +160,11 @@ def inspect(path: Path) -> list[str]:
             names = sorted(name for name in archive.namelist() if DEX_PATH.fullmatch(name))
             if not names:
                 return ["no classes*.dex in the artifact"]
-            for name in names:
-                if writes_batch_export(archive.read(name)):
-                    print(f"{path}: batch JSON export is written key by key ({name})")
-                    return []
+            # A second writer in the same method table or another DEX must pass too.
+            writers = [name for name in names if writes_batch_export(archive.read(name))]
+            if writers:
+                print(f"{path}: batch JSON export is written key by key ({', '.join(writers)})")
+                return []
     except (OSError, ValueError, IndexError, struct.error, zipfile.BadZipFile) as error:
         return [f"cannot read the artifact: {error}"]
     return [

@@ -4,6 +4,7 @@ import io.mockk.*
 import jp.co.soramitsu.common.domain.Token
 import jp.co.soramitsu.sora.substrate.substrate.ExtrinsicManager
 import jp.co.soramitsu.sora.substrate.substrate.SubstrateCalls
+import jp.co.soramitsu.xsubstrate.encrypt.keypair.substrate.Sr25519Keypair
 import jp.co.soramitsu.xsubstrate.runtime.extrinsic.ExtrinsicBuilder
 import jp.co.soramitsu.xsubstrate.ss58.SS58Encoder.toAddress
 import kotlinx.coroutines.flow.*
@@ -33,6 +34,12 @@ class ReferralFeeContractTest {
         verify(exactly = 1) { builder.call("Referrals", "reserve", mapOf("balance" to BigInteger.ONE)) }
         coVerify { manager.calcFee(account, false, any()) }
     }
+    @Test fun unbondQuoteUsesItsOwnCallAndExactPrecision() = runTest {
+        fee(BigInteger("12345"))
+        assertEquals(BigDecimal("1.2345"), repository.calcUnbondFee(account, token))
+        verify(exactly = 1) { builder.call("Referrals", "unreserve", mapOf("balance" to BigInteger.ONE)) }
+        verify(exactly = 0) { builder.call("Referrals", "reserve", any()) }
+    }
     @Test fun setReferrerQuoteEncodesTheSameAccountAndKeepsTheFeeExact() = runTest {
         fee(BigInteger("99999999999999999999"))
         assertEquals(BigDecimal("9999999999999999.9999"), repository.getSetReferrerFee(account, token))
@@ -42,7 +49,9 @@ class ReferralFeeContractTest {
     }
     @Test fun unavailableQuotesRemainAbsentInsteadOfBeingReportedAsZeroCost() = runTest {
         fee(null)
-        assertNull(repository.calcBondFee(account, token)); assertNull(repository.getSetReferrerFee(account, token))
+        assertNull(repository.calcBondFee(account, token))
+        assertNull(repository.calcUnbondFee(account, token))
+        assertNull(repository.getSetReferrerFee(account, token))
     }
     @Test fun reservedBalanceStreamDistinguishesMissingFromZeroAndExactAmounts() = runTest {
         every { calls.observeReferrerBalance(account) } returns flowOf(null, BigInteger.ZERO, BigInteger("12345"))
@@ -52,5 +61,22 @@ class ReferralFeeContractTest {
         coEvery { manager.calcFee(any(), any(), any()) } throws IllegalStateException("offline")
         assertEquals("offline", runCatching { repository.calcBondFee(account, token) }.exceptionOrNull()?.message)
         assertEquals("offline", runCatching { repository.getSetReferrerFee(account, token) }.exceptionOrNull()?.message)
+    }
+
+    @Test fun invalidBalanceUnitsCannotReachEitherSubmission() = runTest {
+        val key = mockk<Sr25519Keypair>()
+        val invalid = listOf(
+            BigDecimal.ZERO,
+            BigDecimal("-0.0001"),
+            BigDecimal("0.00001"),
+            BigDecimal(BigInteger.ONE.shiftLeft(128), token.precision),
+        )
+        for (amount in invalid) {
+            val bond = runCatching { repository.observeBond(key, account, amount, token, BigDecimal.ONE, null) }
+            val unbond = runCatching { repository.observeUnbond(key, account, amount, token, BigDecimal.ONE, null) }
+            assertTrue(bond.exceptionOrNull() is IllegalArgumentException)
+            assertTrue(unbond.exceptionOrNull() is IllegalArgumentException)
+        }
+        coVerify(exactly = 0) { manager.submitAndWaitExtrinsic(any(), any(), any(), any(), any(), any()) }
     }
 }

@@ -1,0 +1,25 @@
+<resources>
+    <string name="nexus_key_title">Signeringsnøkkel</string>
+    <string name="nexus_key_compare">Sammenlign nøkler</string>
+    <string name="nexus_key_active">I bruk</string>
+    <string name="nexus_key_unavailable">Utilgjengelig</string>
+    <string name="nexus_key_checking">Sjekker hvilke ML-DSA-nøkler Taira godtar…</string>
+    <string name="nexus_key_admission">Noen ML-DSA-nøkler er utilgjengelige. Både Taira og noden må godta nøkkelen før du kan bruke den.</string>
+    <string name="nexus_key_denied">Taira eller noden godtar ikke denne nøkkelen. Velg en støttet nøkkel før du sender eller mottar.</string>
+    <string name="nexus_key_policy_failed">Kunne ikke bekrefte hvilke ML-DSA-nøkler Taira godtar. Kontroller tilkoblingen og prøv igjen.</string>
+    <string name="nexus_key_use">Bruk %1$s</string>
+    <string name="nexus_key_scope">Hver nøkkel har sin egen adresse på %1$s. Ved bytte blir midler og historikk liggende på den gamle adressen. Bytt tilbake for å se dem igjen.</string>
+    <string name="nexus_key_restore">Bruk samme gjenopprettingsfrase og velg samme nøkkeltype på dette nettverket når du gjenoppretter denne lommeboken.</string>
+    <string name="nexus_key_ed">Standard for daglig bruk. Kompakte signaturer, QR-koder og IrohaConnect. Ingen postkvantebeskyttelse.</string>
+    <string name="nexus_key_secp">Kompakte ECDSA-signaturer for apper som krever denne kurven. Støtter QR-koder. Ingen IrohaConnect eller postkvantebeskyttelse.</string>
+    <string name="nexus_key_ml65">Postkvantesignaturer med mindre data enn ML-DSA-87. Lange adresser begrenser støtten i apper.</string>
+    <string name="nexus_key_ml87">Høyere postkvante-sikkerhetskategori enn ML-DSA-65. De største signaturene og de lengste adressene.</string>
+    <string name="nexus_key_sizes">Offentlig nøkkel på %1$,d byte · signatur på %2$,d byte</string>
+    <string name="nexus_key_text_only">Denne adressen er for lang for én QR-kode. Kopier den som tekst. IrohaConnect krever Ed25519.</string>
+    <string name="nexus_key_show_full">Vis hele adressen</string>
+    <string name="nexus_key_hide_full">Forkort adressen</string>
+    <string name="nexus_key_pending">Vent til ventende overføringer på dette nettverket er fullført før du bytter nøkkel.</string>
+    <string name="nexus_key_legacy">Denne lommeboken kan ikke gjenskape den nåværende adressen fra standard gjenopprettingsfrase. For å beholde tilgangen må nøkkelen forbli den samme.</string>
+    <string name="nexus_key_error">Kunne ikke bekrefte den nye adressen. Kontroller den valgte lommeboken og prøv igjen.</string>
+    <string name="nexus_key_connect">IrohaConnect krever Ed25519. Åpne dette nettverket i lommeboken og bytt signeringsnøkkelen til Ed25519 for å koble til.</string>
+</resources>

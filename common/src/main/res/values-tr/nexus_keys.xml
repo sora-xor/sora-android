@@ -1,0 +1,25 @@
+<resources>
+    <string name="nexus_key_title">İmzalama anahtarı</string>
+    <string name="nexus_key_compare">Anahtarları karşılaştır</string>
+    <string name="nexus_key_active">Kullanımda</string>
+    <string name="nexus_key_unavailable">Kullanılamıyor</string>
+    <string name="nexus_key_checking">Taira’nın kabul ettiği ML-DSA anahtarları kontrol ediliyor…</string>
+    <string name="nexus_key_admission">Bazı ML-DSA anahtarları kullanılamıyor. Bir anahtarı kullanabilmeniz için hem Taira’nın hem de düğümünün onu kabul etmesi gerekir.</string>
+    <string name="nexus_key_denied">Taira veya düğümü bu anahtarı kabul etmiyor. Göndermeden veya almadan önce desteklenen bir anahtar seçin.</string>
+    <string name="nexus_key_policy_failed">Taira’nın kabul ettiği ML-DSA anahtarları doğrulanamadı. Bağlantınızı kontrol edip tekrar deneyin.</string>
+    <string name="nexus_key_use">%1$s kullan</string>
+    <string name="nexus_key_scope">%1$s üzerinde her anahtarın kendi adresi vardır. Anahtar değiştirdiğinizde bakiyeler ve geçmiş eski adreste kalır. Bunları yeniden görmek için önceki anahtara geri dönün.</string>
+    <string name="nexus_key_restore">Bu cüzdanı geri yüklerken aynı kurtarma ifadesini kullanın ve bu ağda aynı anahtar türünü seçin.</string>
+    <string name="nexus_key_ed">Günlük kullanım için varsayılan. Kompakt imzalar, QR kodları ve IrohaConnect. Kuantum sonrası koruma yok.</string>
+    <string name="nexus_key_secp">Bu eğriyi gerektiren uygulamalar için kompakt ECDSA imzaları. QR kodlarını destekler. IrohaConnect ve kuantum sonrası koruma yok.</string>
+    <string name="nexus_key_ml65">ML-DSA-87’ye göre daha az veri içeren kuantum sonrası imzalar. Uzun adresler uygulama desteğini sınırlar.</string>
+    <string name="nexus_key_ml87">ML-DSA-65’ten daha yüksek kuantum sonrası güvenlik kategorisi. En büyük imzalar ve en uzun adresler.</string>
+    <string name="nexus_key_sizes">%1$,d baytlık açık anahtar · %2$,d baytlık imza</string>
+    <string name="nexus_key_text_only">Bu adres tek bir QR kodu için çok uzun. Metin olarak kopyalayın. IrohaConnect için Ed25519 gerekir.</string>
+    <string name="nexus_key_show_full">Adresin tamamını göster</string>
+    <string name="nexus_key_hide_full">Adresi kısalt</string>
+    <string name="nexus_key_pending">Anahtar değiştirmeden önce bu ağdaki bekleyen transferlerin tamamlanmasını bekleyin.</string>
+    <string name="nexus_key_legacy">Bu cüzdan mevcut adresi standart kurtarma ifadesinden yeniden oluşturamıyor. Erişimi korumak için anahtarın aynı kalması gerekir.</string>
+    <string name="nexus_key_error">Yeni adres doğrulanamadı. Seçili cüzdanı kontrol edip tekrar deneyin.</string>
+    <string name="nexus_key_connect">IrohaConnect için Ed25519 gerekir. Bağlanmak için bu ağı cüzdanınızda açın ve imzalama anahtarını Ed25519 olarak değiştirin.</string>
+</resources>

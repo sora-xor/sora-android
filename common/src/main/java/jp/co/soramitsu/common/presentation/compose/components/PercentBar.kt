@@ -21,79 +21,71 @@ package jp.co.soramitsu.common.presentation.compose.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
-import jp.co.soramitsu.ui_core.resources.Dimens
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import jp.co.soramitsu.ui_core.theme.customColors
 import jp.co.soramitsu.ui_core.theme.customTypography
 
+private val percentages = listOf(100, 75, 50, 25)
+
 @Composable
-fun PercentBar(
-    onOptionSelect: (Int) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .wrapContentHeight()
-            .background(color = Color(0xffc5c9d0))
-            .padding(vertical = Dimens.x1),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceEvenly,
-    ) {
-        Text(
-            modifier = Modifier
-                .weight(1f)
-                .clickable(onClick = { onOptionSelect(100) }),
-            textAlign = TextAlign.Center,
-            text = "100%",
-            style = MaterialTheme.customTypography.headline2,
-            color = MaterialTheme.customColors.fgPrimary,
-        )
-        Text(
-            modifier = Modifier
-                .weight(1f)
-                .clickable(onClick = { onOptionSelect(75) }),
-            textAlign = TextAlign.Center,
-            text = "75%",
-            style = MaterialTheme.customTypography.headline2,
-            color = MaterialTheme.customColors.fgPrimary,
-        )
-        Text(
-            modifier = Modifier
-                .weight(1f)
-                .clickable(onClick = { onOptionSelect(50) }),
-            textAlign = TextAlign.Center,
-            text = "50%",
-            style = MaterialTheme.customTypography.headline2,
-            color = MaterialTheme.customColors.fgPrimary,
-        )
-        Text(
-            modifier = Modifier
-                .weight(1f)
-                .clickable(onClick = { onOptionSelect(25) }),
-            textAlign = TextAlign.Center,
-            text = "25%",
-            style = MaterialTheme.customTypography.headline2,
-            color = MaterialTheme.customColors.fgPrimary,
-        )
+fun PercentBar(onOptionSelect: (Int) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth().background(MaterialTheme.transactionSurface)) {
+        // Reserve breathing room on both sides of the widest label, including at the screen edge.
+        val inset = with(LocalDensity.current) { 4.dp.roundToPx() }
+        val labelWidth = constraints.maxWidth / percentages.size - inset * 2
+        val measurer = rememberTextMeasurer()
+        val headline = MaterialTheme.customTypography.headline2
+        // One size for the entire row. A wrapped 100% would take a line away from the editor.
+        val style = remember(labelWidth, measurer, headline) {
+            var candidate = headline
+            while (candidate.fontSize.value > 11f && percentages.any {
+                measurer.measure("$it%", candidate, softWrap = false, maxLines = 1).size.width > labelWidth
+            }) {
+                candidate = headline.copy(fontSize = (candidate.fontSize.value - 1f).sp)
+            }
+            candidate
+        }
+        Row(Modifier.fillMaxWidth()) {
+            percentages.forEach { percent ->
+                Box(
+                    modifier = Modifier.weight(1f)
+                        .clickable(role = Role.Button) { onOptionSelect(percent) }
+                        .heightIn(min = 48.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        modifier = Modifier.fillMaxWidth(),
+                        text = "$percent%",
+                        textAlign = TextAlign.Center,
+                        style = style,
+                        color = MaterialTheme.customColors.fgPrimary,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
     }
 }
 
 @Preview
 @Composable
 private fun PreviewPercentageBar() {
-    PercentBar(
-        onOptionSelect = {}
-    )
+    PercentBar {}
 }

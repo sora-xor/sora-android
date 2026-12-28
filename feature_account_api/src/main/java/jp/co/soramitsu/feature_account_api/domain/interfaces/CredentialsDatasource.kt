@@ -38,13 +38,32 @@ sealed interface StoredCredential {
     data object Unreadable : StoredCredential
 }
 
+/** Owned buffers and their origin. A legacy result still needs an address check. */
+class SigningKeyRead(val keyPair: Sr25519Keypair, val fromLegacy: Boolean)
+
+/** Lazy access to a single preference snapshot. The caller owns any returned key buffers. */
+interface CredentialInspection {
+    suspend fun retrieveKeys(suffixAddress: String): Sr25519Keypair?
+    suspend fun retrieveMnemonic(suffixAddress: String): String
+    suspend fun retrieveSeed(suffixAddress: String): String
+}
+
 interface CredentialsDatasource {
+
+    /** Keep one view for a single account inspection, including release-era ownership checks. */
+    suspend fun inspection(): CredentialInspection
 
     suspend fun getAddress(): String
 
     suspend fun saveKeys(keyPair: Sr25519Keypair, suffixAddress: String)
 
     suspend fun retrieveKeys(suffixAddress: String): Sr25519Keypair?
+
+    /** Only scoped absence permits legacy fallback, using the same preference snapshot. */
+    suspend fun readSigningKey(address: String): SigningKeyRead?
+
+    /** Read all fields for a draft decision from one preference snapshot. */
+    suspend fun readStoredCredentials(address: String): Map<CredentialField, StoredCredential>
 
     suspend fun saveMnemonic(mnemonic: String, suffixAddress: String)
 

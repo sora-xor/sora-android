@@ -10,7 +10,9 @@ import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioFixtures.sn
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioFixtures.valToken
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioFixtures.xor
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PortfolioReadinessTest {
@@ -55,6 +57,30 @@ class PortfolioReadinessTest {
         val taira = holding(MAIN, xor, "5", network = WalletNetworkId.TAIRA)
         assertEquals(listOf(TRADING), PortfolioReadiness.moveTargets(snap, taira).map { it.id })
         assertNull(PortfolioReadiness.moveBlock(snap, sora2))
+    }
+
+    @Test
+    fun `both pickers respect scope selected preference and source order for exact ties`() {
+        val first = holding(SAVINGS, xor, "20")
+        val tied = first.copy(token = xor.copy(id = "another-token"))
+        val selected = holding(MAIN, xor, "1")
+        val hidden = first.copy(walletId = TRADING, hidden = true)
+        val rows = listOf(hidden, tied, first, selected)
+        val snap = snapshot(rows)
+        val scope = listOf(MAIN, SAVINGS, TRADING, SAVINGS)
+        for (makePicker in listOf(PortfolioHoldingPicker.Companion::move, PortfolioHoldingPicker.Companion::swap)) {
+            val picker = makePicker(snap, scope)
+            assertEquals(selected, picker.preferred())
+            assertEquals(listOf(tied, first, selected), picker.ranked())
+            assertTrue(picker.hasMultiple())
+
+            val blocked = snap.copy(holdings = rows.dropLast(1) + selected.copy(transferable = java.math.BigDecimal.ZERO))
+            assertEquals(tied, makePicker(blocked, scope).preferred())
+            val onlySelected = makePicker(blocked, listOf(MAIN))
+            assertNull(onlySelected.preferred())
+            assertTrue(onlySelected.ranked().isEmpty())
+            assertFalse(onlySelected.hasMultiple())
+        }
     }
 
     @Test

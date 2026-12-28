@@ -23,14 +23,20 @@ import jp.co.soramitsu.androidfoundation.coroutine.CoroutineManager
 import jp.co.soramitsu.feature_polkaswap_api.domain.interfaces.PolkaswapSubscriptionRepository
 import jp.co.soramitsu.feature_polkaswap_api.domain.interfaces.PoolsUpdateSubscription
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
 class PoolsUpdateSubscriptionImpl(
     private val repository: PolkaswapSubscriptionRepository,
     private val coroutineManager: CoroutineManager,
 ) : PoolsUpdateSubscription {
+
+    private val pending = MutableStateFlow(true)
+    override val isPending = pending.asStateFlow()
 
     override fun start(): Flow<String> =
         repository
@@ -42,6 +48,16 @@ class PoolsUpdateSubscriptionImpl(
 
     override suspend fun updateBasicPools() =
         withContext(coroutineManager.io) {
-            repository.updateBasicPools()
+            pending.value = true
+            try {
+                repository.updateBasicPools()
+            } finally {
+                // Cancelled from outside, another account was selected: its own read follows.
+                if (isActive) pending.value = false
+            }
         }
+
+    override fun skip() {
+        pending.value = false
+    }
 }

@@ -28,6 +28,13 @@ import jp.co.soramitsu.common.account.Sora2AddressCodec
 import jp.co.soramitsu.common.account.WalletMutationCoordinator
 import jp.co.soramitsu.common.account.WalletRecoveryCapabilityGate
 import jp.co.soramitsu.common.domain.CardHubType
+import jp.co.soramitsu.common.io.FileManager
+import jp.co.soramitsu.common.nexus.NexusKeyAlgorithm
+import jp.co.soramitsu.common.nexus.TairaSigningPolicy
+import jp.co.soramitsu.common.nexus.TairaSigningPolicySource
+import jp.co.soramitsu.common.nexus.requireTairaSigning
+import jp.co.soramitsu.common.nexus.NexusNetworks
+import jp.co.soramitsu.common.nexus.WalletNetworkId
 import jp.co.soramitsu.common.resourses.Language
 import jp.co.soramitsu.common.resourses.LanguagesHolder
 import jp.co.soramitsu.core_db.AppDatabase
@@ -49,10 +56,16 @@ import jp.co.soramitsu.common.data.WalletPreferenceKeys
 import jp.co.soramitsu.common.util.WalletDecryptionException
 import jp.co.soramitsu.common.util.WalletStorageFailures
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialField
+import jp.co.soramitsu.feature_account_api.domain.PhoneScreenLock
+import jp.co.soramitsu.feature_account_api.domain.ScreenLockConfirmation
+import jp.co.soramitsu.feature_account_api.domain.ScreenLockConfirmationRequiredException
+import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialInspection
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsDatasource
 import jp.co.soramitsu.feature_account_api.domain.interfaces.StoredCredential
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserDatasource
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserRepository
+import jp.co.soramitsu.feature_account_api.domain.interfaces.WalletRemovalListener
+import jp.co.soramitsu.feature_account_api.domain.interfaces.WalletBridgeTransfersInFlight
 import jp.co.soramitsu.feature_account_api.domain.model.OnboardingState
 import jp.co.soramitsu.feature_account_api.domain.model.RetainedWallet
 import jp.co.soramitsu.feature_account_api.domain.model.UnavailableWalletOptions
@@ -61,6 +74,7 @@ import jp.co.soramitsu.feature_account_api.domain.model.WalletDeletionPreview
 import jp.co.soramitsu.feature_account_api.domain.model.WalletDeletionResult
 import jp.co.soramitsu.feature_account_api.domain.model.WalletDeletionScope
 import jp.co.soramitsu.feature_account_api.domain.model.WalletDeletionTarget
+import jp.co.soramitsu.feature_account_api.domain.model.WalletJsonExport
 import jp.co.soramitsu.feature_account_api.domain.model.WalletMutationSnapshot
 import jp.co.soramitsu.feature_account_impl.domain.keys.BackupMatch
 import jp.co.soramitsu.feature_account_impl.domain.keys.NexusChildAccounts
@@ -74,6 +88,7 @@ import jp.co.soramitsu.xsubstrate.encrypt.SignWrapper
 import jp.co.soramitsu.xsubstrate.encrypt.keypair.substrate.Sr25519Keypair
 import jp.co.soramitsu.xsubstrate.encrypt.keypair.substrate.SubstrateKeypairFactory
 import javax.inject.Inject
+import javax.inject.Provider
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -84,11 +99,16 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 @Singleton
 class UserRepositorySr25519Crypto @Inject constructor() : StoredKeyCrypto {
@@ -125,17 +145,32 @@ class UserRepositoryImpl(
     private val languagesHolder: LanguagesHolder,
     private val sora2AddressCodec: Sora2AddressCodec,
     private val userRepositorySr25519Crypto: UserRepositorySr25519Crypto,
+    private val phoneScreenLock: PhoneScreenLock,
+    private val fileManager: FileManager,
+    private val removalListeners: Provider<Set<@JvmSuppressWildcards WalletRemovalListener>> = Provider { emptySet() },
+    private val bridgeTransfersInFlight: WalletBridgeTransfersInFlight = WalletBridgeTransfersInFlight { 0 },
+    private val tairaPolicy: TairaSigningPolicySource = TairaSigningPolicySource { error(TairaSigningPolicy.UNAVAILABLE) },
 ) : UserRepository {
 
     private companion object {
         const val DELETION_PREVIEW_TTL_MILLIS = 2 * 60 * 1_000L
         val SELECTABLE_STATES = setOf("VERIFIED", "UNAVAILABLE")
+        /** Labels an account being removed must have: its backup was judged. */
         val DELETABLE_SECRET_SOURCES = setOf(
             StoredSecretsVerdict.SOURCE_MNEMONIC,
             StoredSecretsVerdict.SOURCE_MNEMONIC_UNSUPPORTED,
             StoredSecretsVerdict.SOURCE_RAW_SEED,
             StoredSecretsVerdict.SOURCE_LEGACY_SECRET,
         )
+
+        /**
+         * Labels an account that stays may have. Besides the judged ones, an account whose key
+         * was proven but whose backup could not be read yet: the removal of another account
+         * changes nothing of it (its row, keys and backup stay), and its signing key is proven
+         * again live before anything is removed, as for every account.
+         */
+        val RETAINABLE_SECRET_SOURCES =
+            DELETABLE_SECRET_SOURCES + StoredSecretsVerdict.SOURCE_BACKUP_NOT_CHECKED
         const val UNAVAILABLE_STATE = "UNAVAILABLE"
         const val REMOVED_UNAVAILABLE_COPY_REASON = "removed-unavailable-account"
         const val REMOVED_WITHOUT_BACKUP_COPY_REASON = "removed-account-without-backup"
@@ -229,15 +264,16 @@ class UserRepositoryImpl(
      * the credentials repository and the upgrade verification use. Reads only.
      */
     private suspend fun readSecrets(address: String): StoredSecrets {
-        val scopedKeys = credentialsDatasource.retrieveKeys(address)
+        val inspection = credentialsDatasource.inspection()
+        val scopedKeys = inspection.retrieveKeys(address)
         val legacyKeys = if (scopedKeys == null) {
-            releaseEraKeysOwnedBy(address)
+            releaseEraKeysOwnedBy(address, inspection)
         } else {
             null
         }
         var legacyOwnedChecked: Boolean? = null
         suspend fun legacyOwned(): Boolean = legacyOwnedChecked
-            ?: (if (scopedKeys == null) legacyKeys != null else releaseEraOwnerIs(address))
+            ?: (if (scopedKeys == null) legacyKeys != null else releaseEraOwnerIs(address, inspection))
                 .also { legacyOwnedChecked = it }
         try {
             // The signing key was read first, on its own. Backup material that cannot be read
@@ -245,12 +281,12 @@ class UserRepositoryImpl(
             // decides whether the account can sign. Only a Keystore or storage failure, which
             // says nothing about the account, is rethrown.
             val mnemonic = readableOrNull {
-                credentialsDatasource.retrieveMnemonic(address).takeIf(String::isNotEmpty)
-                    ?: if (legacyOwned()) credentialsDatasource.retrieveMnemonic("") else ""
+                inspection.retrieveMnemonic(address).takeIf(String::isNotEmpty)
+                    ?: if (legacyOwned()) inspection.retrieveMnemonic("") else ""
             }
             val rawSeed = readableOrNull {
-                credentialsDatasource.retrieveSeed(address).takeIf(String::isNotEmpty)
-                    ?: if (legacyOwned()) credentialsDatasource.retrieveSeed("") else ""
+                inspection.retrieveSeed(address).takeIf(String::isNotEmpty)
+                    ?: if (legacyOwned()) inspection.retrieveSeed("") else ""
             }
             return StoredSecrets(scopedKeys ?: legacyKeys, mnemonic, rawSeed)
         } catch (error: Throwable) {
@@ -293,20 +329,32 @@ class UserRepositoryImpl(
         )
     }
 
-    private suspend fun releaseEraKeysOwnedBy(address: String): Sr25519Keypair? {
+    private suspend fun releaseEraKeysOwnedBy(
+        address: String,
+        inspection: CredentialInspection?,
+    ): Sr25519Keypair? {
         val legacy = try {
-            credentialsDatasource.retrieveKeys("")
+            if (inspection == null) credentialsDatasource.retrieveKeys("") else inspection.retrieveKeys("")
         } catch (_: WalletDecryptionException) {
             null
         } ?: return null
-        if (sora2AddressCodec.toSoraAddressOrNull(legacy.publicKey) == address) return legacy
-        legacy.privateKey.fill(0)
-        legacy.nonce.fill(0)
-        return null
+        var owned = false
+        try {
+            owned = sora2AddressCodec.toSoraAddressOrNull(legacy.publicKey) == address
+            return if (owned) legacy else null
+        } finally {
+            if (!owned) {
+                legacy.privateKey.fill(0)
+                legacy.nonce.fill(0)
+            }
+        }
     }
 
-    private suspend fun releaseEraOwnerIs(address: String): Boolean =
-        releaseEraKeysOwnedBy(address)?.let { keys ->
+    private suspend fun releaseEraOwnerIs(
+        address: String,
+        inspection: CredentialInspection? = null,
+    ): Boolean =
+        releaseEraKeysOwnedBy(address, inspection)?.let { keys ->
             keys.privateKey.fill(0)
             keys.nonce.fill(0)
             true
@@ -377,6 +425,13 @@ class UserRepositoryImpl(
                 unrestorableLegacyWallet(owner = address)
                 return null
             }
+            // SORA 2.4.x copied these keys under the address before it saved the account; a
+            // process stop in between leaves that copy, and the promotion below finishes it. A
+            // copy that names this address but holds another address's key is not this wallet.
+            if (!scopedCopyMatches(address)) {
+                unrestorableLegacyWallet(owner = address)
+                return null
+            }
             val account = accounts.singleOrNull()
                 ?: SoraAccountLocal(address, userDatasource.getAccountName())
             if (accounts.isEmpty()) {
@@ -401,6 +456,32 @@ class UserRepositoryImpl(
         } finally {
             keys.privateKey.fill(0)
             keys.nonce.fill(0)
+        }
+    }
+
+    /**
+     * False only when keys stored under [address] decrypt to the key of another address. Missing
+     * keys match (nothing was copied); unreadable ones are left to the wallet verification, which
+     * judges the signing key per account. A Keystore or storage failure is rethrown.
+     */
+    private suspend fun scopedCopyMatches(address: String): Boolean {
+        val scoped = try {
+            credentialsDatasource.retrieveKeys(address)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            if (WalletStorageFailures.isTransient(error) ||
+                WalletStorageFailures.isKeyMaterialUnavailable(error)
+            ) {
+                throw error
+            }
+            null
+        } ?: return true
+        return try {
+            sora2AddressCodec.toSoraAddressOrNull(scoped.publicKey) == address
+        } finally {
+            scoped.privateKey.fill(0)
+            scoped.nonce.fill(0)
         }
     }
 
@@ -479,6 +560,77 @@ class UserRepositoryImpl(
             currentSoraAccount.value = soraAccount
         }
     }
+
+    override suspend fun previewNexusKey(
+        walletId: String,
+        networkId: WalletNetworkId,
+        expectedAddress: String,
+        algorithm: NexusKeyAlgorithm,
+    ): String {
+        if (networkId == WalletNetworkId.TAIRA) tairaPolicy.requireTairaSigning(algorithm)
+        return withWalletMutationLocked { snapshot ->
+            check(snapshot.selectedAccount?.substrateAddress == walletId) { "NEXUS_SELECTED_WALLET_CHANGED" }
+            deriveReplacement(walletId, networkId, expectedAddress, algorithm).second.address
+        }
+    }
+
+    private suspend fun deriveReplacement(
+        walletId: String,
+        networkId: WalletNetworkId,
+        expectedAddress: String,
+        algorithm: NexusKeyAlgorithm,
+    ): Pair<NetworkAccountLocal, NetworkAccountLocal> {
+        val network = NexusNetworks.require(networkId)
+        val dao = db.walletIdentityDao()
+        val current = checkNotNull(dao.getNetworkAccount(walletId, networkId.wireId))
+        check(current.walletId == walletId && current.address == expectedAddress) { "NEXUS_ACCOUNT_CHANGED" }
+        check(!credentialsDatasource.isExplicitWatchOnly(walletId))
+        val secrets = readSecrets(walletId)
+        val replacement = try {
+            val proof = judge(walletId, secrets)
+            check(proof.canSign && proof.secretSource == StoredSecretsVerdict.SOURCE_MNEMONIC)
+            NexusChildAccounts.replacement(current, checkNotNull(proof.recoveryPhrase), network, algorithm)
+        } finally {
+            secrets.wipe()
+        }
+        return current to replacement
+    }
+
+    override suspend fun selectNexusKey(
+        walletId: String,
+        networkId: WalletNetworkId,
+        expectedAddress: String,
+        algorithm: NexusKeyAlgorithm,
+        previewAddress: String,
+    ) {
+        // A picker can stay open through a policy change. Confirm admission again before committing.
+        if (networkId == WalletNetworkId.TAIRA) tairaPolicy.requireTairaSigning(algorithm)
+        withWalletMutationLocked { snapshot ->
+            check(snapshot.selectedAccount?.substrateAddress == walletId) { "NEXUS_SELECTED_WALLET_CHANGED" }
+            val (current, replacement) = deriveReplacement(walletId, networkId, expectedAddress, algorithm)
+            check(replacement.address == previewAddress) { "NEXUS_ACCOUNT_CHANGED" }
+            val dao = db.walletIdentityDao()
+            // The same process-wide lock guards transaction staging. After staging, the durable
+            // journal must have a terminal status before this account can be replaced.
+            db.withTransaction {
+                WalletRecoveryCapabilityGate.requireUserMutationAllowed()
+                check(!dao.hasActiveDeletionOperation())
+                check(dao.getMigrationJournal(WalletMigrationIds.NETWORK_ACCOUNTS_V1)?.state.let {
+                    it == null || it == "VERIFIED"
+                })
+                val identity = checkNotNull(dao.getWallet(walletId))
+                check(identity.migrationState == "VERIFIED" && identity.secretSource == StoredSecretsVerdict.SOURCE_MNEMONIC &&
+                    identity.derivationVersion == current.derivationVersion)
+                check(dao.getNetworkAccount(walletId, networkId.wireId) == current) { "NEXUS_ACCOUNT_CHANGED" }
+                check(dao.getUnresolvedTransactions().none { it.walletId == walletId && it.networkId == networkId.wireId }) {
+                    "NEXUS_KEY_TRANSFER_PENDING"
+                }
+                dao.upsertNetworkAccount(replacement)
+            }
+        }
+    }
+
+    override fun curSoraAccountIfLoaded(): SoraAccount? = currentSoraAccount.value
 
     override fun flowCurSoraAccount(): Flow<SoraAccount> =
         currentSoraAccount.asStateFlow()
@@ -706,9 +858,66 @@ class UserRepositoryImpl(
         }
     }
 
-    override suspend fun savePin(pin: String) {
-        markKeySetsOlderThanThePin()
-        userDatasource.savePin(pin)
+    override suspend fun savePin(pin: String, screenLock: ScreenLockConfirmation?) {
+        val taken = when (storedPin()) {
+            StoredPin.ABSENT -> {
+                markKeySetsOlderThanThePin()
+                null
+            }
+            StoredPin.READABLE -> null
+            StoredPin.UNREADABLE -> takeOwnerConfirmation(screenLock)
+        }
+        try {
+            userDatasource.savePin(pin)
+        } catch (error: Throwable) {
+            // Nothing was written: the confirmation counts again for the next try.
+            phoneScreenLock.release(taken)
+            throw error
+        }
+        phoneScreenLock.complete(taken)
+    }
+
+    override suspend fun newPinNeedsScreenLock(): Boolean =
+        storedPin() == StoredPin.UNREADABLE && unreadablePinGuardsAccounts()
+
+    private enum class StoredPin { ABSENT, READABLE, UNREADABLE }
+
+    /**
+     * What is stored as the app PIN. Throws when that is not known right now (a busy disk or
+     * Keystore): no PIN is saved then, and the person tries again. [StoredPin.UNREADABLE] is a
+     * PIN that is there and stays unreadable (damaged data).
+     */
+    private suspend fun storedPin(): StoredPin = try {
+        if (userDatasource.retrievePin().isNotEmpty()) StoredPin.READABLE else StoredPin.ABSENT
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Throwable) {
+        if (
+            WalletStorageFailures.isTransient(error) ||
+            WalletStorageFailures.isKeyMaterialUnavailable(error)
+        ) {
+            throw error
+        }
+        StoredPin.UNREADABLE
+    }
+
+    /** A stored PIN nobody can check any more stands between the phone's holder and accounts. */
+    private suspend fun unreadablePinGuardsAccounts(): Boolean =
+        phoneScreenLock.isSet() && walletAccounts().isNotEmpty()
+
+    /**
+     * A new PIN in place of a stored one that cannot be read opens every account on the phone,
+     * and nobody typed the old PIN. The phone's own screen lock, passed just now in the system
+     * prompt, is the proof that its owner chooses the new PIN. Without accounts there is nothing
+     * for the PIN to open, and a phone without a screen lock has no stronger local proof, so
+     * both go on as before (null: nothing taken). The confirmation is taken for this one save
+     * before anything is written, so a second save that brings it is refused even while this
+     * one is still writing.
+     */
+    private suspend fun takeOwnerConfirmation(screenLock: ScreenLockConfirmation?): ScreenLockConfirmation? {
+        if (!unreadablePinGuardsAccounts()) return null
+        if (!phoneScreenLock.reserve(screenLock)) throw ScreenLockConfirmationRequiredException()
+        return screenLock
     }
 
     /**
@@ -720,25 +929,10 @@ class UserRepositoryImpl(
      *
      * Changing a PIN (the old one was just entered) marks nothing. Neither does a new PIN in
      * place of a stored one that cannot be read: that state comes from damaged data, not from a
-     * hand-over, and marking then could leave a wallet without a phrase with no way back.
+     * hand-over, and marking then could leave a wallet without a phrase with no way back. That
+     * PIN is the phone owner's instead ([requireOwnerForPinOverUnreadable]).
      */
     private suspend fun markKeySetsOlderThanThePin() {
-        val pinStored = try {
-            userDatasource.retrievePin().isNotEmpty()
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Throwable) {
-            if (
-                WalletStorageFailures.isTransient(error) ||
-                WalletStorageFailures.isKeyMaterialUnavailable(error)
-            ) {
-                // Not known right now: the PIN is not saved either, and the person tries again.
-                throw error
-            }
-            // A PIN is stored; it cannot be read.
-            true
-        }
-        if (pinStored) return
         val accounts = walletAccounts().map(SoraAccountLocal::substrateAddress).toSet()
         // The release-era unsuffixed set is in use when its recorded owner is an account.
         val releaseEraInUse = credentialsDatasource.getAddress().let { it.isNotBlank() && it in accounts }
@@ -1002,7 +1196,7 @@ class UserRepositoryImpl(
                 },
             )
         }
-        resumePendingWalletDeletionLocked()
+        resumePendingWalletDeletionLocked(confirming = true)
         WalletDeletionResult(
             scope = preview.scope,
             selectedAfter = preview.selectedAfter,
@@ -1037,13 +1231,26 @@ class UserRepositoryImpl(
         }
     }
 
-    private suspend fun resumePendingWalletDeletionLocked() {
+    /**
+     * Finishes a removal that was begun. While it is only confirmed nothing has been removed, so
+     * one that cannot go on (the wallet changed meanwhile) is cancelled and every account stays;
+     * the person who just confirmed it ([confirming]) is told. Once the database part is done a
+     * failure is recorded instead, and startup shows the recovery screen.
+     */
+    private suspend fun resumePendingWalletDeletionLocked(confirming: Boolean = false) {
         var activeOperation = db.walletIdentityDao().getActiveDeletionOperation()
         while (activeOperation != null) {
-            activeOperation.failureCode?.let { failureCode ->
-                throw WalletDeletionInvariantException(failureCode)
-            }
             val operationId = activeOperation.operationId
+            val nothingRemoved = activeOperation.phase == WalletDeletionContract.PHASE_CONFIRMED
+            val recordedFailure = activeOperation.failureCode
+            if (recordedFailure != null) {
+                // Earlier versions recorded a failure in this phase too.
+                if (!nothingRemoved || !cancelConfirmedDeletion(operationId)) {
+                    throw WalletDeletionInvariantException(recordedFailure)
+                }
+                activeOperation = db.walletIdentityDao().getActiveDeletionOperation()
+                continue
+            }
             try {
                 val targets = loadAndValidateDeletionTargets(activeOperation)
                 when (activeOperation.phase) {
@@ -1060,6 +1267,11 @@ class UserRepositoryImpl(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: WalletDeletionInvariantException) {
+                if (nothingRemoved && cancelConfirmedDeletion(operationId)) {
+                    if (confirming) throw error
+                    activeOperation = db.walletIdentityDao().getActiveDeletionOperation()
+                    continue
+                }
                 runCatching {
                     db.walletIdentityDao().recordDeletionFailure(
                         operationId = operationId,
@@ -1072,6 +1284,10 @@ class UserRepositoryImpl(
             activeOperation = db.walletIdentityDao().getActiveDeletionOperation()
         }
     }
+
+    /** False when the removal is past the phase in which nothing has been removed. */
+    private suspend fun cancelConfirmedDeletion(operationId: String): Boolean =
+        db.walletIdentityDao().cancelConfirmedDeletionOperation(operationId) == 1
 
     private suspend fun resumePendingWalletDeletionIfAllowed() {
         if (WalletRecoveryCapabilityGate.mayResumeWalletDeletion()) {
@@ -1316,6 +1532,10 @@ class UserRepositoryImpl(
         operation: WalletDeletionOperationLocal,
         targets: Set<String>,
     ) {
+        // Invalidate cached writers before the final preference edit and selection publication.
+        val listeners = removalListeners.get()
+        val remainingIds = walletAccounts().mapTo(mutableSetOf(), SoraAccountLocal::substrateAddress)
+        for (listener in listeners) listener.walletsRemoved(remainingIds.toSet())
         // Reapplying the atomic edit makes a crash after DataStore publication but before the
         // Room phase update or journal deletion deterministic and idempotent.
         commitDeletionPreferences(
@@ -1336,10 +1556,28 @@ class UserRepositoryImpl(
                         "WALLET_DELETION_REPLACEMENT_MISSING"
                     )
             }
+        // Keep the journal until cleanup has run. A cancellation or process stop retries
+        // the same names on recovery, before another export can acquire the wallet lock.
+        deleteJsonExportsOfRemoved(targets - remainingIds)
         deletionRequire(
             db.walletIdentityDao().deleteDeletionOperation(operation.operationId) == 1,
             "WALLET_DELETION_COMPLETION_MISMATCH",
         )
+    }
+
+    private suspend fun deleteJsonExportsOfRemoved(removed: Set<String>) {
+        if (removed.isEmpty()) return
+        withContext(Dispatchers.IO) {
+            WalletJsonExport.fileNamesHolding(removed).forEach { name ->
+                try {
+                    fileManager.deleteExternalCacheFile(name)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    // Cache cleanup is best effort. Still attempt every other export.
+                }
+            }
+        }
     }
 
     private suspend fun walletDeletionSnapshotHash(
@@ -1403,6 +1641,16 @@ class UserRepositoryImpl(
             )
         }
         deletionRequire(unresolved == 0, unresolvedCode)
+        // The bridge's transfers are not in that journal. One with a signed transaction on its
+        // way blocks the removal in the same way (and says the same on the screen).
+        val bridge = try {
+            bridgeTransfersInFlight.count(walletIds)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            throw WalletDeletionInvariantException("WALLET_DELETION_BRIDGE_TRANSFERS_UNREADABLE")
+        }
+        deletionRequire(bridge == 0, unresolvedCode)
     }
 
     private suspend fun requireDeletionPreferenceCoverage(
@@ -1438,8 +1686,10 @@ class UserRepositoryImpl(
      * that set is proven to belong to a verified target: `prefs_address_pure` names the target,
      * its keys decrypt and derive exactly that address (or it holds no secret value at all, just
      * the address). A read-only target, an unreadable set or a set whose keys derive another
-     * address is kept; it stays on the device as a retained key set ("Restore wallets found on
-     * this phone" adopts it after proving it derives the address).
+     * address is kept; it stays on the device as a retained key set. When its recorded owner is
+     * removed, the same removal edit marks it as needing its own recovery phrase
+     * (`SoraPreferences.commitWalletDeletion`): the PIN that stays does not bring the removed
+     * account back, its phrase, raw seed or backup file does.
      */
     private suspend fun releaseEraSetRemovableWith(targetIds: Set<String>): Boolean = try {
         val owner = credentialsDatasource.getAddress()
@@ -1536,9 +1786,16 @@ class UserRepositoryImpl(
                         // A verified account is the one whose stored key signs for its address.
                         // That is what is proven again before anything is removed; the stored
                         // phrase and seed are backup material and do not block the removal the
-                        // person chose.
+                        // person chose. An account being removed needs a judged backup label;
+                        // one that stays may also be waiting for its backup to be judged
+                        // (BACKUP_NOT_CHECKED): it does not veto removing another account.
+                        val allowedSources = if (account.substrateAddress in targetIds) {
+                            DELETABLE_SECRET_SOURCES
+                        } else {
+                            RETAINABLE_SECRET_SOURCES
+                        }
                         deletionRequire(
-                            identity.secretSource in DELETABLE_SECRET_SOURCES,
+                            identity.secretSource in allowedSources,
                             "WALLET_DELETION_SECRET_SOURCE_UNSUPPORTED",
                         )
                         deletionRequire(!watchOnly, "WALLET_DELETION_WATCH_ONLY_MISMATCH")
@@ -1666,16 +1923,69 @@ class UserRepositoryImpl(
         return userDatasource.getAccountName()
     }
 
+    /** Guards the claim flags: a check's answer and a confirmation never interleave. */
+    private val claimFlagLock = Mutex()
+
+    /**
+     * Writes claim flags of [soraAccount]. They are part of the wallet preferences a removal is
+     * bound to, so they are written under the wallet lock (always taken before [claimFlagLock]),
+     * and not at all for an account that is gone or while a removal is unfinished: a check that
+     * answers late would bring back values of a removed account or stop the removal. The answer
+     * is only a cached one; the next unlock asks the network again.
+     */
+    private suspend fun writeClaimFlags(soraAccount: SoraAccount, write: suspend () -> Unit) =
+        mutex.withLock {
+            claimFlagLock.withLock {
+                if (
+                    db.walletIdentityDao().getActiveDeletionOperation() == null &&
+                    db.accountDao().getAccount(soraAccount.substrateAddress) != null
+                ) {
+                    write()
+                }
+            }
+        }
+
+    /**
+     * Accounts whose claim the network confirmed in this process. A confirmation also stores the
+     * flag as checked and done, so a later start reads that answer and never asks the network:
+     * only a check that was already running here can be older than the confirmation.
+     */
+    private val confirmedClaims = mutableSetOf<String>()
+
     override suspend fun saveNeedsMigration(it: Boolean, soraAccount: SoraAccount) {
-        userDatasource.saveNeedsMigration(it, soraAccount.substrateAddress)
+        writeClaimFlags(soraAccount) {
+            // A claim the network confirmed stays done: the claim check started at unlock may
+            // have read "pending" just before the confirmation and only answer now.
+            if (!it || soraAccount.substrateAddress !in confirmedClaims) {
+                userDatasource.saveNeedsMigration(it, soraAccount.substrateAddress)
+            }
+        }
+    }
+
+    override suspend fun markClaimConfirmed(soraAccount: SoraAccount) {
+        claimFlagLock.withLock { confirmedClaims += soraAccount.substrateAddress }
+        writeClaimFlags(soraAccount) {
+            userDatasource.saveNeedsMigration(false, soraAccount.substrateAddress)
+            userDatasource.saveIsMigrationFetched(true, soraAccount.substrateAddress)
+        }
     }
 
     override suspend fun needsMigration(soraAccount: SoraAccount): Boolean {
         return userDatasource.needsMigration(soraAccount.substrateAddress)
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    override fun flowClaimPending(): Flow<Boolean> =
+        currentSoraAccount.asStateFlow()
+            .filterNotNull()
+            .distinctUntilChangedBy { it.substrateAddress }
+            .flatMapLatest { userDatasource.flowNeedsMigration(it.substrateAddress) }
+            .distinctUntilChanged()
+
     override suspend fun saveIsMigrationFetched(it: Boolean, soraAccount: SoraAccount) {
-        userDatasource.saveIsMigrationFetched(it, soraAccount.substrateAddress)
+        writeClaimFlags(soraAccount) {
+            userDatasource.saveIsMigrationFetched(it, soraAccount.substrateAddress)
+        }
     }
 
     override suspend fun isMigrationFetched(soraAccount: SoraAccount): Boolean {
@@ -1699,10 +2009,17 @@ class UserRepositoryImpl(
         userDatasource.saveTimerStartedTimestamp(timestamp)
     }
 
+    override suspend fun savePinTriesAndTimerStarted(triesUsed: Int, timestamp: Long, elapsed: Long) {
+        userDatasource.savePinTriesAndTimerStarted(triesUsed, timestamp, elapsed)
+    }
+
     override suspend fun retrievePinTriesUsed(): Int = userDatasource.retrievePinTriesUsed()
 
     override suspend fun retrieveTimerStartedTimestamp(): Long =
         userDatasource.retrieveTimerStartedTimestamp()
+
+    override suspend fun retrieveTimerStartedElapsed(): Long =
+        userDatasource.retrieveTimerStartedElapsed()
 
     override suspend fun resetTimerStartedTimestamp() {
         userDatasource.resetTimerStartedTimestamp()

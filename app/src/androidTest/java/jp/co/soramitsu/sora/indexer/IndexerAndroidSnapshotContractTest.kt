@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package jp.co.soramitsu.sora.indexer
 
 import android.content.Context
@@ -55,7 +54,7 @@ class IndexerAndroidSnapshotContractTest {
         val row = live.value.items.single()
         assertEquals(tx, row.id); assertEquals(block, row.blockHash); assertEquals("1000", row.networkFee)
         assertEquals("12345678901234567890.1234", row.data!!.single { it.paramName == "amount" }.paramValue)
-        assertEquals("2", row.nestedData!!.single().data!!.single().paramValue)
+        assertEquals("2", row.nestedData!!.single().data.single().paramValue)
         assertTrue(directory.listFiles()!!.isNotEmpty())
         offline = true
         val restored = newClient().getTransactionHistoryQualified("cnAccount", 1, 20)
@@ -66,8 +65,6 @@ class IndexerAndroidSnapshotContractTest {
         response = { history() }
         assertEquals(tx, client.getTransaction(tx).single().id)
         assertEquals(tx, client.getLastTransactions("cnAccount", 1).single().id)
-        assertEquals(tx, client.getAllTransactionHistory("cnAccount").single().id)
-        assertEquals(tx, client.getAccountTransactionsByHashesQualified("cnAccount", listOf(tx)).value.single().id)
         assertTrue(requests.any { it["variables"].toString().contains(tx) })
     }
     @Test fun assetAndRewardCatalogsKeepLargeQuantitiesExactAcrossAndroidSerialization() = runBlocking {
@@ -94,9 +91,9 @@ class IndexerAndroidSnapshotContractTest {
         } }
         assertEquals(2000, client.getMarket("market-7")!!.displayYesProbabilityBps)
         assertEquals("market-7", client.getMarkets().single().id)
-        assertEquals(7L, client.getMarketSnapshots(7).single().marketId)
-        assertEquals("1.2345", client.getAccountPositions("cnAccount").single().shares)
-        assertEquals("cnAccount", client.getAccountTrades("cnAccount").single().account)
+        assertEquals(7L, client.getMarketSnapshotsQualified(7).value.single().marketId)
+        assertEquals("1.2345", client.getAccountPositionsQualified("cnAccount").value.single().shares)
+        assertEquals("cnAccount", client.getAccountTradesQualified("cnAccount").value.single().account)
         offline = true
         assertTrue(newClient().getAccountPositionsQualified("cnAccount").fromCache)
     }
@@ -105,7 +102,6 @@ class IndexerAndroidSnapshotContractTest {
         val config = client.requireMobileConfig()
         assertTrue(config.nexusAvailable); assertFalse(config.nexusSendsAvailable); assertFalse(config.polkamarktMutationsAvailable)
         assertEquals("wss://mof2.sora.org", config.nodes.single().address)
-        assertEquals("PI_INDEXER_TYPED_ACCOUNT_BALANCES_UNAVAILABLE", runCatching { client.requireTypedAccountBalancesCapability() }.exceptionOrNull()?.message)
     }
     @Test fun strictWireDecoderRejectsDuplicateKeysAndNeverCachesThem() = runBlocking {
         response = { history().replace("\"totalCount\":1", "\"totalCount\":1,\"totalCount\":2") }

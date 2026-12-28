@@ -60,9 +60,10 @@ class JsonAccountsEncoder(
     }
 
     /**
-     * The batch export of several accounts (polkadot.js "batch-pkcs8"): the accounts' addresses
-     * and names in the clear, and every account's own one-account export sealed under [password]
-     * in `encoded`. [decode] reads it back.
+     * A batch-pkcs8 backup keeps each complete account export inside the password-protected
+     * `encoded` field. The public `accounts` array stays empty to keep names and addresses
+     * private. [decode] restores the inner accounts in order, including for older files
+     * that also listed them in the clear.
      *
      * The JSON is built key by key. It must never be written by handing a model class of this
      * app to Gson: in the minified release build R8 removes or renames fields that only
@@ -75,28 +76,9 @@ class JsonAccountsEncoder(
         password: String,
         genesisHash: String,
     ): String {
-        val whenCreated = System.currentTimeMillis()
+        require(accounts.size in 1..MAX_BATCH_ACCOUNTS) { "JSON_EXPORT_BATCH_SIZE" }
         val root = JsonObject()
-        root.add(
-            BATCH_ACCOUNTS,
-            JsonArray().apply {
-                accounts.forEach { account ->
-                    add(
-                        JsonObject().apply {
-                            addProperty(ACCOUNT_ADDRESS, account.address)
-                            add(
-                                ACCOUNT_META,
-                                JsonObject().apply {
-                                    addProperty(META_NAME, account.name)
-                                    addProperty(META_GENESIS_HASH, genesisHash)
-                                    addProperty(META_WHEN_CREATED, whenCreated)
-                                },
-                            )
-                        }
-                    )
-                }
-            },
-        )
+        root.add(BATCH_ACCOUNTS, JsonArray())
         root.addProperty(ENCODED, formEncodedField(accounts, password, genesisHash))
         root.add(
             ENCODING,
@@ -140,13 +122,19 @@ class JsonAccountsEncoder(
             jsonArray.add(gson.fromJson(generate(it, password, genesisHash), JsonElement::class.java))
         }
 
-        val key = cryptoAssistant.generateKeyForJson(password.toByteArray())
-        return Base64.toBase64String(
-            key.salt + key.N + key.p + key.r + cryptoAssistant.encryptNaCl(
-                gson.toJson(jsonArray),
-                key.result.copyOfRange(0, 32)
-            )
-        )
+        val passwordBytes = password.encodeToByteArray()
+        val key = try {
+            cryptoAssistant.generateKeyForJson(passwordBytes)
+        } finally {
+            passwordBytes.fill(0)
+        }
+        return try {
+            check(key.result.size == KEY_BYTES)
+            val encrypted = cryptoAssistant.encryptNaCl(gson.toJson(jsonArray), key.result)
+            Base64.toBase64String(key.salt + key.N + key.p + key.r + encrypted)
+        } finally {
+            key.result.fill(0)
+        }
     }
 
     data class ExportAccount(
@@ -191,10 +179,13 @@ class JsonAccountsEncoder(
         if (!batch) return listOf(decodeAccount(root, password))
 
         val outer = encodedBytes(root)
+        val passwordBytes = password.encodeToByteArray()
         val plain = try {
-            TypeCoderFactory.getDecoder(ENCRYPTION)?.decode(outer, password.encodeToByteArray())
+            TypeCoderFactory.getDecoder(ENCRYPTION)?.decode(outer, passwordBytes)
         } catch (_: Exception) {
             throw JsonImportException.Invalid()
+        } finally {
+            passwordBytes.fill(0)
         } ?: throw JsonImportException.WrongPassword()
         val accounts = try {
             gson.fromJson(plain.decodeToString(), JsonArray::class.java)
@@ -303,13 +294,8 @@ class JsonAccountsEncoder(
         val BATCH_CONTENT = listOf("batch-pkcs8")
         val ENCRYPTION = listOf("scrypt", "xsalsa20-poly1305")
 
-        // The keys of the batch export, as polkadot.js and this app's import name them.
+        // Public fields of a batch export.
         const val BATCH_ACCOUNTS = "accounts"
-        const val ACCOUNT_ADDRESS = "address"
-        const val ACCOUNT_META = "meta"
-        const val META_NAME = "name"
-        const val META_GENESIS_HASH = "genesisHash"
-        const val META_WHEN_CREATED = "whenCreated"
         const val ENCODED = "encoded"
         const val ENCODING = "encoding"
         const val ENCODING_CONTENT = "content"

@@ -45,7 +45,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import jp.co.soramitsu.common.presentation.compose.neon.safemode.LocalSelectedAccountReadOnly
@@ -285,7 +284,8 @@ fun InvitationsEnterField(
                 modifier = Modifier
                     .testTagAsId("InvitationsInput")
                     .weight(1f),
-                value = count.toString(),
+                value = if (count == 0) "" else count.toString(),
+                placeholder = { Text("0") },
                 onValueChange = {
                     onCountChange.invoke(it.toIntOrNull() ?: 0)
                 },
@@ -319,7 +319,6 @@ fun InvitationsEnterField(
                 text = amount,
                 modifier = Modifier.weight(1f),
                 textAlign = TextAlign.Left,
-                maxLines = 1,
                 style = MaterialTheme.customTypography.textXS,
                 color = MaterialTheme.customColors.fgSecondary,
             )
@@ -331,8 +330,6 @@ fun InvitationsEnterField(
                 ),
                 modifier = Modifier.weight(1f),
                 textAlign = TextAlign.Right,
-                overflow = TextOverflow.Ellipsis,
-                maxLines = 1,
                 style = MaterialTheme.customTypography.textXS,
                 color = MaterialTheme.customColors.fgSecondary,
             )

@@ -43,8 +43,8 @@ fun AppSettingsScreen(
     onSystemToggle: (Boolean) -> Unit,
     onDarkToggle: (Boolean) -> Unit,
     onTestNetworksToggle: (Boolean) -> Unit,
-    checkedReduceEffects: Boolean = false,
-    onReduceEffectsToggle: (Boolean) -> Unit = {},
+    checkedSendSound: Boolean,
+    onSendSoundToggle: (Boolean) -> Unit,
 ) {
     ContentCard {
         Column(
@@ -69,18 +69,19 @@ fun AppSettingsScreen(
                 },
                 modifier = Modifier.padding(vertical = Dimens.x2),
             )
+            Text(
+                text = stringResource(id = R.string.settings_sounds).uppercase(),
+                style = MaterialTheme.customTypography.headline4,
+                color = MaterialTheme.customColors.fgSecondary,
+                maxLines = 1,
+            )
             OptionSwitch(
                 icon = null,
-                label = stringResource(id = R.string.appearance_reduce_effects),
+                label = stringResource(id = R.string.settings_send_sound),
                 bottomDivider = false,
                 available = true,
-                checked = checkedReduceEffects,
-                onClick = onReduceEffectsToggle,
-            )
-            Text(
-                text = stringResource(id = R.string.appearance_reduce_effects_description),
-                style = MaterialTheme.customTypography.paragraphXS,
-                color = MaterialTheme.customColors.fgSecondary,
+                checked = checkedSendSound,
+                onClick = onSendSoundToggle,
             )
             if (testNetworksAvailable) {
                 Text(
@@ -118,5 +119,7 @@ private fun PreviewAppSettingsScreen() {
         onSystemToggle = { },
         onDarkToggle = { },
         onTestNetworksToggle = { },
+        checkedSendSound = true,
+        onSendSoundToggle = { },
     )
 }

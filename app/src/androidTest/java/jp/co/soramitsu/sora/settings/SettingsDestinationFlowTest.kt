@@ -1,11 +1,10 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package jp.co.soramitsu.sora.settings
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.fragment.app.Fragment
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.*
@@ -32,7 +31,7 @@ class SettingsDestinationFlowTest {
     private val languages = mutableStateOf(LanguageScreenState(listOf(
         LanguageItem("en", "English", "English", true), LanguageItem("ja", "Japanese", "日本語", false))))
     private val languageVm = mockk<SelectLanguageViewModel>(relaxed = true) { every { state } answers { languages.value } }
-    private val settingsState = mutableStateOf(AppSettingsState(false, true, true, false))
+    private val settingsState = mutableStateOf(AppSettingsState(false, true, true, true, false))
     private val settingsVm = mockk<AppSettingsViewModel>(relaxed = true) { every { state } answers { settingsState.value } }
     private lateinit var nav: NavHostController
     private var activeFragment: Fragment? = null
@@ -96,10 +95,6 @@ class SettingsDestinationFlowTest {
     }
     @Test fun appLanguageActionUsesPickerHandler() {
         show(AppSettingsFragment(), settingsVm); click(R.string.change_language); compose.runOnIdle { verify { settingsVm.onLanguageClick() } }
-    }
-    @Test fun reducedEffectsToggleUsesPreferenceHandler() {
-        show(AppSettingsFragment(), settingsVm); compose.onNodeWithContentDescription(compose.activity.getString(R.string.appearance_reduce_effects)).performScrollTo().performClick()
-        compose.runOnIdle { verify(exactly = 1) { settingsVm.toggleReduceEffects(true) } }
     }
     @Test fun testNetworkToggleRequiresAvailableCapability() {
         show(AppSettingsFragment(), settingsVm); compose.onNodeWithContentDescription(compose.activity.getString(R.string.test_networks)).performScrollTo().performClick()

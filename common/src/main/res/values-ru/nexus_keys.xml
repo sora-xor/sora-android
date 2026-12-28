@@ -1,0 +1,25 @@
+<resources>
+    <string name="nexus_key_title">Ключ подписи</string>
+    <string name="nexus_key_compare">Сравнить ключи</string>
+    <string name="nexus_key_active">Используется</string>
+    <string name="nexus_key_unavailable">Недоступен</string>
+    <string name="nexus_key_checking">Проверяем, какие ключи ML-DSA принимает Taira…</string>
+    <string name="nexus_key_admission">Некоторые ключи ML-DSA недоступны. Ключ можно использовать, только если его принимают и Taira, и её нода.</string>
+    <string name="nexus_key_denied">Taira или её нода не принимает этот ключ. Выберите поддерживаемый ключ, прежде чем отправлять или получать средства.</string>
+    <string name="nexus_key_policy_failed">Не удалось проверить, какие ключи ML-DSA принимает Taira. Проверьте подключение и повторите попытку.</string>
+    <string name="nexus_key_use">Использовать %1$s</string>
+    <string name="nexus_key_scope">У каждого ключа свой адрес в сети %1$s. После переключения средства и история остаются на старом адресе. Переключитесь обратно, чтобы снова их увидеть.</string>
+    <string name="nexus_key_restore">При восстановлении этого кошелька используйте ту же фразу восстановления и выберите тот же тип ключа в этой сети.</string>
+    <string name="nexus_key_ed">Вариант по умолчанию для повседневного использования. Компактные подписи, QR-коды и IrohaConnect. Без постквантовой защиты.</string>
+    <string name="nexus_key_secp">Компактные подписи ECDSA для приложений, которым нужна эта кривая. Поддерживает QR-коды. Без IrohaConnect и постквантовой защиты.</string>
+    <string name="nexus_key_ml65">Постквантовые подписи с меньшим объёмом данных, чем у ML-DSA-87. Длинные адреса ограничивают поддержку в приложениях.</string>
+    <string name="nexus_key_ml87">Более высокая категория постквантовой стойкости, чем у ML-DSA-65. Самые большие подписи и самые длинные адреса.</string>
+    <string name="nexus_key_sizes">%1$,d-байтовый открытый ключ · %2$,d-байтовая подпись</string>
+    <string name="nexus_key_text_only">Этот адрес слишком длинный для одного QR-кода. Скопируйте его как текст. Для IrohaConnect нужен Ed25519.</string>
+    <string name="nexus_key_show_full">Показать адрес полностью</string>
+    <string name="nexus_key_hide_full">Сократить адрес</string>
+    <string name="nexus_key_pending">Дождитесь завершения ожидающих переводов в этой сети, прежде чем менять ключ.</string>
+    <string name="nexus_key_legacy">Этот кошелек не может восстановить текущий адрес из стандартной фразы восстановления. Чтобы сохранить доступ, ключ нельзя менять.</string>
+    <string name="nexus_key_error">Не удалось проверить новый адрес. Проверьте выбранный кошелек и повторите попытку.</string>
+    <string name="nexus_key_connect">Для IrohaConnect нужен Ed25519. Откройте эту сеть в кошельке и переключите ключ подписи на Ed25519, чтобы подключиться.</string>
+</resources>

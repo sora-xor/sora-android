@@ -58,6 +58,38 @@ class QrCodeAssetContractTest {
     }
 
     @Test
+    fun `colons in a wallet name cannot shift the token and amount fields`() = runTest {
+        validRecipient()
+        given(assets.isWhitelistedToken("token")).willReturn(true)
+        for (amount in listOf(null, "1.25")) {
+            val encoded = interactor.createQrInput("recipient", "key", "Savings: 東京", "token", amount)
+            assertEquals(Triple("recipient", "token", amount), interactor.processQrResult(encoded))
+        }
+    }
+
+    @Test
+    fun `the empty sixth field in an iOS receive code means no amount`() = runTest {
+        validRecipient()
+        given(assets.isWhitelistedToken("token")).willReturn(true)
+        assertEquals(
+            Triple("recipient", "token", null),
+            interactor.processQrResult("substrate:recipient:key::token:")
+        )
+    }
+
+    @Test
+    fun `a malformed or negative amount cannot be treated as an amount free request`() = runTest {
+        validRecipient()
+        given(assets.isWhitelistedToken("token")).willReturn(true)
+        for (amount in listOf(" ", "not-a-number", "1.2.3", "-0.5")) {
+            val failure = runCatching {
+                interactor.processQrResult("substrate:recipient:key:Recipient:token:$amount")
+            }.exceptionOrNull()
+            assertTrue(amount, failure is QrException && failure.kind == QrException.Kind.DECODE_ERROR)
+        }
+    }
+
+    @Test
     fun `creation defaults to the fee asset only when no asset was supplied`() = runTest {
         assertEquals("substrate:recipient:key:Recipient:${SubstrateOptionsProvider.feeAssetId}",
             interactor.createQrInput("recipient", "key", "Recipient", null, null))

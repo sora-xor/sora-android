@@ -1,0 +1,143 @@
+package jp.co.soramitsu.feature_blockexplorer_api.stats
+
+import com.google.common.truth.Truth.assertThat
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.mockk
+import java.io.File
+import java.math.BigDecimal
+import jp.co.soramitsu.feature_blockexplorer_api.data.IndexerNetworkHistory
+import jp.co.soramitsu.feature_blockexplorer_api.data.IndexerNetworkPoint
+import jp.co.soramitsu.feature_blockexplorer_api.data.IndexerPricePoint
+import jp.co.soramitsu.feature_blockexplorer_api.data.PiIndexerClock
+import jp.co.soramitsu.feature_blockexplorer_api.data.PiStatsBucket
+import jp.co.soramitsu.feature_blockexplorer_api.data.PolkaswapIndexerClient
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertThrows
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class MarketStatsRepositoryTest {
+
+    @get:Rule val folder = TemporaryFolder()
+
+    private var nowMillis = 1_798_208_000_000L
+    private val client = mockk<PolkaswapIndexerClient>()
+    private val directory by lazy { File(folder.root, "stats") }
+
+    private fun repository() = MarketStatsRepository(
+        client, MarketStatsStore(directory) { nowMillis }, PiIndexerClock(), { nowMillis }, EmptyCoroutineContext,
+    )
+
+    private fun points(count: Int = 5, price: Double = 2.0) = List(count) {
+        val at = nowMillis / 1_000 - (count - it) * 3_600L
+        IndexerPricePoint(at, price, price / 2, price * 2, 1.5)
+    }
+
+    private fun answers(vararg priced: String) {
+        coEvery { client.getPriceHistory(any(), any(), any(), any()) } answers {
+            firstArg<List<String>>().associateWith { if (it in priced) points() else emptyList() }
+        }
+    }
+
+    @Test
+    fun `a fresh answer is not asked for again and an old one is`() = runTest {
+        answers("xor")
+        val repository = repository()
+        assertThat(repository.savedPrices(listOf("xor"), StatsRange.DAY)).isEmpty()
+        val read = repository.prices(listOf("xor", "none", "xor"), StatsRange.DAY)
+        assertThat(read.getValue("xor").line.points).hasSize(5)
+        assertThat(read.getValue("xor").volumeUsd).isEqualTo(7.5)
+        assertThat(read.getValue("none").line.points).isEmpty()
+        nowMillis += 5 * 60_000
+        repository.prices(listOf("xor"), StatsRange.DAY)
+        coVerify(exactly = 1) { client.getPriceHistory(listOf("xor", "none"), PiStatsBucket.HOUR, any(), true) }
+        nowMillis += 1
+        repository.prices(listOf("xor"), StatsRange.DAY)
+        coVerify(exactly = 1) { client.getPriceHistory(listOf("xor"), PiStatsBucket.HOUR, any(), true) }
+        // Volumes are only wanted for one day; a year is read by day.
+        repository.prices(listOf("xor"), StatsRange.YEAR)
+        coVerify(exactly = 1) { client.getPriceHistory(listOf("xor"), PiStatsBucket.DAY, any(), false) }
+    }
+
+    @Test
+    fun `the last good answer is there after a restart and while the indexer refuses, for a day`() = runTest {
+        answers("xor")
+        val first = repository().prices(listOf("xor"), StatsRange.WEEK)
+        coEvery { client.getPriceHistory(any(), any(), any(), any()) } throws IllegalStateException("PI_INDEXER_NOT_READY")
+        nowMillis += 23 * 60 * 60_000L
+        val restarted = repository()
+        assertThat(restarted.savedPrices(listOf("xor"), StatsRange.WEEK)).isEqualTo(first)
+        assertThat(restarted.prices(listOf("xor", "val"), StatsRange.WEEK)).isEqualTo(first)
+        nowMillis += 2 * 60 * 60_000L
+        assertThat(restarted.prices(listOf("xor"), StatsRange.WEEK)).isEmpty()
+        assertThat(repository().savedPrices(listOf("xor"), StatsRange.WEEK)).isEmpty()
+    }
+
+    @Test
+    fun `cancelling is not taken for a failure`() {
+        coEvery { client.getPriceHistory(any(), any(), any(), any()) } throws CancellationException("left")
+        assertThrows(CancellationException::class.java) {
+            runTest { repository().prices(listOf("xor"), StatsRange.DAY) }
+        }
+    }
+
+    @Test
+    fun `two screens asking at once share one answer`() = runTest {
+        coEvery { client.getPriceHistory(any(), any(), any(), any()) } coAnswers {
+            delay(100); mapOf("xor" to points())
+        }
+        val repository = repository()
+        List(3) { async { repository.prices(listOf("xor"), StatsRange.DAY) } }.awaitAll()
+            .forEach { assertThat(it).hasSize(1) }
+        coVerify(exactly = 1) { client.getPriceHistory(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `damaged and foreign files are refused and deleted`() = runTest {
+        answers("xor")
+        repository().prices(listOf("xor"), StatsRange.DAY)
+        val file = directory.listFiles()!!.single()
+        val good = file.readText()
+        listOf("", "{", "[]", good.replace("\"version\":1", "\"version\":2"), good.replace("\"xor\"", "\"val\""),
+            good.replace("\"24H\"", "\"7D\""), good.replace("2.0", "-2.0"), good.replace("\"at\":[", "\"at\":[9,"),
+        ).forEach { bad ->
+            file.writeText(bad)
+            assertThat(repository().savedPrices(listOf("xor"), StatsRange.DAY)).isEmpty()
+            if (bad.isNotEmpty()) assertThat(file.exists()).isFalse()
+        }
+        file.writeText(good)
+        assertThat(repository().savedPrices(listOf("xor"), StatsRange.DAY)).hasSize(1)
+        assertThat(good).doesNotContain("cn")
+    }
+
+    @Test
+    fun `network figures are kept five minutes, survive a restart and stand in while offline`() = runTest {
+        val hour = nowMillis / 1_000 / 3_600 * 3_600
+        val day = nowMillis / 1_000 / 86_400 * 86_400
+        fun point(start: Long) = IndexerNetworkPoint(start, start + 5, 2, null, BigDecimal("80000.5"), BigDecimal("1.25"), 0, 0)
+        val history = IndexerNetworkHistory(days = (0L..30).map { point(day - it * 86_400) }, hours = (0L..24).map { point(hour - it * 3_600) })
+        coEvery { client.getNetworkHistory() } returns history
+        val repository = repository()
+        assertThat(repository.savedNetwork()).isNull()
+        val read = repository.network()!!
+        assertThat(read.transactionsDay).isEqualTo(48)
+        repository.network()
+        coVerify(exactly = 1) { client.getNetworkHistory() }
+        assertThat(repository().savedNetwork()).isEqualTo(read)
+
+        nowMillis += 6 * 60_000
+        coEvery { client.getNetworkHistory() } throws IllegalStateException("PI_INDEXER_NOT_READY")
+        assertThat(repository().network()).isEqualTo(read)
+        coEvery { client.getNetworkHistory() } returns IndexerNetworkHistory(emptyList(), emptyList())
+        assertThat(repository.network()).isEqualTo(read)
+        nowMillis += 25 * 60 * 60_000L
+        assertThat(repository().network()).isNull()
+    }
+}

@@ -1,0 +1,25 @@
+<resources>
+    <string name="nexus_key_title">簽名金鑰</string>
+    <string name="nexus_key_compare">比較金鑰</string>
+    <string name="nexus_key_active">使用中</string>
+    <string name="nexus_key_unavailable">無法使用</string>
+    <string name="nexus_key_checking">正在檢查 Taira 接受哪些 ML-DSA 金鑰…</string>
+    <string name="nexus_key_admission">部分 ML-DSA 金鑰無法使用。Taira 及其節點都接受該金鑰後，您才能使用。</string>
+    <string name="nexus_key_denied">Taira 或其節點不接受此金鑰。請在傳送或接收前選擇支援的金鑰。</string>
+    <string name="nexus_key_policy_failed">無法驗證 Taira 接受哪些 ML-DSA 金鑰。請檢查連線後重試。</string>
+    <string name="nexus_key_use">使用 %1$s</string>
+    <string name="nexus_key_scope">每個金鑰在 %1$s 上都有自己的地址。切換後，資金和歷史記錄仍保留在舊地址。切換回去即可再次查看。</string>
+    <string name="nexus_key_restore">復原此錢包時，請使用相同的助記詞，並在此網路上選擇相同的金鑰類型。</string>
+    <string name="nexus_key_ed">日常使用的預設選項。簽名精簡，支援 QR 碼和 IrohaConnect。無後量子保護。</string>
+    <string name="nexus_key_secp">精簡的 ECDSA 簽名，適用於要求此曲線的應用程式。支援 QR 碼。不支援 IrohaConnect，無後量子保護。</string>
+    <string name="nexus_key_ml65">後量子簽名，資料量少於 ML-DSA-87。地址較長，支援的應用程式有限。</string>
+    <string name="nexus_key_ml87">後量子安全類別高於 ML-DSA-65。簽名最大，地址最長。</string>
+    <string name="nexus_key_sizes">公鑰 %1$,d 位元組 · 簽名 %2$,d 位元組</string>
+    <string name="nexus_key_text_only">此地址過長，無法放入單一 QR 碼。請以文字形式複製。IrohaConnect 需要 Ed25519。</string>
+    <string name="nexus_key_show_full">顯示完整地址</string>
+    <string name="nexus_key_hide_full">縮短地址</string>
+    <string name="nexus_key_pending">請等待此網路上待處理的轉帳完成後再切換金鑰。</string>
+    <string name="nexus_key_legacy">此錢包無法透過標準助記詞重新產生目前的地址。為保留存取權，金鑰必須保持不變。</string>
+    <string name="nexus_key_error">無法驗證新地址。請檢查所選錢包後重試。</string>
+    <string name="nexus_key_connect">IrohaConnect 需要 Ed25519。請在錢包中開啟此網路，並將其簽名金鑰切換為 Ed25519 後再連線。</string>
+</resources>

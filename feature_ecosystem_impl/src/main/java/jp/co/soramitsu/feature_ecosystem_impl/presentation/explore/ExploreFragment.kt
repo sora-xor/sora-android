@@ -19,31 +19,23 @@ limitations under the License.
 
 package jp.co.soramitsu.feature_ecosystem_impl.presentation.explore
 
+import jp.co.soramitsu.common.presentation.compose.components.LoadingRows
+import jp.co.soramitsu.common.presentation.compose.components.NothingFoundText
 import android.os.Bundle
 import android.view.View
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.Divider
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -64,17 +56,10 @@ import jp.co.soramitsu.common_wallet.presentation.compose.BasicFarmListItem
 import jp.co.soramitsu.common_wallet.presentation.compose.BasicPoolListItem
 import jp.co.soramitsu.common_wallet.presentation.compose.components.AssetItemEnumerated
 import jp.co.soramitsu.feature_ecosystem_impl.R
-import jp.co.soramitsu.feature_ecosystem_impl.presentation.allcurrencies.AllCurrenciesScreen
-import jp.co.soramitsu.feature_ecosystem_impl.presentation.alldemeter.AllDemeterScreen
-import jp.co.soramitsu.feature_ecosystem_impl.presentation.allpools.AllPoolsScreen
-import jp.co.soramitsu.common.presentation.compose.neon.FilledButton
-import jp.co.soramitsu.common.presentation.compose.neon.TonalButton
-import jp.co.soramitsu.ui_core.component.button.properties.Order
 import jp.co.soramitsu.common.presentation.compose.neon.ContentCardEndless
 import jp.co.soramitsu.ui_core.resources.Dimens
 import jp.co.soramitsu.ui_core.theme.customColors
 import jp.co.soramitsu.ui_core.theme.customTypography
-import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
 class ExploreFragment : SoraBaseFragment<ExploreViewModel>() {
@@ -98,15 +83,12 @@ class ExploreFragment : SoraBaseFragment<ExploreViewModel>() {
             } else {
                 activity?.safeCast<BottomBarController>()?.showBottomBar()
             }
-            ExplorerContent()
+            ExplorerContent(scrollState)
         }
     }
 
-    @OptIn(ExperimentalFoundationApi::class)
     @Composable
-    private fun ExplorerContent() {
-        val pagerState = rememberPagerState { ExplorePages.entries.size }
-        val scope = rememberCoroutineScope()
+    private fun ExplorerContent(scrollState: ScrollState) {
         val state = viewModel.state.collectAsStateWithLifecycle().value
         if (state.isSearching) {
             ContentCardEndless(
@@ -120,34 +102,20 @@ class ExploreFragment : SoraBaseFragment<ExploreViewModel>() {
                 ),
             ) {
                 if (state.isLoading) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier
-                                .size(Dimens.x6)
-                                .padding(Dimens.x1),
-                            color = MaterialTheme.customColors.accentPrimary
-                        )
-                    }
+                    LoadingRows(stringResource(R.string.common_loading))
                 } else {
                     if ((state.ecoSystemTokensState == null || state.ecoSystemTokensState.topTokens.isEmpty()) && state.farms.isEmpty() && state.pools.isEmpty()) {
                         Box(
                             modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = stringResource(id = R.string.common_nothing_found),
-                                style = MaterialTheme.customTypography.paragraphM,
-                                color = MaterialTheme.customColors.fgSecondary
-                            )
+                            NothingFoundText(stringResource(R.string.common_nothing_found))
                         }
                     } else {
                         Column {
                             val listState1 = rememberLazyListState()
                             LazyColumn(state = listState1) {
-                                if (state.ecoSystemTokensState != null) {
+                                if (state.ecoSystemTokensState != null && state.ecoSystemTokensState.topTokens.isNotEmpty()) {
                                     item {
                                         Text(
                                             modifier = Modifier.padding(start = Dimens.x3, bottom = Dimens.x2),
@@ -227,65 +195,15 @@ class ExploreFragment : SoraBaseFragment<ExploreViewModel>() {
                 }
             }
         } else {
-            Column(
-                modifier = Modifier.fillMaxSize()
-            ) {
-                val horizontalState = rememberScrollState()
-
-                Row(
-                    modifier = Modifier
-                        .padding(bottom = Dimens.x2, start = Dimens.x3)
-                        .horizontalScroll(horizontalState),
-                ) {
-                    (0..<pagerState.pageCount).forEach {
-                        if (it == pagerState.currentPage) {
-                            FilledButton(
-                                modifier = Modifier.padding(end = Dimens.x1),
-                                size = Dimens.x4,
-                                order = Order.SECONDARY,
-                                text = stringResource(id = ExplorePages.entries[it].titleResource)
-                            ) {
-                                scope.launch { pagerState.animateScrollToPage(it) }
-                            }
-                        } else {
-                            TonalButton(
-                                modifier = Modifier.padding(end = Dimens.x1),
-                                size = Dimens.x4,
-                                order = Order.SECONDARY,
-                                text = stringResource(id = ExplorePages.entries[it].titleResource)
-                            ) {
-                                scope.launch { pagerState.animateScrollToPage(it) }
-                            }
-                        }
-                    }
-                }
-
-                HorizontalPager(
-                    modifier = Modifier.fillMaxHeight(),
-                    state = pagerState,
-                ) {
-                    when (it) {
-                        ExplorePages.CURRENCIES.ordinal -> {
-                            AllCurrenciesScreen(
-                                onTokenClicked = viewModel::onTokenClicked,
-                            )
-                        }
-
-                        ExplorePages.POOLS.ordinal -> {
-                            AllPoolsScreen(
-                                onPoolClicked = viewModel::onPoolClicked,
-                                onAddPoolClicked = viewModel::onPoolPlus,
-                            )
-                        }
-
-                        ExplorePages.FARMING.ordinal -> {
-                            AllDemeterScreen(
-                                onFarmClicked = viewModel::onFarmClicked,
-                            )
-                        }
-                    }
-                }
-            }
+            ExplorePage(
+                state = viewModel.page.collectAsStateWithLifecycle().value,
+                marketsVisible = viewModel.marketsVisible.collectAsStateWithLifecycle().value,
+                scrollState = scrollState,
+                onMarketsClicked = viewModel::onMarketsClicked,
+                onTokenClicked = viewModel::onTokenClicked,
+                onPoolClicked = viewModel::onPoolClicked,
+                onCreatePoolClicked = viewModel::onPoolPlus,
+            )
         }
     }
 }

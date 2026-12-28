@@ -24,23 +24,29 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.impl.annotations.MockK
 import io.mockk.junit4.MockKRule
+import io.mockk.mockk
 import io.mockk.verify
-import jp.co.soramitsu.androidfoundation.resource.ResourceManager
+import jp.co.soramitsu.androidfoundation.coroutine.CoroutineManager
 import jp.co.soramitsu.androidfoundation.testing.MainCoroutineRule
 import jp.co.soramitsu.common.util.NumbersFormatter
 import jp.co.soramitsu.demeter.domain.DemeterFarmingBasicPool
 import jp.co.soramitsu.demeter.domain.DemeterFarmingInteractor
 import jp.co.soramitsu.feature_assets_api.presentation.AssetsRouter
+import jp.co.soramitsu.feature_blockexplorer_api.data.ProductionFeatureManager
+import jp.co.soramitsu.feature_ecosystem_impl.R
 import jp.co.soramitsu.feature_ecosystem_impl.domain.EcoSystemMapper
 import jp.co.soramitsu.feature_ecosystem_impl.domain.EcoSystemToken
 import jp.co.soramitsu.feature_ecosystem_impl.domain.EcoSystemTokens
 import jp.co.soramitsu.feature_ecosystem_impl.domain.EcoSystemTokensInteractor
+import jp.co.soramitsu.feature_ecosystem_impl.domain.ExploreHighlightsInteractor
 import jp.co.soramitsu.feature_ecosystem_impl.presentation.explore.ExploreViewModel
 import jp.co.soramitsu.feature_polkaswap_api.domain.interfaces.PoolsInteractor
 import jp.co.soramitsu.feature_polkaswap_api.launcher.PolkaswapRouter
 import jp.co.soramitsu.test_data.PolkaswapTestData.BASIC_POOL_DATA
 import jp.co.soramitsu.test_data.TestTokens
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -67,22 +73,22 @@ class ExploreViewModelTest {
     private lateinit var polkaswapRouter: PolkaswapRouter
 
     @MockK
-    private lateinit var resourceManager: ResourceManager
-
-    @MockK
     private lateinit var demeterFarmingInteractor: DemeterFarmingInteractor
 
     @MockK
     private lateinit var poolsInteractor: PoolsInteractor
 
     @MockK
-    private lateinit var ecoSystemMapper: EcoSystemMapper
+    private lateinit var exploreHighlightsInteractor: ExploreHighlightsInteractor
+
+    @MockK
+    private lateinit var productionFeatureManager: ProductionFeatureManager
 
     @MockK
     private lateinit var ecoSystemTokensInteractor: EcoSystemTokensInteractor
 
     @MockK
-    private lateinit var numbersFormatter: NumbersFormatter
+    private lateinit var coroutineManager: CoroutineManager
 
     @MockK
     private lateinit var assetsRouter: AssetsRouter
@@ -92,7 +98,9 @@ class ExploreViewModelTest {
     @Before
     fun setUp() = runTest {
         every { assetsRouter.showAssetDetails(any()) } returns Unit
-        every { resourceManager.getString(any()) } returns ""
+        every { exploreHighlightsInteractor.subscribeHighlights() } returns emptyFlow()
+        coEvery { exploreHighlightsInteractor.arePoolsPending() } returns false
+        every { coroutineManager.io } returns UnconfinedTestDispatcher()
         coEvery { ecoSystemTokensInteractor.getTokensWithTvl() } returns EcoSystemTokens(
             tokens = listOf(
                 EcoSystemToken(
@@ -125,14 +133,16 @@ class ExploreViewModelTest {
             )
         )
         exploreViewModel = ExploreViewModel(
-            resourceManager,
             demeterFarmingInteractor,
             poolsInteractor,
             ecoSystemTokensInteractor,
+            exploreHighlightsInteractor,
+            productionFeatureManager,
             EcoSystemMapper(NumbersFormatter()),
             polkaswapRouter,
             assetsRouter,
-            numbersFormatter
+            coroutineManager,
+            mockk(relaxed = true),
         )
     }
 
@@ -140,6 +150,11 @@ class ExploreViewModelTest {
     fun test() = runTest {
         exploreViewModel.onTokenClicked("0x00")
         verify { assetsRouter.showAssetDetails("0x00") }
+    }
+
+    @Test
+    fun `the title is a resource, so it follows the language of the screen`() {
+        assertEquals(R.string.common_explore, exploreViewModel.toolbarState.value!!.basic.title)
     }
 
     @Test

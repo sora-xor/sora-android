@@ -1,0 +1,25 @@
+<resources>
+    <string name="nexus_key_title">İmzalama açarı</string>
+    <string name="nexus_key_compare">Açarları müqayisə et</string>
+    <string name="nexus_key_active">İstifadədə</string>
+    <string name="nexus_key_unavailable">Əlçatan deyil</string>
+    <string name="nexus_key_checking">Taira-nın qəbul etdiyi ML-DSA açarları yoxlanılır…</string>
+    <string name="nexus_key_admission">Bəzi ML-DSA açarları əlçatan deyil. Açardan istifadə etmək üçün həm Taira, həm də onun nodu açarı qəbul etməlidir.</string>
+    <string name="nexus_key_denied">Taira və ya onun nodu bu açarı qəbul etmir. Göndərmədən və ya qəbul etmədən əvvəl dəstəklənən açar seçin.</string>
+    <string name="nexus_key_policy_failed">Taira-nın qəbul etdiyi ML-DSA açarları yoxlanıla bilmədi. Bağlantınızı yoxlayıb yenidən cəhd edin.</string>
+    <string name="nexus_key_use">%1$s istifadə et</string>
+    <string name="nexus_key_scope">Hər açarın %1$s şəbəkəsində öz ünvanı var. Keçid etdikdə vəsait və tarixçə köhnə ünvanda qalır. Onları yenidən görmək üçün əvvəlki açara qayıdın.</string>
+    <string name="nexus_key_restore">Bu cüzdanı bərpa edərkən eyni bərpa ifadəsindən istifadə edin və bu şəbəkədə eyni açar növünü seçin.</string>
+    <string name="nexus_key_ed">Gündəlik istifadə üçün standart seçim. Yığcam imzalar, QR kodları və IrohaConnect. Kvantdan sonrakı qoruma yoxdur.</string>
+    <string name="nexus_key_secp">Bu əyrini tələb edən tətbiqlər üçün yığcam ECDSA imzaları. QR kodlarını dəstəkləyir. IrohaConnect və kvantdan sonrakı qoruma yoxdur.</string>
+    <string name="nexus_key_ml65">ML-DSA-87 ilə müqayisədə daha az verilənli kvantdan sonrakı imzalar. Uzun ünvanlar tətbiq dəstəyini məhdudlaşdırır.</string>
+    <string name="nexus_key_ml87">ML-DSA-65 ilə müqayisədə daha yüksək kvantdan sonrakı təhlükəsizlik kateqoriyası. Ən böyük imzalar və ən uzun ünvanlar.</string>
+    <string name="nexus_key_sizes">%1$,d baytlıq açıq açar · %2$,d baytlıq imza</string>
+    <string name="nexus_key_text_only">Bu ünvan bir QR kodu üçün çox uzundur. Onu mətn kimi kopyalayın. IrohaConnect üçün Ed25519 tələb olunur.</string>
+    <string name="nexus_key_show_full">Tam ünvanı göstər</string>
+    <string name="nexus_key_hide_full">Ünvanı qısalt</string>
+    <string name="nexus_key_pending">Açarı dəyişməzdən əvvəl bu şəbəkədəki gözləyən köçürmələrin tamamlanmasını gözləyin.</string>
+    <string name="nexus_key_legacy">Bu cüzdan cari ünvanı standart bərpa ifadəsindən yenidən yarada bilmir. Girişi saxlamaq üçün açar eyni qalmalıdır.</string>
+    <string name="nexus_key_error">Yeni ünvan yoxlanıla bilmədi. Seçilmiş cüzdanı yoxlayıb yenidən cəhd edin.</string>
+    <string name="nexus_key_connect">IrohaConnect üçün Ed25519 tələb olunur. Qoşulmaq üçün bu şəbəkəni cüzdanınızda açın və imzalama açarı olaraq Ed25519 seçin.</string>
+</resources>

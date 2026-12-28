@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="stats_volume">حجم التداول</string>
+    <string name="stats_volume_day">حجم التداول (24 س)</string>
+    <string name="stats_day_range">نطاق 24 ساعة</string>
+    <string name="stats_network_title">شبكة SORA</string>
+    <string name="stats_last_30_days">آخر 30 يومًا</string>
+    <string name="stats_transactions">المعاملات</string>
+    <string name="stats_transactions_day">المعاملات (24 س)</string>
+    <string name="stats_network_fees">رسوم الشبكة</string>
+    <string name="stats_liquidity">السيولة</string>
+    <string name="stats_lowest">الأدنى</string>
+    <string name="stats_highest">الأعلى</string>
+    <string name="stats_value_note">رموزك الحالية بأسعار سابقة</string>
+</resources>

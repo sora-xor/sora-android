@@ -16,7 +16,6 @@ import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.account.AccountAvatarGenerator
 import jp.co.soramitsu.common.account.SoraAccount
 import jp.co.soramitsu.common.backup.CloudBackupProvider
-import jp.co.soramitsu.common.domain.InvitationHandler
 import jp.co.soramitsu.feature_account_api.domain.model.WalletDraft
 import jp.co.soramitsu.feature_main_api.launcher.MainStarter
 import jp.co.soramitsu.feature_multiaccount_impl.domain.MultiaccountInteractor
@@ -67,18 +66,17 @@ class OnboardingCloudFlowTest {
             saved += firstArg<DecryptedBackupAccount>(); savedPasswords += secondArg<String>(); Unit
         }
         coEvery { backup.getBackupAccounts() } returns emptyList()
-        coEvery { interactor.isAddressValid(any()) } returns true
+        every { interactor.backupAddressOrNull(any()) } answers { firstArg<String>() }
         coEvery { interactor.isMnemonicValid(any()) } returns true
         coEvery { interactor.addressOfMnemonic(any()) } returns account.substrateAddress
-        coEvery { interactor.importFromMnemonic(any(), any()) } returns account
+        coEvery { interactor.importFromMnemonic(any(), any(), account.substrateAddress) } returns account
         coEvery { backup.importBackupAccount(any(), any()) } returns cloudBackup()
     }
     @After fun cleanup() { store.clear(); draft.destroy() }
     private fun cloudBackup() = DecryptedBackupAccount(name = account.accountName, address = account.substrateAddress,
         mnemonicPhrase = words.joinToString(" "), cryptoType = CryptoType.SR25519,
         backupAccountType = listOf(BackupAccountType.PASSPHRASE), seed = null, json = null)
-    private fun viewModel(cloud: Boolean = true) = OnboardingViewModel(mockk<InvitationHandler>(relaxed = true),
-        interactor, starter, resources, CloudBackupProvider(cloud) { backup }, mockk<AccountAvatarGenerator>(relaxed = true), dispatcher)
+    private fun viewModel(cloud: Boolean = true) = OnboardingViewModel(interactor, starter, resources, CloudBackupProvider(cloud) { backup }, mockk<AccountAvatarGenerator>(relaxed = true), dispatcher)
         .also { store.put("vm-${System.identityHashCode(it)}", it) }
     private fun TestScope.prepare(vm: OnboardingViewModel) {
         vm.onAccountNameChanged(TextFieldValue(account.accountName)); vm.onCreateAccountContinueClicked(nav); runCurrent()
@@ -204,12 +202,89 @@ class OnboardingCloudFlowTest {
         val vm = viewModel(); vm.onImportPasswordChanged(TextFieldValue(password)); vm.onImportContinueClicked(nav); runCurrent()
         coVerify(exactly = 0) { backup.importBackupAccount(any(), any()) }; assertFalse(vm.importAccountPasswordState.value!!.isLoading)
     }
+    @Test fun invalidSelectedAddressStopsBeforeDownloading() = runTest {
+        val vm = viewModel()
+        select(vm, "invalid")
+        every { interactor.backupAddressOrNull("invalid") } returns null
+
+        vm.onImportContinueClicked(nav)
+        runCurrent()
+
+        coVerify(exactly = 0) { backup.importBackupAccount(any(), any()) }
+        assertEquals(R.string.google_backup_unreadable, vm.errorFromResourceLiveData.value?.second)
+        assertFalse(vm.importAccountPasswordState.value!!.isLoading)
+    }
+
+    @Test fun invalidOrDifferentEmbeddedAddressCannotOpenJsonAsAnUntargetedFile() = runTest {
+        val vm = viewModel()
+        select(vm)
+        every { interactor.backupAddressOrNull("invalid") } returns null
+        coEvery { interactor.isJsonBackupValid(any()) } returns true
+        for (embedded in listOf("invalid", "other-account")) {
+            coEvery { backup.importBackupAccount(any(), any()) } returns cloudBackup().copy(
+                address = embedded,
+                backupAccountType = listOf(BackupAccountType.JSON),
+                json = Json(substrateJson = "fixture"),
+            )
+            vm.onImportContinueClicked(nav)
+            runCurrent()
+            assertEquals(R.string.google_backup_unreadable, vm.errorFromResourceLiveData.value?.second)
+            assertFalse(vm.importAccountPasswordState.value!!.isLoading)
+        }
+        coVerify(exactly = 0) { interactor.importFromJson(any(), any(), any(), any()) }
+    }
+
+    @Test fun unmatchedPhraseAndSeedAreNeverUsedAsFallbacks() = runTest {
+        val vm = viewModel()
+        select(vm)
+        coEvery { backup.importBackupAccount(any(), any()) } returns cloudBackup().copy(
+            backupAccountType = listOf(BackupAccountType.PASSPHRASE, BackupAccountType.SEED),
+            seed = Seed(substrateSeed = "fixture"),
+        )
+        coEvery { interactor.isRawSeedValid(any()) } returns true
+        coEvery { interactor.addressOfMnemonic(any()) } returns "other-account"
+        coEvery { interactor.addressOfRawSeed(any()) } returns "other-account"
+        vm.onImportContinueClicked(nav)
+        runCurrent()
+
+        coVerify(exactly = 0) {
+            interactor.importFromMnemonic(any(), any(), any())
+            interactor.importFromRawSeed(any(), any(), any())
+        }
+        assertEquals(R.string.google_backup_unreadable, vm.errorFromResourceLiveData.value?.second)
+    }
+
+    @Test fun restoreUsesOriginalFileKeyAndKeepsTheSameCanonicalTargetForRepair() = runTest {
+        val vm = viewModel()
+        select(vm, "alias")
+        val address = account.substrateAddress
+        val phrase = words.joinToString(" ")
+        every { interactor.backupAddressOrNull("alias") } returns address
+        coEvery { interactor.importFromMnemonic(phrase, account.accountName, address) } throws
+            jp.co.soramitsu.feature_account_api.domain.model.WalletRepairAvailableException(address, true, true)
+        coEvery { interactor.repairFromMnemonic(phrase, account.accountName, "123456", false, address) } returns account
+
+        vm.onImportContinueClicked(nav)
+        runCurrent()
+        assertNotNull(vm.repairPrompt.value)
+        vm.onRepairConfirmed("123456")
+        runCurrent()
+
+        coVerify(exactly = 1) {
+            backup.importBackupAccount("alias", password)
+            interactor.addressOfMnemonic(phrase)
+            interactor.repairFromMnemonic(phrase, account.accountName, "123456", false, address)
+        }
+        assertNull(vm.repairPrompt.value)
+        assertNull(vm.errorFromResourceLiveData.value)
+    }
+
     @Test fun repeatedImportTapStartsOneRestore() = runTest {
         val vm = viewModel(); select(vm); val release = CompletableDeferred<DecryptedBackupAccount>()
         coEvery { backup.importBackupAccount(any(), any()) } coAnswers { release.await() }
         vm.onImportContinueClicked(nav); vm.onImportContinueClicked(nav); runCurrent()
         try { coVerify(exactly = 1) { backup.importBackupAccount(any(), any()) } } finally { release.complete(cloudBackup()); runCurrent() }
-        coVerify(exactly = 1) { interactor.importFromMnemonic(any(), any()) }
+        coVerify(exactly = 1) { interactor.importFromMnemonic(any(), any(), account.substrateAddress) }
     }
     @Test fun cloudImportCancellationClearsLoading() = runTest {
         val vm = viewModel(); select(vm)
@@ -396,9 +471,19 @@ class OnboardingCloudFlowTest {
         assertEquals(R.string.backup_not_enough_space_error, vm.errorFromResourceLiveData.value!!.second)
         assertFalse(wiped); coVerify(exactly = 0) { interactor.createUserFromDraft(any()) }
     }
+    @Test fun savingNewWalletReportsRevokedDriveAccessWithoutCommitting() = runTest {
+        for (failure in listOf(UnauthorizedException(), InsufficientFilePermissions(Exception("403")))) {
+            val vm = viewModel(); prepare(vm); ready(vm)
+            coEvery { backup.saveBackupAccount(any(), any()) } throws failure
+            vm.onSetBackupPasswordClicked(activity); runCurrent()
+            assertEquals(R.string.wallet_cloud_backup_failed, vm.errorFromResourceLiveData.value!!.second)
+            assertFalse(vm.createBackupPasswordState.value!!.isLoading)
+        }
+        assertFalse(wiped); coVerify(exactly = 0) { interactor.createUserFromDraft(any()) }
+    }
     @Test fun downloadFailureMatrixDoesNotImportOrDiscardSelectedAccount() = runTest {
         val vm = viewModel(); select(vm); val consent = consentFailure()
-        for (failure in listOf(DecryptionException(), DecodingException(), IllegalArgumentException("corrupt"), SocketException("offline"), SocketTimeoutException("timeout"), consent)) {
+        for (failure in listOf(UnauthorizedException(), InsufficientFilePermissions(Exception("403")), DecryptionException(), DecodingException(), IllegalArgumentException("corrupt"), SocketException("offline"), SocketTimeoutException("timeout"), consent)) {
             coEvery { backup.importBackupAccount(any(), any()) } throws failure
             vm.onImportContinueClicked(nav); runCurrent()
             assertFalse(vm.importAccountPasswordState.value!!.isLoading)
@@ -406,7 +491,7 @@ class OnboardingCloudFlowTest {
             assertEquals(password, vm.importAccountPasswordState.value!!.passwordInput.value.text)
         }
         assertSame(consent.intent, vm.consentExceptionHandler.value)
-        coVerify(exactly = 0) { interactor.importFromMnemonic(any(), any()) }
+        coVerify(exactly = 0) { interactor.importFromMnemonic(any(), any(), account.substrateAddress) }
     }
     @Test fun importMoreForwardsConsentAndRetainsTheSelectedBackup() = runTest {
         val vm = viewModel(); select(vm); val consent = consentFailure()
@@ -420,7 +505,7 @@ class OnboardingCloudFlowTest {
         val vm = viewModel(); select(vm)
         coEvery { backup.getBackupAccounts() } throws IllegalStateException("list unavailable")
         vm.onImportContinueClicked(nav); runCurrent()
-        coVerify(exactly = 1) { interactor.importFromMnemonic(words.joinToString(" "), account.accountName) }
+        coVerify(exactly = 1) { interactor.importFromMnemonic(words.joinToString(" "), account.accountName, account.substrateAddress) }
         assertFalse(vm.importAccountPasswordState.value!!.isImportMoreAvailable)
         assertFalse(vm.importAccountPasswordState.value!!.isLoading)
         assertNull(vm.errorFromResourceLiveData.value)

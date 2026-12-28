@@ -1,5 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
-
 package jp.co.soramitsu.sora.ux
 
 import android.graphics.Color
@@ -20,7 +18,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -81,10 +79,10 @@ class ReadOnlyAccountScreensTest {
         "worth", "useful", "legal", "winner", "thank", "yellow",
     )
 
-    // ---- Label: the main screen's notice and the account list --------------------------------
+    // ---- Label: the home notice and the account list ----------------------------------------
 
     @Test
-    fun theMainScreenLabelsAReadOnlyAccountSaysWhyAndOffersTheRepair() {
+    fun theHomeNoticeSaysWhyAReadOnlyAccountCannotSignAndOffersTheRepair() {
         var readOnly by mutableStateOf(true)
         var repairs = 0
         rule.setContent {
@@ -95,6 +93,7 @@ class ReadOnlyAccountScreensTest {
             }
         }
 
+        // The notice carries the chip.
         rule.onAllNodesWithText(text(CommonR.string.safe_mode_read_only_chip)).assertCountEquals(1)
         rule.onNodeWithText(text(CommonR.string.account_read_only_title)).assertIsDisplayed()
         rule.onNodeWithText(text(CommonR.string.account_read_only_body)).assertIsDisplayed()
@@ -345,6 +344,7 @@ class ReadOnlyAccountScreensTest {
     // ---- Every screen where the person signs turns the explanation on -------------------------
 
     @Test
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, kotlinx.coroutines.FlowPreview::class)
     fun everySigningScreenExplainsAReadOnlyAccountAndOtherScreensDoNot() {
         // SoraBaseFragment puts the notice above the content only for a fragment that sets
         // explainsReadOnlyAccount. Losing that line on one screen would lose its explanation.
@@ -353,7 +353,6 @@ class ReadOnlyAccountScreensTest {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             listOf(
                 jp.co.soramitsu.feature_assets_impl.presentation.screens.send.TransferAmountFragment(),
-                jp.co.soramitsu.feature_wallet_impl.presentation.contacts.ContactsFragment(),
                 jp.co.soramitsu.feature_polkaswap_impl.presentation.screens.swap.SwapFragment(),
                 jp.co.soramitsu.feature_polkaswap_impl.presentation.screens.liquidityadd.LiquidityAddFragment(),
                 jp.co.soramitsu.feature_polkaswap_impl.presentation.screens.liquidityremove.LiquidityRemoveFragment(),
@@ -369,7 +368,7 @@ class ReadOnlyAccountScreensTest {
             ).forEach { others[it.javaClass.simpleName] = it.explainsReadOnlyAccount }
         }
 
-        assertEquals(9, signing.size)
+        assertEquals(8, signing.size)
         assertTrue(signing.toString(), signing.values.all { it })
         // The home screen has its own card, and the account screens are where the repair is.
         assertTrue(others.toString(), others.values.none { it })

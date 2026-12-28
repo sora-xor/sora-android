@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="stats_volume">Объём</string>
+    <string name="stats_volume_day">Объём (24 ч)</string>
+    <string name="stats_day_range">Диапазон за 24 ч</string>
+    <string name="stats_network_title">Сеть SORA</string>
+    <string name="stats_last_30_days">Последние 30 дней</string>
+    <string name="stats_transactions">Транзакции</string>
+    <string name="stats_transactions_day">Транзакции (24 ч)</string>
+    <string name="stats_network_fees">Комиссии сети</string>
+    <string name="stats_liquidity">Ликвидность</string>
+    <string name="stats_lowest">Минимум</string>
+    <string name="stats_highest">Максимум</string>
+    <string name="stats_value_note">Ваши нынешние токены по прошлым ценам</string>
+</resources>

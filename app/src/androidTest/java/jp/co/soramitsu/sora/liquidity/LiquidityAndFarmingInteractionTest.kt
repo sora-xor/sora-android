@@ -1,5 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
-
 package jp.co.soramitsu.sora.liquidity
 
 import androidx.activity.ComponentActivity
@@ -11,7 +9,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.AnnotatedString
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import jp.co.soramitsu.common.R
@@ -38,9 +36,10 @@ class LiquidityAndFarmingInteractionTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val events = mutableListOf<String>()
     private val readOnly = mutableStateOf(false)
-    private fun show(content: @Composable () -> Unit) = compose.setContent {
+    private fun show(wrapInScroll: Boolean = true, content: @Composable () -> Unit) = compose.setContent {
         SoraAppTheme { CompositionLocalProvider(LocalSelectedAccountReadOnly provides readOnly.value) {
-            Column(Modifier.verticalScroll(rememberScrollState())) { content() }
+            if (wrapInScroll) Column(Modifier.verticalScroll(rememberScrollState())) { content() }
+            else content()
         } }
     }
     private fun node(id: Int) = compose.onNodeWithText(compose.activity.getString(id))
@@ -64,14 +63,14 @@ class LiquidityAndFarmingInteractionTest {
 
     @Test fun supplyReviewShowsAmountsAndHandsOffOnlyWhenEnabled() {
         val current = mutableStateOf(add())
-        show { LiquidityAddScreen(current.value, 0.5, {}, {}, {}, {}, { events += "slippage" }, { events += "review" }, {}, {}) }
+        show(wrapInScroll = false) { LiquidityAddScreen(current.value, 0.5, {}, {}, {}, {}, { events += "slippage" }, { events += "review" }, {}, {}) }
         compose.onNodeWithText("Review supply").performScrollTo().assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(listOf("review"), events); current.value = current.value.copy(btnState = ButtonState("Review supply", false)) }
         compose.onNodeWithText("Review supply").assertIsNotEnabled()
     }
 
     @Test fun readOnlyAccountCannotReviewSupplyDespiteAStaleEnabledState() {
-        show { LiquidityAddScreen(add(), 0.5, {}, {}, {}, {}, {}, { events += "review" }, {}, {}) }
+        show(wrapInScroll = false) { LiquidityAddScreen(add(), 0.5, {}, {}, {}, {}, {}, { events += "review" }, {}, {}) }
         compose.runOnIdle { readOnly.value = true }
         compose.onNodeWithText("Review supply").performScrollTo().assertIsNotEnabled()
         compose.runOnIdle { assertTrue(events.isEmpty()) }

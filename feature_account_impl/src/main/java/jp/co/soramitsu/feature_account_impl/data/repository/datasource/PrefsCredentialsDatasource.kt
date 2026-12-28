@@ -26,7 +26,9 @@ import jp.co.soramitsu.common.account.StoredSecretHex
 import jp.co.soramitsu.common.data.WalletPreferenceKeys
 import jp.co.soramitsu.common.util.WalletDecryptionException
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialField
+import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialInspection
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsDatasource
+import jp.co.soramitsu.feature_account_api.domain.interfaces.SigningKeyRead
 import jp.co.soramitsu.feature_account_api.domain.interfaces.StoredCredential
 import jp.co.soramitsu.xcrypto.util.toHexString
 import jp.co.soramitsu.xsubstrate.encrypt.keypair.substrate.Sr25519Keypair
@@ -51,33 +53,47 @@ class PrefsCredentialsDatasource constructor(
     }
 
     override suspend fun saveKeys(keyPair: Sr25519Keypair, suffixAddress: String) {
-        encryptedPreferences.putEncryptedString(PREFS_PRIVATE_KEY + suffixAddress, keyPair.privateKey.toHexString())
-        encryptedPreferences.putEncryptedString(PREFS_PUBLIC_KEY + suffixAddress, keyPair.publicKey.toHexString())
-        encryptedPreferences.putEncryptedString(PREFS_KEY_NONCE + suffixAddress, keyPair.nonce.toHexString())
-    }
-
-    override suspend fun retrieveKeys(suffixAddress: String): Sr25519Keypair? {
-        val privateKeyBytes = storedKeyBytes(PREFS_PRIVATE_KEY + suffixAddress)
-        val publicKeyBytes = storedKeyBytes(PREFS_PUBLIC_KEY + suffixAddress)
-        val nonce = storedKeyBytes(PREFS_KEY_NONCE + suffixAddress)
-
-        return if (privateKeyBytes.isEmpty() || publicKeyBytes.isEmpty()) null else Sr25519Keypair(
-            privateKeyBytes,
-            publicKeyBytes,
-            nonce
+        encryptedPreferences.putSigningKey(
+            suffixAddress,
+            keyPair.privateKey.toHexString(),
+            keyPair.publicKey.toHexString(),
+            keyPair.nonce.toHexString(),
         )
     }
 
-    /**
-     * A stored key value is hex. Either letter case and an optional `0x` or `0X` prefix name the
-     * same bytes, so they are read the same way. A stored value that is not hex is a failure of
-     * that value (never treated as "no key stored").
-     */
-    private suspend fun storedKeyBytes(field: String): ByteArray {
-        val text = encryptedPreferences.getDecryptedString(field)
-        return StoredSecretHex.decodeOrNull(text)
-            ?: throw WalletDecryptionException("WALLET_KEY_VALUE_NOT_HEX")
+    override suspend fun retrieveKeys(suffixAddress: String): Sr25519Keypair? =
+        encryptedPreferences.snapshot().keys(suffixAddress)
+
+    override suspend fun readSigningKey(address: String): SigningKeyRead? {
+        val snapshot = encryptedPreferences.snapshot()
+        snapshot.keys(address)?.let { return SigningKeyRead(it, fromLegacy = false) }
+        if (address.isEmpty()) return null
+        return snapshot.keys("")?.let { SigningKeyRead(it, fromLegacy = true) }
     }
+
+    private fun EncryptedPreferences.Snapshot.keys(suffix: String): Sr25519Keypair? {
+        val privateKey = storedKeyBytes(PREFS_PRIVATE_KEY + suffix)
+        var nonce: ByteArray? = null
+        var handedOff = false
+        try {
+            val publicKey = storedKeyBytes(PREFS_PUBLIC_KEY + suffix)
+            nonce = storedKeyBytes(PREFS_KEY_NONCE + suffix)
+            if (privateKey.isEmpty() || publicKey.isEmpty()) return null
+            val key = Sr25519Keypair(privateKey, publicKey, nonce)
+            handedOff = true
+            return key
+        } finally {
+            if (!handedOff) {
+                privateKey.fill(0)
+                nonce?.fill(0)
+            }
+        }
+    }
+
+    /** Malformed hex is a read failure. It must never enable legacy fallback. */
+    private fun EncryptedPreferences.Snapshot.storedKeyBytes(field: String): ByteArray =
+        StoredSecretHex.decodeOrNull(read(field).orEmpty())
+            ?: throw WalletDecryptionException("WALLET_KEY_VALUE_NOT_HEX")
 
     override suspend fun saveMnemonic(mnemonic: String, suffixAddress: String) {
         encryptedPreferences.putEncryptedString(PREFS_MNEMONIC + suffixAddress, mnemonic)
@@ -98,15 +114,24 @@ class PrefsCredentialsDatasource constructor(
     override suspend fun readStoredCredential(
         field: CredentialField,
         address: String,
-    ): StoredCredential {
-        val key = field.preferenceKey(address)
-        if (soraPreferences.getString(key).isEmpty()) return StoredCredential.Absent
-        return try {
-            val value = encryptedPreferences.getDecryptedString(key)
-            if (value.isEmpty()) StoredCredential.Unreadable else StoredCredential.Present(value)
-        } catch (_: WalletDecryptionException) {
-            StoredCredential.Unreadable
+    ): StoredCredential = encryptedPreferences.snapshot().credential(field, address)
+
+    override suspend fun readStoredCredentials(address: String): Map<CredentialField, StoredCredential> {
+        val snapshot = encryptedPreferences.snapshot()
+        return CredentialField.entries.associateWith { field -> snapshot.credential(field, address) }
+    }
+
+    private fun EncryptedPreferences.Snapshot.credential(
+        field: CredentialField,
+        address: String,
+    ): StoredCredential = try {
+        when (val value = read(field.preferenceKey(address))) {
+            null -> StoredCredential.Absent
+            "" -> StoredCredential.Unreadable
+            else -> StoredCredential.Present(value)
         }
+    } catch (_: WalletDecryptionException) {
+        StoredCredential.Unreadable
     }
 
     override suspend fun writeCredentialsIfAbsent(
@@ -117,7 +142,8 @@ class PrefsCredentialsDatasource constructor(
         if (values.isEmpty()) return
         val encrypted = values.entries.associate { (field, value) ->
             require(value.isNotEmpty()) { "WALLET_CREDENTIAL_VALUE_EMPTY" }
-            field.preferenceKey(address) to encryptedPreferences.encrypt(value)
+            val key = field.preferenceKey(address)
+            key to encryptedPreferences.encrypt(key, value)
         }
         soraPreferences.putStringsIfAbsent(encrypted)
     }
@@ -130,7 +156,8 @@ class PrefsCredentialsDatasource constructor(
         require(values.isNotEmpty()) { "WALLET_CREDENTIAL_VALUES_EMPTY" }
         val encrypted = values.entries.associate { (field, value) ->
             require(value.isNotEmpty()) { "WALLET_CREDENTIAL_VALUE_EMPTY" }
-            field.preferenceKey(address) to encryptedPreferences.encrypt(value)
+            val key = field.preferenceKey(address)
+            key to encryptedPreferences.encrypt(key, value)
         }
         soraPreferences.replaceStringsForConfirmedRepair(encrypted)
     }
@@ -230,6 +257,7 @@ class PrefsCredentialsDatasource constructor(
             clearAll = clearAll,
             expectedBeforeHash = expectedBeforeHash,
             expectedAfterHash = expectedAfterHash,
+            removedWalletIds = walletIds,
         )
         check(
             soraPreferences.walletDeletionPreferencesMatch(
@@ -240,5 +268,19 @@ class PrefsCredentialsDatasource constructor(
                 expectedAfterHash = expectedAfterHash,
             )
         ) { "WALLET_DELETION_PREFERENCES_MISMATCH" }
+    }
+
+    override suspend fun inspection(): CredentialInspection {
+        val snapshot = encryptedPreferences.snapshot()
+        return object : CredentialInspection {
+            override suspend fun retrieveKeys(suffixAddress: String): Sr25519Keypair? =
+                snapshot.keys(suffixAddress)
+
+            override suspend fun retrieveMnemonic(suffixAddress: String): String =
+                snapshot.read(PREFS_MNEMONIC + suffixAddress).orEmpty()
+
+            override suspend fun retrieveSeed(suffixAddress: String): String =
+                snapshot.read(PREFS_SEED + suffixAddress).orEmpty()
+        }
     }
 }

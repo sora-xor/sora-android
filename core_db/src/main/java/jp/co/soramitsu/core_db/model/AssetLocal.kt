@@ -59,3 +59,28 @@ data class AssetLocal(
     val unbonding: BigDecimal,
     @ColumnInfo(defaultValue = "0") val visibility: Boolean = false,
 )
+
+/** The amounts of a stored [AssetLocal] row; the person's order, favourite and visibility stay out. */
+data class AssetAmountsLocal(
+    val tokenId: String,
+    val accountAddress: String,
+    val free: BigDecimal,
+    val reserved: BigDecimal,
+    val miscFrozen: BigDecimal,
+    val feeFrozen: BigDecimal,
+    val bonded: BigDecimal,
+    val redeemable: BigDecimal,
+    val unbonding: BigDecimal,
+) {
+    constructor(asset: AssetLocal) : this(
+        tokenId = asset.tokenId,
+        accountAddress = asset.accountAddress,
+        free = asset.free,
+        reserved = asset.reserved,
+        miscFrozen = asset.miscFrozen,
+        feeFrozen = asset.feeFrozen,
+        bonded = asset.bonded,
+        redeemable = asset.redeemable,
+        unbonding = asset.unbonding,
+    )
+}

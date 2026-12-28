@@ -58,6 +58,15 @@ interface PoolDao {
     @Query("select * from allpools")
     suspend fun getBasicPools(): List<BasicPoolLocal>
 
+    /** The stored pools some account has liquidity in. Deleting one deletes the accounts' rows with it. */
+    @Query(
+        """
+        select distinct allpools.* from allpools inner join userpools on
+        allpools.tokenIdBase=userpools.userTokenIdBase and allpools.tokenIdTarget=userpools.userTokenIdTarget
+    """
+    )
+    suspend fun getOwnedBasicPools(): List<BasicPoolLocal>
+
     @Query("select * from poolBaseTokens left join tokens on poolBaseTokens.tokenId = tokens.id")
     suspend fun getPoolBaseTokens(): List<BasePoolWithTokenLocal>
 

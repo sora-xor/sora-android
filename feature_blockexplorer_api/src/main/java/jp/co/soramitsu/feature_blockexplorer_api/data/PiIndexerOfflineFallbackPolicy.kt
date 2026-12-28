@@ -8,7 +8,6 @@ import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import jp.co.soramitsu.common.network.BoundedHttpTextException
-import jp.co.soramitsu.xnetworking.lib.engines.rest.api.models.RestClientException
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerializationException
 
@@ -24,31 +23,21 @@ object PiIndexerOfflineFallbackPolicy {
         var current: Throwable? = error
         val seen = mutableSetOf<Throwable>()
         var hasTransportCause = false
-        var hasEligibleHttpStatus = false
         var hasEligibleBoundedTransport = false
         while (current != null && seen.add(current)) {
-            val isRestClientError = current is RestClientException
             if (
                 current is CancellationException ||
                 current is SerializationException ||
-                current is RestClientException.WhileSerialization ||
                 current is ProtocolException ||
                 current is IllegalArgumentException ||
                 current is IllegalStateException ||
-                (current is RuntimeException && !isRestClientError)
+                current is RuntimeException
             ) {
                 return false
             }
             if (current is BoundedHttpTextException) {
                 if (!boundedTransportAllowsFallback(current.safeCode)) return false
                 hasEligibleBoundedTransport = true
-            }
-            if (current is RestClientException.WithCode) {
-                val eligible = current.code == 408 ||
-                    current.code == 429 ||
-                    current.code in 500..599
-                if (!eligible) return false
-                hasEligibleHttpStatus = true
             }
             hasTransportCause = hasTransportCause ||
                 current is SocketTimeoutException ||
@@ -58,9 +47,7 @@ object PiIndexerOfflineFallbackPolicy {
                 current is SocketException
             current = current.cause
         }
-        if (hasEligibleBoundedTransport || hasEligibleHttpStatus) return true
-        return hasTransportCause &&
-            (error is IOException || error is RestClientException)
+        return hasEligibleBoundedTransport || (hasTransportCause && error is IOException)
     }
 
     private fun boundedTransportAllowsFallback(safeCode: String): Boolean {

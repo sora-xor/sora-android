@@ -45,7 +45,8 @@ class QrCodeInteractorImpl @Inject constructor(
         add(OptionsProvider.substrate)
         add(userAddress)
         add(userPublicKey)
-        add(userName)
+        // Wallet names are free text. Keep the five/six-field format readable by older scanners.
+        add(userName.replace(':', '：'))
         add(tokenId ?: SubstrateOptionsProvider.feeAssetId)
         if (amount != null)
             add(amount)
@@ -95,7 +96,14 @@ class QrCodeInteractorImpl @Inject constructor(
             return@run this
         }
 
-        val amount = parsedQrCode.getOrNull(5)
+        // The iOS encoder emits an empty sixth field for an amount-free request.
+        val amount = parsedQrCode.getOrNull(5)?.takeUnless { it.isEmpty() }
+        if (amount != null) {
+            // The Send form keeps a previous amount for an amount-free request. Never let a
+            // malformed amount take that path. Older senders use zero for an empty request.
+            val value = amount.toBigDecimalOrNull() ?: throw QrException.decodeError()
+            if (value.signum() < 0) throw QrException.decodeError()
+        }
 
         return Triple(address, tokenId, amount)
     }

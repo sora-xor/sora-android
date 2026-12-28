@@ -9,29 +9,12 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        exclusiveContent {
-            forRepository {
-                maven {
-                    name = "SourceQualifiedSoramitsu"
-                    url = uri(rootDir.resolve("vendor/soramitsu-maven"))
-                    metadataSources {
-                        gradleMetadata()
-                        mavenPom()
-                    }
-                }
-            }
-            filter {
-                includeModule("androidx.graphics", "graphics-path")
-                includeModule("androidx.compose.ui", "ui-tooling-android")
-                includeModule("com.google.http-client", "google-http-client")
-                includeModule("jp.co.soramitsu", "android-foundation")
-                includeModule("jp.co.soramitsu", "ui-core")
-                includeModule("jp.co.soramitsu", "xbackup")
-                includeModule("jp.co.soramitsu", "xcrypto")
-                includeModule("jp.co.soramitsu", "xsubstrate")
-                includeModule("jp.co.soramitsu.xnetworking", "lib-android")
-                includeModule("io.emeraldpay.polkaj", "polkaj-scale")
-                includeModule("com.goterl", "lazysodium-android")
+        // Only the local source projects may supply these dependencies.
+        configureEach {
+            content {
+                excludeModule("androidx.graphics", "graphics-path")
+                excludeModule("jp.co.soramitsu", "xcrypto")
+                excludeModule("io.emeraldpay.polkaj", "polkaj-scale")
             }
         }
         google()
@@ -65,7 +48,6 @@ include(":feature_assets_impl")
 include(":feature_blockexplorer_api")
 include(":feature_blockexplorer_impl")
 include(":feature_ecosystem_impl")
-include(":feature_ethereum_api")
 include(":feature_main_api")
 include(":feature_main_impl")
 include(":feature_multiaccount_api")
@@ -78,6 +60,11 @@ include(":feature_select_node_api")
 include(":feature_select_node_impl")
 include(":feature_wallet_api")
 include(":feature_wallet_impl")
-include(":network")
+include(":graphics-path")
+include(":xbackup")
+include(":xcrypto")
+include(":polkaj-scale")
+include(":xsubstrate")
+include(":ui-core")
 include(":sorasubstrate")
 include(":test_data")

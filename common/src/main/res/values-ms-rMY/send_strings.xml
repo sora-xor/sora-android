@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="send_paste">Tampal</string>
+    <string name="send_amount">Hantar %1$s</string>
+    <string name="send_other_network">Alamat %1$s</string>
+    <string name="send_not_enough">%1$s tidak mencukupi</string>
+    <string name="send_address_invalid">Alamat tidak sah</string>
+    <string name="send_checking">Menyemak…</string>
+    <string name="send_total">Jumlah</string>
+</resources>

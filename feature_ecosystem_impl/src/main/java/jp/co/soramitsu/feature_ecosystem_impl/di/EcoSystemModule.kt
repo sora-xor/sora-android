@@ -22,32 +22,32 @@ package jp.co.soramitsu.feature_ecosystem_impl.di
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
-import dagger.hilt.android.components.ViewModelComponent
-import dagger.hilt.android.scopes.ViewModelScoped
+import dagger.hilt.components.SingletonComponent
+import javax.inject.Singleton
 import jp.co.soramitsu.feature_assets_api.data.AssetsRepository
 import jp.co.soramitsu.feature_blockexplorer_api.data.BlockExplorerManager
-import jp.co.soramitsu.feature_ecosystem_impl.domain.EcoSystemPoolsInteractor
-import jp.co.soramitsu.feature_ecosystem_impl.domain.EcoSystemPoolsInteractorImpl
 import jp.co.soramitsu.feature_ecosystem_impl.domain.EcoSystemTokensInteractor
 import jp.co.soramitsu.feature_ecosystem_impl.domain.EcoSystemTokensInteractorImpl
+import jp.co.soramitsu.feature_ecosystem_impl.domain.ExploreHighlightsInteractor
+import jp.co.soramitsu.feature_ecosystem_impl.domain.ExploreHighlightsInteractorImpl
 import jp.co.soramitsu.feature_polkaswap_api.domain.interfaces.PolkaswapRepository
+import jp.co.soramitsu.feature_polkaswap_api.domain.interfaces.PoolsUpdateSubscription
 
 @Module
-@InstallIn(ViewModelComponent::class)
+@InstallIn(SingletonComponent::class)
 object EcoSystemModule {
 
     @Provides
-    @ViewModelScoped
-    internal fun provideEcoSystemPoolsInteractor(
-        repo: PolkaswapRepository,
-    ): EcoSystemPoolsInteractor {
-        return EcoSystemPoolsInteractorImpl(
-            repo,
-        )
-    }
+    internal fun provideExploreHighlightsInteractor(
+        tokensInteractor: EcoSystemTokensInteractor,
+        polkaswapRepository: PolkaswapRepository,
+        poolsUpdateSubscription: PoolsUpdateSubscription,
+    ): ExploreHighlightsInteractor =
+        ExploreHighlightsInteractorImpl(tokensInteractor, polkaswapRepository, poolsUpdateSubscription)
 
+    /** One for the app: it keeps the indexer's answer for as long as the app runs. */
     @Provides
-    @ViewModelScoped
+    @Singleton
     internal fun provideEcoSystemTokensInteractor(
         repo: AssetsRepository,
         blockExplorerManager: BlockExplorerManager,

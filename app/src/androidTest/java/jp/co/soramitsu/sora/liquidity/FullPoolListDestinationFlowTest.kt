@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package jp.co.soramitsu.sora.liquidity
 
 import androidx.activity.ComponentActivity
@@ -9,7 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.*
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.*
@@ -47,8 +46,11 @@ class FullPoolListDestinationFlowTest {
         } }
     }
     private fun emptyMessage() = compose.onNodeWithText(compose.activity.getString(R.string.common_nothing_available))
+    // Each amount and its symbol stay together on narrow screens. Match the actual unbreakable text.
+    private fun amounts(symbol: String) = compose.onNodeWithText("2\u00A0XOR - 4\u00A0$symbol")
+
     @Test fun selectingPoolUsesExactPairAndDoesNotLeaveListDirectly() {
-        show(); compose.onNodeWithText("2 XOR - 4 ETH").performClick()
+        show(); amounts("ETH").performClick()
         compose.runOnIdle { verify(exactly = 1) { vm.onPoolClick("xor" to "eth") }; assertEquals(theOnlyRoute, nav.currentDestination?.route) }
     }
     @Test fun summaryShowsTheCurrentPortfolioTotal() {
@@ -60,22 +62,26 @@ class FullPoolListDestinationFlowTest {
         compose.runOnIdle { screenState.value = screenState.value.copy(loading = false) }; emptyMessage().assertIsDisplayed()
     }
     @Test fun newSnapshotRemovesOldPoolCallbacksAndAmounts() {
-        show(); compose.runOnIdle { screenState.value = FullPoolListState("$6", PoolsListState(listOf(pool("dai"))), false) }
-        compose.onNodeWithText("2 XOR - 4 VAL").assertDoesNotExist(); compose.onNodeWithText("2 XOR - 4 DAI").performClick()
+        show()
+        amounts("VAL").assertIsDisplayed()
+        compose.runOnIdle { screenState.value = FullPoolListState("$6", PoolsListState(listOf(pool("dai"))), false) }
+        amounts("VAL").assertDoesNotExist(); amounts("DAI").performClick()
         compose.runOnIdle { verify(exactly = 1) { vm.onPoolClick("xor" to "dai") }; verify(exactly = 0) { vm.onPoolClick("xor" to "val") } }
     }
     @Test fun emptySnapshotRemovesPreviouslyVisiblePoolRows() {
-        show(); compose.runOnIdle { screenState.value = FullPoolListState("$0", PoolsListState(emptyList()), false) }
-        compose.onNodeWithText("2 XOR - 4 VAL").assertDoesNotExist(); emptyMessage().assertIsDisplayed()
+        show()
+        amounts("VAL").assertIsDisplayed()
+        compose.runOnIdle { screenState.value = FullPoolListState("$0", PoolsListState(emptyList()), false) }
+        amounts("VAL").assertDoesNotExist(); emptyMessage().assertIsDisplayed()
     }
     @Test fun matchingPoolReplacesTheNoResultsMessage() {
         screenState.value = FullPoolListState("$0", PoolsListState(emptyList()), false); show()
         compose.runOnIdle { screenState.value = FullPoolListState("$6", PoolsListState(listOf(pool("val"))), false) }
-        emptyMessage().assertDoesNotExist(); compose.onNodeWithText("2 XOR - 4 VAL").assertIsDisplayed()
+        emptyMessage().assertDoesNotExist(); amounts("VAL").assertIsDisplayed()
     }
     @Test fun finalPoolInALongListRemainsReachableAtLargeFontSize() {
         screenState.value = FullPoolListState("$120", PoolsListState((1..20).map { pool("token$it") }), false)
-        show(1.5f); compose.onNodeWithText("2 XOR - 4 TOKEN20").performScrollTo().assertIsDisplayed().performClick()
+        show(1.5f); amounts("TOKEN20").performScrollTo().assertIsDisplayed().performClick()
         compose.runOnIdle { verify(exactly = 1) { vm.onPoolClick("xor" to "token20") } }
     }
     @Test fun balancesAreInformationalUntilAPoolIsExplicitlySelected() {

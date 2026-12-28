@@ -32,7 +32,7 @@ import jp.co.soramitsu.common.base.theOnlyRoute
 import jp.co.soramitsu.common.domain.NetworkFeeUnavailable
 import jp.co.soramitsu.common.domain.SoraException
 import jp.co.soramitsu.common.domain.TransactionOutcome
-import jp.co.soramitsu.common.logger.FirebaseWrapper
+import jp.co.soramitsu.common.logger.WalletDiagnostics
 import jp.co.soramitsu.common.presentation.compose.SnackBarState
 import jp.co.soramitsu.common.presentation.transaction.TransactionOutcomeTexts
 import jp.co.soramitsu.ui_core.component.toolbar.Action
@@ -149,7 +149,7 @@ open class BaseViewModel : ViewModel() {
 
     private fun report(throwable: Throwable, explainEverything: Boolean) {
         if (throwable is CancellationException) return
-        FirebaseWrapper.recordException(throwable)
+        WalletDiagnostics.recordException(throwable)
         if (explainEverything) onErrorResetProgress()
 
         if (throwable !is SoraException) {
@@ -226,6 +226,9 @@ open class BaseViewModel : ViewModel() {
 
     open fun onToolbarSearch(value: String) = Unit
 
+    /** The toolbar's search field was opened, or closed (then [onToolbarSearch] follows with ""). */
+    open fun onToolbarSearchOpenChange(open: Boolean) = Unit
+
     open fun onAction() = Unit
 
     suspend fun tryCatchFinally(finally: () -> Unit, block: suspend () -> Unit) {
@@ -276,7 +279,7 @@ open class BaseViewModel : ViewModel() {
             onError(error)
             return
         }
-        FirebaseWrapper.recordException(error)
+        WalletDiagnostics.recordException(error)
         val text = TransactionOutcomeTexts.notSent(resourceManager, error)
         alertDialogLiveData.setValue(text.title to text.message)
     }

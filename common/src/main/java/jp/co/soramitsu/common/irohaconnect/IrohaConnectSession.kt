@@ -3,6 +3,7 @@ package jp.co.soramitsu.common.irohaconnect
 import java.net.URI
 import java.security.SecureRandom
 import jp.co.soramitsu.common.nexus.IrohaAddressCodec
+import jp.co.soramitsu.common.nexus.NexusKeyAlgorithm
 
 enum class IrohaConnectSigningKind {
     RAW,
@@ -119,6 +120,9 @@ class IrohaConnectWalletSession(
                 "The selected account is not a canonical account for ${launch.network.displayName}",
                 error,
             )
+        }
+        if (parsedAccount.algorithm != NexusKeyAlgorithm.ED25519) {
+            throw IrohaConnectSessionException("IrohaConnect requires an Ed25519 account")
         }
         val accountPublicKey = IrohaConnectEncoding.hexDecode(parsedAccount.publicKeyHex)
         phase = Phase.AuthorizingPairing

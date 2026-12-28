@@ -167,6 +167,11 @@ class EncryptedWalletMigrationStorageTest {
             }
         )
 
+        // Model the intermediate release writing a v2 PIN beside unchanged CBC credentials.
+        val pin = EncryptionUtil(context).encrypt(TEST_PIN)
+        assertTrue(pin.startsWith("v2:"))
+        soraPreferences.putString(PIN_KEY, pin)
+        assertOpaqueStringEquals(wrappedAesKeyBeforeImport, wrappedAesKey())
         val dataStoreBytes = dataStoreFile().readBytes()
         assertTrue(
             qualificationState().edit()
@@ -195,6 +200,9 @@ class EncryptedWalletMigrationStorageTest {
 
         assertLegacyWalletRoundTrip(datasource)
         assertLegacyCiphertextValuesUnchanged(soraPreferences)
+        val user = PrefsUserDatasource(soraPreferences, EncryptedPreferences(soraPreferences, EncryptionUtil(context)))
+        assertTrue(soraPreferences.getString(PIN_KEY).startsWith("v2:"))
+        assertOpaqueStringEquals(TEST_PIN, user.retrievePin())
         assertArrayEquals(dataStoreBytesBeforeRead, dataStoreFile().readBytes())
         assertOpaqueStringEquals(wrappedAesKeyBeforeRead, wrappedAesKey())
         assertEquals(
@@ -216,10 +224,9 @@ class EncryptedWalletMigrationStorageTest {
 
         val soraPreferences = SoraPreferences(context)
         val encryptionUtil = EncryptionUtil(context)
-        val datasource = PrefsCredentialsDatasource(
-            EncryptedPreferences(soraPreferences, encryptionUtil),
-            soraPreferences,
-        )
+        val encrypted = EncryptedPreferences(soraPreferences, encryptionUtil)
+        val datasource = PrefsCredentialsDatasource(encrypted, soraPreferences)
+        val user = PrefsUserDatasource(soraPreferences, encrypted)
         val keyPair = derivePinnedMnemonicKeyPair()
 
         try {
@@ -229,13 +236,23 @@ class EncryptedWalletMigrationStorageTest {
             soraPreferences.putString(LEGACY_ADDRESS_KEY, PINNED_SORA2_ADDRESS)
             soraPreferences.putString(CURRENT_ACCOUNT_KEY, PINNED_SORA2_ADDRESS)
             assertCurrentEnvelopeRoundTrip(datasource, keyPair)
+            user.savePin(TEST_PIN)
+            assertOpaqueStringEquals(TEST_PIN, user.retrievePin())
 
-            ENCRYPTED_FIELDS.forEach { field ->
+            (ENCRYPTED_FIELDS + PIN_KEY).forEach { field ->
                 val storedEnvelope = soraPreferences.getString(field)
                 assertTrue(storedEnvelope.startsWith(AUTHENTICATED_ENVELOPE_PREFIX))
                 assertFalse(storedEnvelope.contains(PINNED_MNEMONIC))
                 assertFalse(storedEnvelope.contains(PINNED_SORA2_SEED))
             }
+
+            // A misplaced scoped field must not fall back to the valid unsuffixed key.
+            val scopedPrivate = PRIVATE_KEY + PINNED_SORA2_ADDRESS
+            soraPreferences.putString(scopedPrivate, soraPreferences.getString(PRIVATE_KEY))
+            val misplaced = runCatching { datasource.readSigningKey(PINNED_SORA2_ADDRESS) }
+            assertTrue(misplaced.exceptionOrNull() is WalletDecryptionException)
+            soraPreferences.clear(scopedPrivate)
+            assertCurrentEnvelopeRoundTrip(datasource, keyPair)
 
             val originalWrappedKey = wrappedAesKey()
             val corruptedWrappedKey = originalWrappedKey.corruptWrappedRsaCiphertext()
@@ -245,7 +262,7 @@ class EncryptedWalletMigrationStorageTest {
                     .commit()
             )
             val wrappedKeyFailure = runCatching {
-                EncryptionUtil(context).decrypt(soraPreferences.getString(MNEMONIC_KEY))
+                EncryptionUtil(context).decryptPreference(MNEMONIC_KEY, soraPreferences.getString(MNEMONIC_KEY))
             }
             assertTrue(wrappedKeyFailure.exceptionOrNull() is KeyMaterialUnavailableException)
             assertOpaqueStringEquals(corruptedWrappedKey, wrappedAesKey())
@@ -268,7 +285,7 @@ class EncryptedWalletMigrationStorageTest {
             assertEquals("", soraPreferences.getString("$MNEMONIC_KEY$PINNED_SORA2_ADDRESS"))
             assertTrue(
                 qualificationState().edit()
-                    .putString(STAGE, STAGE_V2_TAMPERED)
+                    .putString(STAGE, STAGE_V3_TAMPERED)
                     .commit()
             )
         } finally {
@@ -279,10 +296,14 @@ class EncryptedWalletMigrationStorageTest {
 
     @Test
     fun phase05MissingKeystoreAliasNeverCreatesReplacement() = runBlocking {
-        requireStage(STAGE_V2_TAMPERED)
+        requireStage(STAGE_V3_TAMPERED)
         val wrappedKeyBeforeFailure = wrappedAesKey()
         val soraPreferences = SoraPreferences(context)
         val encryptedMnemonicBeforeFailure = soraPreferences.getString(MNEMONIC_KEY)
+        // The intact PIN still opens after a real process restart with a damaged sibling.
+        val user = PrefsUserDatasource(soraPreferences, EncryptedPreferences(soraPreferences, EncryptionUtil(context)))
+        assertTrue(soraPreferences.getString(PIN_KEY).startsWith(AUTHENTICATED_ENVELOPE_PREFIX))
+        assertOpaqueStringEquals(TEST_PIN, user.retrievePin())
         deleteRetainedAlias()
         assertFalse(retainedAliasExists())
 
@@ -290,7 +311,7 @@ class EncryptedWalletMigrationStorageTest {
         // the missing alias must close the wallet rather than manufacture a replacement identity.
         val unavailableEncryption = EncryptionUtil(context)
         val failure = runCatching {
-            unavailableEncryption.decrypt(soraPreferences.getString(MNEMONIC_KEY))
+            unavailableEncryption.decryptPreference(MNEMONIC_KEY, soraPreferences.getString(MNEMONIC_KEY))
         }
         assertTrue(failure.exceptionOrNull() is KeyMaterialUnavailableException)
         assertFalse(retainedAliasExists())
@@ -336,7 +357,7 @@ class EncryptedWalletMigrationStorageTest {
     ) {
         LEGACY_ENCRYPTED_FIELDS.forEach { field ->
             val ciphertext = soraPreferences.getString(field)
-            assertFalse(ciphertext.startsWith(AUTHENTICATED_ENVELOPE_PREFIX))
+            assertFalse(':' in ciphertext)
             assertPersistedLegacyCiphertext(field, ciphertext)
         }
         ENCRYPTED_FIELDS.forEach { field ->
@@ -453,7 +474,7 @@ class EncryptedWalletMigrationStorageTest {
         assertEquals(expected.keys, actual.keys)
         LEGACY_ENCRYPTED_FIELDS.forEach { field ->
             val expectedCiphertext = requireNotNull(expected[field])
-            assertFalse(expectedCiphertext.startsWith(AUTHENTICATED_ENVELOPE_PREFIX))
+            assertFalse(':' in expectedCiphertext)
             assertOpaqueStringEquals(
                 expectedCiphertext,
                 requireNotNull(actual[field] as? String),
@@ -469,7 +490,7 @@ class EncryptedWalletMigrationStorageTest {
         assertEquals(LEGACY_PREFERENCE_FIELDS.toSet(), actual.keys)
         LEGACY_ENCRYPTED_FIELDS.forEach { field ->
             val ciphertext = requireNotNull(actual[field] as? String)
-            assertFalse(ciphertext.startsWith(AUTHENTICATED_ENVELOPE_PREFIX))
+            assertFalse(':' in ciphertext)
             assertPersistedLegacyCiphertext(
                 field,
                 ciphertext,
@@ -724,7 +745,9 @@ class EncryptedWalletMigrationStorageTest {
         const val KEY_ALIAS = "key_alias"
         const val WRAPPED_AES_KEY = "secret_key"
         const val RSA_TRANSFORMATION = "RSA/ECB/PKCS1Padding"
-        const val AUTHENTICATED_ENVELOPE_PREFIX = "v2:"
+        const val AUTHENTICATED_ENVELOPE_PREFIX = "v3:"
+        const val PIN_KEY = "user_pin_code"
+        const val TEST_PIN = "0123"
         const val LEGACY_CIPHERTEXT_SHA256_PREFIX = "legacy_ciphertext_sha256_"
         const val SHA256_HEX_LENGTH = 64
         const val LEGACY_ADDRESS_KEY = "prefs_address_pure"
@@ -752,7 +775,7 @@ class EncryptedWalletMigrationStorageTest {
         const val STAGE_SHARED_PREFERENCES_BACKED_UP = "shared-preferences-backed-up"
         const val STAGE_DATASTORE_IMPORTED = "datastore-imported"
         const val STAGE_DATASTORE_REOPENED = "datastore-reopened"
-        const val STAGE_V2_TAMPERED = "v2-tampered"
+        const val STAGE_V3_TAMPERED = "v3-tampered"
         const val STAGE_COMPLETE = "complete"
         const val SOURCE_DATABASE_SHA256 = "source_database_sha256"
         const val SOURCE_WALLET_PREFERENCES_SHA256 = "source_wallet_preferences_sha256"

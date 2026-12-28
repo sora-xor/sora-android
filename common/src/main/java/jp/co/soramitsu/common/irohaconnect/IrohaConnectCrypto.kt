@@ -28,21 +28,38 @@ object IrohaConnectEncoding {
     fun base64Url(bytes: ByteArray): String = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
 
     fun base64UrlDecode(value: String, expectedSize: Int? = null): ByteArray {
-        require(value.isNotEmpty() && '=' !in value && value.matches(Regex("^[A-Za-z0-9_-]+$")))
-        val decoded = Base64.getUrlDecoder().decode(value)
-        require(base64Url(decoded) == value) { "NON_CANONICAL_BASE64URL" }
-        if (expectedSize != null) require(decoded.size == expectedSize)
-        return decoded
+        requireCanonicalBase64Url(value, expectedSize)
+        return Base64.getUrlDecoder().decode(value)
     }
 
-    fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    internal fun requireCanonicalBase64Url(value: String, expectedSize: Int?) {
+        val length = value.length
+        require(length != 0 && length % 4 != 1)
+        if (expectedSize != null) require(length.toLong() * 6 / 8 == expectedSize.toLong())
+
+        var digit = 0
+        for (c in value) {
+            digit = when (c) {
+                in 'A'..'Z' -> c - 'A'
+                in 'a'..'z' -> c - 'a' + 26
+                in '0'..'9' -> c - '0' + 52
+                '-' -> 62
+                '_' -> 63
+                else -> throw IllegalArgumentException("Invalid base64url character")
+            }
+        }
+        // Each unused low bit of the final sextet must be zero (RFC 4648 section 3.5).
+        val unusedBits = length % 4 * 6 % 8
+        require(digit and ((1 shl unusedBits) - 1) == 0) { "NON_CANONICAL_BASE64URL" }
+    }
+
+    fun hex(bytes: ByteArray): String = bytes.toHexString()
 
     fun hexDecode(value: String): ByteArray {
         val normalized = value.removePrefix("0x").removePrefix("0X")
-        require(normalized.length % 2 == 0 && normalized.matches(Regex("^[0-9a-fA-F]+$")))
-        return ByteArray(normalized.length / 2) { index ->
-            normalized.substring(index * 2, index * 2 + 2).toInt(16).toByte()
-        }
+        require(normalized.isNotEmpty() && normalized.length % 2 == 0 &&
+            normalized.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' })
+        return normalized.hexToByteArray()
     }
 
     fun percentEncode(value: String): String =
@@ -146,11 +163,6 @@ object IrohaConnectCrypto {
         return signer.generateSignature()
     }
 
-    fun publicEd25519(privateKeySeed: ByteArray): ByteArray {
-        require(privateKeySeed.size == 32)
-        return Ed25519PrivateKeyParameters(privateKeySeed, 0).generatePublicKey().encoded
-    }
-
     fun verifyEd25519(publicKey: ByteArray, message: ByteArray, signature: ByteArray): Boolean {
         if (publicKey.size != 32 || signature.size != 64) return false
         return runCatching {
@@ -189,9 +201,15 @@ object IrohaConnectCrypto {
             val cipher = ChaCha20Poly1305()
             cipher.init(encrypt, AEADParameters(KeyParameter(key), 128, nonce, associatedData))
             val output = ByteArray(cipher.getOutputSize(input.size))
-            var length = cipher.processBytes(input, 0, input.size, output, 0)
-            length += cipher.doFinal(output, length)
-            output.copyOf(length).also { output.fill(0) }
+            try {
+                val written = cipher.processBytes(input, 0, input.size, output, 0)
+                check(written + cipher.doFinal(output, written) == output.size)
+                output
+            } catch (error: Throwable) {
+                // processBytes can write plaintext before doFinal authenticates the tag.
+                output.fill(0)
+                throw error
+            }
         } finally {
             nonce.fill(0)
         }

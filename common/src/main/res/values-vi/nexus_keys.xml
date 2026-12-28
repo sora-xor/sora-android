@@ -1,0 +1,25 @@
+<resources>
+    <string name="nexus_key_title">Khóa ký</string>
+    <string name="nexus_key_compare">So sánh khóa</string>
+    <string name="nexus_key_active">Đang dùng</string>
+    <string name="nexus_key_unavailable">Không khả dụng</string>
+    <string name="nexus_key_checking">Đang kiểm tra các khóa ML-DSA mà Taira chấp nhận…</string>
+    <string name="nexus_key_admission">Một số khóa ML-DSA không khả dụng. Cả Taira và node của Taira đều phải chấp nhận khóa trước khi bạn có thể dùng khóa đó.</string>
+    <string name="nexus_key_denied">Taira hoặc node của Taira không chấp nhận khóa này. Hãy chọn một khóa được hỗ trợ trước khi gửi hoặc nhận.</string>
+    <string name="nexus_key_policy_failed">Không thể xác minh các khóa ML-DSA mà Taira chấp nhận. Kiểm tra kết nối rồi thử lại.</string>
+    <string name="nexus_key_use">Dùng %1$s</string>
+    <string name="nexus_key_scope">Mỗi khóa có một địa chỉ riêng trên %1$s. Sau khi chuyển đổi, tiền và lịch sử vẫn ở địa chỉ cũ. Chuyển lại khóa cũ để xem lại chúng.</string>
+    <string name="nexus_key_restore">Khi khôi phục ví này, hãy dùng cùng cụm từ khôi phục và chọn cùng loại khóa trên mạng này.</string>
+    <string name="nexus_key_ed">Mặc định cho nhu cầu hằng ngày. Chữ ký nhỏ gọn, mã QR và IrohaConnect. Không có bảo vệ hậu lượng tử.</string>
+    <string name="nexus_key_secp">Chữ ký ECDSA nhỏ gọn cho các ứng dụng yêu cầu đường cong này. Hỗ trợ mã QR. Không có IrohaConnect hay bảo vệ hậu lượng tử.</string>
+    <string name="nexus_key_ml65">Chữ ký hậu lượng tử với ít dữ liệu hơn ML-DSA-87. Địa chỉ dài làm hạn chế khả năng hỗ trợ của ứng dụng.</string>
+    <string name="nexus_key_ml87">Hạng mục bảo mật hậu lượng tử cao hơn ML-DSA-65. Chữ ký lớn nhất và địa chỉ dài nhất.</string>
+    <string name="nexus_key_sizes">Khóa công khai %1$,d byte · chữ ký %2$,d byte</string>
+    <string name="nexus_key_text_only">Địa chỉ này quá dài để vừa một mã QR. Hãy sao chép dưới dạng văn bản. IrohaConnect yêu cầu Ed25519.</string>
+    <string name="nexus_key_show_full">Hiện địa chỉ đầy đủ</string>
+    <string name="nexus_key_hide_full">Rút gọn địa chỉ</string>
+    <string name="nexus_key_pending">Chờ các giao dịch chuyển tiền đang chờ trên mạng này hoàn tất trước khi đổi khóa.</string>
+    <string name="nexus_key_legacy">Ví này không thể tạo lại địa chỉ hiện tại từ cụm từ khôi phục tiêu chuẩn. Để giữ quyền truy cập, khóa phải giữ nguyên.</string>
+    <string name="nexus_key_error">Không thể xác minh địa chỉ mới. Kiểm tra ví đã chọn rồi thử lại.</string>
+    <string name="nexus_key_connect">IrohaConnect yêu cầu Ed25519. Mở mạng này trong ví của bạn và đổi khóa ký của mạng sang Ed25519 để kết nối.</string>
+</resources>

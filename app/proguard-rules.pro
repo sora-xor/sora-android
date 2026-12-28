@@ -154,7 +154,6 @@
 -keep class jp.co.soramitsu.sora.sdk.** { *; }
 -keep class jp.co.soramitsu.xsubstrate.** { *; }
 -keep class net.jpountz.** { *; }
--keep class com.sun.jna.** { *; }
 
 ##--------------- Begin: Ed25519Sha3 ----------
 -keep class jp.co.soramitsu.crypto.ed25519.Ed25519Sha3
@@ -184,10 +183,6 @@
 
 # Please add these rules to your existing keep rules in order to suppress warnings.
 # This is generated automatically by the Android Gradle plugin.
--dontwarn com.sun.jna.platform.win32.Kernel32
--dontwarn com.sun.jna.platform.win32.Win32Exception
--dontwarn com.sun.jna.platform.win32.WinDef$LPVOID
--dontwarn com.sun.jna.platform.win32.WinNT$HANDLE
 -dontwarn edu.umd.cs.findbugs.annotations.SuppressFBWarnings
 -dontwarn io.mockk.proxy.jvm.dispatcher.JvmMockKDispatcher
 -dontwarn io.mockk.proxy.jvm.dispatcher.JvmMockKWeakMap

@@ -12,6 +12,7 @@ import jp.co.soramitsu.common.nexus.IrohaAddressCodec
 import jp.co.soramitsu.common.nexus.NexusAssetAliasBinding
 import jp.co.soramitsu.common.nexus.NexusAssetDefinition
 import jp.co.soramitsu.common.nexus.NexusAssetBalance
+import jp.co.soramitsu.common.nexus.NexusKeyAlgorithm
 import jp.co.soramitsu.common.nexus.NexusNetworks
 import jp.co.soramitsu.common.nexus.NexusQuantityContract
 import jp.co.soramitsu.common.nexus.NexusSubmissionPayload
@@ -22,6 +23,8 @@ import jp.co.soramitsu.common.nexus.NexusTransactionStatus
 import jp.co.soramitsu.common.nexus.NexusTransactionStatusValue
 import jp.co.soramitsu.common.nexus.NexusTransferHistoryItem
 import jp.co.soramitsu.common.nexus.WalletNetworkId
+import jp.co.soramitsu.common.nexus.TairaHttpStatusException
+import jp.co.soramitsu.common.nexus.TairaSigningPolicy
 import jp.co.soramitsu.common.nexus.TairaTestnetContract
 import jp.co.soramitsu.core_db.AppDatabase
 import jp.co.soramitsu.core_db.dao.WalletIdentityDao
@@ -34,11 +37,18 @@ import jp.co.soramitsu.feature_account_api.domain.interfaces.UserRepository
 import jp.co.soramitsu.feature_blockexplorer_api.data.ProductionFeatureManager
 import jp.co.soramitsu.feature_blockexplorer_api.data.ProductionFeatureState
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.yield
 import kotlinx.coroutines.test.runTest
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -60,6 +70,7 @@ class NexusTransactionCoordinatorTest {
         finalityReader = finalityReader,
         submissionActivity = submissionActivity,
     )
+    private val handOvers = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
     private val coordinator = NexusTransactionCoordinator(
         database = database,
         userRepository = userRepository,
@@ -70,7 +81,18 @@ class NexusTransactionCoordinatorTest {
         pendingRecoveryScheduler = pendingRecoveryScheduler,
         pendingReconciler = pendingReconciler,
         submissionActivity = submissionActivity,
+        work = Dispatchers.Unconfined,
+        handOverScope = handOvers,
+        // The status reads beside the submit call are NexusSendTest's subject.
+        timing = NexusSendTiming(wallMillis = { 0L }, monotonicMillis = { 0L }),
     )
+
+    @After
+    fun tearDown() = handOvers.cancel()
+
+    /** Sends [prepared] and answers with what the call to the network made of it. */
+    private suspend fun submit(prepared: NexusPreparedSend): NexusSendResult =
+        checkNotNull(coordinator.send(prepared).first { it.stage > NexusSendStage.SENDING }.result)
 
     @Test
     fun `production send is rejected before feature lookup or network access`() = runTest {
@@ -219,6 +241,7 @@ class NexusTransactionCoordinatorTest {
                 account.address,
                 XOR_DEFINITION_ID,
                 hash,
+                COMMITTED_BLOCK,
             )
         } returns listOf(
             NexusTransferHistoryItem(
@@ -240,8 +263,15 @@ class NexusTransactionCoordinatorTest {
         )
 
         assertEquals("FINALIZED", result.state)
-        coVerify(exactly = 0) { torii.committedXorTransfers(any(), any(), any()) }
-        coVerify(exactly = 1) { torii.committedXorTransfersForHash(NexusNetworks.taira, account.address, XOR_DEFINITION_ID, hash) }
+        // Both history proofs ask for the block the status reported, never the whole history.
+        coVerify(exactly = 1) {
+            torii.hasAuthoritativeCommittedTransaction(
+                NexusNetworks.taira, account.address, XOR_DEFINITION_ID, hash, COMMITTED_BLOCK,
+            )
+        }
+        coVerify(exactly = 1) { torii.committedXorTransfersForHash(NexusNetworks.taira, account.address, XOR_DEFINITION_ID, hash, COMMITTED_BLOCK) }
+        coVerify(exactly = 0) { torii.hasAuthoritativeCommittedTransaction(any(), any(), any(), any(), null) }
+        coVerify(exactly = 0) { torii.committedXorTransfersForHash(any(), any(), any(), any(), null) }
         coVerify(exactly = 2) {
             torii.transactionStatus(NexusNetworks.taira, hash)
         }
@@ -288,6 +318,7 @@ class NexusTransactionCoordinatorTest {
                 account.address,
                 XOR_DEFINITION_ID,
                 hash,
+                COMMITTED_BLOCK,
             )
         } returns emptyList()
         coEvery {
@@ -347,6 +378,7 @@ class NexusTransactionCoordinatorTest {
                 account.address,
                 XOR_DEFINITION_ID,
                 hash,
+                COMMITTED_BLOCK,
             )
         } returns listOf(
             duplicate,
@@ -398,7 +430,7 @@ class NexusTransactionCoordinatorTest {
 
         assertEquals("NEXUS_FINALITY_NETWORK_MISMATCH", error?.message)
         coVerify(exactly = 0) { torii.getAssetBalanceByDefinition(any(), any(), any()) }
-        coVerify(exactly = 0) { torii.committedXorTransfersForHash(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { torii.committedXorTransfersForHash(any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { signer.sign(any(), any()) }
         coVerify(exactly = 0) { torii.submit(any(), any(), any()) }
     }
@@ -436,7 +468,7 @@ class NexusTransactionCoordinatorTest {
         coVerify(exactly = 0) { finalityReader.finalizedCheckpoint(any()) }
         coVerify(exactly = 0) { torii.getXorBalance(any(), any()) }
         coVerify(exactly = 0) { torii.getAssetBalanceByDefinition(any(), any(), any()) }
-        coVerify(exactly = 0) { torii.committedXorTransfersForHash(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { torii.committedXorTransfersForHash(any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { torii.submit(any(), any(), any()) }
     }
 
@@ -486,6 +518,7 @@ class NexusTransactionCoordinatorTest {
                     account.address,
                     XOR_DEFINITION_ID,
                     hash,
+                    COMMITTED_BLOCK,
                 )
             } returns listOf(
                 NexusTransferHistoryItem(
@@ -636,7 +669,7 @@ class NexusTransactionCoordinatorTest {
                 amount = "1",
             )
         )
-        val submission = async { coordinator.submit(prepared) }
+        val submission = async { submit(prepared) }
         transportEntered.await()
         val localId = checkNotNull(persisted).localId
         var stateWhileActive: String? = null
@@ -657,9 +690,9 @@ class NexusTransactionCoordinatorTest {
         assertEquals(1, recoveryPass.failures)
         assertTrue(recoveryPass.requiresRetry)
         assertEquals("SIGNED", stateWhileActive)
-        assertEquals("SUBMITTED", result.state)
-        assertEquals("SUBMITTED", postHandoff.state)
-        coVerify(exactly = 1) { torii.transactionStatus(network, hash) }
+        assertEquals("COMMITTED_PENDING_RECONCILIATION", result.state)
+        // The status still says pending: what the network applied does not go back.
+        assertEquals("COMMITTED_PENDING_RECONCILIATION", postHandoff.state)
         coVerify(exactly = 1) { torii.submit(network, any(), any()) }
     }
 
@@ -848,16 +881,17 @@ class NexusTransactionCoordinatorTest {
                 amount = "1",
             )
         )
-        val error = runCatching { coordinator.submit(prepared) }.exceptionOrNull()
+        val error = runCatching { submit(prepared) }.exceptionOrNull()
 
         assertEquals("NEXUS_QUOTE_CHANGED", error?.message)
+        assertTrue(error is NexusNotSubmittedException)
         coVerify(exactly = 0) { signer.sign(any(), any()) }
         coVerify(exactly = 0) { dao.insertPendingTransaction(any()) }
         coVerify(exactly = 0) { torii.submit(any(), any(), any()) }
     }
 
     @Test
-    fun `submit rejects a zero final-lock fee before signing or submission`() = runTest {
+    fun `the quote that was just judged is the one that is signed`() = runTest {
         val account = verifiedNetworkAccount(WalletNetworkId.TAIRA)
         val network = NexusNetworks.taira
         val quote = NexusTransferFeeQuote(
@@ -878,8 +912,10 @@ class NexusTransactionCoordinatorTest {
         coEvery { signer.quote(any()) } returnsMany listOf(
             quote,
             quote,
+            // Nothing asks a third time: in the lock Taira's quote is the judged one.
             quote.copy(fee = "0"),
         )
+        coEvery { signer.sign(any(), any()) } throws IllegalStateException("EXPECTED_STOP")
 
         val prepared = coordinator.prepare(
             NexusSendRequest(
@@ -889,12 +925,47 @@ class NexusTransactionCoordinatorTest {
                 amount = "1",
             )
         )
-        val error = runCatching { coordinator.submit(prepared) }.exceptionOrNull()
+        val error = runCatching { submit(prepared) }.exceptionOrNull()
 
-        assertEquals("NEXUS_QUOTE_CHANGED", error?.message)
+        assertEquals("EXPECTED_STOP", error?.message)
+        assertTrue(error is NexusNotSubmittedException)
+        coVerify(exactly = 2) { signer.quote(prepared.signingRequest) }
+        coVerify(exactly = 1) { signer.sign(prepared.signingRequest, quote) }
+        coVerify(exactly = 0) { dao.insertPendingTransaction(any()) }
+        coVerify(exactly = 0) { torii.submit(any(), any(), any()) }
+    }
+
+    @Test
+    fun `an expired quote permits a fresh review without claiming an unknown submission`() = runTest {
+        val account = verifiedNetworkAccount(WalletNetworkId.TAIRA)
+        every { database.walletIdentityDao() } returns dao
+        stubVerifiedWallet(account)
+        coEvery { featureManager.getStateForNetwork(any()) } returns enabledFeatureState()
+        coEvery { torii.getXorBalance(NexusNetworks.taira, account.address) } returns
+            NexusAssetBalance(asset = XOR_DEFINITION_ID, quantity = "10")
+        coEvery { signer.quote(any()) } returns NexusTransferFeeQuote(
+            networkId = WalletNetworkId.TAIRA.wireId,
+            authority = account.address,
+            recipient = account.address,
+            assetDefinitionId = XOR_DEFINITION_ID,
+            amount = "1",
+            fee = "0.1",
+            quoteIdentity = "quote-before-expiry",
+            validUntilBlock = 20,
+        )
+        val prepared = coordinator.prepare(
+            NexusSendRequest(WALLET_ID, WalletNetworkId.TAIRA, account.address, "1")
+        )
+        coEvery { signer.quote(any()) } throws IllegalStateException("TAIRA_QUOTE_EXPIRED")
+
+        val error = runCatching { submit(prepared) }.exceptionOrNull()
+
+        assertTrue(error is NexusNotSubmittedException)
+        assertEquals("TAIRA_QUOTE_EXPIRED", error?.message)
         coVerify(exactly = 0) { signer.sign(any(), any()) }
         coVerify(exactly = 0) { dao.insertPendingTransaction(any()) }
         coVerify(exactly = 0) { torii.submit(any(), any(), any()) }
+        coVerify(exactly = 0) { torii.transactionStatus(any(), any()) }
     }
 
     @Test
@@ -960,7 +1031,7 @@ class NexusTransactionCoordinatorTest {
             ),
         )
 
-        val error = runCatching { coordinator.submit(prepared) }.exceptionOrNull()
+        val error = runCatching { submit(prepared) }.exceptionOrNull()
 
         assertEquals("NEXUS_SIGNING_NETWORK_MISMATCH", error?.message)
         coVerify(exactly = 0) { userRepository.getCurSoraAccount() }
@@ -1008,7 +1079,7 @@ class NexusTransactionCoordinatorTest {
             ),
         )
 
-        val error = runCatching { coordinator.submit(prepared) }.exceptionOrNull()
+        val error = runCatching { submit(prepared) }.exceptionOrNull()
 
         assertEquals("NEXUS_SIGNING_ASSET_MISMATCH", error?.message)
         coVerify(exactly = 0) { userRepository.getCurSoraAccount() }
@@ -1050,7 +1121,7 @@ class NexusTransactionCoordinatorTest {
                 amount = "1",
             )
         )
-        val error = runCatching { coordinator.submit(prepared) }.exceptionOrNull()
+        val error = runCatching { submit(prepared) }.exceptionOrNull()
 
         assertEquals("NEXUS_SEND_DISABLED", error?.message)
         coVerify(exactly = 0) { signer.sign(any(), any()) }
@@ -1108,9 +1179,10 @@ class NexusTransactionCoordinatorTest {
             )
         }
         coEvery { torii.submit(network, any(), any()) } coAnswers {
-            transportEntered.complete(Unit)
-            yield()
             assertFalse(competingMutationEntered.isCompleted)
+            transportEntered.complete(Unit)
+            // The call has been made: the lock is free while its answer is waited for.
+            competingMutationEntered.await()
             NexusSubmissionReceipt(
                 payload = NexusSubmissionPayload(
                     transactionHash = hash,
@@ -1131,7 +1203,7 @@ class NexusTransactionCoordinatorTest {
             )
         )
         val submission = async {
-            coordinator.submit(prepared)
+            submit(prepared)
         }
         val competingMutation = async {
             transportEntered.await()
@@ -1142,10 +1214,11 @@ class NexusTransactionCoordinatorTest {
 
         val result = submission.await()
         competingMutation.await()
-        val replayError = runCatching { coordinator.submit(prepared) }.exceptionOrNull()
+        val replayError = runCatching { submit(prepared) }.exceptionOrNull()
 
-        assertEquals("SUBMITTED", result.state)
+        assertEquals("COMMITTED_PENDING_RECONCILIATION", result.state)
         assertEquals("NEXUS_CONFIRMATION_ALREADY_SUBMITTED", replayError?.message)
+        assertFalse(replayError is NexusNotSubmittedException)
         coVerifyOrder {
             signer.sign(any(), any())
             dao.insertPendingTransaction(any())
@@ -1158,13 +1231,25 @@ class NexusTransactionCoordinatorTest {
 
     @Test
     fun `emergency disablement before Torii handoff is definitively not submitted`() = runTest {
+        rejectBeforeHandoff(mlRecipient = false)
+    }
+
+    @Test
+    fun `withdrawn admission after signing rejects the staged ML transfer without submission`() = runTest {
+        rejectBeforeHandoff(mlRecipient = true)
+    }
+
+    private suspend fun rejectBeforeHandoff(mlRecipient: Boolean) {
         val hash = "f1".repeat(32)
         val account = verifiedNetworkAccount(WalletNetworkId.TAIRA)
         val network = NexusNetworks.taira
+        val destination = if (mlRecipient) IrohaAddressCodec.encode(
+            ByteArray(NexusKeyAlgorithm.ML_DSA_87.publicKeyBytes) { 1 }, network.chainDiscriminant,
+        ) else account.address
         val quote = NexusTransferFeeQuote(
             networkId = WalletNetworkId.TAIRA.wireId,
             authority = account.address,
-            recipient = account.address,
+            recipient = destination,
             assetDefinitionId = XOR_DEFINITION_ID,
             amount = "1",
             fee = "0.1",
@@ -1179,8 +1264,9 @@ class NexusTransactionCoordinatorTest {
             enabledFeatureState(),
             enabledFeatureState(),
             enabledFeatureState(),
-            enabledFeatureState().copy(nexusAvailable = false),
+            enabledFeatureState().copy(nexusAvailable = mlRecipient),
         )
+        coEvery { torii.tairaSigningPolicy() } returns TairaSigningPolicy(true, false)
         coEvery { torii.getXorBalance(network, account.address) } returns
             NexusAssetBalance(asset = XOR_DEFINITION_ID, quantity = "10")
         coEvery { signer.quote(any()) } returns quote
@@ -1207,13 +1293,15 @@ class NexusTransactionCoordinatorTest {
             NexusSendRequest(
                 walletId = WALLET_ID,
                 networkId = WalletNetworkId.TAIRA,
-                recipient = account.address,
+                recipient = destination,
                 amount = "1",
             )
         )
-        val error = runCatching { coordinator.submit(prepared) }.exceptionOrNull()
+        val error = runCatching { submit(prepared) }.exceptionOrNull()
 
-        assertEquals("NEXUS_SEND_DISABLED", error?.message)
+        assertEquals(if (mlRecipient) TairaSigningPolicy.DENIED else "NEXUS_SEND_DISABLED", error?.message)
+        coVerify(exactly = if (mlRecipient) 1 else 0) { torii.tairaSigningPolicy() }
+        assertTrue(error is NexusNotSubmittedException)
         assertEquals("REJECTED", persisted?.state)
         assertFalse(persisted?.submissionIsAmbiguous ?: true)
         assertTrue(signedBytes.all { it == 0.toByte() })
@@ -1275,10 +1363,10 @@ class NexusTransactionCoordinatorTest {
                 amount = "1",
             )
         )
-        val submissionError = runCatching { coordinator.submit(prepared) }.exceptionOrNull()
-        val replayError = runCatching { coordinator.submit(prepared) }.exceptionOrNull()
+        val checked = submit(prepared)
+        val replayError = runCatching { submit(prepared) }.exceptionOrNull()
 
-        assertTrue(submissionError is NexusToriiException)
+        assertEquals("UNKNOWN", checked.state)
         assertEquals("UNKNOWN", persisted?.state)
         assertTrue(persisted?.submissionIsAmbiguous == true)
         assertEquals(hash, persisted?.transactionHash)
@@ -1287,6 +1375,217 @@ class NexusTransactionCoordinatorTest {
         coVerify(exactly = 1) { signer.sign(any(), any()) }
         coVerify(exactly = 1) { torii.submit(network, any(), any()) }
         verify(exactly = 1) { pendingRecoveryScheduler.kickAfterJournal() }
+    }
+
+    @Test
+    fun `a time-limited quote is sent and followed while the node has no checkpoint`() = runTest {
+        val account = verifiedNetworkAccount(WalletNetworkId.TAIRA)
+        val network = NexusNetworks.taira
+        val hash = "ab".repeat(32)
+        var persisted: PendingNetworkTransactionLocal? = null
+        every { database.walletIdentityDao() } returns dao
+        stubVerifiedWallet(account)
+        coEvery { featureManager.getStateForNetwork(any()) } returns enabledFeatureState()
+        coEvery { torii.getXorBalance(network, account.address) } returns
+            NexusAssetBalance(asset = XOR_DEFINITION_ID, quantity = "10")
+        coEvery { signer.quote(any()) } returns NexusTransferFeeQuote(
+            networkId = WalletNetworkId.TAIRA.wireId,
+            authority = account.address,
+            recipient = account.address,
+            assetDefinitionId = XOR_DEFINITION_ID,
+            amount = "1",
+            fee = "0.1",
+            quoteIdentity = "quote-limited-by-time",
+            validUntilBlock = null,
+        )
+        coEvery { signer.sign(any(), any()) } returns NexusSignedTransaction(
+            noritoBytes = byteArrayOf(1, 2, 3),
+            transactionHash = hash,
+        )
+        coEvery { dao.insertPendingTransaction(any()) } coAnswers { persisted = firstArg() }
+        coEvery { dao.getPendingTransaction(any()) } coAnswers { persisted }
+        coEvery {
+            dao.updatePendingTransaction(any(), any(), any(), any(), any())
+        } coAnswers {
+            persisted = checkNotNull(persisted).copy(
+                transactionHash = secondArg(),
+                state = arg(2),
+                submissionIsAmbiguous = arg(3),
+                updatedAt = arg(4),
+            )
+        }
+        coEvery { torii.submit(any(), any(), any()) } returns NexusSubmissionReceipt(
+            payload = NexusSubmissionPayload(
+                transactionHash = hash,
+                entrypointHash = hash,
+                signedTransactionHash = hash,
+                submittedAtMillis = 1,
+                submittedAtHeight = 1,
+            )
+        )
+        coEvery { torii.transactionStatus(network, hash) } returns transactionStatus(hash, "applied")
+        // Taira's attestation answers 409 for minutes after each block.
+        coEvery { finalityReader.finalizedCheckpoint(network) } throws TairaHttpStatusException(409)
+
+        val prepared = coordinator.prepare(
+            NexusSendRequest(WALLET_ID, WalletNetworkId.TAIRA, account.address, "1")
+        )
+        coVerify(exactly = 0) { finalityReader.finalizedCheckpoint(any()) }
+        val result = submit(prepared)
+
+        assertEquals("COMMITTED_PENDING_RECONCILIATION", result.state)
+        assertEquals("COMMITTED_PENDING_RECONCILIATION", persisted?.state)
+        assertEquals(false, persisted?.submissionIsAmbiguous)
+        coVerify(exactly = 1) { signer.sign(any(), any()) }
+        coVerify(exactly = 1) { torii.submit(any(), any(), any()) }
+    }
+
+    @Test
+    fun `a quote with a block limit still needs a checkpoint and is refused past its limit`() = runTest {
+        val account = verifiedNetworkAccount(WalletNetworkId.TAIRA)
+        val network = NexusNetworks.taira
+        every { database.walletIdentityDao() } returns dao
+        stubVerifiedWallet(account)
+        coEvery { featureManager.getStateForNetwork(any()) } returns enabledFeatureState()
+        coEvery { torii.getXorBalance(network, account.address) } returns
+            NexusAssetBalance(asset = XOR_DEFINITION_ID, quantity = "10")
+        val quote = NexusTransferFeeQuote(
+            networkId = WalletNetworkId.TAIRA.wireId,
+            authority = account.address,
+            recipient = account.address,
+            assetDefinitionId = XOR_DEFINITION_ID,
+            amount = "1",
+            fee = "0.1",
+            quoteIdentity = "quote-limited-by-block",
+            validUntilBlock = 5,
+        )
+        coEvery { signer.quote(any()) } returns quote
+        val request = NexusSendRequest(WALLET_ID, WalletNetworkId.TAIRA, account.address, "1")
+
+        // The fixture's checkpoint is block 10.
+        assertEquals("NEXUS_QUOTE_EXPIRED", runCatching { coordinator.prepare(request) }.exceptionOrNull()?.message)
+
+        coEvery { signer.quote(any()) } returns quote.copy(validUntilBlock = 20)
+        coEvery { finalityReader.finalizedCheckpoint(network) } throws TairaHttpStatusException(409)
+        assertEquals("TAIRA_HTTP_409", runCatching { coordinator.prepare(request) }.exceptionOrNull()?.message)
+    }
+
+    private fun stubCommittedSend(hash: String, account: NetworkAccountLocal) {
+        every { database.walletIdentityDao() } returns dao
+        coEvery { dao.getPendingTransaction("${TairaTestnetContract.PENDING_JOURNAL_PREFIX}local") } returns PendingNetworkTransactionLocal(
+            localId = "${TairaTestnetContract.PENDING_JOURNAL_PREFIX}local",
+            walletId = WALLET_ID,
+            networkId = WalletNetworkId.TAIRA.wireId,
+            chainId = NexusNetworks.taira.chainId,
+            transactionHash = hash,
+            assetId = XOR_DEFINITION_ID,
+            amount = "1",
+            recipient = account.address,
+            state = "SUBMITTED",
+            submissionIsAmbiguous = false,
+            createdAt = 1,
+            updatedAt = 1,
+        )
+        stubVerifiedWallet(account)
+        coEvery { dao.updatePendingTransaction(any(), any(), any(), any(), any()) } returns Unit
+    }
+
+    @Test
+    fun `tracking reads again after a failed checkpoint and reaches finality without resubmitting`() = runTest {
+        val hash = "ab".repeat(32)
+        val account = verifiedNetworkAccount(WalletNetworkId.TAIRA)
+        stubCommittedSend(hash, account)
+        coEvery { torii.transactionStatus(NexusNetworks.taira, hash) } returns transactionStatus(hash, "applied")
+        coEvery { finalityReader.finalizedCheckpoint(NexusNetworks.taira) } throws TairaHttpStatusException(409) andThen
+            NexusFinalityCheckpoint(
+                networkId = WalletNetworkId.TAIRA,
+                chainId = NexusNetworks.taira.chainId,
+                finalizedBlockHeight = COMMITTED_BLOCK,
+                finalizedBlockHash = "ab".repeat(32),
+            )
+        coEvery {
+            torii.getAssetBalanceByDefinition(NexusNetworks.taira, account.address, XOR_DEFINITION_ID)
+        } returns NexusAssetBalance(asset = XOR_DEFINITION_ID, quantity = "9")
+        coEvery {
+            torii.committedXorTransfersForHash(NexusNetworks.taira, account.address, XOR_DEFINITION_ID, hash, COMMITTED_BLOCK)
+        } returns listOf(
+            NexusTransferHistoryItem(
+                transactionHash = hash,
+                timestampMillis = 1,
+                amount = "1",
+                sender = account.address,
+                receiver = account.address,
+            )
+        )
+
+        val result = coordinator.reconcileUntilTerminal(
+            localId = "${TairaTestnetContract.PENDING_JOURNAL_PREFIX}local",
+            maxAttempts = 2,
+            pollDelayMillis = 0,
+        )
+
+        assertEquals("FINALIZED", result.state)
+        coVerify(exactly = 2) { finalityReader.finalizedCheckpoint(NexusNetworks.taira) }
+        coVerify(exactly = 0) { signer.sign(any(), any()) }
+        coVerify(exactly = 0) { torii.submit(any(), any(), any()) }
+    }
+
+    @Test
+    fun `tracking that never reads a status tries every attempt, then reports why`() = runTest {
+        val hash = "ab".repeat(32)
+        val account = verifiedNetworkAccount(WalletNetworkId.TAIRA)
+        stubCommittedSend(hash, account)
+        val offline = NexusToriiException("NEXUS_NETWORK_IO", submissionMayHaveReachedTorii = false)
+        coEvery { torii.transactionStatus(NexusNetworks.taira, hash) } throws offline
+
+        val error = runCatching {
+            coordinator.reconcileUntilTerminal(
+                localId = "${TairaTestnetContract.PENDING_JOURNAL_PREFIX}local",
+                maxAttempts = 3,
+                pollDelayMillis = 0,
+            )
+        }.exceptionOrNull()
+
+        assertSame(offline, error)
+        coVerify(exactly = 3) { torii.transactionStatus(NexusNetworks.taira, hash) }
+    }
+
+    @Test
+    fun `tracking keeps the last status it read when a later read fails`() = runTest {
+        val hash = "ab".repeat(32)
+        val account = verifiedNetworkAccount(WalletNetworkId.TAIRA)
+        stubCommittedSend(hash, account)
+        coEvery { torii.transactionStatus(NexusNetworks.taira, hash) } returns
+            transactionStatus(hash, "pending") andThenThrows
+            NexusToriiException("NEXUS_NETWORK_IO", submissionMayHaveReachedTorii = false)
+
+        val result = coordinator.reconcileUntilTerminal(
+            localId = "${TairaTestnetContract.PENDING_JOURNAL_PREFIX}local",
+            maxAttempts = 2,
+            pollDelayMillis = 0,
+        )
+
+        assertEquals("SUBMITTED", result.state)
+    }
+
+    @Test
+    fun `closing the outcome stops tracking at once`() = runTest {
+        val hash = "ab".repeat(32)
+        val account = verifiedNetworkAccount(WalletNetworkId.TAIRA)
+        stubCommittedSend(hash, account)
+        val closed = kotlinx.coroutines.CancellationException("closed")
+        coEvery { torii.transactionStatus(NexusNetworks.taira, hash) } throws closed
+
+        val error = runCatching {
+            coordinator.reconcileUntilTerminal(
+                localId = "${TairaTestnetContract.PENDING_JOURNAL_PREFIX}local",
+                maxAttempts = 3,
+                pollDelayMillis = 0,
+            )
+        }.exceptionOrNull()
+
+        assertSame(closed, error)
+        coVerify(exactly = 1) { torii.transactionStatus(NexusNetworks.taira, hash) }
     }
 
     private fun unresolvedTransaction(
@@ -1321,12 +1620,15 @@ class NexusTransactionCoordinatorTest {
         coEvery { dao.countPendingTransactionsRequiringChainRecovery() } returns 0
         coEvery { torii.health(network) } returns "Healthy"
         coEvery { torii.resolveXorDefinition(network) } returns qualifiedXorDefinition()
+        // Taira's definition is pinned, so a send reads the balance without asking for it first.
+        coEvery { torii.getPinnedXorBalance(network, any()) } coAnswers { torii.getXorBalance(firstArg(), secondArg()) }
         coEvery {
             torii.hasAuthoritativeCommittedTransaction(
                 network = network,
                 accountId = any(),
                 assetDefinitionId = any(),
                 transactionHash = any(),
+                committedBlockHeight = any(),
             )
         } returns true
         every { signer.isQualifiedFor(network) } returns true
@@ -1392,7 +1694,7 @@ class NexusTransactionCoordinatorTest {
         hash = hash,
         status = NexusTransactionStatusValue(
             kind = kind,
-            blockHeight = if (kind in setOf("committed", "applied", "approved")) 1L else null,
+            blockHeight = if (kind in setOf("committed", "applied", "approved")) COMMITTED_BLOCK else null,
         ),
         scope = "global",
         resolvedFrom = when (kind) {
@@ -1417,5 +1719,7 @@ class NexusTransactionCoordinatorTest {
     private companion object {
         const val WALLET_ID = "cnWallet"
         const val XOR_DEFINITION_ID = "6TEAJqbb8oEPmLncoNiMRbLEK6tw"
+        /** The block the fixtures' committed status reports. */
+        const val COMMITTED_BLOCK = 1L
     }
 }

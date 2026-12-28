@@ -51,22 +51,22 @@ class EncryptedPreferencesTest {
     }
 
     @Test fun `put encrypted string called`() = runTest {
-        given(encryptedUtil.encrypt(value)).willReturn(encryptedValue)
+        given(encryptedUtil.encryptPreference(key, value)).willReturn(encryptedValue)
 
         encryptedPreferences.putEncryptedString(key, value)
 
-        verify(encryptedUtil).encrypt(value)
+        verify(encryptedUtil).encryptPreference(key, value)
         verify(preferences).putString(key, encryptedValue)
     }
 
     @Test fun `get decrypted string called`() = runTest {
-        given(encryptedUtil.decrypt(encryptedValue)).willReturn(value)
+        given(encryptedUtil.decryptPreference(key, encryptedValue)).willReturn(value)
         given(preferences.getString(key)).willReturn(encryptedValue)
 
         val actual = encryptedPreferences.getDecryptedString(key)
 
         assertEquals(actual, value)
-        verify(encryptedUtil).decrypt(encryptedValue)
+        verify(encryptedUtil).decryptPreference(key, encryptedValue)
         verify(preferences).getString(key)
     }
 
@@ -76,7 +76,7 @@ class EncryptedPreferencesTest {
         val actual = encryptedPreferences.getDecryptedString(key)
 
         assertEquals("", actual)
-        verify(encryptedUtil, times(0)).decrypt(anyString())
+        verify(encryptedUtil, times(0)).decryptPreference(anyString(), anyString())
         verify(preferences).getString(key)
     }
 }
