@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 @file:OptIn(androidx.compose.ui.unit.ExperimentalUnitApi::class)
 
 package jp.co.soramitsu.sora.settings
@@ -14,7 +13,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.mockk.*
@@ -137,6 +136,7 @@ class SettingsAndAccountsInteractionTest {
         node(R.string.account_read_only_list_label).assertIsDisplayed()
         compose.onNodeWithText("Main wallet").performClick()
         compose.onNodeWithText("Read-only wallet").performClick()
+        compose.waitForIdle()
         verify(exactly = 1) { vm.onAccountClicked(addressA) }
         verify(exactly = 1) { vm.onAccountClicked(addressB) }
     }
@@ -144,6 +144,7 @@ class SettingsAndAccountsInteractionTest {
         val vm = mockk<AccountListViewModel>(relaxed = true)
         show(false) { AccountListScreen(accounts(), vm, rememberScrollState()) }
         compose.onNodeWithText("Main wallet").performTouchInput { longClick() }
+        compose.waitForIdle()
         verify(exactly = 1) { vm.onAccountLongClicked(addressA) }
         verify(exactly = 0) { vm.onAccountClicked(any()) }
     }
@@ -152,10 +153,12 @@ class SettingsAndAccountsInteractionTest {
         show(false) { AccountListScreen(accounts(), vm, rememberScrollState()) }
         compose.onAllNodesWithTag("jp.co.soramitsu.sora.develop:id/OpenAccountMenuItem")[1].performClick()
         node(R.string.export_account_options).performClick()
+        compose.waitForIdle()
         verify(exactly = 1) { vm.onAccountOptionsClicked(addressB) }
         node(R.string.export_account_options).assertDoesNotExist()
         compose.onAllNodesWithTag("jp.co.soramitsu.sora.develop:id/OpenAccountMenuItem")[0].performClick()
         node(R.string.export_select_account).performClick()
+        compose.waitForIdle()
         verify(exactly = 1) { vm.onAccountSelected(addressA) }
         node(R.string.export_select_account).assertDoesNotExist()
     }
@@ -163,6 +166,7 @@ class SettingsAndAccountsInteractionTest {
         val vm = mockk<AccountListViewModel>(relaxed = true)
         show(false) { AccountListScreen(accounts().copy(isActionMode = true), vm, rememberScrollState()) }
         compose.onNodeWithText("Read-only wallet").performClick()
+        compose.waitForIdle()
         verify(exactly = 1) { vm.onAccountSelected(addressB) }
         verify(exactly = 0) { vm.onAccountClicked(any()) }
     }
@@ -173,6 +177,7 @@ class SettingsAndAccountsInteractionTest {
         compose.onNodeWithText("Official node").performClick()
         compose.onNodeWithText("Private node").performClick()
         node(R.string.select_node_add_custom_node).performClick()
+        compose.waitForIdle()
         verify(exactly = 1) { vm.onNodeSelected(chainNode()) }
         verify(exactly = 1) { vm.onNodeSelected(chainNode(true)) }
         verify(exactly = 1) { vm.onAddCustomNode() }
@@ -182,9 +187,11 @@ class SettingsAndAccountsInteractionTest {
         every { vm.state } returns SelectNodeState(removeAlertState = RemoveNodeAlertState(chainNode(true)))
         show(false) { SelectNodeScreen(rememberScrollState(), vm) }
         node(R.string.common_cancel).performClick()
+        compose.waitForIdle()
         verify(exactly = 1) { vm.onRemoveNodeCanceled() }
         verify(exactly = 0) { vm.onRemoveNodeConfirmed() }
         node(R.string.common_remove).performClick()
+        compose.waitForIdle()
         verify(exactly = 1) { vm.onRemoveNodeConfirmed() }
     }
     @Test fun nodeSwitchExplainsTheChangeAndRequiresConfirmation() {
@@ -193,9 +200,11 @@ class SettingsAndAccountsInteractionTest {
         show(false) { SelectNodeScreen(rememberScrollState(), vm) }
         node(R.string.select_node_switch_alert_description).assertIsDisplayed()
         node(R.string.common_cancel).performClick()
+        compose.waitForIdle()
         verify(exactly = 1) { vm.onNodeSwitchCanceled() }
         verify(exactly = 0) { vm.onNodeSwitchConfirmed() }
         node(R.string.common_ok).performClick()
+        compose.waitForIdle()
         verify(exactly = 1) { vm.onNodeSwitchConfirmed() }
     }
     @Test fun nodeDetailsForwardEditedFieldsAndRespectSubmitValidation() {
@@ -207,11 +216,13 @@ class SettingsAndAccountsInteractionTest {
         node(R.string.select_node_add_custom_node).assertIsNotEnabled()
         compose.onAllNodes(hasSetTextAction())[0].performTextReplacement("Private node")
         compose.onAllNodes(hasSetTextAction())[1].performTextReplacement("wss://node.example.test")
+        compose.waitForIdle()
         verify { vm.onNameChanged(match { it.text == "Private node" }) }
         verify { vm.onAddressChanged(match { it.text == "wss://node.example.test" }) }
         compose.runOnIdle { state.value = state.value.copy(submitButtonEnabled = true) }
         node(R.string.select_node_add_custom_node).performScrollTo().assertIsDisplayed().performClick()
         node(R.string.select_node_how_to_run_node).performScrollTo().assertIsDisplayed().performClick()
+        compose.waitForIdle()
         verify(exactly = 1) { vm.onSubmit() }
         verify(exactly = 1) { vm.onHowToRunNode() }
     }

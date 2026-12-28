@@ -63,7 +63,7 @@ class OnboardingCloudLifecycleContractTest {
         coEvery { interactor.createUserFromDraft(draft) } returns account
         every { resources.getString(any()) } returns "fixture message %s"
         coEvery { backup.saveBackupAccount(any(), any()) } coAnswers {
-            saved += firstArg<DecryptedBackupAccount>(); savedPasswords += secondArg<String>(); Unit
+            saved += firstArg<DecryptedBackupAccount>(); savedPasswords += secondArg<String>()
         }
         coEvery { backup.getBackupAccounts() } returns emptyList()
         every { interactor.backupAddressOrNull(any()) } answers { firstArg<String>() }

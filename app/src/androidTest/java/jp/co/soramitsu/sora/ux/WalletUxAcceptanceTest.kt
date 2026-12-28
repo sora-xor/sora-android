@@ -1,5 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
-
 package jp.co.soramitsu.sora.ux
 
 import jp.co.soramitsu.sora.testutil.NativeDisplayCapture

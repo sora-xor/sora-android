@@ -91,6 +91,7 @@ class PlatformViewBehaviorTest {
         assertEquals(1, calls)
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Test fun textFlowEmitsEditsAndDetachesAfterCollection() = runBlocking {
         withContext(Dispatchers.Main) {
             val field = EditText(context)

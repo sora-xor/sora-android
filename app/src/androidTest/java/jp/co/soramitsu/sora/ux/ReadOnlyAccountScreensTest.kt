@@ -1,5 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
-
 package jp.co.soramitsu.sora.ux
 
 import android.graphics.Color
@@ -20,7 +18,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -346,6 +344,7 @@ class ReadOnlyAccountScreensTest {
     // ---- Every screen where the person signs turns the explanation on -------------------------
 
     @Test
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, kotlinx.coroutines.FlowPreview::class)
     fun everySigningScreenExplainsAReadOnlyAccountAndOtherScreensDoNot() {
         // SoraBaseFragment puts the notice above the content only for a fragment that sets
         // explainsReadOnlyAccount. Losing that line on one screen would lose its explanation.

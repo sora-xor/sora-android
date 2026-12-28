@@ -77,8 +77,9 @@ class ResourceCompatibilityTest {
         activity.scenario.onActivity { host ->
             host.setTheme(CommonR.style.AppTheme)
             val config = Configuration(host.resources.configuration).apply {
-                setLocale(Locale("ar"))
-                setLayoutDirection(Locale("ar"))
+                val arabic = Locale.forLanguageTag("ar")
+                setLocale(arabic)
+                setLayoutDirection(arabic)
                 fontScale = 1f
             }
             val context = ContextThemeWrapper(host.createConfigurationContext(config), CommonR.style.AppTheme)

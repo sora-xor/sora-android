@@ -25,7 +25,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import androidx.activity.ComponentActivity
 import androidx.compose.material.Text
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import io.mockk.every
 import io.mockk.mockk
 import jp.co.soramitsu.androidfoundation.coroutine.CoroutineManager

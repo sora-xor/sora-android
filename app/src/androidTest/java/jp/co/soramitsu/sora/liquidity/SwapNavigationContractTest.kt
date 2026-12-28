@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package jp.co.soramitsu.sora.liquidity
 
 import android.content.res.Configuration
@@ -16,7 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
@@ -51,6 +50,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class SwapNavigationContractTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, kotlinx.coroutines.FlowPreview::class)
     private val vm = mockk<SwapViewModel>(relaxed = true)
     private lateinit var nav: NavHostController
     private val disclaimer = SingleLiveEvent<Unit>()
@@ -71,6 +71,7 @@ class SwapNavigationContractTest {
     @After fun restoreRenderer() {
         if (restoreDrawing) compose.runOnUiThread { HardwareRendererCompat.setDrawingEnabled(false) }
     }
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, kotlinx.coroutines.FlowPreview::class)
     @Before fun setup() {
         // Keep the compositor active across the transition from the editable quote to review.
         restoreDrawing = captureRequested && !HardwareRendererCompat.isDrawingEnabled()
@@ -140,6 +141,7 @@ class SwapNavigationContractTest {
             }
         }
     }
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, kotlinx.coroutines.FlowPreview::class)
     @Test fun reviewingTheQuoteDoesNotConfirmItUntilTheSecondExplicitAction() {
         captureIfRequested("fixture-swap-quote")
         val receive = compose.activity.getString(R.string.swap_receive_label)
@@ -163,11 +165,14 @@ class SwapNavigationContractTest {
         compose.onNodeWithText(compose.activity.getString(R.string.polkaswap_minimum_received)).performScrollTo().performClick()
         compose.onNodeWithText("Review the exact swap").assertIsDisplayed()
         compose.onNodeWithText(compose.activity.getString(R.string.common_ok)).performClick()
+        compose.waitForIdle()
         verify(exactly = 1) { vm.swapClicked() }; verify(exactly = 0) { vm.onConfirmClicked(any()) }
         compose.onNodeWithText("Confirm swap").performClick()
+        compose.waitForIdle()
         verify(exactly = 1) { vm.onConfirmClicked(state.value) }
         compose.runOnIdle { assertEquals(SwapRoutes.confirm, nav.currentDestination!!.route) }
     }
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, kotlinx.coroutines.FlowPreview::class)
     @Test fun exactLimitsOpenTheirExplanationAndALongDisabledReasonStaysWhole() {
         val limit = "4.950000000000000001 VAL"
         val explanation = compose.activity.getString(R.string.polkaswap_output_estimated, limit)
@@ -192,9 +197,11 @@ class SwapNavigationContractTest {
         val layout = layouts.single()
         assertFalse(layout.hasVisualOverflow)
         assertEquals(reason.length, layout.getLineEnd(layout.lineCount - 1, visibleEnd = true))
+        compose.waitForIdle()
         verify(exactly = 0) { vm.onConfirmClicked(any()) }
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, kotlinx.coroutines.FlowPreview::class)
     @Test fun reviewTapThatLostItsQuoteStaysInTheEditor() {
         every { vm.swapClicked() } returns false
         compose.onNodeWithText("Review swap").performClick()
@@ -202,6 +209,7 @@ class SwapNavigationContractTest {
         compose.onNodeWithText("Confirm swap").assertDoesNotExist()
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, kotlinx.coroutines.FlowPreview::class)
     @Test fun reviewCanRetryAfterLosingTheWalletBalances() {
         compose.onNodeWithText("Review swap").performClick()
         compose.onNodeWithText("4.95 VAL").assertExists()
@@ -209,11 +217,13 @@ class SwapNavigationContractTest {
         compose.onNodeWithText("4.95 VAL").assertDoesNotExist()
         compose.onNodeWithText("Confirm swap").assertDoesNotExist()
         compose.onNodeWithText(compose.activity.getString(R.string.asset_catalog_retry)).performClick()
+        compose.waitForIdle()
         verify(exactly = 1) { vm.retryAssets() }
         compose.runOnIdle { state.value = state.value.copy(assetCatalogUnavailable = false) }
         compose.onNodeWithText("2.5 XOR").assertIsDisplayed()
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, kotlinx.coroutines.FlowPreview::class)
     @Test fun anUnavailableQuoteCannotShowThePreviousLimitInReview() {
         compose.onNodeWithText("Review swap").performClick()
         compose.onNodeWithText("4.95 VAL").assertExists()
@@ -231,9 +241,11 @@ class SwapNavigationContractTest {
         compose.onNodeWithText("2.5 XOR").assertExists()
         compose.onNodeWithText(unavailable).assertIsNotEnabled()
         captureIfRequested("fixture-swap-unavailable")
+        compose.waitForIdle()
         verify(exactly = 0) { vm.onConfirmClicked(any()) }
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, kotlinx.coroutines.FlowPreview::class)
     @Test fun quoteDetailsRevealTheRouteWithoutChangingTheQuoteOrOpeningReview() {
         val label = compose.activity.getString(R.string.send_status_details)
         compose.onNodeWithText("4.95 VAL").assertExists()
@@ -244,6 +256,7 @@ class SwapNavigationContractTest {
         captureIfRequested("fixture-swap-expanded")
         compose.onNodeWithText(label).performScrollTo().performClick()
         assertCollapsedRates()
+        compose.waitForIdle()
         verify(exactly = 0) { vm.swapClicked(); vm.onConfirmClicked(any()) }
     }
 
@@ -259,28 +272,36 @@ class SwapNavigationContractTest {
         }
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, kotlinx.coroutines.FlowPreview::class)
     @Test fun maxUsesTheExistingPercentageHandlerForThePayToken() {
         compose.onNodeWithTag("$PACKAGE_ID:id/TransactionMax", useUnmergedTree = true).performClick()
+        compose.waitForIdle()
         verify(exactly = 1) { vm.fromInputPercentClicked(100) }
         verify(exactly = 0) { vm.swapClicked(); vm.onConfirmClicked(any()) }
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, kotlinx.coroutines.FlowPreview::class)
     @Test fun slippageSelectionReturnsToTheQuoteWithTheEnteredValue() {
         compose.onNodeWithText("0.5%").performClick()
         compose.onNodeWithText(compose.activity.getString(R.string.polkaswap_slippage_info)).assertExists()
         compose.onNodeWithText(compose.activity.getString(R.string.common_done), ignoreCase = true).performClick()
+        compose.waitForIdle()
         verify(exactly = 1) { vm.onSlippageClick(); vm.slippageChanged(0.5) }
         compose.onNodeWithText("Review swap").assertExists()
     }
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, kotlinx.coroutines.FlowPreview::class)
     @Test fun marketSelectionReturnsTheExactChosenMarketToTheViewModel() {
         compose.onNodeWithText(compose.activity.getString(Market.XYK.titleResource)).performClick()
         compose.onNodeWithText(compose.activity.getString(Market.SMART.titleResource)).performClick()
+        compose.waitForIdle()
         verify(exactly = 1) { vm.onMarketClick(); vm.onMarketSelected(Market.SMART) }
         compose.onNodeWithText("Review swap").assertExists()
     }
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, kotlinx.coroutines.FlowPreview::class)
     @Test fun nullMarketOptionsDoNotInventASelection() {
         compose.runOnIdle { state.value = state.value.copy(selectMarketState = null); nav.navigate(SwapRoutes.markets) }
         compose.onNodeWithText(compose.activity.getString(Market.SMART.titleResource)).assertDoesNotExist()
+        compose.waitForIdle()
         verify(exactly = 0) { vm.onMarketSelected(any()) }
         compose.runOnIdle { nav.popBackStack() }
         compose.onNodeWithText("Review swap").assertExists()

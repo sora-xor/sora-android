@@ -3,6 +3,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Paths
 import java.nio.file.attribute.PosixFilePermission
+import org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile
 
 plugins {
     alias(libs.plugins.androidApplication)
@@ -40,6 +41,31 @@ val productionReleaseSigningConfigured = listOf(
 
 kotlin {
     jvmToolchain(17)
+}
+
+// App instrumentation exercises internal screens across feature modules.
+// Only its test compiler gets friend access to the selected variant's classpath.
+val instrumentationFeatures = listOf(
+    ":feature_assets_impl",
+    ":feature_blockexplorer_api",
+    ":feature_blockexplorer_impl",
+    ":feature_ecosystem_impl",
+    ":feature_main_impl",
+    ":feature_multiaccount_impl",
+    ":feature_polkaswap_impl",
+    ":feature_referral_impl",
+    ":feature_select_node_impl",
+    ":feature_wallet_impl",
+)
+val instrumentationBuildDirs = instrumentationFeatures.map { project(it).layout.buildDirectory }
+tasks.withType<KotlinJvmCompile>().configureEach {
+    if (name.startsWith("compile") && name.endsWith("DebugAndroidTestKotlin")) {
+        val featureDirs = instrumentationBuildDirs
+        inputs.property("instrumentationFeatures", instrumentationFeatures)
+        friendPaths.from(libraries.filter { library ->
+            featureDirs.any { library.startsWith(it.get().asFile) }
+        })
+    }
 }
 
 // Google Play published 3.9.5 build 6 (3090506) at 100% on 25 December 2026.

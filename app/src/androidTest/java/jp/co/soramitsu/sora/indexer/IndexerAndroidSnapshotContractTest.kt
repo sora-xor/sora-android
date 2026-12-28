@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package jp.co.soramitsu.sora.indexer
 
 import android.content.Context
@@ -55,7 +54,7 @@ class IndexerAndroidSnapshotContractTest {
         val row = live.value.items.single()
         assertEquals(tx, row.id); assertEquals(block, row.blockHash); assertEquals("1000", row.networkFee)
         assertEquals("12345678901234567890.1234", row.data!!.single { it.paramName == "amount" }.paramValue)
-        assertEquals("2", row.nestedData!!.single().data!!.single().paramValue)
+        assertEquals("2", row.nestedData!!.single().data.single().paramValue)
         assertTrue(directory.listFiles()!!.isNotEmpty())
         offline = true
         val restored = newClient().getTransactionHistoryQualified("cnAccount", 1, 20)

@@ -2,7 +2,7 @@ package jp.co.soramitsu.sora.splash
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import jp.co.soramitsu.common.presentation.compose.theme.SoraAppTheme
 import jp.co.soramitsu.sora.debug.SafeModePreview
 import jp.co.soramitsu.sora.debug.SafeModePreviewData

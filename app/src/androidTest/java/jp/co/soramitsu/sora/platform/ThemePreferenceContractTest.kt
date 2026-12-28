@@ -41,7 +41,7 @@ class ThemePreferenceContractTest {
         every { dispatchers.main } returns Dispatchers.Main
         every { dispatchers.applicationScope } returns scope
         val prefs = mockk<SoraPreferences>()
-        coEvery { prefs.putBoolean(any(), any()) } coAnswers { settings[firstArg()] = secondArg(); Unit }
+        coEvery { prefs.putBoolean(any(), any()) } coAnswers { settings[firstArg()] = secondArg() }
         coEvery { prefs.getBoolean(any(), any()) } coAnswers { settings[firstArg()] ?: secondArg<Boolean>() }
         try {
             withContext(Dispatchers.Main) { AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO) }
