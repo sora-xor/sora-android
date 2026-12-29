@@ -130,6 +130,13 @@ object IrohaAddressCodec {
         })
     }
 
+    /** The address of [account] where addresses are account IDs. Taira's contracts have one too, without a key. */
+    fun encode(account: NexusAccountId, chainDiscriminant: Int): String {
+        val discriminant = checkedDiscriminant(chainDiscriminant)
+        if (!holdsAccountId(discriminant)) throw AddressException(ErrorCode.NETWORK_MISMATCH)
+        return literal(discriminant, account.bytes)
+    }
+
     /** The network whose addresses commit to their key. */
     private fun holdsAccountId(discriminant: Int) = discriminant == NexusDerivationProfiles.taira.chainDiscriminant
 

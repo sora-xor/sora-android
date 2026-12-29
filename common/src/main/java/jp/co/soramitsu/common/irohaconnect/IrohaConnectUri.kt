@@ -59,6 +59,10 @@ class IrohaConnectUriException(
 ) : IllegalArgumentException(message, cause)
 
 object IrohaConnectUri {
+    // Connect binds the genesis and endpoint that the wallet's own transfers use.
+    const val NETWORK_LITERAL = TairaTestnetContract.NETWORK_LITERAL
+    const val TORII_ROOT = TairaTestnetContract.TORII_ROOT
+
     // The nine v1 fields fit comfortably even when each ASCII byte is percent-escaped.
     private const val MAX_LINK_CHARACTERS = 8_192
     private val schemes = setOf("iroha", "irohaconnect")
@@ -148,15 +152,15 @@ object IrohaConnectUri {
                 error,
             )
         }
-        val appPublicKey = decodeFixed(parameters, "app_pk", 32)
+        val appPublicKey = decodeFixed(parameters, "app_pk", 1184)
         val nonce = decodeFixed(parameters, "nonce", 16)
         if (appPublicKey.all { it == 0.toByte() } || nonce.all { it == 0.toByte() }) {
             fail(IrohaConnectUriError.INVALID_URI, "IrohaConnect app key and nonce must not be all zero")
         }
         val network = resolveNetwork(networkIdLiteral, parameters.getValue("node"))
-        val node = URI(network.toriiBaseUrl)
+        val node = URI(TORII_ROOT)
         val expectedSid = IrohaConnectCrypto.blake2b256(
-            "iroha-connect|sid|".toByteArray() + networkIdBytes + appPublicKey + nonce,
+            "iroha-connect|sid|ml-kem-768|".toByteArray() + networkIdBytes + appPublicKey + nonce,
         )
         if (!IrohaConnectCrypto.constantTimeEquals(sid, expectedSid)) {
             fail(
@@ -180,13 +184,12 @@ object IrohaConnectUri {
 
     private fun resolveNetwork(networkIdLiteral: String, rawNode: String): NexusNetwork {
         val network = when (networkIdLiteral) {
-            TairaTestnetContract.NETWORK_LITERAL -> NexusNetworks.taira
+            NETWORK_LITERAL -> NexusNetworks.taira
             else -> fail(
                 IrohaConnectUriError.NETWORK_MISMATCH,
                 "This wallet does not have a verified account for that Iroha network",
             )
         }
-        if (rawNode.isEmpty()) return network
         val candidate = try {
             URI(rawNode)
         } catch (error: Exception) {
@@ -206,7 +209,7 @@ object IrohaConnectUri {
         ) {
             fail(IrohaConnectUriError.UNSUPPORTED_NODE, "IrohaConnect requires an admitted HTTPS SORA node")
         }
-        val admitted = URI(network.toriiBaseUrl)
+        val admitted = URI(TORII_ROOT)
         if (
             !candidate.host.equals(admitted.host, ignoreCase = true) ||
             candidate.scheme != admitted.scheme

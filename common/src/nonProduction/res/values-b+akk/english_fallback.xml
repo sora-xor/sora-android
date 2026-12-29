@@ -384,15 +384,14 @@
     <string name="wallet_connect_invalid_message">The application sent an invalid or replayed IrohaConnect message</string>
     <string name="wallet_connect_missing_website">Website not provided by this app</string>
     <string name="wallet_connect_network">Network</string>
-    <string name="wallet_connect_not_supplied">Not supplied</string>
     <string name="wallet_connect_opening_relay">Opening an encrypted relay to %1$s…</string>
     <string name="wallet_connect_pairing_failed">Pairing failed because the selected wallet identity could not be reverified</string>
     <string name="wallet_connect_payload_hex">Payload preview (hex)</string>
     <string name="wallet_connect_payload_size">Payload size</string>
     <string name="wallet_connect_reading">Reading the encrypted connection request…</string>
     <string name="wallet_connect_relay_ready">Encrypted relay ready. Waiting for the application identity…</string>
-    <string name="wallet_connect_request_messages">Request message signatures</string>
-    <string name="wallet_connect_request_transactions">Request transaction signatures</string>
+    <string name="wallet_connect_request_messages">Request Torii authentication</string>
+    <string name="wallet_connect_request_transactions">Request approval for Uranai buys and sells</string>
     <string name="wallet_connect_review_app">Review the application, network, account, and requested access</string>
     <string name="wallet_connect_review_scope">Review the exact signature scope. Pairing alone never signs.</string>
     <string name="wallet_connect_scope">Message scope</string>
@@ -401,7 +400,6 @@
     <string name="wallet_connect_session_details">Session details</string>
     <string name="wallet_connect_sign_declined">Signature request declined</string>
     <string name="wallet_connect_sign_failed">The app was told that signing failed</string>
-    <string name="wallet_connect_sign_title">Sign this message?</string>
     <string name="wallet_connect_signature_warning">A signature can authorize actions in the requesting app. Read the entire message and sign only if you understand and agree with its meaning.</string>
     <string name="wallet_connect_signed">Signature returned over the encrypted session</string>
     <string name="wallet_connect_signing">Reverifying the SORA 3 key and producing one signature…</string>
@@ -409,7 +407,7 @@
     <string name="wallet_connect_technical">Technical details</string>
     <string name="wallet_connect_to_app">Connect to %1$s?</string>
     <string name="wallet_connect_transaction_block_notice">Transaction requests that this wallet cannot interpret will be blocked.</string>
-    <string name="wallet_connect_unsupported_message">This message cannot be shown completely and clearly. Signing is blocked. Ask the app for a readable text request.</string>
+    <string name="wallet_connect_unsupported_message">Only recent Taira authentication requests for the supported Torii endpoints can be signed.</string>
     <string name="wallet_connect_unsupported_title">Unable to review this request</string>
     <string name="wallet_connect_unsupported_transaction">This wallet cannot show the actions, recipients, amounts, or fees in this transaction. Signing is blocked. Return to the app and use a supported transaction flow.</string>
     <string name="wallet_connect_verifying">Verifying the selected account and binding this encrypted session…</string>
@@ -687,4 +685,8 @@
     <string name="bridge_review_failed">Check the error below before reviewing a retry of this step.</string>
     <string name="bridge_verify">Check the transfer details before taking further action. Do not send again.</string>
     <string name="bridge_complete">Transfer complete. No further action needed.</string>
+    <string name="wallet_connect_auth_title">Authenticate this Torii request?</string>
+    <string name="wallet_connect_trade_title">Approve this Uranai trade?</string>
+    <string name="wallet_connect_registration_failed">Request refused. Check that your Taira signing key is registered and reachable.</string>
+    <string name="wallet_connect_signing_key">Public key for Taira off-chain registration</string>
 </resources>

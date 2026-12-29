@@ -42,6 +42,13 @@ fun IrohaConnectScreen(
     ) {
         Text("SORA · Connect", style = MaterialTheme.customTypography.headline2,
             color = MaterialTheme.customColors.fgPrimary)
+        if (state.phase == IrohaConnectUiPhase.CONNECTED || state.phase == IrohaConnectUiPhase.CLOSED ||
+            state.phase == IrohaConnectUiPhase.ERROR
+        ) {
+            state.signingPublicKey?.let { key ->
+                Detail(stringResource(R.string.wallet_connect_signing_key), key)
+            }
+        }
         when (state.phase) {
             IrohaConnectUiPhase.PAIRING -> state.pairing?.let { review ->
                 Title(stringResource(R.string.wallet_connect_to_app, review.appName))
@@ -67,7 +74,11 @@ fun IrohaConnectScreen(
             }
             IrohaConnectUiPhase.SIGNING -> state.signing?.let { request ->
                 val readable = request.readableMessage
-                Title(if (readable != null) stringResource(R.string.wallet_connect_sign_title) else stringResource(R.string.wallet_connect_unsupported_title))
+                Title(stringResource(when {
+                    readable == null -> R.string.wallet_connect_unsupported_title
+                    request.kind == IrohaConnectSigningKind.TRANSACTION -> R.string.wallet_connect_trade_title
+                    else -> R.string.wallet_connect_auth_title
+                }))
                 Detail(stringResource(R.string.wallet_connect_application), state.appName)
                 Detail(stringResource(R.string.wallet_connect_network), state.networkName)
                 Detail(stringResource(R.string.wallet_connect_account), "${state.accountName}\n${state.accountAddress}")
@@ -76,7 +87,7 @@ fun IrohaConnectScreen(
                         stringResource(R.string.wallet_connect_unsupported_transaction)
                     else stringResource(R.string.wallet_connect_unsupported_message))
                 } else {
-                    Detail(stringResource(R.string.wallet_connect_scope), request.domainTag ?: stringResource(R.string.wallet_connect_not_supplied))
+                    request.domainTag?.let { Detail(stringResource(R.string.wallet_connect_scope), it) }
                     Body(stringResource(R.string.wallet_connect_signature_warning))
                     SelectionContainer {
                         Text(readable, modifier = Modifier.fillMaxWidth()

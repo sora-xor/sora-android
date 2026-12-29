@@ -487,8 +487,6 @@
     <string name="wallet_connect_account">𓎛𓋴𓃀</string>
     <string name="wallet_connect_access">𓂧𓃀𓎛 𓅱𓄿𓏏</string>
     <string name="wallet_connect_view_address">𓅓𓄿𓄿 𓈖𓎡 𓎛𓋴𓃀 𓋴𓏏𓈖𓎛𓋴𓃀</string>
-    <string name="wallet_connect_request_messages">𓂧𓃀𓎛 𓅓𓂧𓅱 𓐍𓏏𓅓𓅱</string>
-    <string name="wallet_connect_request_transactions">𓂧𓃀𓎛 𓇋𓂋𓏏𓋴𓅱𓈖𓏏 𓐍𓏏𓅓𓅱</string>
     <string name="wallet_connect_scopes">𓂧𓃀𓎛 𓅓𓂧𓅱 𓅱𓄿𓏏𓅱𓈖𓇋𓂋𓏏</string>
     <string name="wallet_connect_transaction_block_notice">𓇋𓂋𓏏𓋴𓅱𓈖𓏏 𓂧𓃀𓎛𓅱 𓈖𓏏𓏏 𓊪𓈖 𓊪𓂋𓎛𓆓 𓈖𓂋𓐍 𓂋𓐍 𓂋 𓐍𓋴𓆑.</string>
     <string name="wallet_connect_hide_session">𓇋𓅓𓈖 𓏏𓂋𓈖𓂧𓅓𓆓 𓅓𓂧𓅱𓈖𓃀</string>
@@ -496,12 +494,9 @@
     <string name="wallet_connect_fingerprint">𓏏𓂋𓈖𓂧𓅓𓆓 𓐍𓏏𓅓𓆓𓃀𓂝</string>
     <string name="wallet_connect_action_connect">𓂧𓅓𓆓</string>
     <string name="wallet_connect_action_decline">𓐍𓋴𓆑</string>
-    <string name="wallet_connect_sign_title">𓐍𓏏𓅓 𓊪𓈖 𓅓𓂧𓅱?</string>
     <string name="wallet_connect_unsupported_title">𓈖𓂋𓐍 𓂋 𓅓𓄿𓄿𓅓𓅓𓄿𓅱 𓊪𓈖 𓂧𓃀𓎛</string>
     <string name="wallet_connect_unsupported_transaction">𓊪𓈖 𓊪𓂋𓎛𓆓 𓈖𓂋𓐍 𓋴𓐍𓂝 𓇋𓂋𓅱𓏏, 𓈙𓋴𓊪𓅱, 𓂝𓈙𓄿𓅱𓏏, 𓂋𓊪𓅱 𓃀𓄿𓎡𓅱 𓅓 𓊪𓈖 𓇋𓂋𓏏𓋴𓅱𓈖𓏏. 𓐍𓏏𓅓 𓐍𓋴𓆑. 𓇋𓋴𓅱 𓂋 𓋴𓈙𓂝𓈖𓐍 𓎛𓈖𓂝 𓇋𓂋𓅓 𓋴𓄿 𓇋𓂋𓏏𓋴𓅱𓈖𓏏 𓈖𓅓𓏏𓏏.</string>
-    <string name="wallet_connect_unsupported_message">𓊪𓈖 𓅓𓂧𓅱 𓈖𓂋𓐍 𓋴𓐍𓂝 𓂋𓂧𓂋 𓎛𓈖𓂝 𓅓𓅓𓄿𓂝. 𓐍𓏏𓅓 𓐍𓋴𓆑. 𓂧𓃀𓎛 𓋴𓈙𓂝𓈖𓐍 𓈖 𓂋𓐍𓈙𓂧 𓅓𓂧𓅱 𓂧𓃀𓎛.</string>
     <string name="wallet_connect_scope">𓅓𓂧𓅱 𓅱𓄿𓏏𓈖𓇋𓂋𓏏</string>
-    <string name="wallet_connect_not_supplied">𓈖 𓂋𓂧𓇋</string>
     <string name="wallet_connect_signature_warning">𓐍𓏏𓅓 𓂋𓐍 𓂋𓂧𓇋𓅱𓄿𓏏 𓇋𓂋𓅱𓏏 𓅓 𓎛𓂋𓂧𓃀𓎛 𓋴𓈙𓂝𓈖𓐍. 𓈙𓂧 𓂋𓂧𓂋 𓅓𓂧𓅱 𓎛𓈖𓂝 𓐍𓏏𓅓 𓅱𓂝 𓇋𓂋 𓈖𓏏𓎡 𓂋𓐍 𓎛𓈖𓂝 𓂋𓂧𓇋𓇋𓃀 𓎛𓈖𓂝 𓈖𓋴𓏏 𓋴𓈙𓅓.</string>
     <string name="wallet_connect_action_sign">𓐍𓏏𓅓 𓅓𓂧𓅱</string>
     <string name="wallet_connect_action_reject">𓐍𓋴𓆑 𓂧𓃀𓎛</string>

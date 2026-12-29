@@ -16,8 +16,9 @@ import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
 import org.bouncycastle.crypto.params.Ed25519PublicKeyParameters
 import org.bouncycastle.crypto.params.HKDFParameters
 import org.bouncycastle.crypto.params.KeyParameter
-import org.bouncycastle.crypto.params.X25519PrivateKeyParameters
-import org.bouncycastle.crypto.params.X25519PublicKeyParameters
+import org.bouncycastle.crypto.kems.MLKEMGenerator
+import org.bouncycastle.crypto.params.MLKEMParameters
+import org.bouncycastle.crypto.params.MLKEMPublicKeyParameters
 import org.bouncycastle.crypto.signers.Ed25519Signer
 
 object IrohaConnectEncoding {
@@ -75,12 +76,10 @@ object IrohaConnectEncoding {
         ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(value).array()
 }
 
-data class IrohaConnectEphemeralKeys(
-    val privateKey: ByteArray,
-    val publicKey: ByteArray,
-) {
-    fun destroy() = privateKey.fill(0)
-}
+data class IrohaConnectEncapsulation(
+    val ciphertext: ByteArray,
+    val keys: IrohaConnectDirectionKeys,
+)
 
 data class IrohaConnectDirectionKeys(
     val appToWallet: ByteArray,
@@ -94,9 +93,7 @@ data class IrohaConnectDirectionKeys(
 
 object IrohaConnectCrypto {
     private val random = SecureRandom()
-    private val x25519Salt = "iroha:x25519:hkdf:v1".toByteArray()
-    private val x25519Info = "iroha:x25519:session-key".toByteArray()
-    private val sessionSaltPrefix = "iroha-connect|salt|".toByteArray()
+    private val sessionSaltPrefix = "iroha-connect|salt|ml-kem-768|".toByteArray()
     private val appInfo = "iroha-connect|k_app".toByteArray()
     private val walletInfo = "iroha-connect|k_wallet".toByteArray()
 
@@ -110,49 +107,40 @@ object IrohaConnectCrypto {
 
     fun constantTimeEquals(left: ByteArray, right: ByteArray): Boolean = MessageDigest.isEqual(left, right)
 
-    fun ephemeralX25519(): IrohaConnectEphemeralKeys {
-        val privateKey = X25519PrivateKeyParameters(random)
-        return IrohaConnectEphemeralKeys(
-            privateKey = privateKey.encoded,
-            publicKey = privateKey.generatePublicKey().encoded,
-        )
-    }
-
-    fun deriveDirectionKeys(
-        sid: ByteArray,
-        appPublicKey: ByteArray,
-        walletPrivateKey: ByteArray,
-    ): IrohaConnectDirectionKeys {
-        require(sid.size == 32 && appPublicKey.size == 32 && walletPrivateKey.size == 32)
-        val sharedSecret = ByteArray(32)
-        return try {
-            try {
-                X25519PrivateKeyParameters(walletPrivateKey, 0).generateSecret(
-                    X25519PublicKeyParameters(appPublicKey, 0),
-                    sharedSecret,
-                    0,
-                )
-            } catch (error: RuntimeException) {
-                throw IllegalArgumentException("Invalid IrohaConnect X25519 peer key", error)
-            }
-            require(sharedSecret.any { it != 0.toByte() }) { "Invalid IrohaConnect X25519 peer key" }
-            val sessionKey = hkdf(sharedSecret, x25519Salt, x25519Info)
-            try {
-                val salt = blake2b256(sessionSaltPrefix + sid)
-                try {
-                    IrohaConnectDirectionKeys(
-                        appToWallet = hkdf(sessionKey, salt, appInfo),
-                        walletToApp = hkdf(sessionKey, salt, walletInfo),
-                    )
-                } finally {
-                    salt.fill(0)
-                }
+    fun encapsulate(sid: ByteArray, appPublicKey: ByteArray): IrohaConnectEncapsulation {
+        require(sid.size == 32 && appPublicKey.size == 1184)
+        val peer = MLKEMPublicKeyParameters(MLKEMParameters.ml_kem_768, appPublicKey)
+        val result = MLKEMGenerator(random).generateEncapsulated(peer)
+        try {
+            val shared = result.secret
+            return try {
+                IrohaConnectEncapsulation(result.encapsulation, deriveDirectionKeys(sid, shared))
             } finally {
-                sessionKey.fill(0)
+                shared.fill(0)
             }
         } finally {
-            sharedSecret.fill(0)
+            result.destroy()
         }
+    }
+
+    fun deriveDirectionKeys(sid: ByteArray, shared: ByteArray): IrohaConnectDirectionKeys {
+        require(sid.size == 32 && shared.size == 32)
+        val salt = blake2b256(sessionSaltPrefix + sid)
+        return IrohaConnectDirectionKeys(hkdf(shared, salt, appInfo), hkdf(shared, salt, walletInfo))
+    }
+
+    fun deriveOffchainSeed(controllerSeed: ByteArray, networkId: ByteArray): ByteArray {
+        require(controllerSeed.size == 32 && networkId.size == 32)
+        return hkdf(controllerSeed, networkId, "sora-wallet:connect:offchain:v1".toByteArray())
+    }
+
+    fun publicKey(seed: ByteArray): ByteArray {
+        require(seed.size == 32)
+        return Ed25519PrivateKeyParameters(seed, 0).generatePublicKey().encoded
+    }
+
+    fun transactionDigest(payload: ByteArray): ByteArray = blake2b256(payload).also {
+        it[31] = (it[31].toInt() or 1).toByte()
     }
 
     fun signEd25519(privateKeySeed: ByteArray, message: ByteArray): ByteArray {

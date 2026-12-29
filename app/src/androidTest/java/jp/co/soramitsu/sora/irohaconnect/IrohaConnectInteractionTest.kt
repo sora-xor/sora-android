@@ -58,6 +58,17 @@ class IrohaConnectInteractionTest {
         compose.onNodeWithTag("reject_signing").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(listOf("sign", "reject"), actions) }
     }
+    @Test fun readablePurchaseCanBeApprovedOnlyFromItsReview() {
+        val message = "Market test-market\nTransfer to vault 7 XOR\nMaximum fees 0.025 XOR"
+        show(mutableStateOf(state(IrohaConnectUiPhase.SIGNING).copy(
+            signing = signing(message, IrohaConnectSigningKind.TRANSACTION).copy(domainTag = null),
+        )))
+        node(R.string.wallet_connect_trade_title).assertExists()
+        compose.onNodeWithText(message).assertExists()
+        compose.runOnIdle { assertTrue(actions.isEmpty()) }
+        compose.onNodeWithTag("approve_signing").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf("sign"), actions) }
+    }
     @Test fun opaqueTransactionHasNoSigningActionButCanBeRejected() {
         show(mutableStateOf(state(IrohaConnectUiPhase.SIGNING).copy(signing = signing(null, IrohaConnectSigningKind.TRANSACTION))))
         node(R.string.wallet_connect_unsupported_transaction).assertExists()
