@@ -19,6 +19,8 @@ import jp.co.soramitsu.common.presentation.compose.theme.SoraAppTheme
 import jp.co.soramitsu.common_wallet.presentation.compose.states.PoolsListState
 import jp.co.soramitsu.feature_assets_impl.presentation.screens.assetdetails.*
 import jp.co.soramitsu.feature_assets_impl.presentation.states.*
+import jp.co.soramitsu.feature_blockexplorer_api.stats.RangedStats
+import jp.co.soramitsu.feature_blockexplorer_api.stats.TokenMarket
 import jp.co.soramitsu.feature_multiaccount_impl.presentation.export_account.account_list.*
 import jp.co.soramitsu.feature_multiaccount_impl.presentation.export_account.backup.*
 import jp.co.soramitsu.feature_multiaccount_impl.presentation.export_account.backup.json.*
@@ -27,6 +29,7 @@ import jp.co.soramitsu.feature_multiaccount_impl.presentation.export_account.pro
 import jp.co.soramitsu.feature_polkaswap_impl.presentation.screens.pooldetails.*
 import jp.co.soramitsu.feature_polkaswap_impl.presentation.states.PoolDetailsState
 import jp.co.soramitsu.ui_core.component.input.InputTextState
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.*
 import org.junit.runner.RunWith
 
@@ -44,7 +47,10 @@ class WalletFeatureDestinationTest {
 
     @Test fun assetDetailsDestinationRoutesExactBalanceAndAssetActions() {
         val state = AssetCardState(false, emptyAssetCardState.copy(tokenId = "fixture-token", tokenName = "Fixture asset", tokenSymbol = "FIX", transferableBalance = "4 FIX", transferableBalanceFiat = "$8", isTransferableBalanceAvailable = true, hasTokens = true))
-        val vm = mockk<AssetDetailsViewModel>(relaxed = true) { every { this@mockk.state } returns state }
+        val vm = mockk<AssetDetailsViewModel>(relaxed = true) {
+            every { this@mockk.state } returns state
+            every { market } returns MutableStateFlow<RangedStats<TokenMarket>?>(null)
+        }
         show(AssetDetailsFragment(), vm)
         click(R.string.common_send); click(R.string.common_receive); click(R.string.polkaswap_swap_title)
         compose.onNodeWithText("4 FIX").performScrollTo().performClick()

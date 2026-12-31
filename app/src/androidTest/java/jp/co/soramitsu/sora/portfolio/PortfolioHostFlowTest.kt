@@ -19,6 +19,11 @@ import jp.co.soramitsu.common.presentation.compose.neon.safemode.LocalSelectedAc
 import jp.co.soramitsu.common.presentation.compose.neon.safemode.AccountReadOnlyTags
 import jp.co.soramitsu.common.presentation.compose.theme.SoraAppTheme
 import jp.co.soramitsu.common_wallet.presentation.compose.states.CardsState
+import jp.co.soramitsu.feature_blockexplorer_api.stats.RangedChart
+import jp.co.soramitsu.feature_blockexplorer_api.stats.RangedStats
+import jp.co.soramitsu.feature_blockexplorer_api.stats.StatsRange
+import jp.co.soramitsu.feature_blockexplorer_api.stats.StatsSeries
+import jp.co.soramitsu.feature_blockexplorer_api.stats.TokenMarket
 import jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusPortfolioBalance
 import jp.co.soramitsu.feature_wallet_impl.data.portfolio.PinnedTilt
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.*
@@ -26,6 +31,7 @@ import jp.co.soramitsu.feature_wallet_impl.presentation.cardshub.*
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.receiveAsFlow
 import org.junit.Assert.*
 import org.junit.Rule
@@ -82,7 +88,14 @@ class PortfolioHostFlowTest {
     private val readOnly = mutableStateOf(false)
     private var choices = emptyList<WalletNetworkChoice>()
     private lateinit var nav: NavHostController
+    // The home and token routes both collect a market chart, even when no prices are available.
+    private val noMarket = object : RangedChart<TokenMarket> {
+        override val stats = flowOf<RangedStats<TokenMarket>?>(null)
+        override fun choose(range: StatsRange) = Unit
+    }
     private val portfolio = mockk<PortfolioViewModel>(relaxed = true) {
+        every { chart } returns MutableStateFlow<RangedStats<StatsSeries>?>(null)
+        every { tokenChart(any()) } returns noMarket
         every { model } returns current
         every { sheet } returns sheets
         every { this@mockk.busy } returns this@PortfolioHostFlowTest.busy
