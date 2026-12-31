@@ -24,15 +24,17 @@ data class PortfolioTotals(
     val priced: Int = 0,
     val unread: Int = 0,
 ) {
-    /** At least one holding has a value: [fiat] is a real amount, not the sum of nothing. */
+    /** At least one holding has a value and the aggregate is representable. */
     val known: Boolean
-        get() = priced > 0
+        get() = priced > 0 && fiat.isFinite()
 
     /** 24 h change as a fraction of the value 24 h ago; null when no counted holding has a change. */
     val changeFraction: Double?
         get() {
+            if (!known || !changeKnown || !change.isFinite()) return null
             val previous = fiat - change
-            return if (changeKnown && previous > 0.0) change / previous else null
+            if (!previous.isFinite() || previous <= 0.0) return null
+            return (change / previous).takeIf { it.isFinite() }
         }
 
     val excluded: Int
@@ -111,22 +113,25 @@ object PortfolioCalculator {
     fun exclusion(holding: PortfolioHolding): Exclusion? = when {
         holding.network.isTestnet -> Exclusion.TESTNET
         holding.hidden -> Exclusion.HIDDEN
-        holding.token.price == null -> Exclusion.UNPRICED
+        !holding.priced -> Exclusion.UNPRICED
         else -> null
     }
 
     /** Amount × the asset's own price, for a counted holding only. A group never lends a price. */
     fun countedFiat(holding: PortfolioHolding): Double? =
-        if (exclusion(holding) == null) holding.fiatContribution else null
+        if (holding.priced) holding.fiatContribution else null
 
     /**
      * [amount] of a counted holding's token × its own price: the value a row prices for exactly the amount it shows
      * (what can be sent, say, rather than all that is held).
      */
-    fun countedFiat(holding: PortfolioHolding, amount: BigDecimal): Double? {
-        if (exclusion(holding) != null) return null
-        val price = holding.token.price ?: return null
-        return amount.toDouble() * price
+    fun countedFiat(holding: PortfolioHolding, amount: BigDecimal): Double? =
+        if (holding.priced) fiatValue(holding.token, amount) else null
+
+    internal fun fiatValue(token: PortfolioToken, amount: BigDecimal): Double? {
+        val price = token.price ?: return null
+        if (!price.isFinite() || price < 0.0) return null
+        return (amount.toDouble() * price).takeIf { it.isFinite() }
     }
 
     /** Fiat change over 24 h of a counted holding, from its token's own price change. */
@@ -136,8 +141,8 @@ object PortfolioCalculator {
     }
 
     private fun countedChange(fiat: Double, change: Double?): Double? {
-        if (change == null || 1 + change <= 0.0) return null
-        return fiat - fiat / (1 + change)
+        if (change == null || !change.isFinite() || 1 + change <= 0.0) return null
+        return (fiat - fiat / (1 + change)).takeIf { it.isFinite() }
     }
 
     /** Totals of one wallet's holdings, with that wallet's own hidden choices. */
@@ -199,6 +204,47 @@ object PortfolioCalculator {
         snapshot: PortfolioSnapshot,
         walletIds: List<String>,
         lens: PortfolioLens,
+    ): List<PortfolioGroup> = groups(snapshot, walletIds, lens) {}
+
+    /** Collect the network chart in the token pass. Only its totals and the first row for ties matter. */
+    internal fun dashboardGroups(
+        snapshot: PortfolioSnapshot,
+        walletIds: List<String>,
+    ): Pair<List<PortfolioGroup>, List<FanSlice>> {
+        val totals = DoubleArray(WalletNetworkId.entries.size)
+        val leaders = arrayOfNulls<PortfolioHolding>(totals.size)
+        val tokens = groups(snapshot, walletIds, PortfolioLens.TOKENS) { holding ->
+            if (holding.fiatContribution == 0.0) return@groups
+            val i = holding.network.ordinal
+            totals[i] += holding.fiatContribution
+            val leader = leaders[i]
+            if (leader == null || holdingOrder.compare(holding, leader) < 0) leaders[i] = holding
+        }
+        // Discarding just the overflowing network would award its share to smaller networks.
+        if (totals.any { !it.isFinite() }) return tokens to emptyList()
+        val networks = leaders.filterNotNull().filter { totals[it.network.ordinal] > 0.0 }
+        if (networks.isEmpty()) return tokens to emptyList()
+        if (networks.size > PortfolioSlots.SLOT_COUNT) {
+            // Preserve Other if the directory ever grows past the number of slots.
+            return tokens to fan(groups(snapshot, walletIds, PortfolioLens.NETWORKS))
+        }
+        // As in the full network lens, equal totals follow the leading token, then the network id.
+        val ranked = networks.sortedWith(
+            compareByDescending<PortfolioHolding> { totals[it.network.ordinal] }
+                .thenBy { AssetHolder.position(it.token.id) }
+                .thenBy { it.token.symbol }
+                .thenBy { it.network.wireId }
+        )
+        val weights = ranked.map { totals[it.network.ordinal] }
+        val rays = FanAllocation.largestRemainder(weights)
+        return tokens to ranked.mapIndexed { i, holding -> FanSlice(holding.network.wireId, weights[i], rays[i]) }
+    }
+
+    private inline fun groups(
+        snapshot: PortfolioSnapshot,
+        walletIds: List<String>,
+        lens: PortfolioLens,
+        onVisible: (PortfolioHolding) -> Unit,
     ): List<PortfolioGroup> {
         if (walletIds.isEmpty()) return emptyList()
         val walletOrder = GroupWalletOrder(walletIds)
@@ -211,6 +257,7 @@ object PortfolioCalculator {
         forEachVisibleHolding(snapshot, walletIds, walletOrder) { holding ->
             // Sum in source order, including when the groups interleave.
             total += holding.fiatContribution
+            onVisible(holding)
             val key = when (lens) {
                 PortfolioLens.TOKENS -> holding.token.id
                 PortfolioLens.NETWORKS -> holding.network.wireId
@@ -279,7 +326,7 @@ object PortfolioCalculator {
             locationToken = token,
             holdings = holdings,
             countedFiat = counted,
-            share = if (scopeFiat > 0.0) counted / scopeFiat else 0.0,
+            share = if (scopeFiat.isFinite() && scopeFiat > 0.0) counted / scopeFiat else 0.0,
             amount = amount,
             testnetOnly = testnetOnly,
             walletIds = walletOrder.takeMembers(),

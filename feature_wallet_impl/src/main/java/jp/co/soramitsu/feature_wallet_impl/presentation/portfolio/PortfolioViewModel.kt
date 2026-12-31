@@ -413,13 +413,11 @@ class PortfolioViewModel @Inject constructor(
         val walletIds = PortfolioCalculator.scopeWalletIds(snapshot, scope)
         // Summaries partition the snapshot once. A single-wallet list can then visit only its own rows.
         val wallets = PortfolioCalculator.walletSummaries(snapshot, now)
-        val groups = PortfolioCalculator.groups(snapshot, walletIds, PortfolioLens.TOKENS)
+        val (groups, networkFan) = PortfolioCalculator.dashboardGroups(snapshot, walletIds)
         val totalsByWallet = wallets.associate { it.wallet.id to it.totals }
         val allTotals = totalsByWallet.values.fold(PortfolioTotals.ZERO, PortfolioTotals::plus)
         val allFreshness = PortfolioCalculator.worstFreshness(wallets.mapNotNull { it.freshness })
         val fan = PortfolioCalculator.fan(groups)
-        val networkGroups = PortfolioCalculator.groups(snapshot, walletIds, PortfolioLens.NETWORKS)
-        val networkFan = PortfolioCalculator.fan(networkGroups)
         return PortfolioModel(
             snapshot = snapshot,
             sample = sample,

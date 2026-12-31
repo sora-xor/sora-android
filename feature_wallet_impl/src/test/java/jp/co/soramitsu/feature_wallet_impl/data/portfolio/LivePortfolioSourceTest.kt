@@ -533,6 +533,79 @@ class LivePortfolioSourceTest {
     }
 
     @Test
+    fun `a price update uses the last emitted balance even if the source reuses mutable assets`() = runTest {
+        setUp()
+        val rows = MutableSharedFlow<List<Asset>>(replay = 1)
+        val row = asset(xorToken, total = "10", transferable = "8")
+        rows.emit(listOf(row))
+        every { assetsRepository.subscribeAssetsOfWhitelist("cnMain") } returns rows
+        val snapshots = mutableListOf<PortfolioSnapshot>()
+        backgroundScope.launch { newSource().observe().collect { snapshots += it } }
+        runCurrent()
+        fun holding() = snapshots.last().holding("cnMain", WalletNetworkId.SORA2, xorToken.id)!!
+        assertEquals(BigDecimal("10"), holding().total)
+
+        row.balance = asset(xorToken, total = "2", transferable = "3").balance
+        tokens.value = listOf(xorToken.copy(fiatPrice = 9.0))
+        runCurrent()
+        assertEquals(9.0, holding().token.price!!, 0.0)
+        assertEquals(BigDecimal("10"), holding().total)
+        assertEquals(BigDecimal("8"), holding().transferable)
+
+        rows.emit(listOf(row))
+        runCurrent()
+        assertEquals(BigDecimal("2"), holding().total)
+        assertEquals(BigDecimal("2"), holding().transferable)
+    }
+
+    @Test
+    fun `zero rows still supply visibility and fallback XOR metadata until balances arrive`() = runTest {
+        setUp()
+        tokens.value = emptyList()
+        mainAssets.value = listOf(
+            asset(xorToken.copy(fiatPrice = 3.0), "0"),
+            asset(valToken, "0", visible = false),
+        )
+        val saved = savedXor.copy(token = LivePortfolioSource.portfolioToken(valToken))
+        coEvery { store.load() } returns SavedPortfolio(
+            wallets = mapOf("cnMain" to SavedWallet(sora2 = listOf(saved))),
+        )
+        val snapshots = mutableListOf<PortfolioSnapshot>()
+        backgroundScope.launch { newSource().observe().collect { snapshots += it } }
+        runCurrent()
+        fun savedHolding() = snapshots.last().holding("cnMain", WalletNetworkId.SORA2, valToken.id)!!
+        assertTrue(savedHolding().hidden)
+        assertEquals(3.0, snapshots.last().holding("cnMain", WalletNetworkId.TAIRA, xorToken.id)!!.token.price!!, 0.0)
+        assertFalse(snapshots.last().sync.getValue("cnMain").live)
+
+        mainAssets.value = listOf(asset(valToken, "0", visible = true))
+        runCurrent()
+        assertFalse(savedHolding().hidden)
+        assertEquals(BigDecimal(saved.total), savedHolding().total)
+    }
+
+    @Test
+    fun `a hidden saved balance stays hidden until a visible wallet row overrides it`() = runTest {
+        setUp()
+        val saved = savedXor.copy(token = LivePortfolioSource.portfolioToken(valToken), hidden = true)
+        coEvery { store.load() } returns SavedPortfolio(
+            wallets = mapOf("cnSavings" to SavedWallet(sora2 = listOf(saved))),
+        )
+        savingsAssets.value = emptyList()
+        val snapshots = mutableListOf<PortfolioSnapshot>()
+        backgroundScope.launch { newSource().observe().collect { snapshots += it } }
+        runCurrent()
+        fun savedHolding() = snapshots.last().holding("cnSavings", WalletNetworkId.SORA2, valToken.id)!!
+        assertTrue(savedHolding().hidden)
+        savingsAssets.value = listOf(asset(valToken, "0", visible = false), asset(valToken, "0", visible = true))
+        runCurrent()
+        assertFalse(savedHolding().hidden)
+        savingsAssets.value = emptyList()
+        runCurrent()
+        assertTrue(savedHolding().hidden)
+    }
+
+    @Test
     fun `prices that keep coming do not change the picture every time`() = runTest {
         setUp()
         val source = newSource()

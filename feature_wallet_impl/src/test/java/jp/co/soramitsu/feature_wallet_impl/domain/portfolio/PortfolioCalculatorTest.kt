@@ -26,6 +26,118 @@ import org.junit.Test
 class PortfolioCalculatorTest {
 
     @Test
+    fun `dashboard and full groups agree for indexed and cold wallets across scopes`() {
+        val random = kotlin.random.Random(311)
+        val wallets = listOf(MAIN, SAVINGS, TRADING)
+        val tokens = listOf(xor, valToken, kxor, dai, pswap)
+        repeat(30) {
+            val rows = List(random.nextInt(80)) {
+                holding(
+                    wallets.random(random),
+                    tokens.random(random),
+                    random.nextInt(0, 5000).toString(),
+                    network = WalletNetworkId.entries.random(random),
+                    hidden = random.nextInt(5) == 0,
+                )
+            }
+            val snapshot = snapshot(rows)
+            repeat(2) { pass ->
+                if (pass == 1) PortfolioCalculator.walletSummaries(snapshot, 0)
+                for (ids in listOf(emptyList(), listOf(MAIN), wallets, listOf(SAVINGS, MAIN, MAIN), listOf("missing"))) {
+                    val (groups, networks) = PortfolioCalculator.dashboardGroups(snapshot, ids)
+                    assertEquals(PortfolioCalculator.groups(snapshot, ids, PortfolioLens.TOKENS), groups)
+                    val full = PortfolioCalculator.groups(snapshot, ids, PortfolioLens.NETWORKS)
+                    assertEquals(PortfolioCalculator.fan(full), networks)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `empty and overflowing network totals leave no misleading allocation`() {
+        val ids = listOf(MAIN)
+        val empty = snapshot(emptyList())
+        assertEquals(
+            PortfolioCalculator.fan(PortfolioCalculator.groups(empty, ids, PortfolioLens.NETWORKS)),
+            PortfolioCalculator.dashboardGroups(empty, ids).second,
+        )
+        val huge = holding(MAIN, dai.copy(price = Double.MAX_VALUE), "1")
+        val other = holding(MAIN, xor.copy(price = Double.MAX_VALUE), "1", network = WalletNetworkId.MINAMOTO)
+        val finite = snapshot(listOf(huge, other))
+        val total = PortfolioCalculator.totals(finite.holdings)
+        assertFalse(total.known)
+        assertNull(total.changeFraction)
+        val single = PortfolioCalculator.totals(listOf(huge))
+        assertTrue(single.known)
+        assertFalse((single + single).known)
+        assertNull(single.copy(change = Double.NEGATIVE_INFINITY).changeFraction)
+        assertNull(single.copy(change = -Double.MAX_VALUE).changeFraction)
+        assertEquals(
+            PortfolioCalculator.fan(PortfolioCalculator.groups(finite, ids, PortfolioLens.NETWORKS)),
+            PortfolioCalculator.dashboardGroups(finite, ids).second,
+        )
+        val (groups, networks) = PortfolioCalculator.dashboardGroups(snapshot(listOf(huge, huge, other)), ids)
+        assertTrue(networks.isEmpty())
+        assertTrue(groups.all { it.share.isFinite() })
+        assertTrue(PortfolioRings.of(groups, PortfolioCalculator.fan(groups), networks).isEmpty)
+    }
+
+    @Test
+    fun `tied network totals use the leading holding and preserve stable ties and rounding`() {
+        val rows = listOf(
+            holding(MAIN, dai, "1"),
+            holding(MAIN, xor.copy(price = 1.0), "5"),
+            holding(MAIN, dai, "6", network = WalletNetworkId.MINAMOTO),
+            holding(MAIN, dai, "100", network = WalletNetworkId.TAIRA),
+            holding(MAIN, dai, "999", hidden = true),
+        )
+        for (order in listOf(rows, rows.reversed())) {
+            val (_, networks) = PortfolioCalculator.dashboardGroups(snapshot(order), listOf(MAIN))
+            assertEquals(
+                listOf(FanSlice(WalletNetworkId.SORA2.wireId, 6.0, 50), FanSlice(WalletNetworkId.MINAMOTO.wireId, 6.0, 50)),
+                networks,
+            )
+        }
+    }
+
+    @Test
+    fun `bad quotes and overflowing amounts cannot hide valid holdings on their network`() {
+        val invalid = listOf(Double.NaN, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY, -1.0, Double.MAX_VALUE)
+            .map { holding(MAIN, xor.copy(price = it), "2") }
+        for (row in invalid) {
+            assertEquals(Exclusion.UNPRICED, PortfolioCalculator.exclusion(row))
+            assertNull(PortfolioCalculator.countedFiat(row))
+            assertNull(PortfolioCalculator.countedFiat(row, BigDecimal.ONE))
+            assertNull(PortfolioCalculator.countedChange(row))
+        }
+        val good = holding(MAIN, dai, "8")
+        val zero = holding(MAIN, xor.copy(price = 0.0), "7")
+        val rows = invalid + good + zero
+        val totals = PortfolioCalculator.totals(rows)
+        assertEquals(8.0, totals.fiat, 0.0)
+        assertEquals(invalid.size, totals.unpriced)
+        assertEquals(2, totals.priced)
+        val (groups, networks) = PortfolioCalculator.dashboardGroups(snapshot(rows), listOf(MAIN))
+        assertEquals(listOf(FanSlice(dai.id, 8.0, 100)), PortfolioCalculator.fan(groups))
+        assertEquals(listOf(FanSlice(WalletNetworkId.SORA2.wireId, 8.0, 100)), networks)
+        assertEquals(Exclusion.TESTNET, PortfolioCalculator.exclusion(invalid.first().copy(network = WalletNetworkId.TAIRA)))
+        assertEquals(Exclusion.HIDDEN, PortfolioCalculator.exclusion(invalid.first().copy(hidden = true)))
+    }
+
+    @Test
+    fun `invalid day changes do not invalidate a good price`() {
+        val rows = listOf(Double.NaN, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY, -0.9)
+            .map { holding(MAIN, dai.copy(price = Double.MAX_VALUE, change24h = it), "1") }
+        for (row in rows) {
+            assertNull(PortfolioCalculator.countedChange(row))
+            val totals = PortfolioCalculator.totals(listOf(row))
+            assertTrue(totals.known)
+            assertFalse(totals.changeKnown)
+            assertEquals(Double.MAX_VALUE, totals.fiat, 0.0)
+        }
+    }
+
+    @Test
     fun `holding lookup preserves exact first matches before and after wallet grouping`() {
         val first = holding("w|sora2", xor.copy(id = "x"), "1", network = WalletNetworkId.TAIRA)
         val collision = holding("w", xor.copy(id = "taira|x"), "2")

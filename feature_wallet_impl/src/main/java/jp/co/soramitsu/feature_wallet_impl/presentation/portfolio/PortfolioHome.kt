@@ -393,9 +393,9 @@ private fun ScopeChip(model: PortfolioModel, onClick: () -> Unit, modifier: Modi
 
 /** "Total balance" and how fresh the numbers under it are. */
 @Composable
-private fun HeroCardTop(model: PortfolioModel, actions: PortfolioHomeActions) {
+private fun HeroCardTop(model: PortfolioModel, actions: PortfolioHomeActions, scrubbing: Boolean = false) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Overline(stringResource(R.string.portfolio_total_balance), Modifier.weight(1f))
+        Overline(stringResource(if (scrubbing) R.string.portfolio_repriced else R.string.portfolio_total_balance), Modifier.weight(1f))
         // While the first read runs there is no age to show yet.
         if (model.noTotal != NoTotal.READING) {
             model.freshness?.let {
@@ -462,9 +462,9 @@ private fun PortfolioHeroCard(
             Modifier
                 .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 16.dp)
         ) {
-            HeroCardTop(model, actions)
+            HeroCardTop(model, actions, scrubbing = moment != null && line != null)
             Spacer(Modifier.height(4.dp))
-            TotalBlock(model, format, line, moment.takeIf { line != null })
+            TotalBlock(model, format, line, moment.takeIf { line != null }, actions)
             TotalCaption(model, actions::onCaption)
             if (model.fan.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
@@ -600,20 +600,46 @@ private fun ValueChart(
  * The block is as high with a line as without one: the buttons under it stay where they are when the line comes.
  */
 @Composable
-private fun TotalBlock(model: PortfolioModel, format: PortfolioFormat, chart: RangedStats<StatsSeries>?, moment: StatsPoint?) {
+private fun TotalBlock(
+    model: PortfolioModel,
+    format: PortfolioFormat,
+    chart: RangedStats<StatsSeries>?,
+    moment: StatsPoint?,
+    actions: PortfolioHomeActions,
+) {
     val n = MaterialTheme.neon
     val totals = model.totals
-    val title = stringResource(R.string.portfolio_total_balance)
+    val title = stringResource(if (moment == null) R.string.portfolio_total_balance else R.string.portfolio_repriced)
     val reason = noTotalText(model.noTotal)
-    val change = totals.changeFraction.takeIf { totals.known }
+    val stats = rememberStatsFormat()
+    val line = chart?.value
+    // The daily figure comes from the token rows. Longer periods use the endpoints of the displayed line.
+    val history = line?.takeIf { chart.shown != StatsRange.DAY && it.change != null }
+    val range = chart?.shown?.takeIf { history != null } ?: StatsRange.DAY
+    val fraction = history?.change ?: totals.changeFraction.takeIf { totals.known }
+    val amount = history?.let { it.points.last().value - it.points.first().value } ?: totals.change
     val description = buildString {
-        append(title).append(", ").append(if (totals.known) format.fiat(totals.fiat) else reason ?: PortfolioFormat.NO_VALUE)
-        if (change != null) {
-            append(", ").append(format.signedFiat(totals.change)).append(", ").append(format.signedPercent(change)).append(" 24h")
+        append(title).append(", ").append(if (totals.known) format.fiat(moment?.value ?: totals.fiat) else reason ?: PortfolioFormat.NO_VALUE)
+        if (moment != null) {
+            append(", ").append(stats.moment(moment.at, chart?.shown ?: StatsRange.DAY))
+        } else if (fraction != null) {
+            append(", ").append(format.signedFiat(amount)).append(", ").append(format.signedPercent(fraction))
+            append(", ").append(stats.spoken(range))
         }
     }
+    var expanded by remember(model.scope, model.walletIds) { mutableStateOf(false) }
+    val label = stringResource(R.string.portfolio_price_changes)
+    if (expanded && fraction != null) {
+        PriceChangeSheet(model, format, amount, range, line, onDismiss = { expanded = false }) { id ->
+            expanded = false
+            actions.onOpenToken(id)
+        }
+    }
+    val target = if (fraction != null && moment == null) {
+        Modifier.clickable(onClickLabel = label, role = Role.Button) { expanded = true }
+    } else Modifier
     Column(
-        Modifier.clearAndSetSemantics {
+        Modifier.testTag("PortfolioTotal").then(target).clearAndSetSemantics {
             contentDescription = description
             heading()
         }
@@ -667,17 +693,12 @@ private fun TotalBlock(model: PortfolioModel, format: PortfolioFormat, chart: Ra
         } else {
             NoTotalDash()
         }
-        val line = chart?.value
-        val overall = line?.change
-        val stats = rememberStatsFormat()
+        // Keep the quick actions stationary while a delayed chart arrives, even with no daily rate.
         when {
-            // Without the app's own change there is no pill, and none comes with the line: the buttons would move.
-            change == null -> Unit
+            !totals.known -> Unit
             moment != null -> MomentLine(stats, stats.moment(moment.at, chart?.shown ?: StatsRange.DAY))
-            // Over 24 hours the figure is the app's own, the one the rows below add up to.
-            overall != null && chart.shown != StatsRange.DAY ->
-                ChangeLine(stats, line.points.last().value - line.points.first().value, overall, chart.shown, format)
-            else -> ChangeLine(stats, totals.change, change, StatsRange.DAY, format)
+            fraction != null -> ChangeLine(stats, amount, fraction, range, format)
+            else -> MomentLine(stats, stats.label(StatsRange.DAY) + " · " + PortfolioFormat.NO_VALUE)
         }
     }
 }
@@ -814,6 +835,7 @@ private fun ChangeLine(stats: StatsFormat, change: Double, fraction: Double, ran
                 append(format.signedPercent(fraction))
                 append("  ·  ")
                 append(stats.label(range))
+                append("  ›")
             }
         },
     )
@@ -1300,39 +1322,34 @@ internal fun HoldingRow(
     holding: PortfolioHolding,
     wallet: PortfolioWallet?,
     format: PortfolioFormat,
+    showLockedSummary: Boolean = false,
     onClick: () -> Unit,
 ) {
     val n = MaterialTheme.neon
     val readiness = PortfolioReadiness.readiness(holding)
     val numbers = format.rowNumbers(holding)
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 60.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.Center,
     ) {
         // The network and the wallet name are what tell two holdings apart: where the figures beside them would cut
         // either short, the figures go under them.
         NameAndFigures(
-            modifier = Modifier.weight(1f),
-            leading = { NetworkBadge(holding.network, 30.dp) },
+            modifier = Modifier.fillMaxWidth(),
+            leading = { NetworkBadge(holding.network, 32.dp) },
             leadingGap = 10.dp,
             name = {
                 Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            networkName(holding.network),
-                            style = MaterialTheme.customTypography.textMBold,
-                            color = n.textPrimary,
-                            maxLines = 1,
-                        )
-                        if (readiness != Readiness.NONE) {
-                            Spacer(Modifier.width(8.dp))
-                            ReadinessChip(ready = readiness == Readiness.READY)
-                        }
-                    }
+                    Text(
+                        networkName(holding.network),
+                        style = MaterialTheme.customTypography.textMBold,
+                        color = n.textPrimary,
+                        maxLines = 1,
+                    )
                     Spacer(Modifier.height(3.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (model.allWalletsAvailable && wallet != null) {
@@ -1349,8 +1366,23 @@ internal fun HoldingRow(
                     }
                 }
             },
-            figures = { RowAmounts(numbers, amountSize = HOLDING_ROW_AMOUNT_SIZE, gap = 3.dp) },
+            figures = {
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    RowAmounts(numbers, amountSize = HOLDING_ROW_AMOUNT_SIZE, gap = 3.dp)
+                    if (readiness == Readiness.TEST || PortfolioReadiness.swapBlock(holding) == null) {
+                        ReadinessChip(ready = readiness == Readiness.READY)
+                    }
+                }
+            },
         )
+        if (showLockedSummary && holding.locked.signum() > 0) {
+            Text(
+                stringResource(R.string.portfolio_transferable_amount, format.amount(holding.transferable)) +
+                    " · " + stringResource(R.string.portfolio_locked) + " " + format.amount(holding.locked),
+                style = MaterialTheme.customTypography.textXS, color = n.textSecondary,
+                modifier = Modifier.padding(start = 42.dp, top = 4.dp),
+            )
+        }
     }
 }
 

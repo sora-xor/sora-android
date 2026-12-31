@@ -202,15 +202,20 @@ class LivePortfolioSource @Inject constructor(
      */
     private data class WalletRead(val atMillis: Long?, val balances: Map<String, ReadBalance>?)
 
-    /** The app's rows for one wallet. Null while they are loading, or when they cannot be read. */
+    /** Snapshot one emission. A later price or network update must not re-read mutable Asset balances. */
     private data class WalletRows(
-        val assets: List<Asset>?,
+        val funded: List<ReadBalance> = emptyList(),
+        val visibilityRows: List<Asset> = emptyList(),
+        val xor: PortfolioToken? = null,
         val failed: Boolean = false,
         // Initial zero rows can precede an import's balance subscription. Once the subscription
         // has held funds, a later zero is authoritative too: those funds were spent.
         val confirmed: Boolean = false,
         val remembered: Boolean = false,
-    )
+    ) {
+        // Token and visibility are immutable. Only balances from an independent read need this index.
+        val byId by lazy { visibilityRows.associateBy { it.token.id } }
+    }
 
     private data class WalletRaw(
         val account: SoraAccount,
@@ -480,11 +485,9 @@ class LivePortfolioSource @Inject constructor(
         // for the app's remote configuration, so it never holds the first picture back.
         // A screen subscription or wallet-list change restarts this flow. Preserve a confirmed
         // zero across that restart, without calling the remembered first frame live.
-        var lastRows = rememberedRows.value[id]?.copy(remembered = true) ?: WalletRows(null)
+        var lastRows = rememberedRows.value[id]?.copy(remembered = true) ?: WalletRows()
         val rows: Flow<WalletRows> = assetsRepository.subscribeAssetsOfWhitelist(id)
-            .scan(lastRows) { previous, assets ->
-                WalletRows(assets, confirmed = previous.confirmed || assets.any { it.balance.total.signum() > 0 })
-            }
+            .scan(lastRows) { previous, assets -> walletRows(assets, previous.confirmed) }
             .onEach {
                 lastRows = it
                 if (it.confirmed && !it.remembered) {
@@ -597,10 +600,7 @@ class LivePortfolioSource @Inject constructor(
         val priced = { token: PortfolioToken -> (tokens[token.id] ?: token).withChangeIf(currentPrices) }
         val xorToken = (
             tokens[AssetHolder.XOR_ASSET_ID]
-                ?: raws.asSequence()
-                    .flatMap { it.rows.assets.orEmpty().asSequence() }
-                    .firstOrNull { it.token.id == AssetHolder.XOR_ASSET_ID }
-                    ?.token?.let(::portfolioToken)
+                ?: raws.firstNotNullOfOrNull { it.rows.xor }
                 ?: freshReads.values.asSequence()
                     .mapNotNull { it.balances?.get(AssetHolder.XOR_ASSET_ID)?.token }
                     .firstOrNull()
@@ -613,9 +613,8 @@ class LivePortfolioSource @Inject constructor(
         raws.forEach { raw ->
             val id = raw.account.substrateAddress
             val read = freshReads[id]
-            val rows = raw.rows.assets
             val start = holdings.size
-            holdings += sora2Holdings(id, id == selectedId, rows, read, priced, raw.rows.confirmed)
+            holdings.addSora2Holdings(id, id == selectedId, raw.rows, read, priced)
             holdings.addNexusHoldings(id, raw.nexus, saved[id].orEmpty(), xorToken)
             val sora2Known = read != null || raw.rows.confirmed
             val unread = !sora2Known ||
@@ -648,37 +647,36 @@ class LivePortfolioSource @Inject constructor(
         )
     }
 
-    /**
-     * Which SORA2 balances a wallet shows. The selected wallet shows its rows once they hold
-     * something; until then (its rows have not caught up after an import, or are still loading)
-     * its last read. Any other wallet shows its last read when it has one.
-     */
-    private fun sora2Holdings(
+    private fun walletRows(assets: List<Asset>, previouslyConfirmed: Boolean): WalletRows {
+        val rows = assets.toList()
+        val funded = mutableListOf<ReadBalance>()
+        var xor: PortfolioToken? = null
+        for (asset in rows) {
+            val balance = asset.balance
+            val firstXor = xor == null && asset.token.id == AssetHolder.XOR_ASSET_ID
+            val positive = balance.total.signum() > 0
+            if (!positive && !firstXor) continue
+            val token = portfolioToken(asset.token)
+            if (firstXor) xor = token
+            if (positive) funded += ReadBalance(token, balance.total, balance.transferable, hiddenByUser(asset))
+        }
+        return WalletRows(funded, rows, xor, confirmed = previouslyConfirmed || funded.isNotEmpty())
+    }
+
+    /** The selected wallet's confirmed rows win, even after its last funds were spent. */
+    private fun MutableList<PortfolioHolding>.addSora2Holdings(
         id: String,
         selected: Boolean,
-        rows: List<Asset>?,
+        rows: WalletRows,
         read: WalletRead?,
         priced: (PortfolioToken) -> PortfolioToken,
-        rowsConfirmed: Boolean = false,
-    ): List<PortfolioHolding> {
-        val balances = read?.balances
-        val rowsHold = rows.orEmpty().any { it.balance.total.signum() > 0 }
-        val useRead = balances != null && when {
-            rows == null -> true
-            selected -> !rowsConfirmed && !rowsHold && balances.isNotEmpty()
-            else -> true
-        }
-        if (useRead) {
-            val rowById = rows.orEmpty().associateBy { it.token.id }
-            return checkNotNull(balances).values.mapNotNull { balance ->
-                if (balance.total.signum() <= 0) return@mapNotNull null
-                val hidden = rowById[balance.token.id]?.let(::hiddenByUser) ?: balance.hidden
-                sora2Holding(id, priced(balance.token), balance.total, balance.transferable, hidden)
-            }
-        }
-        return rows.orEmpty().mapNotNull { asset ->
-            if (asset.balance.total.signum() <= 0) return@mapNotNull null
-            sora2Holding(id, priced(portfolioToken(asset.token)), asset.balance.total, asset.balance.transferable, hiddenByUser(asset))
+    ) {
+        val balances = if (selected && rows.confirmed) null else read?.balances
+        val byId = if (balances.isNullOrEmpty()) null else rows.byId
+        for (balance in balances?.values ?: rows.funded) {
+            if (balance.total.signum() <= 0) continue
+            val hidden = byId?.get(balance.token.id)?.let(::hiddenByUser) ?: balance.hidden
+            add(sora2Holding(id, priced(balance.token), balance.total, balance.transferable, hidden))
         }
     }
 

@@ -108,6 +108,29 @@ class PortfolioInteractionCoverageTest {
         compose.onNodeWithText("XOR").assertDoesNotExist()
     }
 
+    @Test fun priceChangesOpenTokenDetailsWithoutStartingATransaction() {
+        val model = model(holdings = listOf(source))
+        show { Column(Modifier.verticalScroll(rememberScrollState())) {
+            PortfolioHero(model, PortfolioFormat(NumbersFormatter(), "$"), TiltState(), actions)
+        } }
+        compose.onNodeWithTag("PortfolioTotal").performScrollTo().performClick()
+        node(R.string.portfolio_price_changes).assertIsDisplayed()
+        compose.onNodeWithTag("PortfolioContribution:${xor.id}").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf("token:${xor.id}"), actions.events) }
+    }
+
+    @Test fun lockedHoldingExplainsTheBlockAndOffersReceive() {
+        val locked = source.copy(transferable = BigDecimal.ZERO)
+        show {
+            WhereItLivesScreen(model(holdings = listOf(locked)), xor.id, PortfolioFormat(NumbersFormatter(), "$"),
+                TiltState(), rememberScrollState(), actions)
+        }
+        node(R.string.portfolio_nothing_transferable).assertExists()
+        node(R.string.portfolio_swap_on_polkaswap).assertDoesNotExist()
+        click(R.string.portfolio_receive_on_sora2)
+        compose.runOnIdle { assertEquals(listOf("receive:main"), actions.events) }
+    }
+
     @Test fun heroQuickActionsHandOffWithoutSubmittingAnything() {
         val model = model()
         show { Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -216,13 +239,15 @@ class PortfolioInteractionCoverageTest {
         show { Column(Modifier.verticalScroll(rememberScrollState())) {
             PortfolioHero(model, PortfolioFormat(NumbersFormatter(), "$"), TiltState(), actions, chart = chart)
         } }
-        val total = compose.onNode(hasContentDescription(text(R.string.portfolio_total_balance) + ", ", substring = true) and !hasTestTag(StatsTags.CHART))
+        val total = compose.onNodeWithTag("PortfolioTotal")
+        total.assert(hasContentDescription(text(R.string.portfolio_total_balance) + ", ", substring = true))
         val before = total.captureDrawnBitmap()
         compose.onNodeWithTag(StatsTags.CHART).performTouchInput {
             down(Offset(width * 0.1f, centerY))
             moveBy(Offset(width * 0.15f, 0f))
         }
         compose.waitForIdle()
+        total.assert(hasContentDescription(text(R.string.portfolio_repriced) + ", ", substring = true))
         assertFalse(before.sameAs(total.captureDrawnBitmap()))
         compose.onNodeWithTag(StatsTags.CHART).performTouchInput { up() }
         assertTrue(before.sameAs(total.captureDrawnBitmap()))

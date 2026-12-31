@@ -43,8 +43,10 @@ data class PortfolioRings(val groups: List<RingPiece>, val networks: List<RingPi
     }
 
     /** The piece of [ring] at a [turn] of it. */
-    fun pieceAt(ring: List<RingPiece>, turn: Double): RingPiece? =
-        ring.firstOrNull { turn >= it.start && turn < it.end } ?: ring.lastOrNull()
+    fun pieceAt(ring: List<RingPiece>, turn: Double): RingPiece? {
+        if (turn !in 0.0..1.0) return null
+        return ring.firstOrNull { turn >= it.start && turn < it.end } ?: ring.lastOrNull()
+    }
 
     companion object {
         /** The key of the pieces that are no one token's. */
@@ -100,18 +102,35 @@ data class PortfolioRings(val groups: List<RingPiece>, val networks: List<RingPi
          * network first. Only counted value is laid, as in the total.
          */
         fun of(groups: List<PortfolioGroup>, fan: List<FanSlice>, networkFan: List<FanSlice>): PortfolioRings {
-            val named = fan.mapNotNullTo(mutableSetOf()) { it.key }
-            // The fan uses a null key for Other. Partition once for all networks.
-            val bySlice = groups.groupBy { it.key.takeIf(named::contains) }
-            val stretches = networkFan.mapNotNull { slice ->
-                val network = WalletNetworkId.entries.firstOrNull { it.wireId == slice.key } ?: return@mapNotNull null
-                val entries = fan.map { part ->
-                    val value = bySlice[part.key].orEmpty().sumOf { group ->
-                        group.holdings.sumOf { if (it.network == network) it.fiatContribution else 0.0 }
-                    }
-                    (part.key ?: OTHER) to value
+            if (groups.isEmpty() || fan.isEmpty() || networkFan.isEmpty()) return EMPTY
+            val networks = networkFan.mapNotNull { it.key?.let(WalletNetworkId::fromWireId) }.take(NETWORK_LIMIT)
+            if (networks.isEmpty()) return EMPTY
+
+            // Visit each holding once. Sum within each group first to preserve rounding when several
+            // token groups share the fan's Other slice.
+            val groupTotals = DoubleArray(WalletNetworkId.entries.size)
+            val totals = fan.associate { it.key to DoubleArray(groupTotals.size) }
+            val other = totals[null]
+            for (group in groups) {
+                val slice = totals[group.key] ?: other ?: continue
+                for (holding in group.holdings) {
+                    groupTotals[holding.network.ordinal] += holding.fiatContribution
                 }
-                RingStretch(network, entries.filter { it.second > 0.0 })
+                for (i in groupTotals.indices) {
+                    slice[i] += groupTotals[i]
+                    groupTotals[i] = 0.0
+                }
+            }
+
+            val stretches = networks.map { network ->
+                val entries = ArrayList<Pair<String, Double>>(fan.size)
+                for (part in fan) {
+                    val value = totals.getValue(part.key)[network.ordinal]
+                    // Dropping an overflowing slice would award its share to the remaining holdings.
+                    if (!value.isFinite()) return EMPTY
+                    if (value > 0.0) entries += (part.key ?: OTHER) to value
+                }
+                RingStretch(network, entries)
             }
             return lay(stretches)
         }

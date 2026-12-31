@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.IconButton
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
@@ -95,7 +96,6 @@ import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioHolding
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioReadiness
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioScope
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioToken
-import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioWallet
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.Readiness
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.TokenLocations
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.isTestnet
@@ -215,7 +215,7 @@ internal fun WhereItLivesScreen(
                 )
             }
             Spacer(Modifier.height(12.dp))
-            PortfolioCard(Modifier.padding(horizontal = 16.dp)) {
+            PortfolioCard(Modifier.padding(horizontal = 14.dp)) {
                 locations.holdings.forEachIndexed { index, holding ->
                     if (index > 0) RowDivider()
                     HoldingItem(
@@ -258,12 +258,14 @@ private fun TopBar(title: String, chrome: () -> Float, onBack: () -> Unit) {
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        NeuIconButton(stringResource(R.string.common_back), onBack) {
-            PortfolioGlyph(Glyph.BACK, n.textPrimary, Modifier.size(20.dp))
+        val back = stringResource(R.string.common_back)
+        IconButton(onClick = onBack, modifier = Modifier.semantics { contentDescription = back }) {
+            PortfolioGlyph(Glyph.BACK, n.link, Modifier.size(20.dp))
         }
         Text(
             text = title,
-            style = MaterialTheme.customTypography.headline3,
+            style = MaterialTheme.customTypography.textMBold,
+            textAlign = TextAlign.Center,
             color = n.textPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -301,7 +303,7 @@ private fun Orbit(
         for (holding in locations.holdings) {
             val network = holding.network
             totals[network] = (totals[network] ?: BigDecimal.ZERO) + holding.total
-            if (network !in ready && PortfolioReadiness.readiness(holding) == Readiness.READY) ready.add(network)
+            if (network !in ready && PortfolioReadiness.swapBlock(holding) == null) ready.add(network)
         }
         totals to ready
     }
@@ -655,9 +657,9 @@ private fun TokenHeader(model: PortfolioModel, locations: TokenLocations, format
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             // The value stands under the amount only when there is one: on a testnet, or with no price, the amount
             // stands alone, with no dash and no price note under it.
-            if (!testnetOnly && token.price != null) {
+            format.holdingValue(locations.holdings, locations.countedFiat)?.let { value ->
                 Text(
-                    format.fiat(locations.countedFiat),
+                    value,
                     style = NeonType.amountM.copy(fontWeight = FontWeight.Normal),
                     color = n.textSecondary,
                 )
@@ -716,7 +718,7 @@ private fun HoldingItem(
             }
     ) {
         Box(Modifier.semantics { this.selected = selected }) {
-            HoldingRow(model, holding, wallet, format, onClick = onSelect)
+            HoldingRow(model, holding, wallet, format, showLockedSummary = !selected, onClick = onSelect)
         }
         if (selected) {
             Column(
@@ -724,7 +726,7 @@ private fun HoldingItem(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Breakdown(holding, format, color)
-                RouteCard(wallet, holding)
+                RouteCard(holding)
                 HoldingActions(model, holding, actions)
                 if (wallet != null && !wallet.selected) {
                     Text(
@@ -806,10 +808,10 @@ private fun BreakdownRow(label: String, value: String, bold: Boolean = false, ke
             it()
             Spacer(Modifier.width(8.dp))
         }
-        Text(label, style = MaterialTheme.customTypography.textS, color = n.textSecondary, modifier = Modifier.weight(1f))
+        Text(label, style = MaterialTheme.customTypography.textM, color = n.textSecondary, modifier = Modifier.weight(1f))
         Text(
             value,
-            style = if (bold) NeonType.amountS.copy(fontWeight = FontWeight.SemiBold) else NeonType.amountS,
+            style = NeonType.amountM.copy(fontWeight = if (bold) FontWeight.Bold else FontWeight.SemiBold),
             color = n.textPrimary,
         )
     }
@@ -817,14 +819,14 @@ private fun BreakdownRow(label: String, value: String, bold: Boolean = false, ke
 
 /** What stands between this holding and a swap. Never invents a route. */
 @Composable
-private fun RouteCard(wallet: PortfolioWallet?, holding: PortfolioHolding) {
+private fun RouteCard(holding: PortfolioHolding) {
     val n = MaterialTheme.neon
     val readiness = PortfolioReadiness.readiness(holding)
-    val ready = readiness == Readiness.READY
+    val ready = PortfolioReadiness.swapBlock(holding) == null
     Column(
         Modifier
             .fillMaxWidth()
-            .litWell(radius = 12.dp, depth = 2.2.dp)
+            .litWell(radius = 14.dp, depth = 2.2.dp)
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -842,13 +844,14 @@ private fun RouteCard(wallet: PortfolioWallet?, holding: PortfolioHolding) {
                         .alpha(if (ready) 1f else 0.45f),
                 )
                 Spacer(Modifier.width(8.dp))
-                HopChip("Polkaswap", dex = true, muted = !ready) {
+                HopChip("Polkaswap", muted = !ready) {
                     PolkaswapFlower(Modifier.size(16.dp), tint = n.polkaswapBrand)
                 }
             }
         }
         val text = when (readiness) {
-            Readiness.READY -> stringResource(R.string.portfolio_route_ready, wallet?.name.orEmpty())
+            Readiness.READY -> if (ready) stringResource(R.string.portfolio_route_runs_on_sora2)
+                else stringResource(R.string.portfolio_nothing_transferable)
             Readiness.NONE -> stringResource(R.string.portfolio_route_runs_on_sora2) + " " +
                 stringResource(R.string.portfolio_route_none, networkName(holding.network))
             Readiness.TEST -> stringResource(R.string.portfolio_route_test)
@@ -858,15 +861,13 @@ private fun RouteCard(wallet: PortfolioWallet?, holding: PortfolioHolding) {
 }
 
 @Composable
-private fun HopChip(label: String, dex: Boolean = false, muted: Boolean = false, icon: @Composable () -> Unit) {
+private fun HopChip(label: String, muted: Boolean = false, icon: @Composable () -> Unit) {
     val n = MaterialTheme.neon
-    val accent = n.polkaswapText
     Row(
         Modifier
             .alpha(if (muted) 0.72f else 1f)
             .clip(RoundedCornerShape(14.dp))
             .background(n.glassSolid)
-            .border(1.dp, if (dex) accent else n.hairline, RoundedCornerShape(14.dp))
             .padding(start = 4.dp, end = 10.dp, top = 3.dp, bottom = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -889,19 +890,23 @@ private fun HoldingActions(model: PortfolioModel, holding: PortfolioHolding, act
     when (moveBlock) {
         MoveBlock.NO_OTHER_WALLET -> reasons += stringResource(R.string.portfolio_move_no_other_wallet, network)
         MoveBlock.SEND_UNAVAILABLE -> reasons += stringResource(R.string.portfolio_send_unavailable, network)
-        MoveBlock.NOTHING_TRANSFERABLE -> reasons += stringResource(R.string.portfolio_nothing_transferable)
+        MoveBlock.NOTHING_TRANSFERABLE -> Unit
         null -> Unit
     }
+    val transferable = holding.transferable.signum() > 0
+    if (!transferable && readiness != Readiness.READY) reasons += stringResource(R.string.portfolio_nothing_transferable)
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         when (readiness) {
             Readiness.READY -> {
                 NeonButton(
                     modifier = Modifier.fillMaxWidth(),
                     size = ButtonSize.Large,
-                    variant = NeonVariant.Swap,
-                    text = stringResource(R.string.portfolio_swap_on_polkaswap),
-                    leftIcon = painterResource(R.drawable.ic_polkaswap),
-                    onClick = { actions.onSwapSheet(holding.key) },
+                    variant = if (transferable) NeonVariant.Swap else NeonVariant.Primary,
+                    text = stringResource(if (transferable) R.string.portfolio_swap_on_polkaswap else R.string.portfolio_receive_on_sora2),
+                    leftIcon = if (transferable) painterResource(R.drawable.ic_polkaswap) else rememberGlyphPainter(Glyph.RECEIVE),
+                    onClick = {
+                        if (transferable) actions.onSwapSheet(holding.key) else actions.onReceiveOnSora2(holding.walletId)
+                    },
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     NeonButton(
@@ -910,7 +915,7 @@ private fun HoldingActions(model: PortfolioModel, holding: PortfolioHolding, act
                         variant = NeonVariant.Secondary,
                         text = sendLabel,
                         leftIcon = rememberGlyphPainter(Glyph.SEND),
-                        enabled = holding.sendAvailable,
+                        enabled = holding.sendAvailable && transferable,
                         onClick = { actions.onSend(holding.key) },
                     )
                     NeonButton(
@@ -931,7 +936,7 @@ private fun HoldingActions(model: PortfolioModel, holding: PortfolioHolding, act
                     size = ButtonSize.Large,
                     variant = NeonVariant.Primary,
                     text = stringResource(R.string.portfolio_send_on, network),
-                    enabled = holding.sendAvailable,
+                    enabled = holding.sendAvailable && transferable,
                     onClick = { actions.onSend(holding.key) },
                 )
                 // One under the other: "Receive on SORA2" does not fit half a row in every language.
@@ -976,7 +981,7 @@ private fun HoldingActions(model: PortfolioModel, holding: PortfolioHolding, act
 @Composable
 private fun PolkaswapCard(model: PortfolioModel, locations: TokenLocations, actions: WhereItLivesActions, modifier: Modifier = Modifier) {
     val n = MaterialTheme.neon
-    val sora2 = locations.holdings.firstOrNull { it.network == WalletNetworkId.SORA2 }
+    val sora2 = locations.holdings.firstOrNull { PortfolioReadiness.swapBlock(it) == null }
     val walletName = (sora2?.walletId?.let(model::wallet) ?: model.selectedWallet)?.name.orEmpty()
     PortfolioCard(modifier) {
         Column(
@@ -993,6 +998,10 @@ private fun PolkaswapCard(model: PortfolioModel, locations: TokenLocations, acti
             }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 CheckLine(stringResource(R.string.portfolio_check_account, walletName), ok = true)
+                CheckLine(
+                    stringResource(if (sora2 != null) R.string.portfolio_swap_ready else R.string.portfolio_nothing_to_swap),
+                    ok = sora2 != null,
+                )
                 CheckLine(stringResource(R.string.portfolio_check_available), ok = true)
                 CheckLine(
                     stringResource(if (model.swapDisclaimerPending) R.string.portfolio_check_disclaimer_pending else R.string.portfolio_check_disclaimer_done),

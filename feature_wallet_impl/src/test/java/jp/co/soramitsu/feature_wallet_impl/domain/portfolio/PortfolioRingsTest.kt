@@ -5,6 +5,7 @@ import jp.co.soramitsu.common.nexus.WalletNetworkId.MINAMOTO
 import jp.co.soramitsu.common.nexus.WalletNetworkId.SORA2
 import jp.co.soramitsu.common.nexus.WalletNetworkId.TAIRA
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioFixtures.MAIN
+import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioFixtures.SAVINGS
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioFixtures.holding
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioFixtures.kxor
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioFixtures.token
@@ -12,6 +13,7 @@ import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioFixtures.va
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioFixtures.xor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -95,6 +97,58 @@ class PortfolioRingsTest {
     }
 
     @Test
+    fun `drawing both networks visits each holding only once`() {
+        val snapshot = PortfolioFixtures.snapshot(twoNetworks, wallets = listOf(MAIN))
+        val (groups, networks) = PortfolioCalculator.dashboardGroups(snapshot, listOf(MAIN))
+        val fan = PortfolioCalculator.fan(groups)
+        var reads = 0
+        val counted = groups.map { group ->
+            group.copy(holdings = object : AbstractList<PortfolioHolding>() {
+                override val size: Int get() = group.holdings.size
+                override fun get(index: Int): PortfolioHolding {
+                    reads++
+                    return group.holdings[index]
+                }
+            })
+        }
+        assertEquals(rings(twoNetworks), PortfolioRings.of(counted, fan, networks))
+        assertEquals(twoNetworks.size, reads)
+    }
+
+    @Test
+    fun `Other sums each token group before combining it with a much larger token`() {
+        val small = token("small", "SMALL", 1.0)
+        val holdings = listOf(
+            holding(MAIN, token("top", "TOP", 1.0), "12000000000000000"),
+            holding(MAIN, token("large", "LARGE", 1.0), "10000000000000000"),
+            holding(MAIN, small, "1"),
+            holding(SAVINGS, small, "1"),
+        )
+        val wallets = listOf(MAIN, SAVINGS)
+        val (groups, networks) = PortfolioCalculator.dashboardGroups(PortfolioFixtures.snapshot(holdings, wallets), wallets)
+        val fan = PortfolioCalculator.fan(groups, maxSlots = 1)
+        val expected = PortfolioRings.lay(
+            listOf(RingStretch(SORA2, listOf("top" to 1.2e16, PortfolioRings.OTHER to (1.0e16 + 2.0)))),
+        )
+        assertEquals(expected, PortfolioRings.of(groups, fan, networks))
+    }
+
+    @Test
+    fun `an overflowing token cannot make a smaller holding appear to own the whole ring`() {
+        val huge = token("huge", "HUGE", Double.MAX_VALUE)
+        val holdings = listOf(
+            holding(MAIN, huge, "1"),
+            holding(SAVINGS, huge, "1"),
+            holding(MAIN, valToken, "10", network = MINAMOTO),
+        )
+        val wallets = listOf(MAIN, SAVINGS)
+        val snapshot = PortfolioFixtures.snapshot(holdings, wallets)
+        val tokens = PortfolioCalculator.groups(snapshot, wallets, PortfolioLens.TOKENS)
+        val networks = PortfolioCalculator.groups(snapshot, wallets, PortfolioLens.NETWORKS)
+        assertTrue(PortfolioRings.of(tokens, PortfolioCalculator.fan(tokens), PortfolioCalculator.fan(networks)).isEmpty)
+    }
+
+    @Test
     fun `pieces too narrow to see are left out and the rest closes the ring`() {
         val rings = PortfolioRings.lay(listOf(stretch(SORA2, 900.0, 97.0, 0.5, 0.0), stretch(MINAMOTO, 2.5)))
         assertEquals(listOf("sora2-0", "sora2-1").map { it.replace("sora2", SORA2.wireId) }, rings.groups.map { it.key })
@@ -141,6 +195,15 @@ class PortfolioRingsTest {
         assertEquals(rings.layout, dearer.layout)
         assertFalse(rings.layout == rings(twoNetworks.drop(1)).layout)
         assertEquals("", PortfolioRings.EMPTY.layout)
+    }
+
+    @Test
+    fun `an invalid angle cannot select the final piece`() {
+        val rings = rings(twoNetworks)
+        for (turn in listOf(-0.1, 1.1, Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY)) {
+            assertNull(rings.pieceAt(rings.groups, turn))
+            assertNull(rings.pieceAt(rings.networks, turn))
+        }
     }
 
     @Test

@@ -195,12 +195,16 @@ private fun HowWeCountSheet(model: PortfolioModel, format: PortfolioFormat, acti
         )
         SheetCard {
             KeyValueRow(stringResource(R.string.portfolio_counted), format.total(totals))
-            RowDivider()
-            KeyValueRow(stringResource(R.string.portfolio_hidden_by_you), pluralStringResource(R.plurals.portfolio_assets_not_included, totals.hidden, totals.hidden))
-            RowDivider()
-            KeyValueRow(stringResource(R.string.portfolio_without_price), pluralStringResource(R.plurals.portfolio_assets_not_included, totals.unpriced, totals.unpriced))
-            RowDivider()
-            KeyValueRow(stringResource(R.string.portfolio_testnets), pluralStringResource(R.plurals.portfolio_assets_not_included, totals.testnet, totals.testnet))
+            listOf(
+                R.string.portfolio_hidden_by_you to totals.hidden,
+                R.string.portfolio_without_price to totals.unpriced,
+                R.string.portfolio_testnets to totals.testnet,
+            ).forEach { (id, count) ->
+                if (count > 0) {
+                    RowDivider()
+                    KeyValueRow(stringResource(id), pluralStringResource(R.plurals.portfolio_assets_not_included, count, count))
+                }
+            }
             if (totals.unread > 0) {
                 RowDivider()
                 KeyValueRow(stringResource(R.string.balance_unavailable), pluralStringResource(R.plurals.portfolio_wallets, totals.unread, totals.unread))
@@ -215,27 +219,37 @@ private fun HowWeCountSheet(model: PortfolioModel, format: PortfolioFormat, acti
                 color = n.textSecondary,
             )
         }
-        SecondaryAction(stringResource(R.string.portfolio_manage_hidden), actions::onManageAssets)
+        if (totals.hidden > 0) {
+            SecondaryAction(stringResource(R.string.portfolio_manage_hidden), actions::onManageAssets)
+        }
+        if (model.freshness?.kind in setOf(FreshnessKind.PARTIAL, FreshnessKind.OFFLINE, FreshnessKind.SAVED)) {
+            SyncMessage(model)
+            SecondaryAction(stringResource(R.string.portfolio_refresh_all), actions::onRefreshAll)
+        }
     }
+}
+
+@Composable
+private fun SyncMessage(model: PortfolioModel) {
+    val freshness = model.freshness
+    val body = when (freshness?.kind) {
+        FreshnessKind.OFFLINE -> stringResource(R.string.portfolio_sync_offline)
+        FreshnessKind.PARTIAL -> stringResource(
+            R.string.portfolio_sync_partial,
+            freshness.unreachable.joinToString(", ") { networkName(it) },
+        )
+        FreshnessKind.SAVED -> stringResource(R.string.portfolio_sync_saved)
+        FreshnessKind.READING -> stringResource(R.string.portfolio_reading_balances)
+        else -> stringResource(R.string.portfolio_sync_live)
+    }
+    Text(body, style = MaterialTheme.customTypography.paragraphM, color = MaterialTheme.neon.textSecondary)
 }
 
 /** Sync status: what each wallet's freshness means, and Retry. */
 @Composable
 private fun SyncSheet(model: PortfolioModel, actions: PortfolioSheetActions) {
-    val n = MaterialTheme.neon
-    val freshness = model.freshness
     PortfolioSheetScaffold(stringResource(R.string.portfolio_sync_status), actions::onDismiss) {
-        val body = when (freshness?.kind) {
-            FreshnessKind.OFFLINE -> stringResource(R.string.portfolio_sync_offline)
-            FreshnessKind.PARTIAL -> stringResource(
-                R.string.portfolio_sync_partial,
-                freshness.unreachable.joinToString(", ") { networkName(it) },
-            )
-            FreshnessKind.SAVED -> stringResource(R.string.portfolio_sync_saved)
-            FreshnessKind.READING -> stringResource(R.string.portfolio_reading_balances)
-            else -> stringResource(R.string.portfolio_sync_live)
-        }
-        Text(body, style = MaterialTheme.customTypography.paragraphM, color = n.textSecondary)
+        SyncMessage(model)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             model.wallets.filter { it.wallet.id in model.walletIds }.forEach { summary ->
                 val state = summary.freshness

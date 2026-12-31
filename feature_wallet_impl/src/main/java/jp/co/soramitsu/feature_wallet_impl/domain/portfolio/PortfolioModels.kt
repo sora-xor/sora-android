@@ -68,7 +68,14 @@ data class PortfolioHolding(
 ) {
     // The same immutable balance is compared and summed several times in one dashboard update.
     // Keep its numeric contribution here; exclusion still distinguishes unknown from priced zero.
-    internal val fiatContribution: Double = PortfolioCalculator.countedFiat(this, total) ?: 0.0
+    internal val fiatContribution: Double
+    internal val priced: Boolean
+
+    init {
+        val value = if (network.isTestnet || hidden) null else PortfolioCalculator.fiatValue(token, total)
+        priced = value != null
+        fiatContribution = value ?: 0.0
+    }
 
     val key: String
         get() = "$walletId|${network.wireId}|${token.id}"

@@ -32,6 +32,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.Icon
+import androidx.compose.material.IconButton
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
@@ -266,23 +268,27 @@ internal fun PolkaswapFlower(modifier: Modifier = Modifier, tint: Color? = null)
     )
 }
 
-/** A network's badge, as a printed mark: SORA2 wears the SORA mark; any other network its monogram in ink. */
+/** Nexus uses the violet network mark and Taira uses the amber testnet mark. */
 @Composable
 internal fun NetworkBadge(network: WalletNetworkId, size: Dp, modifier: Modifier = Modifier) {
     if (network == WalletNetworkId.SORA2) {
         SoraMark(size, modifier)
         return
     }
-    val lit = LocalLitPalette.current
+    val colors = if (network == WalletNetworkId.TAIRA) {
+        listOf(Color(0xFFFFB547), Color(0xFFD9781A))
+    } else {
+        listOf(Color(0xFF6E5BFF), Color(0xFF3A2BB8))
+    }
     Box(
         modifier = modifier
             .size(size)
-            .litCoin(),
+            .background(Brush.linearGradient(colors), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = networkMonogram(network),
-            color = lit.redText,
+            color = Color.White,
             maxLines = 1,
             style = MaterialTheme.customTypography.textXSBold.copy(
                 fontSize = (size.value * 0.34f).sp,
@@ -463,6 +469,7 @@ internal fun NeuIconButton(
 internal fun PortfolioSheetScaffold(
     title: String,
     onDismiss: () -> Unit,
+    compact: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val n = MaterialTheme.neon
@@ -474,6 +481,7 @@ internal fun PortfolioSheetScaffold(
         val dark = n.isDark
         SideEffect {
             (view.parent as? DialogWindowProvider)?.window?.let { window ->
+                if (compact) window.setDimAmount(0f)
                 WindowCompat.getInsetsController(window, view).apply {
                     isAppearanceLightStatusBars = !dark
                     isAppearanceLightNavigationBars = !dark
@@ -485,7 +493,7 @@ internal fun PortfolioSheetScaffold(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .background(n.scrim)
+                .background(if (compact) n.scrim.copy(alpha = .12f) else n.scrim)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -530,25 +538,34 @@ internal fun PortfolioSheetScaffold(
                     ) {
                         Text(
                             text = title,
-                            style = MaterialTheme.customTypography.headline2,
+                            style = if (compact) MaterialTheme.customTypography.headline1 else MaterialTheme.customTypography.headline2,
                             color = n.textPrimary,
                             modifier = Modifier
                                 .weight(1f)
                                 .semantics { heading() },
                         )
-                        NeonButton(
-                            size = ButtonSize.ExtraSmall,
-                            variant = NeonVariant.Tertiary,
-                            text = stringResource(R.string.common_close),
-                            onClick = onDismiss,
-                        )
+                        if (compact) {
+                            IconButton(onClick = onDismiss) {
+                                Icon(
+                                    painterResource(R.drawable.ic_close), contentDescription = stringResource(R.string.common_close),
+                                    modifier = Modifier.size(40.dp).background(n.surfaceVariant, CircleShape), tint = n.textPrimary,
+                                )
+                            }
+                        } else {
+                            NeonButton(
+                                size = ButtonSize.ExtraSmall,
+                                variant = NeonVariant.Tertiary,
+                                text = stringResource(R.string.common_close),
+                                onClick = onDismiss,
+                            )
+                        }
                     }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .verticalScroll(rememberScrollState())
-                            .padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 24.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                            .padding(start = if (compact) 20.dp else 24.dp, end = if (compact) 20.dp else 24.dp, top = 12.dp, bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp),
                         content = content,
                     )
                 }
