@@ -1620,8 +1620,9 @@ class WalletIdentityMigration75Test {
                     epochBPrefix,
                 ),
             )
+            // The row of epoch A names a network that has ended: it is history and blocks nothing.
             assertEquals(
-                4,
+                3,
                 dao.countPendingTransactionsRequiringChainRecoveryForChain(
                     TAIRA_EPOCH_A_CHAIN_ID,
                     "taira:${"ae".repeat(32)}:",
@@ -1629,10 +1630,13 @@ class WalletIdentityMigration75Test {
             )
             val retained = dao.getUnresolvedTransactions()
             assertEquals(
-                setOf("historical-0", "historical-1", epochALocalId, epochBLocalId),
+                setOf("historical-0", "historical-1", epochALocalId),
                 retained.map { it.localId }.toSet(),
             )
-            val retainedById = retained.associateBy(PendingNetworkTransactionLocal::localId)
+            val ended = checkNotNull(dao.getPendingTransaction(epochBLocalId))
+            assertTrue(WalletIdentityDao.isClosedTestnetHistory(ended))
+            assertTrue(retained.none(WalletIdentityDao::isClosedTestnetHistory))
+            val retainedById = (retained + ended).associateBy(PendingNetworkTransactionLocal::localId)
             assertTrue(
                 WalletIdentityDao.hasCurrentChainIdentityForBinding(
                     checkNotNull(retainedById[epochALocalId]),
