@@ -12,6 +12,9 @@ import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 import jp.co.soramitsu.common.domain.OptionsProvider
+import jp.co.soramitsu.feature_blockexplorer_api.data.PiCacheFiles.MAXIMUM_FILE_BYTES
+import jp.co.soramitsu.feature_blockexplorer_api.data.PiCacheFiles.deleteRegularFile
+import jp.co.soramitsu.feature_blockexplorer_api.data.PiCacheFiles.prune
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -139,8 +142,7 @@ class PiValidatedHistoryCache private constructor(
         mutex.withLock {
             removal = AccountRemoval(accounts, nowEpochMillis())
             if (!directory.isDirectory || Files.isSymbolicLink(directory.toPath())) return@withLock
-            prune()
-            directory.listFiles().orEmpty().filter(File::isFile).forEach { file ->
+            prune(directory) { file ->
                 val address = try {
                     val envelope = json.decodeFromString(CacheEnvelope.serializer(), file.readText())
                     json.decodeFromString(CachePayload.serializer(), envelope.payloadJson).request.address
@@ -163,7 +165,7 @@ class PiValidatedHistoryCache private constructor(
             ) {
                 return@withLock null
             }
-            prune()
+            prune(directory)
             val file = File(directory, "$key.json")
             if (
                 !file.isFile ||
@@ -320,7 +322,7 @@ class PiValidatedHistoryCache private constructor(
                     deleteRegularFile(temporary)
                 }
                 destination.setLastModified(savedAt)
-                prune()
+                prune(directory)
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
@@ -520,41 +522,6 @@ class PiValidatedHistoryCache private constructor(
     private fun isLowerHex(value: Char): Boolean =
         value in '0'..'9' || value in 'a'..'f'
 
-    private fun prune() {
-        val regularFiles = directory.listFiles()
-            .orEmpty()
-            .filter { it.isFile && !Files.isSymbolicLink(it.toPath()) }
-        val files = regularFiles
-            .filter {
-                it.name.endsWith(".json") &&
-                    it.name.removeSuffix(".json").let { key ->
-                        key.length == SHA_256_HEX_LENGTH &&
-                            key.all { value -> isLowerHex(value) }
-                    }
-            }
-            .sortedByDescending(File::lastModified)
-        regularFiles.filterNot(files::contains).forEach(::deleteRegularFile)
-        var retainedBytes = 0L
-        files.forEachIndexed { index, file ->
-            val length = file.length()
-            val retain =
-                index < MAXIMUM_ENTRY_COUNT &&
-                    length in 1L..MAXIMUM_FILE_BYTES &&
-                    retainedBytes <= MAXIMUM_TOTAL_BYTES - length
-            if (retain) {
-                retainedBytes += length
-            } else {
-                deleteRegularFile(file)
-            }
-        }
-    }
-
-    private fun deleteRegularFile(file: File) {
-        if (file.isFile && !Files.isSymbolicLink(file.toPath())) {
-            runCatching { file.delete() }
-        }
-    }
-
     @Serializable
     private data class CacheRequest(
         val operation: String,
@@ -675,10 +642,7 @@ class PiValidatedHistoryCache private constructor(
         const val MAXIMUM_HEALTH_AGE_SECONDS = 5 * 60L
         const val MAXIMUM_FUTURE_SKEW_SECONDS = 30L
         const val MAXIMUM_FUTURE_SKEW_MILLIS = 30_000L
-        const val MAXIMUM_ENTRY_COUNT = 64
         const val MAXIMUM_PAYLOAD_BYTES = 4 * 1_024 * 1_024
-        const val MAXIMUM_FILE_BYTES = 8L * 1_024 * 1_024
-        const val MAXIMUM_TOTAL_BYTES = 32L * 1_024 * 1_024
         const val SHA_256_HEX_LENGTH = 64
         const val PI_SCHEMA_VERSION = 1
         const val PI_SERVICE = "polkaswap-indexer"

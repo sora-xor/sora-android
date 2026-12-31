@@ -2,6 +2,8 @@ package jp.co.soramitsu.feature_blockexplorer_api.presentation.stats
 
 import com.google.common.truth.Truth.assertThat
 import java.math.BigDecimal
+import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
 import jp.co.soramitsu.feature_blockexplorer_api.stats.StatsRange
@@ -33,6 +35,65 @@ class StatsFormatTest {
         assertThat(format().compact(2_412.9).plain()).isEqualTo("$2 412")
         assertThat(format().count(12_345).plain()).isEqualTo("12 345")
         assertThat(format().compact(0.004)).isEqualTo("<$0.01")
+    }
+
+    @Test
+    fun `nonfinite values and overflowing percentages are shown as unknown`() {
+        val format = format()
+        for (value in listOf(Double.NaN, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY)) {
+            assertThat(format.price(value)).isEqualTo(NO_FIGURE)
+            assertThat(format.fiat(value)).isEqualTo(NO_FIGURE)
+            assertThat(format.compact(value)).isEqualTo(NO_FIGURE)
+            assertThat(format.percent(value)).isEqualTo(NO_FIGURE)
+        }
+        assertThat(format.percent(Double.MAX_VALUE)).isEqualTo(NO_FIGURE)
+        assertThat(format.percent(-Double.MAX_VALUE)).isEqualTo(NO_FIGURE)
+        assertThat(format.percent(0.125).plain()).isEqualTo("+12.5 %")
+        assertThat(format.fiat(0.0)).isEqualTo("$0")
+    }
+
+    @Test
+    fun `out of range times do not break the chart or later valid dates`() {
+        val format = format()
+        for (at in listOf(Long.MIN_VALUE, Instant.MIN.epochSecond, Instant.MAX.epochSecond, Long.MAX_VALUE)) {
+            assertThat(format.moment(at, StatsRange.DAY)).isEqualTo(NO_FIGURE)
+            assertThat(format.start(at, StatsRange.YEAR)).isEqualTo(NO_FIGURE)
+            assertThat(format.utcDay(at)).isEqualTo(NO_FIGURE)
+        }
+        assertThat(format.utcDay(0)).isEqualTo("Jan 1")
+    }
+
+    @Test
+    fun `scrubbing and accessibility share one pattern per skeleton`() {
+        val requests = mutableListOf<String>()
+        val format = StatsFormat("$", Locale.US, true, ZoneId.of("Asia/Tokyo")) { locale, skeleton ->
+            assertThat(locale).isEqualTo(Locale.US)
+            requests.add(skeleton)
+            patterns.getValue(skeleton)
+        }
+        assertThat(requests).isEmpty()
+        repeat(30) { day ->
+            val date = LocalDate.of(2026, 12, day + 1)
+            val at = date.atStartOfDay(ZoneId.of("UTC")).toEpochSecond()
+            assertThat(format.day(date)).isEqualTo("Dec ${day + 1}")
+            assertThat(format.utcDay(at)).isEqualTo(format.day(date))
+            for (range in StatsRange.entries) {
+                format.start(at, range)
+                format.moment(at, range)
+            }
+        }
+        assertThat(requests).containsExactly("MMMd", "Hmm", "MMMdHmm", "yMMMd")
+    }
+
+    @Test
+    fun `cached formats respect each clock setting and local daylight changes`() {
+        val local = format(zone = "America/New_York")
+        val utc = format(is24Hour = false, zone = "UTC")
+        val before = Instant.parse("2026-03-08T06:59:00Z").epochSecond
+        assertThat(local.start(before, StatsRange.DAY)).isEqualTo("01:59")
+        assertThat(utc.start(before, StatsRange.DAY).plain()).isEqualTo("6:59 AM")
+        assertThat(local.start(before + 60, StatsRange.DAY)).isEqualTo("03:00")
+        assertThat(utc.start(before + 60, StatsRange.DAY).plain()).isEqualTo("7:00 AM")
     }
 
     @Test

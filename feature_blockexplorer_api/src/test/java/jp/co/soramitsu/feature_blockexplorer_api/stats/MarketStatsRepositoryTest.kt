@@ -31,8 +31,8 @@ class MarketStatsRepositoryTest {
     private val client = mockk<PolkaswapIndexerClient>()
     private val directory by lazy { File(folder.root, "stats") }
 
-    private fun repository() = MarketStatsRepository(
-        client, MarketStatsStore(directory) { nowMillis }, PiIndexerClock(), { nowMillis }, EmptyCoroutineContext,
+    private fun repository(cache: File = directory) = MarketStatsRepository(
+        client, MarketStatsStore(cache) { nowMillis }, PiIndexerClock(), { nowMillis }, EmptyCoroutineContext,
     )
 
     private fun points(count: Int = 5, price: Double = 2.0) = List(count) {
@@ -64,6 +64,101 @@ class MarketStatsRepositoryTest {
         // Volumes are only wanted for one day; a year is read by day.
         repository.prices(listOf("xor"), StatsRange.YEAR)
         coVerify(exactly = 1) { client.getPriceHistory(listOf("xor"), PiStatsBucket.DAY, any(), false) }
+    }
+
+    @Test
+    fun `a batch of charts scans the directory once and reads each timestamp once`() = runTest {
+        var scans = 0
+        var timestamps = 0
+        val cache = object : File(directory.path) {
+            override fun listFiles(): Array<File> {
+                scans++
+                return super.listFiles().orEmpty().map { file ->
+                    object : File(file.path) {
+                        override fun lastModified(): Long {
+                            timestamps++
+                            return super.lastModified()
+                        }
+                    }
+                }.toTypedArray()
+            }
+        }
+        nowMillis = System.currentTimeMillis()
+        cache.mkdirs()
+        repeat(96) { File(cache, "saved-$it.json").writeText("{}") }
+        val ids = List(32) { "token-$it" }
+        answers(*ids.toTypedArray())
+        val fresh = repository(cache).prices(ids, StatsRange.DAY)
+
+        assertThat(fresh).hasSize(ids.size)
+        assertThat(repository().savedPrices(ids, StatsRange.DAY)).isEqualTo(fresh)
+        assertThat(scans to timestamps).isEqualTo(1 to 128)
+    }
+
+    @Test
+    fun `eviction caps published charts and leaves a concurrent temporary write alone`() = runTest {
+        nowMillis = System.currentTimeMillis()
+        directory.mkdirs()
+        fun oldFile(name: String, ageHours: Int) = File(directory, name).apply {
+            writeText("{}")
+            check(setLastModified(nowMillis - ageHours * 3_600_000L))
+        }
+        val writing = oldFile("part123.tmp", 2)
+        val abandoned = oldFile("part456.tmp", 25)
+        val expired = oldFile("expired.json", 25)
+        repeat(128) { oldFile("saved-$it.json", 1) }
+        answers("xor", "val")
+        val ids = listOf("xor", "val")
+        val fresh = repository().prices(ids, StatsRange.DAY)
+
+        assertThat(writing.exists()).isTrue()
+        assertThat(abandoned.exists()).isFalse()
+        assertThat(expired.exists()).isFalse()
+        assertThat(directory.listFiles()!!.count { it.extension == "json" }).isEqualTo(128)
+        assertThat(repository().savedPrices(ids, StatsRange.DAY)).isEqualTo(fresh)
+    }
+
+    @Test
+    fun `a failed replacement never deletes the destination`() {
+        nowMillis = System.currentTimeMillis()
+        val store = MarketStatsStore(directory) { nowMillis }
+        // A directory at the target path makes renameTo fail on the local filesystem.
+        val target = File(directory, "network.json")
+        check(target.mkdirs())
+        val expired = File(directory, "expired.json")
+        expired.writeText("{}")
+        check(expired.setLastModified(nowMillis - 25 * 3_600_000L))
+        store.saveNetwork(NetworkStats(BigDecimal.ONE, null, null, emptyList(), nowMillis))
+        assertThat(target.isDirectory).isTrue()
+        assertThat(directory.listFiles()!!.toList()).containsExactly(target)
+    }
+
+    @Test
+    fun `a clock rollback invalidates future charts and network figures in memory as on disk`() = runTest {
+        nowMillis = System.currentTimeMillis()
+        answers("xor")
+        val ids = listOf("xor")
+        val read = repository()
+        read.prices(ids, StatsRange.DAY)
+        val stats = NetworkStats(BigDecimal.ONE, null, null, emptyList(), nowMillis)
+        MarketStatsStore(directory) { nowMillis }.saveNetwork(stats)
+        assertThat(read.savedNetwork()).isEqualTo(stats)
+        nowMillis -= 120_000
+        assertThat(read.savedPrices(ids, StatsRange.DAY)).isEmpty()
+        assertThat(read.savedNetwork()).isNull()
+    }
+
+    @Test
+    fun `a response larger than the cache keeps every requested token in memory and bounds disk use`() = runTest {
+        nowMillis = System.currentTimeMillis()
+        val ids = List(130) { "token-$it" }
+        answers(*ids.toTypedArray())
+        val read = repository()
+        val fresh = read.prices(ids, StatsRange.DAY)
+        assertThat(fresh).hasSize(ids.size)
+        assertThat(read.savedPrices(ids, StatsRange.DAY)).isEqualTo(fresh)
+        assertThat(directory.listFiles()!!.size).isEqualTo(128)
+        assertThat(repository().savedPrices(ids, StatsRange.DAY)).hasSize(128)
     }
 
     @Test

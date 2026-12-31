@@ -8,6 +8,7 @@ import jp.co.soramitsu.feature_blockexplorer_api.data.BlockExplorerManager
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -77,27 +78,33 @@ class MarketCharts @Inject constructor(
 
     /** One token's market. [price] is the price its page shows, which the line ends at. */
     fun token(tokenId: String, price: Flow<Double?>): RangedChart<TokenMarket> = Reader(
-        inputs = price,
+        inputs = price.map { it?.takeIf { value -> value.isFinite() && value > 0 } }.distinctUntilChanged(),
         request = { tokenId to emptyList() },
-        saved = { _, range ->
-            repository.savedPrices(listOf(tokenId), range)[tokenId]?.let { line ->
-                TokenReading(line, repository.savedPrices(listOf(tokenId), StatsRange.DAY)[tokenId], liquidity[tokenId])
-            }
-        },
-        read = { _, range ->
-            repository.prices(listOf(tokenId), range)[tokenId]?.let { line ->
-                TokenReading(line, repository.prices(listOf(tokenId), StatsRange.DAY)[tokenId], liquidityOf(tokenId))
-            }
-        },
+        saved = { _, range -> tokenReading(tokenId, range, saved = true) },
+        read = { _, range -> tokenReading(tokenId, range, saved = false) },
         value = { now, _, reading -> marketOf(now, reading) },
         drawable = { it.line.isDrawable },
         rangeKey = "stats_range_token",
     )
 
+    private suspend fun tokenReading(id: String, range: StatsRange, saved: Boolean): TokenReading? {
+        val ids = listOf(id)
+        suspend fun series(period: StatsRange) = if (saved) {
+            repository.savedPrices(ids, period)[id]
+        } else {
+            repository.prices(ids, period)[id]
+        }
+
+        val line = series(range) ?: return null
+        // The day line and the low, high and volume underneath must describe the same snapshot.
+        val day = if (range == StatsRange.DAY) line else series(StatsRange.DAY)
+        return TokenReading(line, day, if (saved) liquidity[id] else liquidityOf(id))
+    }
+
     /** The last one known stands while a new one cannot be read. */
     private suspend fun liquidityOf(id: String): Double? {
         manager.getTokensLiquidity(listOf(id)).firstOrNull { it.first == id }?.second
-            ?.takeIf { it > 0 }?.let { liquidity[id] = it }
+            ?.takeIf { it.isFinite() && it > 0 }?.let { liquidity[id] = it }
         return liquidity[id]
     }
 
@@ -152,8 +159,8 @@ class MarketCharts @Inject constructor(
         private inner class Answer(val request: Pair<String, List<String>>, val range: StatsRange, val data: D?, val settled: Boolean)
 
         @OptIn(ExperimentalCoroutinesApi::class)
-        private val answers: Flow<Answer?> = combine(
-            inputs.map { it?.let(request) }.distinctUntilChanged(), chosen.filterNotNull(), ::Pair,
+        private fun answers(requests: Flow<Pair<String, List<String>>?>): Flow<Answer?> = combine(
+            requests.distinctUntilChanged(), chosen.filterNotNull(), ::Pair,
         ).transformLatest { (request, range) ->
             if (request == null) {
                 emit(null)
@@ -175,9 +182,15 @@ class MarketCharts @Inject constructor(
             }
             var last: RangedStats<T>? = null
             var owner: String? = null
+            // Collect the input once. Replaying its request also covers a synchronous first emission.
+            val requests = MutableSharedFlow<Pair<String, List<String>>?>(replay = 1)
+            val frames = inputs.map { input ->
+                val asked = input?.let(request)
+                requests.emit(asked)
+                input to asked
+            }
             emitAll(
-                combine(inputs, answers) { input, answer ->
-                    val asked = input?.let(request)
+                combine(frames, answers(requests)) { (input, asked), answer ->
                     if (asked == null || asked.first != owner) last = null
                     owner = asked?.first
                     if (input == null) return@combine null

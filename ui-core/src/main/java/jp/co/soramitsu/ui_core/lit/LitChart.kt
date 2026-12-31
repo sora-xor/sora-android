@@ -399,6 +399,7 @@ fun LitBars(
     motion: Boolean,
     modifier: Modifier = Modifier,
     height: Dp = 64.dp,
+    selectedIndex: Int? = null,
     onScrub: ((Int?) -> Unit)? = null,
 ) {
     val palette = LocalLitPalette.current
@@ -448,7 +449,8 @@ fun LitBars(
             val parts = bar.parts ?: return@forEachIndexed
             val left = slot * index + (slot - width) / 2f
             val full = barPixels(bar.total, most, size.height)
-            val strength = (if (bar.running) 0.45f else 1f) * (if (scrub == NOWHERE || scrub == index) 1f else 0.35f)
+            val selected = if (scrub != NOWHERE) scrub else selectedIndex
+            val strength = (if (bar.running) 0.45f else 1f) * (if (selected == null || selected == index) 1f else 0.35f)
             if (full <= 0f) {
                 drawRect(palette.outline.copy(alpha = 0.35f), Offset(left, size.height - tick), Size(width, tick))
                 return@forEachIndexed

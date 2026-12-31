@@ -75,21 +75,30 @@ class MarketStatsStore internal constructor(
             )
         }
 
-    fun savePrices(token: String, range: StatsRange, series: PriceSeries) = save(
-        priceFile(token, range),
-        SavedPrices.serializer(),
-        SavedPrices(
-            version = VERSION,
-            token = token,
-            range = range.key,
-            readAt = series.readAtMillis,
-            at = series.line.points.map(StatsPoint::at),
-            price = series.line.points.map(StatsPoint::value),
-            low = series.low,
-            high = series.high,
-            volume = series.volumeUsd,
-        ),
-    )
+    fun savePrices(token: String, range: StatsRange, series: PriceSeries) =
+        savePrices(range, mapOf(token to series))
+
+    /** Prune once per response, in bounded batches when it exceeds the entire cache. */
+    internal fun savePrices(range: StatsRange, prices: Map<String, PriceSeries>) {
+        prices.entries.forEachIndexed { index, (token, series) ->
+            save(
+                priceFile(token, range),
+                SavedPrices.serializer(),
+                SavedPrices(
+                    version = VERSION,
+                    token = token,
+                    range = range.key,
+                    readAt = series.readAtMillis,
+                    at = series.line.points.map(StatsPoint::at),
+                    price = series.line.points.map(StatsPoint::value),
+                    low = series.low,
+                    high = series.high,
+                    volume = series.volumeUsd,
+                ),
+                pruneAfter = index + 1 == prices.size || (index + 1) % MAX_FILES == 0,
+            )
+        }
+    }
 
     fun loadNetwork(): NetworkStats? = load(File(directory, NETWORK_FILE), SavedNetwork.serializer()) { saved ->
         if (saved.version != VERSION || !isCurrent(saved.readAt) || saved.dayStart.size != saved.dayVolume.size) {
@@ -121,8 +130,9 @@ class MarketStatsStore internal constructor(
     )
 
     /** Also refuses a time from the future: the phone's clock was set back since. */
-    private fun isCurrent(readAt: Long): Boolean = clock() - readAt in -CLOCK_SLACK_MILLIS..MAX_AGE_MILLIS
+    internal fun isCurrent(readAt: Long): Boolean = clock() - readAt in -CLOCK_SLACK_MILLIS..MAX_AGE_MILLIS
 
+    @Synchronized
     private fun <W, R> load(file: File, serializer: KSerializer<W>, map: (W) -> R?): R? {
         val length = file.length()
         if (length == 0L) return null
@@ -137,27 +147,51 @@ class MarketStatsStore internal constructor(
         return value
     }
 
-    private fun <W> save(file: File, serializer: KSerializer<W>, value: W) {
-        try {
+    private fun <W> save(file: File, serializer: KSerializer<W>, value: W, pruneAfter: Boolean = true) {
+        bestEffort {
             directory.mkdirs()
             val part = File.createTempFile("part", null, directory)
+            var published = false
             try {
                 part.writeText(json.encodeToString(serializer, value))
-                if (!part.renameTo(file)) file.delete()
+                // A reader deleting a damaged file or a concurrent prune must not delete its replacement.
+                published = synchronized(this) { part.renameTo(file) }
             } finally {
-                part.delete()
+                if (!published) part.delete()
             }
-            prune()
+        }
+        // Earlier writes in this batch still count if the final write failed.
+        if (pruneAfter) bestEffort { prune() }
+    }
+
+    private inline fun bestEffort(action: () -> Unit) {
+        try {
+            action()
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: Exception) {
             // Without the file the next start only has to ask again.
             WalletDiagnostics.recordException(error)
         }
     }
 
+    @Synchronized
     private fun prune() {
-        val files = directory.listFiles().orEmpty().sortedByDescending(File::lastModified)
-        files.forEachIndexed { index, file ->
-            if (index >= MAX_FILES || clock() - file.lastModified() > MAX_AGE_MILLIS) file.delete()
+        val now = clock()
+        val files = directory.listFiles().orEmpty().mapNotNull { file ->
+            val modified = file.lastModified()
+            when {
+                now - modified > MAX_AGE_MILLIS -> {
+                    file.delete()
+                    null
+                }
+                // A writer in another range may still be filling its temporary file.
+                !file.name.endsWith(".json") -> null
+                else -> file to modified
+            }
+        }
+        if (files.size > MAX_FILES) {
+            files.sortedByDescending { it.second }.drop(MAX_FILES).forEach { it.first.delete() }
         }
     }
 

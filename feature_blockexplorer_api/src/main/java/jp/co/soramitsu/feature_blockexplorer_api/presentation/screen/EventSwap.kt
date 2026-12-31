@@ -52,6 +52,7 @@ import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.EventUiM
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.TransactionStatus
 import jp.co.soramitsu.ui_core.lit.NameAndFigures
 import jp.co.soramitsu.ui_core.resources.Dimens
+import jp.co.soramitsu.ui_core.lit.LocalLitPalette
 import jp.co.soramitsu.ui_core.theme.customColors
 import jp.co.soramitsu.ui_core.theme.customTypography
 
@@ -114,7 +115,7 @@ internal fun EventSwap(
                 TextWithDelimiter(
                     text1 = eventUiModel.tickerFrom,
                     text2 = eventUiModel.tickerTo,
-                    delimiter = " -> ",
+                    delimiter = " → ",
                     color = MaterialTheme.customColors.fgSecondary,
                     style = MaterialTheme.customTypography.textXSBold
                 )
@@ -123,7 +124,7 @@ internal fun EventSwap(
         figures = {
             Column(horizontalAlignment = Alignment.End) {
                 val fromColor = MaterialTheme.customColors.fgPrimary
-                val toColor = MaterialTheme.customColors.statusSuccess
+                val toColor = if (LocalLitPalette.current.dark) MaterialTheme.customColors.statusSuccess else Color(0xFF20734F)
                 EventAmountWithStatus(
                     amount = buildAnnotatedString {
                         withStyle(SpanStyle(color = fromColor)) { append(eventUiModel.amountFrom) }
@@ -132,7 +133,7 @@ internal fun EventSwap(
                     color = fromColor,
                     status = eventUiModel.status,
                 )
-                Text(
+                if (eventUiModel.fiatTo.isNotBlank()) Text(
                     text = eventUiModel.fiatTo,
                     style = MaterialTheme.customTypography.textXSBold,
                     color = MaterialTheme.customColors.fgSecondary,
@@ -158,7 +159,7 @@ private val eventPreview = EventUiModel.EventTxUiModel.EventLiquiditySwapUiModel
     hash = "hash",
     iconFrom = DEFAULT_ICON_URI,
     iconTo = DEFAULT_ICON_URI,
-    amountFrom = "12133123 XOR -> ",
+    amountFrom = "12133123 XOR → ",
     amountTo = "34879.987 DAI",
     tickerFrom = "XOR ",
     tickerTo = "DAI",

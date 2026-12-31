@@ -49,7 +49,12 @@ data class StatsPoint(val at: Long, val value: Double)
  * A step longer than [holeSeconds] means the chain or the indexer stood still in between (the end
  * of October 2026): it is drawn as a gap, never as if it were data.
  */
-data class StatsSeries(val points: List<StatsPoint>, val holeSeconds: Long) {
+data class StatsSeries(
+    val points: List<StatsPoint>,
+    val holeSeconds: Long,
+    /** Change due to each price over these exact endpoints. Absent when no history was available. */
+    val contributions: Map<String, Double> = emptyMap(),
+) {
 
     /** Fewer points than this say nothing about a course. */
     val isDrawable: Boolean get() = points.size >= MIN_POINTS
@@ -154,7 +159,16 @@ object PortfolioValueSeries {
             }
             StatsPoint(moment, value.coerceAtLeast(0.0))
         }.filter { it.value.isFinite() }
-        return StatsSeries(points + StatsPoint(now, total), StatsSeries.holeSeconds(range.bucket))
+        val first = points.firstOrNull()?.at
+        val contributions: Map<String, Double> = if (first == null) emptyMap() else buildMap {
+            counted.forEachIndexed { index, token ->
+                val history = histories[index]
+                val start = history.lastOrNull { it.at <= first } ?: history.firstOrNull() ?: return@forEachIndexed
+                val delta = token.amount * (token.price - start.value)
+                if (delta.isFinite()) put(token.tokenId, (get(token.tokenId) ?: 0.0) + delta)
+            }
+        }
+        return StatsSeries(points + StatsPoint(now, total), StatsSeries.holeSeconds(range.bucket), contributions)
     }
 }
 

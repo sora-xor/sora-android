@@ -221,6 +221,30 @@ class StatsChartTest {
         feesXor = fees,
     )
 
+    @Test fun tappingADayAndKindIntersectsThemAndResetReturnsAll() {
+        val date = LocalDate.of(2026, 12, 21)
+        val stats = ActivityStats(
+            firstDay = date,
+            days = listOf(ActivityDay(), ActivityDay(sent = 1), ActivityDay(received = 1)),
+            feesXor = BigDecimal.ONE,
+            records = listOf(
+                CountedActivity("sent", date.plusDays(1), ActivityKind.SENT, BigDecimal.ONE),
+                CountedActivity("received", date.plusDays(2), ActivityKind.RECEIVED, BigDecimal.ZERO),
+            ),
+        )
+        var filter by mutableStateOf(ActivityFilter())
+        show { ActivityStatsCard(stats, filter = filter, onFilter = { filter = it }) }
+        val bars = compose.onNodeWithTag("ActivityDays", useUnmergedTree = true)
+        bars.performTouchInput { swipeLeft() }
+        compose.runOnIdle { assertFalse(filter.active) }
+        bars.performTouchInput { click(center) }
+        compose.runOnIdle { assertEquals(date.plusDays(1), filter.day) }
+        compose.onNodeWithText(text(R.string.common_sent)).performClick()
+        compose.runOnIdle { assertEquals(ActivityFilter(date.plusDays(1), ActivityKind.SENT), filter) }
+        compose.onNodeWithContentDescription(text(R.string.wallet_market_reset)).performScrollTo().performClick()
+        compose.runOnIdle { assertFalse(filter.active) }
+    }
+
     @Test fun theActivityCardSaysWhichDaysItCounts() {
         var stats by mutableStateOf(activity(30, BigDecimal("0.0123")))
         show { ActivityStatsCard(stats) }

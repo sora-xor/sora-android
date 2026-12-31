@@ -10,9 +10,11 @@ import io.mockk.mockk
 import jp.co.soramitsu.common.data.SoraPreferences
 import jp.co.soramitsu.feature_blockexplorer_api.data.BlockExplorerManager
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -178,6 +180,103 @@ class MarketChartsTest {
         live[StatsRange.DAY] = mapOf("xor" to series(1.0), "val" to PriceSeries(StatsSeries.EMPTY, null, null, null, 1))
         advanceTimeBy(60_200)
         assertThat(seen.last().start()).isEqualTo(40.0)
+    }
+
+    @Test
+    fun `day line and day figures use one saved and one fresh snapshot`() = runTest {
+        val ids = listOf("xor")
+        val first = series(2.0).copy(volumeUsd = 15.0)
+        val next = series(4.0).copy(volumeUsd = 32.0)
+        coEvery { repository.savedPrices(ids, StatsRange.DAY) } returnsMany listOf(
+            mapOf("xor" to first), mapOf("xor" to series(99.0)),
+        )
+        coEvery { repository.prices(ids, StatsRange.DAY) } coAnswers {
+            delay(100)
+            mapOf("xor" to next)
+        }
+        val seen = collect(charts.token("xor", MutableStateFlow(3.0)).stats)
+        val savedMarket = seen.last()!!.value!!
+        assertThat(savedMarket.line.points.first().value).isEqualTo(2.0)
+        assertThat(listOf(savedMarket.lowDay, savedMarket.highDay, savedMarket.volumeDayUsd))
+            .containsExactly(1.0, 4.0, 15.0).inOrder()
+        advanceTimeBy(101)
+        val fresh = seen.last()!!.value!!
+        assertThat(fresh.line.points.first().value).isEqualTo(4.0)
+        assertThat(listOf(fresh.lowDay, fresh.highDay, fresh.volumeDayUsd)).containsExactly(2.0, 8.0, 32.0).inOrder()
+        coVerify(exactly = 1) { repository.savedPrices(ids, StatsRange.DAY) }
+        coVerify(exactly = 1) { repository.prices(ids, StatsRange.DAY) }
+        coVerify(exactly = 1) { manager.getTokensLiquidity(ids) }
+    }
+
+    @Test
+    fun `a single price subscription follows ticks and stops with its chart`() = runTest {
+        live[StatsRange.DAY] = mapOf("xor" to series(1.0))
+        val price = MutableStateFlow<Double?>(3.0)
+        val chart = charts.token("xor", price)
+        val seen = mutableListOf<RangedStats<TokenMarket>?>()
+        val job = backgroundScope.launch { chart.stats.collect { seen += it } }
+        runCurrent()
+        assertThat(price.subscriptionCount.value).isEqualTo(1)
+        price.value = 5.0
+        advanceTimeBy(101)
+        assertThat(seen.last()!!.value!!.line.points.last()).isEqualTo(StatsPoint(now, 5.0))
+        price.value = 7.0
+        runCurrent()
+        assertThat(seen.last()!!.value!!.price).isEqualTo(7.0)
+        coVerify(exactly = 1) { repository.prices(any(), any()) }
+        job.cancel()
+        runCurrent()
+        assertThat(price.subscriptionCount.value).isEqualTo(0)
+        advanceTimeBy(StatsRange.DAY.freshMillis + 1_500)
+        coVerify(exactly = 1) { repository.prices(any(), any()) }
+    }
+
+    @Test
+    fun `a cold portfolio source supplies both the owner and the requested tokens once`() = runTest {
+        live[StatsRange.DAY] = mapOf("xor" to series(1.0))
+        var subscriptions = 0
+        val input = flow {
+            subscriptions++
+            emit(held(owner = "wallet-$subscriptions"))
+            awaitCancellation()
+        }
+        val seen = collect(charts.portfolio(input).stats)
+        advanceTimeBy(101)
+        assertThat(subscriptions).isEqualTo(1)
+        assertThat(seen.last().start()).isEqualTo(10.0)
+    }
+
+    @Test
+    fun `invalid prices cancel the pending read and recover on the next valid quote`() = runTest {
+        live[StatsRange.DAY] = mapOf("xor" to series(1.0))
+        val price = MutableStateFlow<Double?>(2.0)
+        val seen = collect(charts.token("xor", price).stats)
+        advanceTimeBy(20)
+        for (invalid in listOf(Double.NaN, Double.POSITIVE_INFINITY, -2.0, 0.0)) {
+            price.value = invalid
+            advanceTimeBy(120)
+            assertThat(seen.last()).isNull()
+        }
+        coVerify(exactly = 1) { repository.prices(any(), any()) }
+        coVerify(exactly = 0) { manager.getTokensLiquidity(any()) }
+        price.value = 3.0
+        advanceTimeBy(101)
+        assertThat(seen.last()!!.value!!.price).isEqualTo(3.0)
+        coVerify(exactly = 2) { repository.prices(any(), any()) }
+    }
+
+    @Test
+    fun `an invalid liquidity update cannot replace the last valid figure`() = runTest {
+        live[StatsRange.DAY] = mapOf("xor" to series(1.0))
+        coEvery { manager.getTokensLiquidity(any()) } returnsMany listOf(
+            listOf("xor" to 84.0), listOf("xor" to Double.POSITIVE_INFINITY),
+        )
+        val seen = collect(charts.token("xor", MutableStateFlow(3.0)).stats)
+        advanceTimeBy(101)
+        assertThat(seen.last()!!.value!!.liquidityUsd).isEqualTo(84.0)
+        advanceTimeBy(StatsRange.DAY.freshMillis + 1_500)
+        coVerify(exactly = 2) { manager.getTokensLiquidity(any()) }
+        assertThat(seen.last()!!.value!!.liquidityUsd).isEqualTo(84.0)
     }
 
     @Test

@@ -82,15 +82,16 @@ class MarketStatsRepository internal constructor(
             withVolume = range == StatsRange.DAY,
         )
         val readAt = clock()
-        tokens.forEach { token ->
-            val series = PriceSeries.of(answer[token].orEmpty(), range, indexerNow(), readAt)
-            prices[Key(token, range)] = series
-            store.savePrices(token, range, series)
+        val asOf = indexerClock.indexerEpochSeconds(readAt / 1_000)
+        val received = tokens.associateWith { token ->
+            PriceSeries.of(answer[token].orEmpty(), range, asOf, readAt)
         }
+        received.forEach { (token, series) -> prices[Key(token, range)] = series }
+        store.savePrices(range, received)
     }
 
     suspend fun savedNetwork(): NetworkStats? = withContext(io) {
-        network?.takeIf { clock() - it.readAtMillis <= MAX_AGE_MILLIS } ?: store.loadNetwork()?.also { network = it }
+        network?.takeIf { store.isCurrent(it.readAtMillis) } ?: store.loadNetwork()?.also { network = it }
     }
 
     suspend fun network(): NetworkStats? = withContext(io) {
@@ -113,7 +114,7 @@ class MarketStatsRepository internal constructor(
     }
 
     private fun saved(key: Key): PriceSeries? =
-        prices[key]?.takeIf { clock() - it.readAtMillis <= MAX_AGE_MILLIS }
+        prices[key]?.takeIf { store.isCurrent(it.readAtMillis) }
             ?: store.loadPrices(key.token, key.range)?.also { prices[key] = it }
 
     private fun PriceSeries.isFresh(range: StatsRange) = clock() - readAtMillis in 0..range.freshMillis
@@ -123,6 +124,5 @@ class MarketStatsRepository internal constructor(
 
     private companion object {
         const val NETWORK_FRESH_MILLIS = 5L * 60 * 1_000
-        const val MAX_AGE_MILLIS = 24L * 60 * 60 * 1_000
     }
 }

@@ -104,6 +104,8 @@ class PriceSeriesTest {
         )
         assertThat(value.points.map { it.value })
             .containsExactly(1_111.0, 1_112.0, 1_112.0, 1_114.0, 1_118.0).inOrder()
+        assertThat(value.contributions).containsExactly("a", 8.0, "late", -1.0)
+        assertThat(value.contributions.values.sum()).isEqualTo(value.points.last().value - value.points.first().value)
     }
 
     @Test

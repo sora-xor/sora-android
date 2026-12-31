@@ -93,6 +93,23 @@ class ActivityStatsTest {
     }
 
     @Test
+    fun `intersection of date and kind includes only counted rows and their own fees`() {
+        val today = now.toLocalDate()
+        val sent = transfer(base(now))
+        val prior = transfer(base(now.minusDays(1)))
+        val rejected = swap(base(now.minusMinutes(8), TransactionStatus.REJECTED))
+        val pending = swap(base(now.minusMinutes(1), TransactionStatus.PENDING))
+        val stats = of(sent, prior, rejected, pending)!!
+        val selected = stats.matching(ActivityFilter(today, ActivityKind.SENT))
+        assertThat(selected.map { it.hash }).containsExactly(sent.base.txHash)
+        assertThat(ActivityStats.fees(selected)).isEqualToIgnoringScale("0.5")
+        assertThat(stats.matching(ActivityFilter(kind = ActivityKind.SENT))).hasSize(2)
+        assertThat(stats.matching(ActivityFilter(today, ActivityKind.OTHER)).single().hash).isEqualTo(rejected.base.txHash)
+        assertThat(stats.matching(ActivityFilter(today, ActivityKind.SWAPPED))).isEmpty()
+        assertThat(stats.matching(ActivityFilter())).hasSize(3)
+    }
+
+    @Test
     fun `nothing in thirty days is nothing to show`() {
         assertThat(of()).isNull()
         assertThat(of(transfer(base(now.minusDays(30))))).isNull()

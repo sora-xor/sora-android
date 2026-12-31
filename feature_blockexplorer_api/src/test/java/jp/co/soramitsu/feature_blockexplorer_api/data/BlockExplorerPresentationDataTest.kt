@@ -8,6 +8,9 @@ import jp.co.soramitsu.core_db.dao.AssetDao
 import jp.co.soramitsu.core_db.model.*
 import jp.co.soramitsu.feature_blockexplorer_api.data.models.SoraCurrency
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.*
 import org.junit.Assert.*
@@ -21,6 +24,7 @@ class BlockExplorerPresentationDataTest {
     private val app = mockk<AppStateProvider> { every { isForeground } returns true }
     private val config = mockk<SoraConfigManager>()
     private var currency = SoraCurrency("USD", "Dollar", "$")
+    private var tokens = listOf(token("xor"), token("val"))
     private var localPrices = listOf(price("xor", 2.0), price("val", 3.0))
     private var response = listOf(info("xor"), info("val"))
     private val writes = mutableListOf<List<FiatTokenPriceLocal>>()
@@ -33,10 +37,14 @@ class BlockExplorerPresentationDataTest {
         mockkObject(WalletDiagnostics); every { WalletDiagnostics.recordException(any()) } just Runs
         coEvery { config.getSelectedCurrency() } answers { currency }
         coEvery { dao.getFiatTokenPriceLocal(any()) } answers { localPrices }
-        coEvery { dao.getPrecisionOfToken(any()) } returns 6
+        coEvery { dao.getTokensByList(any(), any()) } answers {
+            val ids = firstArg<List<String>>().toSet()
+            val code = secondArg<String>()
+            val prices = localPrices.filter { it.currencyId == code }.associateBy { it.tokenIdFiat }
+            tokens.filter { it.id in ids }.map { TokenWithFiatLocal(it, prices[it.id]) }
+        }
         coEvery { dao.insertFiatPrice(any()) } coAnswers { writes += firstArg<List<FiatTokenPriceLocal>>() }
         coEvery { dao.deleteFiatPricesExcept(any(), any()) } coAnswers { kept += secondArg<List<String>>() }
-        coEvery { dao.getTokensWithFiatOfCurrency(any()) } answers { listOf(TokenWithFiatLocal(token("xor"), localPrices[0]), TokenWithFiatLocal(token("val"), null)) }
         coEvery { client.getAssetsInfo(any()) } answers { val ids = firstArg<List<String>>(); response.filter { it.id in ids } }
         coEvery { client.getFiat() } answers { response }
         coEvery { client.getPoolApys() } returns listOf(IndexerPoolApy("xor-val", "0.125"))
@@ -68,7 +76,37 @@ class BlockExplorerPresentationDataTest {
         localPrices = emptyList(); assertTrue(manager.getTokensLiquidity(listOf("xor")).isEmpty())
     }
     @Test fun missingPrecisionOmitsValuation() = runTest {
-        coEvery { dao.getPrecisionOfToken(any()) } returns null; assertTrue(manager.getTokensLiquidity(listOf("xor")).isEmpty())
+        tokens = emptyList()
+        assertTrue(manager.getTokensLiquidity(listOf("xor")).isEmpty())
+        assertTrue(writes.isEmpty())
+    }
+    @Test fun liquidityBatchesDistinctPricedIdsAndUsesEachTokensPrecisionInResponseOrder() = runTest {
+        tokens = listOf(token("xor"), token("val").copy(precision = 3), token("bad"))
+        localPrices += price("bad", Double.POSITIVE_INFINITY)
+        response = listOf(info("val"), info("xor"))
+        val ids = listOf("xor", "bad", "unknown", "val", "xor")
+        assertEquals(listOf("val" to 3000.0, "xor" to 2.0), manager.getTokensLiquidity(ids))
+        coVerify(exactly = 1) { client.getAssetsInfo(listOf("xor", "val")) }
+        coVerify(exactly = 1) { dao.getTokensByList(listOf("xor", "val"), "USD") }
+        coVerify(exactly = 0) { dao.getPrecisionOfToken(any()) }
+    }
+    @Test fun liquidityDoesNotRestoreReplacedOrRemovedPricesAfterIndexerRead() = runTest {
+        coEvery { client.getAssetsInfo(any()) } answers {
+            localPrices = listOf(price("xor", 7.0))
+            response
+        }
+        assertEquals(listOf("xor" to 7.0), manager.getTokensLiquidity(listOf("xor", "val")))
+        assertEquals(7.0, writes.single().single().fiatPrice, 0.0)
+    }
+    @Test fun cancelledLiquidityReadDoesNotWriteDayChanges() = runTest {
+        coEvery { dao.getTokensByList(any(), any()) } coAnswers {
+            currentCoroutineContext().cancel()
+            listOf(TokenWithFiatLocal(token("xor"), localPrices.first()))
+        }
+        val read = launch { manager.getTokensLiquidity(listOf("xor")) }
+        read.join()
+        assertTrue(read.isCancelled)
+        assertTrue(writes.isEmpty())
     }
     @Test fun malformedSupplyIsNotValued() = runTest {
         response = listOf(info("xor", "1.5")); assertTrue(manager.getTokensLiquidity(listOf("xor")).isEmpty())
@@ -102,6 +140,32 @@ class BlockExplorerPresentationDataTest {
         manager.updatePoolsSbApy(); coEvery { client.getPoolApys() } throws IllegalStateException("offline")
         manager.updatePoolsSbApy(); assertEquals(12.5, manager.getTempApy("xor-val")!!, 0.0)
     }
+    @Test fun apyRefreshPublishesOnlyAfterEveryRowHasBeenRead() = runTest {
+        manager.updatePoolsSbApy()
+        val duringRefresh = mutableListOf<Double?>()
+        coEvery { client.getPoolApys() } answers {
+            object : AbstractList<IndexerPoolApy>() {
+                override val size = 2
+                override fun get(index: Int): IndexerPoolApy {
+                    if (index == 0) return IndexerPoolApy("xor-val", "0.2")
+                    duringRefresh += manager.getTempApy("xor-val")
+                    throw IllegalStateException("interrupted response")
+                }
+            }
+        }
+        manager.updatePoolsSbApy()
+        assertEquals(listOf(12.5), duringRefresh)
+        assertEquals(12.5, manager.getTempApy("xor-val")!!, 0.0)
+    }
+    @Test fun duplicatePoolWinsOnlyOnItsFirstAppearanceEvenWhenUnavailable() = runTest {
+        coEvery { client.getPoolApys() } returns listOf(
+            IndexerPoolApy("xor-val", null), IndexerPoolApy("xor-val", "0.3"),
+            IndexerPoolApy("xor-pswap", "0.125"), IndexerPoolApy("xor-pswap", "0.1"),
+        )
+        manager.updatePoolsSbApy()
+        assertNull(manager.getTempApy("xor-val"))
+        assertEquals(12.5, manager.getTempApy("xor-pswap")!!, 0.0)
+    }
     @Test fun unavailableApyIsNotANumber() = runTest {
         coEvery { client.getPoolApys() } returns listOf(IndexerPoolApy("xor-val", "NaN")); manager.updatePoolsSbApy(); assertNull(manager.getTempApy("xor-val"))
     }
@@ -122,10 +186,42 @@ class BlockExplorerPresentationDataTest {
         every { app.isForeground } returns false; manager.updateFiat(); coVerify(exactly = 0) { client.getFiat() }; assertTrue(writes.isEmpty())
     }
     @Test fun priceRefreshPreservesHistoryAndInitializesMissingRows() = runTest {
+        localPrices = listOf(price("xor", 2.0))
         manager.updateFiat(); val rows = writes.single(); assertEquals(2, rows.size)
         assertEquals(1.0, rows[0].fiatPricePrevH, 0.0); assertEquals(0.5, rows[0].fiatPricePrevD, 0.0)
         assertEquals(4.5, rows[0].fiatPrice, 0.0); assertEquals(0.0, rows[1].fiatPricePrevH, 0.0)
         assertEquals("USD", rows[1].currencyId); assertTrue(rows[0].fiatPriceTime > 100)
+    }
+    @Test fun sparseRefreshReadsOnlyPositiveQuotesAndKeepsUnreadablePrices() = runTest {
+        tokens = List(957) { token("asset$it") }
+        val priced = tokens.takeLast(18).map { it.id }
+        response = priced.map { info(it) } + listOf(info("asset0", usd = "0"), info("asset1", usd = "bad"))
+        manager.updateFiat()
+        coVerify(exactly = 1) { dao.getTokensByList(priced, "USD") }
+        coVerify(exactly = 0) { dao.getTokensWithFiatOfCurrency(any()) }
+        assertEquals(priced, writes.single().map { it.tokenIdFiat })
+        assertEquals(priced + "asset1", kept.single())
+    }
+    @Test fun pricesBeyondSqliteBindLimitAreReadInBatchesBeforeOneWrite() = runTest {
+        tokens = List(957) { token("asset$it") }
+        val ids = tokens.map { it.id }
+        response = ids.map { info(it) }
+        manager.updateFiat()
+        coVerify(exactly = 1) { dao.getTokensByList(ids.take(900), "USD") }
+        coVerify(exactly = 1) { dao.getTokensByList(ids.drop(900), "USD") }
+        assertEquals(ids, writes.single().map { it.tokenIdFiat })
+        assertTrue(kept.isEmpty())
+    }
+    @Test fun cancelledBatchCannotWritePricesOrDeleteOldOnes() = runTest {
+        coEvery { dao.getTokensByList(any(), any()) } coAnswers {
+            currentCoroutineContext().cancel()
+            listOf(TokenWithFiatLocal(token("xor"), localPrices.first()))
+        }
+        val refresh = launch { manager.updateFiat() }
+        refresh.join()
+        assertTrue(refresh.isCancelled)
+        assertTrue(writes.isEmpty())
+        assertTrue(kept.isEmpty())
     }
     @Test fun priceRefreshTakesTheDayChangeOfTheSameAnswer() = runTest {
         response = listOf(info("xor", change = -4.5), info("val", change = null)); manager.updateFiat()
@@ -155,7 +251,7 @@ class BlockExplorerPresentationDataTest {
     @Test fun usdPricesAreNeverStoredAsSelectedForeignCurrency() = runTest {
         currency = SoraCurrency("JPY", "Yen", "¥"); manager.updateFiat()
         assertTrue(writes.flatten().all { it.currencyId == "USD" })
-        coVerify(exactly = 0) { dao.getTokensWithFiatOfCurrency("JPY") }
+        coVerify(exactly = 1) { dao.getTokensByList(any(), "USD") }
     }
     @Test fun fiatCancellationPropagatesWithoutWrites() = runTest {
         coEvery { client.getFiat() } throws CancellationException("fixture")

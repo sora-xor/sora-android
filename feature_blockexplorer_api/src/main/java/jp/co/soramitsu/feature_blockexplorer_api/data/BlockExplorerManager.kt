@@ -30,7 +30,10 @@ import jp.co.soramitsu.common.util.mapBalance
 import jp.co.soramitsu.core_db.AppDatabase
 import jp.co.soramitsu.core_db.model.FiatTokenPriceLocal
 import jp.co.soramitsu.core_db.model.ReferralLocal
+import jp.co.soramitsu.core_db.model.TokenWithFiatLocal
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -46,53 +49,55 @@ class BlockExplorerManager @Inject constructor(
     private val soraConfigManager: SoraConfigManager,
 ) {
 
-    private val tempApy = mutableListOf<IndexerPoolApy>()
+    // Pool screens can read while a refresh runs. Publish only a complete, read-only snapshot.
+    @Volatile
+    private var poolApyPercent: Map<String, Double?> = emptyMap()
 
     private val mutexFiat = Mutex()
 
-    fun getTempApy(id: String) = tempApy.find { it.id == id }?.value?.toDoubleNan()
-        ?.times(100)?.takeIf(Double::isFinite)
+    fun getTempApy(id: String): Double? = poolApyPercent[id]
 
     suspend fun getTokensLiquidity(tokenIds: List<String>): List<Pair<String, Double>> =
         mutexFiat.withLock { getAssetsInfoInternal(tokenIds) }
 
     private suspend fun getAssetsInfoInternal(tokenIds: List<String>): List<Pair<String, Double>> {
+        if (tokenIds.isEmpty()) return emptyList()
         return runCatching {
             val selected = soraConfigManager.getSelectedCurrency()
-            val tokens = db.assetDao().getFiatTokenPriceLocal(selected.code)
+            // The indexer requires distinct IDs. Only request tokens we can value.
+            val priced = db.assetDao().getFiatTokenPriceLocal(selected.code)
+                .mapNotNullTo(HashSet()) { row -> row.tokenIdFiat.takeIf { row.fiatPrice.isFinite() && row.fiatPrice > 0 } }
+            val requested = tokenIds.filterTo(linkedSetOf(), priced::contains)
+            if (requested.isEmpty()) return emptyList()
+            val assets = polkaswapIndexerClient.getAssetsInfo(requested.toList())
+            if (assets.isEmpty()) return emptyList()
+
+            // Read price and precision together after the request. Reusing an earlier price
+            // when writing the day change could restore a removed or superseded quote.
+            val tokens = tokenRows(requested, selected.code)
             val yesterdayHour = yesterday()
             val resultList = mutableListOf<Pair<String, Double>>()
             val fiats = mutableListOf<FiatTokenPriceLocal>()
 
-            // A token without a price has no liquidity in money either, so only the others are
-            // asked for: one request instead of one for every hundred tokens of the catalog.
-            val priced = tokens.filter { it.fiatPrice > 0 }.mapTo(HashSet()) { it.tokenIdFiat }
-            polkaswapIndexerClient.getAssetsInfo(tokenIds.filter(priced::contains)).forEach { assetInfo ->
-                val dbValue = tokens.find { it.tokenIdFiat == assetInfo.id }
-                val priceChangeDay = assetInfo.priceChangeDay
-
-                if (dbValue != null) {
-                    fiats += dbValue.copy(
-                        fiatChange = priceChangeDay?.takeIf(Double::isFinite)?.div(100.0),
-                        fiatPricePrevHTime = yesterdayHour,
-                    )
-                }
-
-                val precision = db.assetDao().getPrecisionOfToken(
-                    tokenId = dbValue?.tokenIdFiat ?: return@forEach
-                ) ?: return@forEach
+            assets.forEach { assetInfo ->
+                val row = tokens[assetInfo.id] ?: return@forEach
+                val dbValue = row.price?.takeIf { it.fiatPrice.isFinite() && it.fiatPrice > 0 } ?: return@forEach
+                fiats += dbValue.copy(
+                    fiatChange = assetInfo.priceChangeDay?.takeIf(Double::isFinite)?.div(100.0),
+                    fiatPricePrevHTime = yesterdayHour,
+                )
 
                 val supply = assetInfo.liquidity?.toBigIntegerOrNull()?.takeIf { it.signum() >= 0 }?.let {
-                    mapBalance(it, precision)
+                    mapBalance(it, row.token.precision)
                 } ?: return@forEach
-                val price = dbValue.fiatPrice.takeIf { it.isFinite() && it >= 0 } ?: return@forEach
-                val liquidity = supply.times(BigDecimal.valueOf(price)).toDouble()
+                val liquidity = supply.times(BigDecimal.valueOf(dbValue.fiatPrice)).toDouble()
                     .takeIf(Double::isFinite) ?: return@forEach
 
                 resultList += assetInfo.id to liquidity
             }
 
-            db.assetDao().insertFiatPrice(fiats)
+            currentCoroutineContext().ensureActive()
+            if (fiats.isNotEmpty()) db.assetDao().insertFiatPrice(fiats)
             resultList
         }.getOrElse {
             if (it is CancellationException) throw it
@@ -144,60 +149,54 @@ class BlockExplorerManager @Inject constructor(
     private suspend fun updateSbApyInternal() {
         runCatching {
             val response = polkaswapIndexerClient.getPoolApys()
-            tempApy.clear()
-            tempApy.addAll(response)
+            val next = buildMap<String, Double?>(response.size) {
+                for (pool in response) {
+                    if (pool.id !in this) {
+                        put(pool.id, pool.value?.toDoubleNan()?.times(100)?.takeIf(Double::isFinite))
+                    }
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            poolApyPercent = next
         }.onFailure {
             if (it is CancellationException) throw it
         }
     }
 
+    private suspend fun tokenRows(ids: Set<String>, currencyCode: String): Map<String, TokenWithFiatLocal> {
+        val rows = HashMap<String, TokenWithFiatLocal>(ids.size)
+        for (batch in ids.chunked(MAX_PRICES_PER_QUERY)) {
+            currentCoroutineContext().ensureActive()
+            for (row in db.assetDao().getTokensByList(batch, currencyCode)) {
+                rows[row.token.id] = row
+            }
+        }
+        return rows
+    }
+
     private suspend fun updateFiatPrices(fiatData: List<FiatInfo>) = mutexFiat.withLock {
         // The indexer supplies USD prices; a selected display currency does not convert them.
         val currencyCode = "USD"
-        val tokens = db.assetDao().getTokensWithFiatOfCurrency(currencyCode)
-
-        val prices = fiatData.mapNotNull { apy ->
-            val dbValue = tokens.find { it.token.id == apy.id }
-            // The indexer's 0 means "no price", not "worth nothing".
-            val fiatPrice = apy.priceUsd?.takeIf { it.isFinite() && it > 0 }
-            val change = apy.changeDayPercent?.takeIf(Double::isFinite)?.div(100.0)
-            if (dbValue != null && fiatPrice != null) {
-                val dbPrice = dbValue.price
-                if (dbPrice != null) {
-                    FiatTokenPriceLocal(
-                        dbPrice.tokenIdFiat,
-                        currencyCode,
-                        fiatPrice,
-                        nowInSecond(),
-                        dbPrice.fiatPricePrevH,
-                        dbPrice.fiatPricePrevHTime,
-                        dbPrice.fiatPricePrevD,
-                        dbPrice.fiatPricePrevDTime,
-                        change,
-                    )
-                } else {
-                    FiatTokenPriceLocal(
-                        tokenIdFiat = dbValue.token.id,
-                        currencyCode,
-                        fiatPrice,
-                        nowInSecond(),
-                        0.0,
-                        0,
-                        0.0,
-                        0,
-                        change,
-                    )
-                }
-            } else {
-                null
-            }
+        // The indexer's 0 means "no price", not "worth nothing".
+        val quotes = fiatData.filter { it.priceUsd != null && it.priceUsd > 0 }
+        if (quotes.isEmpty()) return@withLock
+        val tokens = tokenRows(quotes.mapTo(linkedSetOf(), FiatInfo::id), currencyCode)
+        val now = nowInSecond()
+        val prices = quotes.mapNotNull { quote ->
+            val row = tokens[quote.id] ?: return@mapNotNull null
+            val price = quote.priceUsd ?: return@mapNotNull null
+            val change = quote.changeDayPercent?.takeIf(Double::isFinite)?.div(100.0)
+            row.price?.copy(fiatPrice = price, fiatPriceTime = now, fiatChange = change)
+                ?: FiatTokenPriceLocal(quote.id, currencyCode, price, now, 0.0, 0, 0.0, 0, change)
         }
+        currentCoroutineContext().ensureActive()
+        if (prices.isEmpty()) return@withLock
         db.assetDao().insertFiatPrice(prices)
         // The answer names every token that has a price. A price from an earlier answer would
         // otherwise stand among today's as if it were one of them.
         val priced = fiatData.filter { it.priceUsd != 0.0 && (it.priceUsd != null || it.unreadable) }
             .map(FiatInfo::id)
-        if (prices.isNotEmpty() && priced.size <= MAX_KEPT_PRICES) {
+        if (priced.size <= MAX_PRICES_PER_QUERY) {
             db.assetDao().deleteFiatPricesExcept(currencyCode, priced)
         }
     }
@@ -219,6 +218,6 @@ class BlockExplorerManager @Inject constructor(
 
     private companion object {
         /** SQLite takes at most 999 values in one statement on the oldest phones. */
-        const val MAX_KEPT_PRICES = 900
+        const val MAX_PRICES_PER_QUERY = 900
     }
 }

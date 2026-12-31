@@ -8,9 +8,25 @@ import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.Transact
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.TransactionStatus
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.TransactionTransferType
 
+enum class ActivityKind { SENT, RECEIVED, SWAPPED, OTHER }
+
+data class ActivityFilter(val day: LocalDate? = null, val kind: ActivityKind? = null) {
+    val active get() = day != null || kind != null
+}
+
+/** Only entries counted in the chart, using its calendar and on-chain classification. */
+data class CountedActivity(val hash: String, val day: LocalDate, val kind: ActivityKind, val fee: BigDecimal?)
+
 /** How many of the account's transactions of one day were what. */
 data class ActivityDay(val sent: Int = 0, val received: Int = 0, val swapped: Int = 0, val other: Int = 0) {
     val total: Int get() = sent + received + swapped + other
+
+    fun count(kind: ActivityKind): Int = when (kind) {
+        ActivityKind.SENT -> sent
+        ActivityKind.RECEIVED -> received
+        ActivityKind.SWAPPED -> swapped
+        ActivityKind.OTHER -> other
+    }
 
     operator fun plus(more: ActivityDay) =
         ActivityDay(sent + more.sent, received + more.received, swapped + more.swapped, other + more.other)
@@ -26,13 +42,21 @@ data class ActivityStats(
     val days: List<ActivityDay>,
     /** Paid by this account, failed transactions included. Null while one of the fees is not known. */
     val feesXor: BigDecimal?,
+    val records: List<CountedActivity> = emptyList(),
 ) {
     val sum: ActivityDay = days.fold(ActivityDay(), ActivityDay::plus)
 
     /** False: only the days since [firstDay] are known. */
     val isComplete: Boolean get() = days.size == DAYS
 
+    fun matching(filter: ActivityFilter): List<CountedActivity> = records.filter {
+        (filter.day == null || it.day == filter.day) && (filter.kind == null || it.kind == filter.kind)
+    }
+
     companion object {
+        fun fees(records: List<CountedActivity>): BigDecimal? =
+            records.fold(BigDecimal.ZERO) { total, record -> total + (record.fee ?: return null) }
+
         const val DAYS = 30
 
         /** Fewer days than this are not worth a chart. */
@@ -60,16 +84,28 @@ data class ActivityStats(
             val days = generateSequence(first) { it.plusDays(1) }.takeWhile { !it.isAfter(today) }.toList()
             val counted = days.flatMap { byDay[it].orEmpty() }
             if (days.size < MIN_DAYS || counted.isEmpty()) return null
-            val own = counted.filter { it.isOwn }
+            val records = counted.map { tx ->
+                val fee = when {
+                    !tx.isOwn -> BigDecimal.ZERO
+                    tx is Transaction.Sora2Submission -> null
+                    else -> tx.base.fee.max(BigDecimal.ZERO)
+                }
+                CountedActivity(tx.base.txHash, dayOf(tx.base.timestamp), tx.kind, fee)
+            }
+            val groups = records.groupBy { it.day }
             return ActivityStats(
                 firstDay = first,
                 days = days.map { day ->
-                    byDay[day].orEmpty().fold(ActivityDay()) { sum, transaction -> sum + transaction.counted }
+                    val counts = groups[day].orEmpty().groupingBy { it.kind }.eachCount()
+                    ActivityDay(
+                        sent = counts[ActivityKind.SENT] ?: 0,
+                        received = counts[ActivityKind.RECEIVED] ?: 0,
+                        swapped = counts[ActivityKind.SWAPPED] ?: 0,
+                        other = counts[ActivityKind.OTHER] ?: 0,
+                    )
                 },
-                // An entry known by its hash alone does not say what it cost.
-                feesXor = if (own.any { it is Transaction.Sora2Submission }) null else {
-                    own.fold(BigDecimal.ZERO) { sum, transaction -> sum + transaction.base.fee.max(BigDecimal.ZERO) }
-                },
+                feesXor = fees(records),
+                records = records,
             )
         }
 
@@ -89,16 +125,16 @@ data class ActivityStats(
                 else -> true
             }
 
-        private val Transaction.counted: ActivityDay
+        private val Transaction.kind: ActivityKind
             get() = when {
                 // It was tried and paid for, but nothing was sent or swapped.
-                base.status == TransactionStatus.REJECTED -> ActivityDay(other = 1)
+                base.status == TransactionStatus.REJECTED -> ActivityKind.OTHER
                 this is Transaction.Transfer ->
-                    if (transferType == TransactionTransferType.OUTGOING) ActivityDay(sent = 1) else ActivityDay(received = 1)
-                this is Transaction.EthTransfer -> ActivityDay(sent = 1)
-                this is Transaction.AdarIncome -> ActivityDay(received = 1)
-                this is Transaction.Swap -> ActivityDay(swapped = 1)
-                else -> ActivityDay(other = 1)
+                    if (transferType == TransactionTransferType.OUTGOING) ActivityKind.SENT else ActivityKind.RECEIVED
+                this is Transaction.EthTransfer -> ActivityKind.SENT
+                this is Transaction.AdarIncome -> ActivityKind.RECEIVED
+                this is Transaction.Swap -> ActivityKind.SWAPPED
+                else -> ActivityKind.OTHER
             }
     }
 }

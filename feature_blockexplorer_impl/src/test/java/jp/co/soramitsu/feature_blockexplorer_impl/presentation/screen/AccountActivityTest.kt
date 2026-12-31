@@ -1,10 +1,18 @@
 package jp.co.soramitsu.feature_blockexplorer_impl.presentation.screen
 
+import androidx.compose.runtime.saveable.SaverScope
+import java.math.BigDecimal
+import java.time.LocalDate
 import jp.co.soramitsu.common.nexus.NexusTransferHistoryItem
 import jp.co.soramitsu.common.nexus.WalletNetworkId
 import jp.co.soramitsu.feature_blockexplorer_api.domain.HistoryState
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.EventUiModel
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.TransactionStatus
+import jp.co.soramitsu.feature_blockexplorer_api.stats.ActivityDay
+import jp.co.soramitsu.feature_blockexplorer_api.stats.ActivityFilter
+import jp.co.soramitsu.feature_blockexplorer_api.stats.ActivityKind
+import jp.co.soramitsu.feature_blockexplorer_api.stats.ActivityStats
+import jp.co.soramitsu.feature_blockexplorer_api.stats.CountedActivity
 import jp.co.soramitsu.feature_wallet_api.data.NetworkAccountActivity
 import jp.co.soramitsu.feature_wallet_api.data.NetworkPendingActivity
 import org.junit.Assert.assertEquals
@@ -34,6 +42,24 @@ class AccountActivityTest {
             confirmedTransfers = listOf(transfer.copy(timestampMillis = 100L), transfer))))
         assertEquals(listOf(300L, 200L, 100L), rows.map { it.timestamp })
         assertEquals(3, rows.map { it.key }.distinct().size)
+        val day = LocalDate.of(2026, 12, 20)
+        val stats = ActivityStats(
+            day, listOf(ActivityDay(received = 1)), BigDecimal.ZERO,
+            listOf(CountedActivity("hash", day, ActivityKind.RECEIVED, BigDecimal.ZERO)),
+        )
+        val selected = rows.matching(stats, ActivityFilter(day, ActivityKind.RECEIVED))
+        assertEquals(sora, (selected.single() as AccountActivityEntry.Sora2).event)
+        assertTrue(rows.matching(stats, ActivityFilter(day, ActivityKind.SENT)).isEmpty())
+        assertEquals(rows, rows.matching(stats, ActivityFilter()))
+    }
+
+    @Test
+    fun `the chosen day and kind are still there after a transaction was opened`() {
+        val day = LocalDate.of(2026, 12, 20)
+        for (filter in listOf(ActivityFilter(), ActivityFilter(day), ActivityFilter(kind = ActivityKind.SWAPPED), ActivityFilter(day, ActivityKind.SENT))) {
+            val saved = with(ActivityFilterSaver) { SaverScope { true }.save(filter) }!!
+            assertEquals(filter, ActivityFilterSaver.restore(saved))
+        }
     }
 
     @Test

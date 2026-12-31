@@ -19,6 +19,7 @@ data class NetworkStats(
         private const val HOUR = 3_600L
         private const val DAY = 86_400L
         private const val DAY_HOURS = 24
+        private const val CLOCK_SLACK_SECONDS = 60L
 
         /** With fewer of the 24 hours there, their sum would pass for a quiet day. */
         private const val MIN_HOURS = 20
@@ -29,32 +30,61 @@ data class NetworkStats(
          * left out of the figures and stand as empty places among the bars.
          */
         fun of(history: IndexerNetworkHistory, now: Long, readAtMillis: Long): NetworkStats {
-            val hours = history.hours
-                .filter { it.bucketStart > now - (DAY_HOURS + 1) * HOUR && it.bucketStart <= now }
-                .takeLast(DAY_HOURS)
-            val recent = hours.takeIf { it.size >= MIN_HOURS }
-            val newest = (history.days + history.hours).maxByOrNull(IndexerNetworkPoint::timestamp)
-                ?.takeIf { it.timestamp > now - 2 * DAY }
-            val byDay = history.days.associateBy { it.bucketStart / DAY }
-            val today = now / DAY
+            var newest: IndexerNetworkPoint? = null
+
+            // Anchor both windows at the current bucket. A gap must not pull in an older bucket.
+            fun buckets(points: List<IndexerNetworkPoint>, seconds: Long, size: Int): Array<IndexerNetworkPoint?> {
+                val slots = arrayOfNulls<IndexerNetworkPoint>(size)
+                val first = now / seconds - size + 1
+                for (point in points) {
+                    if (point.bucketStart > now || point.timestamp > now + CLOCK_SLACK_SECONDS) continue
+                    // Liquidity remains usable for two days even outside the hourly sum.
+                    if (point.timestamp > (newest?.timestamp ?: (now - 2 * DAY))) newest = point
+                    val index = point.bucketStart / seconds - first
+                    if (index < 0 || index >= size) continue
+                    val previous = slots[index.toInt()]
+                    if (previous == null || point.timestamp > previous.timestamp) slots[index.toInt()] = point
+                }
+                return slots
+            }
+
+            val days = buckets(history.days, DAY, DAYS)
+            val hours = buckets(history.hours, HOUR, DAY_HOURS)
+            val enoughHours = hours.count { it != null } >= MIN_HOURS
+            var volume: BigDecimal? = if (enoughHours) BigDecimal.ZERO else null
+            var transactions: Long? = if (enoughHours) 0L else null
+            for (point in hours) {
+                if (point == null) continue
+                val amount = point.volumeUsd
+                volume = if (amount == null) null else volume?.add(amount)
+                val total = transactions
+                val count = point.transactions
+                transactions = if (total == null || count == null || count < 0 || count > Long.MAX_VALUE - total) {
+                    null
+                } else {
+                    total + count
+                }
+            }
+
             return NetworkStats(
                 liquidityUsd = newest?.liquidityUsd,
-                volumeDayUsd = recent?.sumOrNull(IndexerNetworkPoint::volumeUsd),
-                transactionsDay = recent?.map { it.transactions ?: return@map null }
-                    ?.takeIf { null !in it }?.filterNotNull()?.sum(),
-                days = (today - DAYS + 1..today).map { day ->
-                    NetworkDay(
-                        startsAt = day * DAY,
-                        volumeUsd = byDay[day]?.volumeUsd?.toDouble()?.takeIf(Double::isFinite),
-                        running = day == today,
-                    )
-                }.takeIf { days -> days.count { it.volumeUsd != null } >= StatsSeries.MIN_POINTS }.orEmpty(),
+                volumeDayUsd = volume,
+                transactionsDay = transactions,
+                days = bars(days, now / DAY - DAYS + 1),
                 readAtMillis = readAtMillis,
             )
         }
 
-        private fun List<IndexerNetworkPoint>.sumOrNull(of: (IndexerNetworkPoint) -> BigDecimal?): BigDecimal? =
-            fold(BigDecimal.ZERO as BigDecimal?) { sum, point -> of(point)?.let { sum?.add(it) } }
+        private fun bars(days: Array<IndexerNetworkPoint?>, firstDay: Long): List<NetworkDay> {
+            if (days.count { it?.volumeUsd != null } < StatsSeries.MIN_POINTS) return emptyList()
+            var known = 0
+            val bars = List(DAYS) { index ->
+                val volume = days[index]?.volumeUsd?.toDouble()?.takeIf(Double::isFinite)
+                if (volume != null) known++
+                NetworkDay((firstDay + index) * DAY, volume, running = index == DAYS - 1)
+            }
+            return if (known >= StatsSeries.MIN_POINTS) bars else emptyList()
+        }
     }
 }
 
