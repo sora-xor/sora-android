@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="portfolio_price_changes">各代幣價格變動</string>
+    <string name="portfolio_missing_history">橫線表示整段期間均以此資產的目前價格估算。</string>
+    <string name="portfolio_repriced">按歷史價格計算的價值</string>
+    <string name="explore_compare">比較</string>
+    <string name="explore_compare_tokens">比較代幣</string>
+    <string name="explore_pick_two">選擇兩種代幣</string>
+    <string name="swap_price_impact">價格影響</string>
+    <string name="swap_price_impact_hint">與同一報價在無價格影響時相比的匯率變化。負值表示每個代幣可換得的數量減少。橫線表示沒有參考匯率。</string>
+    <string name="bridge_wait_sora">正在等待 SORA 確認轉帳，暫時無須操作。</string>
+    <string name="bridge_wait_approvals">跨鏈橋簽署者正在審核轉帳。核准後即可在以太坊領取代幣。</string>
+    <string name="bridge_wait_credit">正在等待跨鏈橋將款項轉入 SORA 帳戶，無須操作。</string>
+    <string name="bridge_review_claim">請核對以太坊手續費並確認領取代幣。</string>
+    <string name="bridge_wait_eth">正在等待以太坊確認。請勿發起新的轉帳。</string>
+    <string name="bridge_review_deposit">請核對下一筆以太坊交易以繼續存入。</string>
+    <string name="bridge_stopped">須待跨鏈橋恢復運作才能繼續。請勿重複傳送。</string>
+    <string name="bridge_review_failed">請先查看下方的錯誤訊息，再考慮重試此步驟。</string>
+    <string name="bridge_verify">請先核對轉帳詳情。請勿重複傳送。</string>
+    <string name="bridge_complete">轉帳完成，無須進一步操作。</string>
+</resources>

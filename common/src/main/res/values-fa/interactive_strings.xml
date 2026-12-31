@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="portfolio_price_changes">تغییر قیمت هر توکن</string>
+    <string name="portfolio_missing_history">خط تیره یعنی در این برآورد، قیمت فعلی این دارایی در تمام دوره ثابت در نظر گرفته شده است.</string>
+    <string name="portfolio_repriced">ارزش بر اساس قیمت‌های گذشته</string>
+    <string name="explore_compare">مقایسه</string>
+    <string name="explore_compare_tokens">مقایسهٔ توکن‌ها</string>
+    <string name="explore_pick_two">دو توکن انتخاب کنید</string>
+    <string name="swap_price_impact">تأثیر بر قیمت</string>
+    <string name="swap_price_impact_hint">تغییر نرخ تبدیل نسبت به همان پیشنهاد بدون تأثیر بر قیمت. مقدار منفی یعنی در ازای هر توکن کمتر دریافت می‌کنید. خط تیره یعنی نرخ مرجع موجود نیست.</string>
+    <string name="bridge_wait_sora">در انتظار تأیید انتقال در SORA. فعلاً نیازی به اقدام نیست.</string>
+    <string name="bridge_wait_approvals">امضاکنندگان پل در حال بررسی انتقال هستند. پس از تأیید می‌توانید توکن‌ها را در اتریوم دریافت کنید.</string>
+    <string name="bridge_wait_credit">منتظر واریز به حساب SORA از طریق پل هستیم. نیازی به اقدام نیست.</string>
+    <string name="bridge_review_claim">کارمزد اتریوم را بررسی و دریافت توکن‌ها را تأیید کنید.</string>
+    <string name="bridge_wait_eth">در انتظار تأیید اتریوم. انتقال جدیدی شروع نکنید.</string>
+    <string name="bridge_review_deposit">برای ادامهٔ واریز، تراکنش بعدی اتریوم را بررسی کنید.</string>
+    <string name="bridge_stopped">برای ادامهٔ انتقال، پل باید دوباره فعال شود. دوباره ارسال نکنید.</string>
+    <string name="bridge_review_failed">پیش از تکرار این مرحله خطای زیر را بررسی کنید.</string>
+    <string name="bridge_verify">پیش از ادامه، جزئیات انتقال را بررسی کنید. دوباره ارسال نکنید.</string>
+    <string name="bridge_complete">انتقال انجام شد. نیازی به اقدام دیگری نیست.</string>
+</resources>

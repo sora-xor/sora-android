@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="portfolio_price_changes">Price changes by token</string>
+    <string name="portfolio_missing_history">A dash means the estimate keeps this holding at its current price.</string>
+    <string name="portfolio_repriced">Value at past prices</string>
+    <string name="explore_compare">Compare</string>
+    <string name="explore_compare_tokens">Compare tokens</string>
+    <string name="explore_pick_two">Select two tokens</string>
+    <string name="swap_price_impact">Price impact</string>
+    <string name="swap_price_impact_hint">The change in the exchange rate compared with the same quote without price impact. A negative value means you receive less per token. A dash means the quote has no reference rate.</string>
+    <string name="bridge_wait_sora">Waiting for SORA to confirm the transfer. No action needed yet.</string>
+    <string name="bridge_wait_approvals">Bridge signers are reviewing the transfer. Once approved, you can claim it on Ethereum.</string>
+    <string name="bridge_wait_credit">Waiting for the bridge to credit the SORA account. No action needed.</string>
+    <string name="bridge_review_claim">Review the Ethereum fee and confirm the claim to receive your tokens.</string>
+    <string name="bridge_wait_eth">Waiting for Ethereum confirmation. Do not start a new transfer.</string>
+    <string name="bridge_review_deposit">Review the next Ethereum transaction to continue the deposit.</string>
+    <string name="bridge_stopped">The bridge must resume before this transfer can proceed. Do not send again.</string>
+    <string name="bridge_review_failed">Check the error below before reviewing a retry of this step.</string>
+    <string name="bridge_verify">Check the transfer details before taking further action. Do not send again.</string>
+    <string name="bridge_complete">Transfer complete. No further action needed.</string>
+</resources>

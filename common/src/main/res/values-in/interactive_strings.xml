@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="portfolio_price_changes">Perubahan harga per token</string>
+    <string name="portfolio_missing_history">Tanda pisah berarti estimasi memakai harga aset saat ini untuk seluruh periode.</string>
+    <string name="portfolio_repriced">Nilai pada harga sebelumnya</string>
+    <string name="explore_compare">Bandingkan</string>
+    <string name="explore_compare_tokens">Bandingkan token</string>
+    <string name="explore_pick_two">Pilih dua token</string>
+    <string name="swap_price_impact">Dampak harga</string>
+    <string name="swap_price_impact_hint">Perubahan kurs dibandingkan dengan penawaran yang sama tanpa dampak harga. Nilai negatif berarti Anda menerima lebih sedikit per token. Tanda pisah berarti kurs acuan tidak tersedia.</string>
+    <string name="bridge_wait_sora">Menunggu konfirmasi SORA. Belum perlu tindakan.</string>
+    <string name="bridge_wait_approvals">Penanda tangan jembatan memeriksa transfer. Setelah disetujui, Anda dapat mengklaim token di Ethereum.</string>
+    <string name="bridge_wait_credit">Menunggu jembatan mengkredit akun SORA. Tidak perlu tindakan.</string>
+    <string name="bridge_review_claim">Periksa biaya Ethereum dan konfirmasikan klaim untuk menerima token.</string>
+    <string name="bridge_wait_eth">Menunggu konfirmasi Ethereum. Jangan mulai transfer baru.</string>
+    <string name="bridge_review_deposit">Periksa transaksi Ethereum berikutnya untuk melanjutkan setoran.</string>
+    <string name="bridge_stopped">Jembatan harus aktif kembali agar transfer berlanjut. Jangan kirim ulang.</string>
+    <string name="bridge_review_failed">Periksa kesalahan di bawah sebelum mencoba langkah ini lagi.</string>
+    <string name="bridge_verify">Periksa detail transfer sebelum melanjutkan. Jangan kirim ulang.</string>
+    <string name="bridge_complete">Transfer selesai. Tidak perlu tindakan lagi.</string>
+</resources>

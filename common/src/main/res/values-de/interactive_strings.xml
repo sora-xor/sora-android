@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="portfolio_price_changes">Preisänderungen je Token</string>
+    <string name="portfolio_missing_history">Ein Strich bedeutet, dass für diese Position durchgehend der aktuelle Kurs verwendet wird.</string>
+    <string name="portfolio_repriced">Wert zu früheren Preisen</string>
+    <string name="explore_compare">Vergleichen</string>
+    <string name="explore_compare_tokens">Token vergleichen</string>
+    <string name="explore_pick_two">Zwei Token auswählen</string>
+    <string name="swap_price_impact">Preiseinfluss</string>
+    <string name="swap_price_impact_hint">Kursänderung gegenüber demselben Angebot ohne Preiseinfluss. Bei einem negativen Wert erhältst du weniger pro Token. Ein Strich bedeutet, dass kein Referenzkurs vorliegt.</string>
+    <string name="bridge_wait_sora">SORA bestätigt die Übertragung. Du musst vorerst nichts tun.</string>
+    <string name="bridge_wait_approvals">Die Unterzeichner der Bridge prüfen die Übertragung. Nach Freigabe kannst du die Token auf Ethereum abholen.</string>
+    <string name="bridge_wait_credit">Die Bridge schreibt den Betrag dem SORA-Konto gut. Du musst nichts tun.</string>
+    <string name="bridge_review_claim">Prüfe die Ethereum-Gebühr und bestätige den Empfang der Token.</string>
+    <string name="bridge_wait_eth">Warte auf Ethereum. Starte keine neue Übertragung.</string>
+    <string name="bridge_review_deposit">Prüfe die nächste Ethereum-Transaktion, um die Einzahlung fortzusetzen.</string>
+    <string name="bridge_stopped">Die Bridge muss den Betrieb wieder aufnehmen. Sende nicht erneut.</string>
+    <string name="bridge_review_failed">Prüfe die Fehlermeldung unten vor einem erneuten Versuch.</string>
+    <string name="bridge_verify">Prüfe zuerst die Übertragungsdetails. Sende nicht erneut.</string>
+    <string name="bridge_complete">Übertragung abgeschlossen. Du musst nichts mehr tun.</string>
+</resources>

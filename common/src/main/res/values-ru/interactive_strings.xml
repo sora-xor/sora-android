@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="portfolio_price_changes">Изменения цен по токенам</string>
+    <string name="portfolio_missing_history">Прочерк означает, что для оценки за весь период используется текущая цена этого актива.</string>
+    <string name="portfolio_repriced">Стоимость по прежним ценам</string>
+    <string name="explore_compare">Сравнить</string>
+    <string name="explore_compare_tokens">Сравнение токенов</string>
+    <string name="explore_pick_two">Выберите два токена</string>
+    <string name="swap_price_impact">Влияние на цену</string>
+    <string name="swap_price_impact_hint">Изменение курса относительно той же котировки без влияния на цену. Минус означает, что вы получите меньше за токен. Прочерк означает, что базовый курс недоступен.</string>
+    <string name="bridge_wait_sora">Ожидается подтверждение перевода в SORA. Пока ничего делать не нужно.</string>
+    <string name="bridge_wait_approvals">Участники моста проверяют перевод. После одобрения вы сможете получить токены в Ethereum.</string>
+    <string name="bridge_wait_credit">Ожидается зачисление на счёт SORA через мост. Ничего делать не нужно.</string>
+    <string name="bridge_review_claim">Проверьте комиссию Ethereum и подтвердите получение токенов.</string>
+    <string name="bridge_wait_eth">Ожидается подтверждение Ethereum. Не начинайте новый перевод.</string>
+    <string name="bridge_review_deposit">Проверьте следующую транзакцию Ethereum, чтобы продолжить пополнение.</string>
+    <string name="bridge_stopped">Дождитесь возобновления работы моста. Не отправляйте средства повторно.</string>
+    <string name="bridge_review_failed">Проверьте ошибку ниже, прежде чем повторить этот шаг.</string>
+    <string name="bridge_verify">Проверьте детали перевода перед продолжением. Не отправляйте средства повторно.</string>
+    <string name="bridge_complete">Перевод завершён. Больше ничего делать не нужно.</string>
+</resources>

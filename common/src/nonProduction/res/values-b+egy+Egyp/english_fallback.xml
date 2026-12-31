@@ -200,7 +200,6 @@
     <string name="portfolio_refresh_all">Refresh all wallets</string>
     <string name="portfolio_review_in_send">Review in Send</string>
     <string name="portfolio_route_none">There is no route from %1$s in this version.</string>
-    <string name="portfolio_route_ready">%1$s · SORA2</string>
     <string name="portfolio_route_runs_on_sora2">Polkaswap swaps run on SORA2.</string>
     <string name="portfolio_route_test">Testnet assets have no monetary value.</string>
     <string name="portfolio_sample_handoff_off">Sample portfolio: addresses are invented, so this does not open Send.</string>
@@ -412,6 +411,9 @@
     <string name="hashi_bridge_use_my_address">Use my Ethereum account</string>
     <string name="hashi_bridge_ethereum_account">Your Ethereum account</string>
     <string name="hashi_bridge_no_ethereum_account">This account was not created from a recovery phrase, so it has no Ethereum account.</string>
+    <string name="hashi_transfer_status_title">Transfer status</string>
+    <string name="hashi_step_sent_on_sora">Sent on SORA</string>
+    <string name="hashi_step_received_on_ethereum">Received on Ethereum</string>
     <string name="hashi_bridge_history">Bridge history</string>
     <string name="hashi_bridge_history_empty">No transfers yet</string>
     <string name="hashi_bridge_you_receive">You receive</string>
@@ -428,7 +430,7 @@
     <string name="hashi_bridge_step_deposit">Deposit on Ethereum</string>
     <string name="hashi_bridge_step_sora_credit">Receive on SORA</string>
     <string name="hashi_bridge_state_waiting">Waiting for the bridge</string>
-    <string name="hashi_bridge_state_ready_to_claim">Waiting to receive on Ethereum</string>
+    <string name="hashi_bridge_state_ready_to_claim">Ready to claim</string>
     <string name="hashi_bridge_state_paused">Paused by the bridge</string>
     <string name="hashi_bridge_state_needs_operators">Needs bridge operators</string>
     <string name="hashi_bridge_state_already_received">Already received</string>
@@ -483,8 +485,8 @@
     <string name="portfolio_positive_amount">Enter an amount above zero.</string>
     <string name="portfolio_continue_wallet">Continue with %1$s</string>
     <string name="common_egyptian">Middle Egyptian (Hieroglyphs)</string>
-    <string name="swap_pay_label">Pay</string>
-    <string name="swap_receive_label">Receive</string>
+    <string name="swap_pay_label">You pay</string>
+    <string name="swap_receive_label">You receive</string>
     <string name="asset_balance_value">Balance %1$s</string>
     <string name="asset_catalog_retry">Retry</string>
     <string name="swap_market_missing_pair">Choose two tokens to see markets.</string>
@@ -543,4 +545,22 @@
     <string name="stats_value_note">Your tokens now, at past prices</string>
     <string name="stats_volume">Volume</string>
     <string name="stats_volume_day">Volume (24h)</string>
+    <string name="portfolio_price_changes">Price changes by token</string>
+    <string name="portfolio_missing_history">A dash means the estimate keeps this holding at its current price.</string>
+    <string name="portfolio_repriced">Value at past prices</string>
+    <string name="explore_compare">Compare</string>
+    <string name="explore_compare_tokens">Compare tokens</string>
+    <string name="explore_pick_two">Select two tokens</string>
+    <string name="swap_price_impact">Price impact</string>
+    <string name="swap_price_impact_hint">The change in the exchange rate compared with the same quote without price impact. A negative value means you receive less per token. A dash means the quote has no reference rate.</string>
+    <string name="bridge_wait_sora">Waiting for SORA to confirm the transfer. No action needed yet.</string>
+    <string name="bridge_wait_approvals">Bridge signers are reviewing the transfer. Once approved, you can claim it on Ethereum.</string>
+    <string name="bridge_wait_credit">Waiting for the bridge to credit the SORA account. No action needed.</string>
+    <string name="bridge_review_claim">Review the Ethereum fee and confirm the claim to receive your tokens.</string>
+    <string name="bridge_wait_eth">Waiting for Ethereum confirmation. Do not start a new transfer.</string>
+    <string name="bridge_review_deposit">Review the next Ethereum transaction to continue the deposit.</string>
+    <string name="bridge_stopped">The bridge must resume before this transfer can proceed. Do not send again.</string>
+    <string name="bridge_review_failed">Check the error below before reviewing a retry of this step.</string>
+    <string name="bridge_verify">Check the transfer details before taking further action. Do not send again.</string>
+    <string name="bridge_complete">Transfer complete. No further action needed.</string>
 </resources>

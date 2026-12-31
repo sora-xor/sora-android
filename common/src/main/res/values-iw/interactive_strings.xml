@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="portfolio_price_changes">שינוי מחיר לפי אסימון</string>
+    <string name="portfolio_missing_history">מקף מציין שהאומדן משתמש במחיר הנוכחי של הנכס הזה לאורך כל התקופה.</string>
+    <string name="portfolio_repriced">שווי לפי מחירי עבר</string>
+    <string name="explore_compare">השוואה</string>
+    <string name="explore_compare_tokens">השוואת אסימונים</string>
+    <string name="explore_pick_two">יש לבחור שני אסימונים</string>
+    <string name="swap_price_impact">השפעה על המחיר</string>
+    <string name="swap_price_impact_hint">השינוי בשער לעומת אותה הצעה ללא השפעת המחיר. ערך שלילי מציין שמקבלים פחות לכל אסימון. מקף מציין שאין שער ייחוס.</string>
+    <string name="bridge_wait_sora">ממתינים לאישור ההעברה ברשת SORA. כרגע אין צורך בפעולה.</string>
+    <string name="bridge_wait_approvals">החותמים בגשר בודקים את ההעברה. לאחר האישור ניתן לקבל את האסימונים ברשת Ethereum.</string>
+    <string name="bridge_wait_credit">ממתינים לזיכוי חשבון SORA דרך הגשר. אין צורך בפעולה.</string>
+    <string name="bridge_review_claim">יש לבדוק את עמלת Ethereum ולאשר את קבלת האסימונים.</string>
+    <string name="bridge_wait_eth">ממתינים לאישור Ethereum. אין להתחיל העברה חדשה.</string>
+    <string name="bridge_review_deposit">יש לבדוק את עסקת Ethereum הבאה כדי להמשיך בהפקדה.</string>
+    <string name="bridge_stopped">הגשר חייב לחזור לפעילות לפני המשך ההעברה. אין לשלוח שוב.</string>
+    <string name="bridge_review_failed">יש לבדוק את השגיאה למטה לפני ניסיון נוסף.</string>
+    <string name="bridge_verify">יש לבדוק את פרטי ההעברה לפני שממשיכים. אין לשלוח שוב.</string>
+    <string name="bridge_complete">ההעברה הושלמה. אין צורך בפעולה נוספת.</string>
+</resources>
