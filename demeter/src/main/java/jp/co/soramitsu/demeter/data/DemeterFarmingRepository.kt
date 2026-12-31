@@ -25,6 +25,7 @@ import java.util.concurrent.ConcurrentHashMap
 import jp.co.soramitsu.androidfoundation.format.isZero
 import jp.co.soramitsu.androidfoundation.format.safeCast
 import jp.co.soramitsu.common.domain.OptionsProvider
+import jp.co.soramitsu.common.domain.Token
 import jp.co.soramitsu.common.util.mapBalance
 import jp.co.soramitsu.common_wallet.data.AssetLocalToAssetMapper
 import jp.co.soramitsu.core_db.AppDatabase
@@ -32,6 +33,7 @@ import jp.co.soramitsu.demeter.domain.DemeterFarmingBasicPool
 import jp.co.soramitsu.demeter.domain.DemeterFarmingPool
 import jp.co.soramitsu.feature_assets_api.data.AssetsRepository
 import jp.co.soramitsu.feature_blockexplorer_api.data.SoraConfigManager
+import jp.co.soramitsu.feature_blockexplorer_api.data.models.SoraCurrency
 import jp.co.soramitsu.feature_polkaswap_api.domain.interfaces.PolkaswapRepository
 import jp.co.soramitsu.sora.substrate.models.ExtrinsicSubmitStatus
 import jp.co.soramitsu.sora.substrate.runtime.Pallete
@@ -52,6 +54,9 @@ import jp.co.soramitsu.xsubstrate.runtime.metadata.module
 import jp.co.soramitsu.xsubstrate.runtime.metadata.storage
 import jp.co.soramitsu.xsubstrate.runtime.metadata.storageKey
 import jp.co.soramitsu.xsubstrate.ss58.SS58Encoder.toAccountId
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.emitAll
@@ -123,19 +128,24 @@ interface DemeterFarmingRepository {
     ): BigDecimal?
 }
 
+private interface FarmAssets {
+    val base: String
+    val pool: String
+    val reward: String
+}
+
 private class DemeterStorage(
-    val base: String,
-    val pool: String,
-    val reward: String,
-    val farm: Boolean,
+    override val base: String,
+    override val pool: String,
+    override val reward: String,
     val amount: BigInteger,
     val rewardAmount: BigInteger,
-)
+) : FarmAssets
 
 private class DemeterBasicStorage(
-    val base: String,
-    val pool: String,
-    val reward: String,
+    override val base: String,
+    override val pool: String,
+    override val reward: String,
     val multiplier: BigInteger,
     val isCore: Boolean,
     val isFarm: Boolean,
@@ -144,7 +154,7 @@ private class DemeterBasicStorage(
     val totalTokensInPool: BigInteger,
     val rewards: BigInteger,
     val rewardsToBeDistributed: BigInteger,
-)
+) : FarmAssets
 
 private class DemeterRewardTokenStorage(
     val token: String,
@@ -170,10 +180,21 @@ internal class DemeterFarmingRepositoryImpl(
 
     companion object {
         private const val BLOCKS_PER_YEAR = 5256000
+        // Leave space for the currency parameter on older SQLite versions.
+        private const val TOKEN_BATCH_SIZE = 900
     }
 
-    private val cachedFarmedPools = ConcurrentHashMap<String, List<DemeterFarmingPool>>()
-    private val cachedFarmedBasicPools = ConcurrentHashMap<String, List<DemeterFarmingBasicPool>>()
+    // A farm update removes the entry itself. A read started before that update
+    // can finish, but can only write to its own, now detached, entry.
+    private class FarmList<T> {
+        @Volatile var value: List<T>? = null
+            private set
+
+        @Synchronized fun save(rows: List<T>): List<T> = value ?: rows.also { value = it }
+    }
+
+    private val cachedFarmedPools = ConcurrentHashMap<String, FarmList<DemeterFarmingPool>>()
+    private val cachedFarmedBasicPools = ConcurrentHashMap<String, FarmList<DemeterFarmingBasicPool>>()
 
     override fun subscribeFarms(address: String): Flow<String> = flow {
         val storage =
@@ -341,65 +362,110 @@ internal class DemeterFarmingRepositoryImpl(
     override suspend fun getFarmedPools(
         soraAccountAddress: String,
     ): List<DemeterFarmingPool>? {
-        val selectedCurrency = soraConfigManager.getSelectedCurrency()
-        val cacheKey = "${selectedCurrency.code}:$soraAccountAddress"
-        cachedFarmedPools[cacheKey]?.let { return it }
-        val baseFarms = getFarmedBasicPools()
-        val calculated = getDemeter(soraAccountAddress)
-            ?.filter { it.farm && it.amount.isZero().not() }
-            ?.mapNotNull {
-                // The stake is the account's own. It is listed whether or not its farm still is, or
-                // nothing would say why these pool tokens cannot leave the pool.
-                val farm = baseFarms.firstOrNull { base ->
-                    base.tokenBase.id == it.base &&
-                        base.tokenTarget.id == it.pool &&
-                        base.tokenReward.id == it.reward
-                }
-                try {
-                    val baseTokenMapped = assetLocalToAssetMapper.map(
-                        tokenLocal = db.assetDao().getToken(it.base, selectedCurrency.code)
-                    )
-                    val poolTokenMapped = assetLocalToAssetMapper.map(
-                        tokenLocal = db.assetDao().getToken(it.pool, selectedCurrency.code)
-                    )
-                    val rewardTokenMapped = assetLocalToAssetMapper.map(
-                        tokenLocal = db.assetDao().getToken(it.reward, selectedCurrency.code)
-                    )
-                    DemeterFarmingPool(
-                        tokenBase = baseTokenMapped,
-                        tokenTarget = poolTokenMapped,
-                        tokenReward = rewardTokenMapped,
-                        apr = farm?.apr ?: 0.0,
-                        amount = mapBalance(it.amount, baseTokenMapped.precision),
-                        amountReward = mapBalance(it.rewardAmount, rewardTokenMapped.precision),
-                    )
-                } catch (error: kotlinx.coroutines.CancellationException) {
-                    throw error
-                } catch (_: Exception) {
-                    // A token this wallet has never heard of has no units to show the stake in.
-                    null
-                }
-            } ?: return null
-        return cachedFarmedPools.getOrPut(cacheKey) { calculated }
+        val currency = soraConfigManager.getSelectedCurrency()
+        val cache = cachedFarmedPools.getOrPut("${currency.code}:$soraAccountAddress") { FarmList() }
+        cache.value?.let { return it }
+
+        // A missing answer is different from an account that has no positions.
+        // Neither needs the two bulk reads for the list of available farms.
+        val positions = getDemeter(soraAccountAddress) ?: return null
+        currentCoroutineContext().ensureActive()
+        if (positions.isEmpty()) return cache.save(emptyList())
+
+        // An ended farm or unlisted reward does not erase the wallet's stake.
+        val (eligible, known) = listedFarms(positions, requireListedReward = false)
+        if (eligible.isEmpty()) {
+            currentCoroutineContext().ensureActive()
+            return if (known) cache.save(emptyList()) else emptyList()
+        }
+        val tokens = farmTokens(eligible, currency)
+        val catalog = farmCatalog(currency)
+        val farms = catalog.pools.associateBy {
+            Triple(it.tokenBase.id, it.tokenTarget.id, it.tokenReward.id)
+        }
+        val calculated = eligible.mapNotNull { position ->
+            val base = tokens[position.base] ?: return@mapNotNull null
+            val pool = tokens[position.pool] ?: return@mapNotNull null
+            val reward = tokens[position.reward] ?: return@mapNotNull null
+            DemeterFarmingPool(
+                tokenBase = base,
+                tokenTarget = pool,
+                tokenReward = reward,
+                apr = farms[Triple(position.base, position.pool, position.reward)]?.apr ?: 0.0,
+                amount = mapBalance(position.amount, base.precision),
+                amountReward = mapBalance(position.rewardAmount, reward.precision),
+            )
+        }
+        // The local token catalog can still be syncing. Show the known stakes and
+        // retry on the next read instead of saving an incomplete wallet.
+        currentCoroutineContext().ensureActive()
+        return if (known && catalog.complete && calculated.size == eligible.size) cache.save(calculated) else calculated
     }
 
-    override suspend fun getFarmedBasicPools(): List<DemeterFarmingBasicPool> {
-        val selectedCurrency = soraConfigManager.getSelectedCurrency()
-        if (!cachedFarmedBasicPools.containsKey(selectedCurrency.code)) {
-            val rewardTokens = getRewardTokens()
-            cachedFarmedBasicPools[selectedCurrency.code] = getAllFarms()
+    private data class FarmRows<T>(val pools: List<T>, val complete: Boolean)
+
+    private suspend fun <T : FarmAssets> listedFarms(farms: List<T>, requireListedReward: Boolean): FarmRows<T> {
+        val listed = mutableMapOf<String, Boolean>()
+        var known = true
+        suspend fun isListed(id: String) = listed.getOrPut(id) {
+            val accepted = assetsRepository.isWhitelistedToken(id)
+            // Only an empty name confirms a rejection. The row can be missing
+            // or can have become listed between the two reads.
+            if (!accepted && db.assetDao().getWhitelistOfToken(id) != "") known = false
+            accepted
+        }
+        val eligible = farms.filter {
+            isListed(it.base) && isListed(it.pool) && (!requireListedReward || isListed(it.reward))
+        }
+        return FarmRows(eligible, known)
+    }
+
+    private suspend fun farmTokens(positions: List<FarmAssets>, currency: SoraCurrency): Map<String, Token> {
+        val ids = buildSet {
+            for (position in positions) {
+                add(position.base)
+                add(position.pool)
+                add(position.reward)
+            }
+        }
+        val dao = db.assetDao()
+        val tokens = HashMap<String, Token>(ids.size)
+        for (batch in ids.chunked(TOKEN_BATCH_SIZE)) {
+            for (row in dao.getTokensByList(batch, currency.code)) {
+                val id = row.token.id
+                check(id in ids && id !in tokens) { "Unexpected farm token metadata" }
+                val token = try {
+                    assetLocalToAssetMapper.map(row)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // A bad local token must not hide unrelated stakes.
+                    continue
+                }
+                // The mapper reads the current symbol. Keep the one belonging to this query.
+                tokens[id] = if (token.fiatSymbol == currency.sign) token else token.copy(fiatSymbol = currency.sign)
+            }
+        }
+        return tokens
+    }
+
+    override suspend fun getFarmedBasicPools(): List<DemeterFarmingBasicPool> =
+        farmCatalog(soraConfigManager.getSelectedCurrency()).pools
+
+    private suspend fun farmCatalog(currency: SoraCurrency): FarmRows<DemeterFarmingBasicPool> {
+        val cache = cachedFarmedBasicPools.getOrPut(currency.code) { FarmList() }
+        cache.value?.let { return FarmRows(it, complete = true) }
+        val rewardTokens = getRewardTokens().associateBy { it.token }
+        val (eligible, known) = listedFarms(getAllFarms(), requireListedReward = true)
+        val tokens = farmTokens(eligible, currency)
+        val calculated =
+            eligible
                 .mapNotNull { basic ->
                     runCatching {
-                        val baseTokenMapped = assetLocalToAssetMapper.map(
-                            tokenLocal = db.assetDao().getToken(basic.base, selectedCurrency.code)
-                        )
-                        val poolTokenMapped = assetLocalToAssetMapper.map(
-                            tokenLocal = db.assetDao().getToken(basic.pool, selectedCurrency.code)
-                        )
-                        val rewardTokenMapped = assetLocalToAssetMapper.map(
-                            tokenLocal = db.assetDao().getToken(basic.reward, selectedCurrency.code)
-                        )
-                        val rewardToken = rewardTokens.find { it.token == basic.reward }
+                        val baseTokenMapped = tokens[basic.base] ?: return@mapNotNull null
+                        val poolTokenMapped = tokens[basic.pool] ?: return@mapNotNull null
+                        val rewardTokenMapped = tokens[basic.reward] ?: return@mapNotNull null
+                        val rewardToken = rewardTokens[basic.reward]
                         val emission = getEmission(basic, rewardToken, rewardTokenMapped.precision)
                         val total = mapBalance(basic.totalTokensInPool, baseTokenMapped.precision)
                         val poolTokenPrice = BigDecimal(poolTokenMapped.fiatPrice ?: 0.0)
@@ -430,13 +496,15 @@ internal class DemeterFarmingRepositoryImpl(
                             isRemoved = basic.isRemoved,
                         )
                     }.getOrElse { error ->
-                        if (error is kotlinx.coroutines.CancellationException) throw error
+                        if (error is CancellationException) throw error
                         null
                     }
                 }
-        }
-
-        return cachedFarmedBasicPools[selectedCurrency.code] ?: emptyList()
+        currentCoroutineContext().ensureActive()
+        // An absent row can also make the whitelist check fail. Do not remember
+        // that as a permanently ended farm or a zero APR on the account.
+        val complete = known && calculated.size == eligible.size
+        return FarmRows(if (complete) cache.save(calculated) else calculated, complete)
     }
 
     private fun getEmission(
@@ -491,12 +559,7 @@ internal class DemeterFarmingRepositoryImpl(
                         }.getOrNull()
                     }
             }
-        }.flatten().filter {
-            it.isFarm &&
-                assetsRepository.isWhitelistedToken(it.base) &&
-                assetsRepository.isWhitelistedToken(it.pool) &&
-                assetsRepository.isWhitelistedToken(it.reward)
-        }
+        }.flatten().filter { it.isFarm }
         // A farm can end and be opened again. The open one is the farm then.
         return farms.sortedBy { it.isRemoved }.distinctBy { Triple(it.base, it.pool, it.reward) }
     }
@@ -521,16 +584,13 @@ internal class DemeterFarmingRepositoryImpl(
                     val isFarm = instance.get<Boolean>("isFarm")
                     val pooled = instance.get<BigInteger>("pooledTokens")
                     val rewards = instance.get<BigInteger>("rewards")
-                    if (isFarm != null && baseToken != null && poolToken != null &&
-                        rewardToken != null && pooled != null && rewards != null &&
-                        assetsRepository.isWhitelistedToken(baseToken) &&
-                        assetsRepository.isWhitelistedToken(poolToken)
+                    if (isFarm == true && baseToken != null && poolToken != null &&
+                        rewardToken != null && pooled != null && !pooled.isZero() && rewards != null
                     ) {
                         DemeterStorage(
                             base = baseToken,
                             pool = poolToken,
                             reward = rewardToken,
-                            farm = isFarm,
                             amount = pooled,
                             rewardAmount = rewards,
                         )

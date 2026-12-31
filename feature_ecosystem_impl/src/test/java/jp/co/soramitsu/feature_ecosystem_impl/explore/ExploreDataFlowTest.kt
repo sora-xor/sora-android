@@ -177,7 +177,21 @@ class ExploreDataFlowTest {
         tokens.value = listOf(token("val")); runCurrent()
         assertEquals(listOf("1" to "val"), vm.page.value.tokens.map { it.first to it.second.tokenId })
     }
-    @Test fun `one shot token discovery uses the same descending missing last order`() = runTest {
+    @Test fun `only full catalog reads sort all rows and invalid quotes cannot replace a usable answer`() = runTest {
+        listed(token("xor"), token("val"), token("eth"))
+        coEvery { explorer.getTokensLiquidity(any()) } returnsMany listOf(
+            listOf("val" to 2000.0, "xor" to 1000.0),
+            listOf("val" to Double.NaN, "xor" to -1.0, "eth" to Double.POSITIVE_INFINITY),
+        )
+        val interactor = EcoSystemTokensInteractorImpl(assets, explorer)
+        val streamed = interactor.subscribeTokens().first()
+        assertEquals(listOf("xor", "val", "eth"), streamed.tokens.map { it.token.id })
+        assertEquals(listOf("val", "xor"), exploreHighlights(streamed, emptyList()).tokens.map { it.token.id })
+        val ranked = interactor.getTokensWithTvl()
+        assertEquals(listOf("val", "xor", "eth"), ranked.tokens.map { it.token.id })
+        assertEquals(listOf(2000.0, 1000.0, null), ranked.tokens.map { it.liquidityFiat })
+    }
+    @Test fun `one shot token discovery uses descending missing last order`() = runTest {
         val tokens = listOf(token("xor"), token("val"), token("eth"))
         coEvery { assets.tokensList() } returns tokens
         coEvery { explorer.getTokensLiquidity(any()) } returns listOf("val" to 200.0, "xor" to 100.0)

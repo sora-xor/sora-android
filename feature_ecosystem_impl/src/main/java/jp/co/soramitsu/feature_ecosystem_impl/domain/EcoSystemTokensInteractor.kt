@@ -31,7 +31,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withTimeoutOrNull
 
 interface EcoSystemTokensInteractor {
-    /** The listed tokens. The first value waits for the liquidity, though not longer than [LIQUIDITY_WAIT_MILLIS]. */
+    /** Listed tokens in catalog order. Wait for liquidity for at most [LIQUIDITY_WAIT_MILLIS]. */
     fun subscribeTokens(): Flow<EcoSystemTokens>
 
     suspend fun getTokensWithTvl(): EcoSystemTokens
@@ -51,11 +51,14 @@ internal class EcoSystemTokensInteractorImpl(
     private var answered: Map<String, Double>? = null
 
     override fun subscribeTokens(): Flow<EcoSystemTokens> =
-        assetsRepository.subscribeTokensList().combine(liquidity, ::withLiquidity)
+        assetsRepository.subscribeTokensList().combine(liquidity) { tokens, prices ->
+            // Highlights pick only eight rows. Only a full catalog request needs every rank.
+            withLiquidity(tokens, prices, rankAll = false)
+        }
 
     override suspend fun getTokensWithTvl(): EcoSystemTokens {
         val tokens = assetsRepository.tokensList()
-        return withLiquidity(tokens, readLiquidity(tokens))
+        return withLiquidity(tokens, readLiquidity(tokens), rankAll = true)
     }
 
     private val liquidity: Flow<Map<String, Double>> = channelFlow {
@@ -70,13 +73,17 @@ internal class EcoSystemTokensInteractorImpl(
     }.distinctUntilChanged()
 
     private suspend fun readLiquidity(tokens: List<Token>): Map<String, Double> {
-        val read = blockExplorerManager.getTokensLiquidity(tokens.map { it.id }).toMap()
+        val quotes = blockExplorerManager.getTokensLiquidity(tokens.map { it.id })
+        val read = buildMap {
+            for ((id, value) in quotes) if (value.isFinite() && value >= 0.0) put(id, value)
+        }
         if (read.isNotEmpty() || answered == null) answered = read
         return answered.orEmpty()
     }
 
-    private fun withLiquidity(tokens: List<Token>, liquidity: Map<String, Double>) = EcoSystemTokens(
-        tokens = tokens.map { EcoSystemToken(it, liquidity[it.id]) }
-            .sortedWith { o1, o2 -> compareNullDesc(o1.liquidityFiat, o2.liquidityFiat) },
-    )
+    private fun withLiquidity(tokens: List<Token>, liquidity: Map<String, Double>, rankAll: Boolean): EcoSystemTokens {
+        val rows = tokens.mapTo(ArrayList(tokens.size)) { EcoSystemToken(it, liquidity[it.id]) }
+        if (rankAll) rows.sortWith { a, b -> compareNullDesc(a.liquidityFiat, b.liquidityFiat) }
+        return EcoSystemTokens(rows)
+    }
 }

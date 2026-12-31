@@ -29,8 +29,9 @@ import jp.co.soramitsu.common_wallet.domain.model.BasicPoolData
 import jp.co.soramitsu.common_wallet.presentation.compose.BasicFarmListItemState
 import jp.co.soramitsu.common_wallet.presentation.compose.BasicPoolListItemState
 import jp.co.soramitsu.common_wallet.presentation.compose.states.AssetItemCardState
-import jp.co.soramitsu.common_wallet.presentation.compose.states.mapTokensToCardState
+import jp.co.soramitsu.common_wallet.presentation.compose.states.mapTokenToCardState
 import jp.co.soramitsu.demeter.domain.DemeterFarmingBasicPool
+import jp.co.soramitsu.feature_blockexplorer_api.presentation.stats.NO_FIGURE
 
 /**
  * The rows of the Explore page and its search. Without prices a row has no rank number and nothing
@@ -40,9 +41,8 @@ class EcoSystemMapper @Inject constructor(
     private val numbersFormatter: NumbersFormatter,
 ) {
     fun mapToken(item: EcoSystemToken, rank: Int, pricesKnown: Boolean): Pair<String, AssetItemCardState> {
-        val token = if (pricesKnown) item.token else item.token.copy(fiatPrice = null, fiatPriceChange = null)
-        val row = mapTokensToCardState(listOf(token to item.liquidityFiat?.toBigDecimal()), numbersFormatter).single()
-        return number(rank, pricesKnown) to if (pricesKnown) row else row.copy(assetAmount = token.symbol)
+        val liquidity = if (pricesKnown) item.liquidityFiat?.toBigDecimal() else null
+        return number(rank, pricesKnown) to mapTokenToCardState(item.token, liquidity, numbersFormatter, pricesKnown)
     }
 
     fun mapPool(pool: BasicPoolData, rank: Int, pricesKnown: Boolean) = BasicPoolListItemState(
@@ -50,11 +50,11 @@ class EcoSystemMapper @Inject constructor(
         number = number(rank, pricesKnown),
         token1Icon = pool.baseToken.iconUri(),
         token2Icon = pool.targetToken.iconUri(),
-        text1 = "%s-%s".format(pool.baseToken.symbol, pool.targetToken.symbol),
+        text1 = "${pool.baseToken.symbol}-${pool.targetToken.symbol}",
         text2 = if (pricesKnown) {
             pool.baseToken.printFiat(pool.tvl?.formatFiatSuffix()).orEmpty()
         } else {
-            "%s %s".format(pool.baseReserves.formatFiatSuffix(), pool.baseToken.symbol)
+            "${pool.baseReserves.formatFiatSuffix()} ${pool.baseToken.symbol}"
         },
         text3 = pool.sbapy?.let(::percent).orEmpty(),
     )
@@ -66,12 +66,13 @@ class EcoSystemMapper @Inject constructor(
         token2Icon = farm.tokenTarget.iconUri(),
         rewardTokenIcon = farm.tokenReward.iconUri(),
         rewardTokenSymbol = farm.tokenReward.symbol,
-        text1 = "%s-%s".format(farm.tokenBase.symbol, farm.tokenTarget.symbol),
+        text1 = "${farm.tokenBase.symbol}-${farm.tokenTarget.symbol}",
         text2 = if (pricesKnown) farm.tokenBase.printFiat(farm.tvl.formatFiatSuffix()).orEmpty() else "",
         text3 = percent(farm.apr),
     )
 
     private fun number(rank: Int, pricesKnown: Boolean) = if (pricesKnown) rank.toString() else ""
 
-    private fun percent(value: Double) = "%s%%".format(numbersFormatter.format(value, 2))
+    private fun percent(value: Double) =
+        if (value.isFinite()) "${numbersFormatter.format(value, 2)}%" else NO_FIGURE
 }

@@ -52,7 +52,7 @@ fun exploreHighlights(
         val minimum = BigDecimal(EXPLORE_MIN_LIQUIDITY)
         ExploreHighlights(
             tokens = tokens.tokens.largest(EXPLORE_MAX_TOKENS, { it.token.id }) { item ->
-                item.liquidityFiat?.takeIf(Double::isFinite)?.toBigDecimal()?.takeIf { it >= minimum }
+                item.liquidityFiat?.takeIf { it >= EXPLORE_MIN_LIQUIDITY }
             },
             pools = pools.largest(EXPLORE_MAX_POOLS, { it.key }) { pool -> pool.tvl?.takeIf { it >= minimum } },
             pricesKnown = true,
@@ -63,7 +63,7 @@ fun exploreHighlights(
         val held = tokenDepths(depths)
         ExploreHighlights(
             tokens = tokens.tokens.largest(EXPLORE_MAX_TOKENS, { it.token.id }) { held[it.token.id] },
-            pools = depths.keys.toList().largest(EXPLORE_MAX_POOLS, { it.key }, depths::get),
+            pools = depths.keys.largest(EXPLORE_MAX_POOLS, { it.key }, depths::get),
             pricesKnown = false,
             poolsPending = poolsPending,
         )
@@ -121,9 +121,10 @@ private fun xorPerBase(
 internal fun tokenDepths(pools: Map<BasicPoolData, BigDecimal>): Map<String, BigDecimal> = buildMap {
     pools.forEach { (pool, depth) ->
         val half = depth.divide(TWO, PRECISION)
-        listOf(pool.baseToken.id, pool.targetToken.id).forEach { id ->
-            put(id, this[id]?.add(half) ?: half)
-        }
+        val base = pool.baseToken.id
+        val target = pool.targetToken.id
+        put(base, this[base]?.add(half) ?: half)
+        put(target, this[target]?.add(half) ?: half)
     }
 }
 
@@ -132,9 +133,25 @@ private val PRECISION = MathContext.DECIMAL128
 
 private val BasicPoolData.key: String get() = "${baseToken.id}/${targetToken.id}"
 
-/** The [count] largest by [size], one without a size left out; equal ones keep the order of their ids. */
-private fun <T> List<T>.largest(count: Int, id: (T) -> String, size: (T) -> BigDecimal?): List<T> =
-    mapNotNull { item -> size(item)?.let { item to it } }
-        .sortedWith(compareByDescending<Pair<T, BigDecimal>> { it.second }.thenBy { id(it.first) })
-        .take(count)
-        .map { it.first }
+private class Ranked<T, V>(val item: T, val size: V, val id: String)
+
+/** Keep only the page's eight or twelve rows. Equal values follow id order, then input order. */
+private inline fun <T, V : Comparable<V>> Iterable<T>.largest(count: Int, id: (T) -> String, size: (T) -> V?): List<T> {
+    val top = ArrayList<Ranked<T, V>>(count)
+    for (item in this) {
+        val value = size(item) ?: continue
+        if (top.size == count && value < top.last().size) continue
+        val key = id(item)
+        var index = top.size
+        while (index > 0) {
+            val previous = top[index - 1]
+            val comparison = value.compareTo(previous.size)
+            if (comparison < 0 || (comparison == 0 && key >= previous.id)) break
+            index--
+        }
+        if (index == count) continue
+        if (top.size == count) top.removeAt(count - 1)
+        top.add(index, Ranked(item, value, key))
+    }
+    return top.map { it.item }
+}

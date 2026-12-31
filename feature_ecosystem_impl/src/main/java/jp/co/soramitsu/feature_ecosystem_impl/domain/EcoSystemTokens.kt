@@ -30,5 +30,7 @@ class EcoSystemTokens(
 
 class EcoSystemToken(
     val token: Token,
-    val liquidityFiat: Double?,
-)
+    liquidityFiat: Double?,
+) {
+    val liquidityFiat = liquidityFiat?.takeIf { it.isFinite() && it >= 0.0 }
+}

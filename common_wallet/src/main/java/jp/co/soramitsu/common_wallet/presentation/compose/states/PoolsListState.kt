@@ -47,50 +47,32 @@ fun mapPoolsData(
     numbersFormatter: NumbersFormatter,
     rewardTokenIconsList: List<List<String>> = emptyList()
 ): Pair<PoolsListState, Double?> {
-    val formatted = poolsData.map { it.printFiat() }
-    // Pools of which none has a price have no value to sum: no value, never a zero. (No pools at all sum to zero.)
-    val sum = if (formatted.isNotEmpty() && formatted.all { it == null }) null else formatted.sumOf { it?.first ?: 0.0 }
-    val state = PoolsListState(
-        poolsData.mapIndexed { i, poolData ->
-            val rewardIcons = if (rewardTokenIconsList.isEmpty()) {
-                emptyList()
-            } else {
-                rewardTokenIconsList[i]
-            }
-
-            PoolsListItemState(
-                poolToken1Symbol = poolData.basic.baseToken.symbol,
-                poolToken2Symbol = poolData.basic.targetToken.symbol,
-                poolAmounts = String.format(
-                    "%s - %s",
-                    poolData.basic.baseToken.printBalance(
-                        poolData.user.basePooled,
-                        numbersFormatter,
-                        AssetHolder.ROUNDING
-                    ),
-                    poolData.basic.targetToken.printBalance(
-                        poolData.user.targetPooled,
-                        numbersFormatter,
-                        AssetHolder.ROUNDING
-                    )
-                ),
-                token1Icon = poolData.basic.baseToken.iconUri(),
-                token2Icon = poolData.basic.targetToken.iconUri(),
-                // A pool worth under a cent reads "<$0.01", never "$0"; one without a price shows no value.
-                fiat = formatted[i]?.first
-                    ?.let { AmountFormat.fiatAtLeastCent(it, poolData.basic.baseToken.fiatSymbol.orEmpty(), numbersFormatter) }
-                    .orEmpty(),
-                fiatChange = "",
-//                fiatChange = formatted[i]?.second?.let {
-//                    formatFiatChange(
-//                        it.isNanZero(),
-//                        numbersFormatter
-//                    )
-//                }.orEmpty(),
-                tokenIds = poolData.basic.baseToken.id to poolData.basic.targetToken.id,
-                rewardTokenIconsList = rewardIcons
-            )
+    // Icons are matched by position. A partial list could attach a reward to the wrong pool.
+    val icons = rewardTokenIconsList.takeIf { it.size == poolsData.size }
+    var sum = 0.0
+    // An empty list totals zero. A nonempty list without any prices has no known total.
+    var hasValue = poolsData.isEmpty()
+    val rows = poolsData.mapIndexed { index, pool ->
+        val base = pool.basic.baseToken
+        val target = pool.basic.targetToken
+        val value = pool.currentFiat()
+        if (value != null) {
+            sum += value
+            hasValue = true
         }
-    )
-    return state to sum
+        val baseAmount = base.printBalance(pool.user.basePooled, numbersFormatter, AssetHolder.ROUNDING)
+        val targetAmount = target.printBalance(pool.user.targetPooled, numbersFormatter, AssetHolder.ROUNDING)
+        PoolsListItemState(
+            poolToken1Symbol = base.symbol,
+            poolToken2Symbol = target.symbol,
+            poolAmounts = "$baseAmount - $targetAmount",
+            token1Icon = base.iconUri(),
+            token2Icon = target.iconUri(),
+            fiat = value?.let { AmountFormat.fiatAtLeastCent(it, base.fiatSymbol.orEmpty(), numbersFormatter) }.orEmpty(),
+            fiatChange = "",
+            tokenIds = base.id to target.id,
+            rewardTokenIconsList = icons?.get(index).orEmpty(),
+        )
+    }
+    return PoolsListState(rows) to sum.takeIf { hasValue && it.isFinite() }
 }

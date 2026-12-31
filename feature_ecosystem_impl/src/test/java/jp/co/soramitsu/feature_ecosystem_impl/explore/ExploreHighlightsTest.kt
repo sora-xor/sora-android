@@ -10,8 +10,11 @@ import jp.co.soramitsu.feature_ecosystem_impl.domain.exploreHighlights
 import jp.co.soramitsu.feature_ecosystem_impl.domain.poolDepths
 import jp.co.soramitsu.feature_ecosystem_impl.domain.tokenDepths
 import jp.co.soramitsu.sora.substrate.runtime.SubstrateOptionsProvider
+import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -34,6 +37,66 @@ class ExploreHighlightsTest {
         assertTrue("expected $expected, was $actual", actual != null && BigDecimal(expected).compareTo(actual) == 0)
 
     // With prices
+
+    @Test fun `bounded rankings match stable full sorts including cutoff ties and exact reserves`() {
+        val rng = Random(509)
+        repeat(30) {
+            val entries = List(100) { index ->
+                val id = "token-${rng.nextInt(24)}"
+                val dollars = listOf(null, 0.0, 999.99, 1000.0, 2000.0, 2000.0000000000002, 4500.0).random(rng)
+                EcoSystemToken(token(id).copy(name = "row-$index"), dollars)
+            }
+            val pools = entries.mapIndexed { index, item ->
+                val reserve = listOf("499.99", "500", "500.01", "500.010000000000000001", "1000").random(rng)
+                pool(xor, item.token.id, reserve, "1", 1.0).copy(reserveAccount = "row-$index")
+            }
+            val page = exploreHighlights(EcoSystemTokens(entries), pools)
+            val tokensByLiquidity = entries.filter { (it.liquidityFiat ?: 0.0) >= 1000.0 }
+                .sortedWith(compareByDescending<EcoSystemToken> { it.liquidityFiat }.thenBy { it.token.id })
+            val poolsByLiquidity = pools.filter { it.tvl!! >= BigDecimal(1000) }
+                .sortedWith(compareByDescending<BasicPoolData> { it.tvl }.thenBy { it.targetToken.id })
+            assertEquals(tokensByLiquidity.take(8), page.tokens)
+            assertEquals(poolsByLiquidity.take(12), page.pools)
+
+            val unpriced = EcoSystemTokens(entries.map { EcoSystemToken(it.token, null) })
+            val fallback = exploreHighlights(unpriced, pools)
+            val depths = poolDepths(pools)
+            val held = tokenDepths(depths)
+            val tokensByDepth = unpriced.tokens.sortedWith(compareByDescending<EcoSystemToken> { held[it.token.id] }.thenBy { it.token.id })
+            val poolsByDepth = depths.keys.sortedWith(compareByDescending<BasicPoolData> { depths[it] }.thenBy { it.targetToken.id })
+            assertEquals(tokensByDepth.take(8), fallback.tokens)
+            assertEquals(poolsByDepth.take(12), fallback.pools)
+        }
+    }
+
+    @Test fun `invalid liquidity alone uses the reserve fallback while a real zero is a quote`() {
+        val tokens = priced("a" to Double.NaN, "b" to Double.POSITIVE_INFINITY, "c" to -1.0)
+        val page = exploreHighlights(tokens, listOf(pool(xor, "a", "3", "1", 100.0)))
+        assertFalse(page.pricesKnown)
+        assertTrue(tokens.tokens.all { it.liquidityFiat == null })
+        assertEquals(listOf("a"), page.tokens.map { it.token.id })
+        assertEquals(listOf(xor to "a"), ids(page.pools))
+        assertTrue(priced("a" to 0.0).pricesKnown)
+    }
+
+    @Test fun `pool valuations are reused within a snapshot and recalculated on copy`() {
+        val pool = pool(xor, "a", "15.000000000000000001", "7", 2.0)
+        assertAmount("60.000000000000000004", pool.tvl)
+        assertSame(pool.tvl, pool.tvl)
+        assertAmount("4", pool.copy(baseReserves = BigDecimal.ONE).tvl)
+        assertAmount("30.000000000000000002", pool.copy(baseToken = token(xor, 1.0)).tvl)
+        assertNull(pool.copy(baseToken = token(xor)).tvl)
+        val large = pool.copy(baseToken = token(xor, Double.MAX_VALUE), baseReserves = BigDecimal("0.5"))
+        assertAmount(Double.MAX_VALUE.toString(), large.tvl)
+    }
+
+    @Test fun `bad pool quotes cannot remove good pools from the priced ranking`() {
+        val invalid = listOf(Double.NaN, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY, -1.0)
+            .map { pool(xor, "bad", "5000", "1", it) }
+        assertTrue(invalid.all { it.tvl == null })
+        val valid = pool(xor, "ok", "500", "1", 1.0)
+        assertEquals(listOf(valid), exploreHighlights(priced("ok" to 1000.0), invalid + valid).pools)
+    }
 
     @Test fun `priced tokens need a thousand dollars and come largest first`() {
         val result = exploreHighlights(

@@ -65,6 +65,7 @@ class DemeterStorageContractTest {
     private val other = otherBytes.toAddress(69.toShort())
     private var currency = SoraCurrency("USD", "US Dollar", "$")
     private val rows = mutableMapOf<String, TokenLocal>()
+    private val metadataReads = mutableListOf<List<String>>()
     private var basics = emptyMap<String, String?>()
     private var rewards = emptyMap<String, String?>()
     private var userHex: String? = null
@@ -88,6 +89,9 @@ class DemeterStorageContractTest {
         rewards = mapOf(key(Storage.TOKEN_INFOS, reward.mapCodeToken()) to encode(Storage.TOKEN_INFOS, rewardInfo()))
     }
     private fun equalDecimal(expected: String, actual: BigDecimal) = assertEquals(expected, 0, BigDecimal(expected).compareTo(actual))
+    private fun tokenRow(id: String) = TokenWithFiatLocal(
+        rows.getValue(id), FiatTokenPriceLocal(id, currency.code, if (id == reward) 3.0 else 2.0, 1, 2.0, 1, 2.0, 1)
+    )
     @Before fun setup() {
         rows[base] = TokenLocal(base, "XOR", "XOR", 18, true, "SORA", false)
         rows[target] = TokenLocal(target, "VAL", "VAL", 6, true, "SORA", false)
@@ -98,8 +102,17 @@ class DemeterStorageContractTest {
         coEvery { config.getSelectedCurrency() } answers { currency }
         every { whitelist.getTokenIconUri(any()) } answers { "icon:${firstArg<String>()}" }
         coEvery { dao.getTokenLocal(any()) } answers { rows.getValue(firstArg()) }
+        coEvery { dao.getWhitelistOfToken(any()) } answers { rows[firstArg<String>()]?.whitelistName }
         coEvery { dao.getToken(any(), any()) } answers {
-            val id = firstArg<String>(); TokenWithFiatLocal(rows.getValue(id), FiatTokenPriceLocal(id, currency.code, if (id == reward) 3.0 else 2.0, 1, 2.0, 1, 2.0, 1))
+            val id = firstArg<String>()
+            metadataReads += listOf(id)
+            tokenRow(id)
+        }
+        coEvery { dao.getTokensByList(any(), any()) } answers {
+            val ids = firstArg<List<String>>()
+            metadataReads += ids
+            // Room does not promise that its IN query returns rows in request order.
+            ids.asReversed().filter { it in rows }.map(::tokenRow)
         }
         coEvery { assets.isWhitelistedToken(any()) } returns true
         coEvery { calls.getBulk(key(Storage.POOLS)) } answers { basics }
@@ -123,6 +136,137 @@ class DemeterStorageContractTest {
     @Test fun `empty decoded positions are a valid empty wallet`() = runTest {
         seedFarm(); userHex = encode(Storage.USER_INFOS, emptyList<Any>())
         assertEquals(emptyList<Any>(), subject.getFarmedPools(owner))
+        coVerify(exactly = 0) { calls.getBulk(any()) }
+    }
+    @Test fun `a missing wallet read stays unknown without loading either catalog`() = runTest {
+        seedFarm()
+        assertNull(subject.getFarmedPools(owner))
+        coVerify(exactly = 0) { calls.getBulk(any()) }
+        userHex = encode(Storage.USER_INFOS, listOf(position()))
+        equalDecimal("2", subject.getFarmedPools(owner)!!.single().amount)
+    }
+    @Test fun `zero and non farm positions need no farm catalog or token lookups`() = runTest {
+        seedFarm()
+        userHex = encode(Storage.USER_INFOS, listOf(position("0"), position(farm = false)))
+        assertTrue(subject.getFarmedPools(owner)!!.isEmpty())
+        coVerify(exactly = 0) { calls.getBulk(any()) }
+        coVerify(exactly = 0) { assets.isWhitelistedToken(any()) }
+        assertTrue(metadataReads.isEmpty())
+    }
+    @Test fun `wallet positions share one token read and keep their reward and APR in source order`() = runTest {
+        seedFarm()
+        val farm = subject.getFarmedBasicPools().single()
+        metadataReads.clear()
+        clearMocks(assets, answers = false)
+        val rewardIds = listOf(reward) + (1..31).map { "0x" + it.toString(16).padStart(64, '0') }
+        rewardIds.drop(1).forEach { rows[it] = rows.getValue(reward).copy(id = it) }
+        userHex = encode(Storage.USER_INFOS, rewardIds.mapIndexed { i, id -> position((i + 1).toString(), rewardId = id) })
+        val stakes = subject.getFarmedPools(owner)!!
+        assertEquals(rewardIds, stakes.map { it.tokenReward.id })
+        assertEquals(farm.apr, stakes.first().apr, 0.0)
+        assertTrue(stakes.drop(1).all { it.apr == 0.0 })
+        equalDecimal("32", stakes.last().amount)
+        assertEquals(1, metadataReads.size)
+        assertEquals(34, metadataReads.single().size)
+        coVerify(exactly = 2) { assets.isWhitelistedToken(any()) }
+    }
+    @Test fun `a missing reward can reappear on the next read without a farm event`() = runTest {
+        seedFarm()
+        userHex = encode(Storage.USER_INFOS, listOf(position("7", rewardId = unknown), position("2")))
+        equalDecimal("2", subject.getFarmedPools(owner)!!.single().amount)
+        rows[unknown] = rows.getValue(reward).copy(id = unknown)
+        val recovered = subject.getFarmedPools(owner)!!
+        assertEquals(listOf(unknown, reward), recovered.map { it.tokenReward.id })
+        equalDecimal("7", recovered.first().amount)
+    }
+    @Test fun `a cancelled or failed metadata read cannot cache an empty wallet`() = runTest {
+        seedFarm()
+        userHex = encode(Storage.USER_INFOS, listOf(position("7")))
+        val failures = listOf(CancellationException("left screen"), IllegalStateException("read failed"))
+        for (failure in failures) {
+            coEvery { dao.getTokensByList(any(), any()) } throws failure
+            val error = runCatching { subject.getFarmedPools(owner) }.exceptionOrNull()
+            assertEquals(failure::class, error?.let { it::class })
+        }
+        coEvery { dao.getTokensByList(any(), "USD") } answers { firstArg<List<String>>().map(::tokenRow) }
+        equalDecimal("7", subject.getFarmedPools(owner)!!.single().amount)
+    }
+    @Test fun `a missing catalog token cannot pin a recovered position to zero APR`() = runTest {
+        seedFarm()
+        userHex = encode(Storage.USER_INFOS, listOf(position()))
+        val localReward = rows.remove(reward)!!
+        coEvery { assets.isWhitelistedToken(reward) } answers { reward in rows }
+        assertTrue(subject.getFarmedBasicPools().isEmpty())
+        assertTrue(subject.getFarmedPools(owner)!!.isEmpty())
+        rows[reward] = localReward
+        assertEquals(19710000.0, subject.getFarmedPools(owner)!!.single().apr, 0.001)
+        assertEquals(reward, subject.getFarmedBasicPools().single().tokenReward.id)
+    }
+    @Test fun `a known unlisted reward neither needs mapping nor prevents caching the listed farms`() = runTest {
+        seedFarm()
+        basics = basics + (key(Storage.POOLS, target.mapCodeToken(), unknown.mapCodeToken()) to
+            encode(Storage.POOLS, listOf(farm())))
+        rows[unknown] = rows.getValue(reward).copy(id = unknown, whitelistName = "")
+        coEvery { assets.isWhitelistedToken(unknown) } returns false
+        repeat(2) { assertEquals(reward, subject.getFarmedBasicPools().single().tokenReward.id) }
+        assertEquals(setOf(base, target, reward), metadataReads.single().toSet())
+        coVerify(exactly = 1) { calls.getBulk(key(Storage.POOLS)) }
+    }
+    @Test fun `a catalog only mapping gap does not cache the temporary APR on the wallet`() = runTest {
+        seedFarm()
+        userHex = encode(Storage.USER_INFOS, listOf(position()))
+        var reads = 0
+        every { whitelist.getTokenIconUri(reward) } answers {
+            if (++reads == 2) throw IllegalStateException("bad catalog icon")
+            "icon:$reward"
+        }
+        assertEquals(0.0, subject.getFarmedPools(owner)!!.single().apr, 0.0)
+        assertEquals(19710000.0, subject.getFarmedPools(owner)!!.single().apr, 0.001)
+    }
+    @Test fun `a bad mapping skips only the affected stake and can recover`() = runTest {
+        seedFarm()
+        rows[unknown] = rows.getValue(reward).copy(id = unknown)
+        userHex = encode(Storage.USER_INFOS, listOf(position("7", rewardId = unknown), position("2")))
+        every { whitelist.getTokenIconUri(unknown) } throws IllegalStateException("invalid icon")
+        equalDecimal("2", subject.getFarmedPools(owner)!!.single().amount)
+        every { whitelist.getTokenIconUri(unknown) } returns "icon:$unknown"
+        assertEquals(listOf(unknown, reward), subject.getFarmedPools(owner)!!.map { it.tokenReward.id })
+    }
+    @Test fun `a currency change during a wallet read cannot mix token symbols or farm catalogs`() = runTest {
+        seedFarm()
+        userHex = encode(Storage.USER_INFOS, listOf(position()))
+        coEvery { calls.getStorageHex(key(Storage.USER_INFOS, ownerBytes)) } coAnswers {
+            currency = SoraCurrency("JPY", "Yen", "¥")
+            userHex
+        }
+        assertEquals("$", subject.getFarmedPools(owner)!!.single().tokenBase.fiatSymbol)
+        coVerify(exactly = 2) { dao.getTokensByList(any(), "USD") }
+        coVerify(exactly = 0) { dao.getTokensByList(any(), "JPY") }
+        assertEquals("¥", subject.getFarmedPools(owner)!!.single().tokenBase.fiatSymbol)
+    }
+    @Test fun `a late farm read cannot refill either cache after a pool event`() = runTest {
+        seedFarm(total = "10")
+        userHex = encode(Storage.USER_INFOS, listOf(position("2")))
+        val release = CompletableDeferred<Unit>()
+        coEvery { calls.getBulk(key(Storage.POOLS)) } coAnswers {
+            val captured = basics
+            release.await()
+            captured
+        }
+        val events = MutableSharedFlow<String>()
+        every { calls.observeBulk(key(Storage.POOLS)) } returns events
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { subject.subscribeFarms(owner).collect() }
+        val old = async { subject.getFarmedPools(owner) }
+        runCurrent()
+        seedFarm(total = "15")
+        userHex = encode(Storage.USER_INFOS, listOf(position("7")))
+        events.emit("updated")
+        advanceTimeBy(300)
+        runCurrent()
+        release.complete(Unit)
+        equalDecimal("2", old.await()!!.single().amount)
+        equalDecimal("7", subject.getFarmedPools(owner)!!.single().amount)
+        equalDecimal("120", subject.getFarmedBasicPools().single().tvl)
     }
     @Test fun `zero pooled amount is not displayed as a farm position`() = runTest {
         seedFarm(); userHex = encode(Storage.USER_INFOS, listOf(position("0")))

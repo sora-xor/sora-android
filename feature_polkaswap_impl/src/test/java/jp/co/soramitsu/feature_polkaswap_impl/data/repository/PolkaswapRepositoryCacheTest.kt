@@ -46,8 +46,10 @@ class PolkaswapRepositoryCacheTest {
         every { db.assetDao() } returns assets
         every { explorer.getTempApy("reserve") } returns 0.12
         coEvery { config.getSelectedCurrency() } returns currency
-        coEvery { assets.getToken("xor", any()) } returns TokenWithFiatLocal(baseLocal, null)
-        coEvery { assets.getToken("usd", any()) } returns TokenWithFiatLocal(targetLocal, null)
+        // A query by ID is free to return rows in a different order from the pool.
+        coEvery { assets.getTokensByList(any(), currency.code) } returns listOf(
+            TokenWithFiatLocal(targetLocal, null), TokenWithFiatLocal(baseLocal, null),
+        )
         coEvery { mapper.map(any<TokenWithFiatLocal>()) } answers { if (firstArg<TokenWithFiatLocal>().token.id == "xor") base else target }
         coEvery { mapper.map(any<TokenFiatLocal>()) } answers { if (firstArg<TokenFiatLocal>().token.id == "xor") base else target }
     }
@@ -60,7 +62,51 @@ class PolkaswapRepositoryCacheTest {
         assertEquals(BigDecimal("100"), result.baseReserves)
         assertEquals(BigDecimal("200"), result.targetReserves)
         assertEquals(0.12, result.sbapy)
-        coVerify { assets.getToken("xor", currency.code); assets.getToken("usd", currency.code) }
+        coVerify(exactly = 1) { assets.getTokensByList(listOf("xor", "usd"), currency.code) }
+    }
+
+    @Test fun `shared tokens are read once across batches and matched to each pair by id`() = runTest {
+        val pairs = List(1_000) { basic.copy(tokenIdTarget = "token-$it") }
+        coEvery { pools.getBasicPools() } returns pairs
+        val queries = mutableListOf<List<String>>()
+        coEvery { assets.getTokensByList(capture(queries), currency.code) } answers {
+            firstArg<List<String>>().asReversed().map { id ->
+                TokenWithFiatLocal(if (id == base.id) baseLocal else targetLocal.copy(id = id), null)
+            }
+        }
+        var mappings = 0
+        coEvery { mapper.map(any<TokenWithFiatLocal>()) } answers {
+            mappings++
+            val id = firstArg<TokenWithFiatLocal>().token.id
+            if (id == base.id) base else target.copy(id = id)
+        }
+        val result = subject.getBasicPools()
+        assertEquals(pairs.map { it.tokenIdTarget }, result.map { it.targetToken.id })
+        assertTrue(result.all { it.baseToken === base })
+        assertEquals(2, queries.size)
+        assertTrue(queries.all { it.size in 1..998 })
+        assertEquals(1_001, queries.flatten().size)
+        assertEquals(1_001, mappings)
+        coVerify(exactly = 0) { assets.getToken(any(), any()) }
+    }
+
+    @Test fun `incomplete duplicate or unrelated metadata cannot be paired with a position`() = runTest {
+        coEvery { pools.getPoolsList("owner") } returns listOf(UserPoolJoinedLocal(user, basic))
+        val xor = TokenWithFiatLocal(baseLocal, null)
+        val unrelated = TokenWithFiatLocal(targetLocal.copy(id = "other"), null)
+        for (rows in listOf(listOf(xor), listOf(xor, xor), listOf(xor, unrelated))) {
+            coEvery { assets.getTokensByList(any(), currency.code) } returns rows
+            val failure = runCatching { subject.getPoolsCacheOfAccount("owner") }.exceptionOrNull()
+            assertTrue(failure is IllegalStateException)
+        }
+    }
+
+    @Test fun `empty pools do not read token metadata or currency`() = runTest {
+        coEvery { pools.getBasicPools() } returns emptyList()
+        coEvery { pools.getPoolsList("owner") } returns emptyList()
+        assertTrue(subject.getBasicPools().isEmpty())
+        assertTrue(subject.getPoolsCacheOfAccount("owner").isEmpty())
+        coVerify(exactly = 0) { config.getSelectedCurrency(); assets.getTokensByList(any(), any()) }
     }
 
     @Test fun `Explore leaves out a pair with a blacklisted token and follows a blacklist that arrives later`() = runTest {
@@ -101,6 +147,19 @@ class PolkaswapRepositoryCacheTest {
         assertEquals(7, dex.dexId); assertEquals("xor", dex.tokenId); assertEquals("XOR", dex.tokenSymbol)
     }
 
+    @Test fun `Explore snapshots hide either blacklisted side while the owner retains access`() = runTest {
+        coEvery { pools.getBasicPools() } returns listOf(basic)
+        coEvery { pools.getPoolsList("owner") } returns listOf(UserPoolJoinedLocal(user, basic))
+        every { whitelist.blacklistIds } returns setOf("usd")
+        assertTrue(subject.getBasicPools().isEmpty())
+        every { whitelist.blacklistIds } returns setOf("xor")
+        assertTrue(subject.getBasicPools().isEmpty())
+        coVerify(exactly = 0) { assets.getTokensByList(any(), any()) }
+        assertEquals(user.poolProvidersBalance, subject.getPoolsCacheOfAccount("owner").single().user.poolProvidersBalance)
+        every { whitelist.blacklistIds } returns emptySet()
+        assertSame(base, subject.getBasicPools().single().baseToken)
+    }
+
     @Test fun `favorites use explicit account identity and disclaimer follows datasource`() = runTest {
         every { datasource.getDisclaimerVisibility() } returns flowOf(true, false)
         subject.poolFavoriteOn("xor" to "usd", wallet)
@@ -123,6 +182,8 @@ class PolkaswapRepositoryCacheTest {
         assertNull(states[1]!!.user)
         assertEquals(BigDecimal("25"), states[2]!!.user!!.poolProvidersBalance)
         assertEquals(2.5, states[2]!!.user!!.poolShare, 0.00001)
+        coVerify(exactly = 2) { assets.getTokensByList(listOf("xor", "usd"), currency.code) }
+        verify(exactly = 2) { explorer.getTempApy("reserve") }
     }
 
     @Test fun `local reserves are absent without a position and use the matching wallet share`() = runTest {
@@ -150,6 +211,33 @@ class PolkaswapRepositoryCacheTest {
         advanceTimeBy(499); runCurrent(); assertTrue(seen.isEmpty())
         advanceTimeBy(1); runCurrent()
         assertEquals(listOf(listOf(cached)), seen)
+    }
+
+    @Test fun `wallet refresh skips superseded lists and rereads metadata for the next update`() = runTest {
+        val updates = MutableSharedFlow<List<UserPoolJoinedLocal>>()
+        every { pools.subscribePoolsList("owner") } returns updates
+        val seen = mutableListOf<Pair<Int, Double?>>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            subject.subscribePools("owner").collect {
+                seen += it.single().user.sort to it.single().basic.targetToken.fiatPrice
+            }
+        }
+        runCurrent()
+        updates.emit(listOf(UserPoolJoinedLocal(user.copy(sortOrder = 1), basic)))
+        advanceTimeBy(250)
+        updates.emit(listOf(UserPoolJoinedLocal(user, basic)))
+        advanceTimeBy(499)
+        runCurrent()
+        coVerify(exactly = 0) { assets.getTokensByList(any(), any()) }
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(listOf(7 to target.fiatPrice), seen)
+        coEvery { mapper.map(TokenWithFiatLocal(targetLocal, null)) } returns target.copy(fiatPrice = 9.0)
+        updates.emit(listOf(UserPoolJoinedLocal(user.copy(sortOrder = 8), basic)))
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals(listOf(7 to target.fiatPrice, 8 to 9.0), seen)
+        coVerify(exactly = 2) { assets.getTokensByList(listOf("xor", "usd"), currency.code) }
     }
 
     @Test fun `basic pool subscriptions suppress unchanged pool presentations`() = runTest {

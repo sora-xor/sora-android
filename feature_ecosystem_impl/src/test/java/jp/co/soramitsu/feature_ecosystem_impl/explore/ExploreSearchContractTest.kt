@@ -71,6 +71,24 @@ class ExploreSearchContractTest {
         val row = vm.state.value.pools.single()
         assertEquals("", row.text2); assertEquals("", row.text3); assertEquals("1", row.number)
     }
+    @Test fun `a malformed quote leaves the row searchable and does not interrupt valid prices`() = runTest {
+        coEvery { tokens.getTokensWithTvl() } returns EcoSystemTokens(
+            listOf(EcoSystemToken(token("eth"), 300.0), EcoSystemToken(token("val"), Double.NaN)),
+        )
+        coEvery { pools.getBasicPools() } returns listOf(
+            pool("val", "100").copy(baseToken = token("xor").copy(fiatPrice = Double.POSITIVE_INFINITY)),
+            pool("eth", "300"),
+        )
+        val vm = screen()
+        vm.onToolbarSearchOpenChange(true)
+        advanceUntilIdle()
+        val state = vm.state.value
+        assertFalse(state.isLoading)
+        assertEquals(listOf("eth", "val"), state.pools.map { it.ids.second })
+        assertTrue(state.pools.first().text2.contains("600"))
+        assertEquals("", state.pools.last().text2)
+        assertEquals("", state.ecoSystemTokensState!!.topTokens.last().second.assetAmount)
+    }
     @Test fun `reward symbol search finds the farm without inventing token or pool matches`() = runTest {
         val vm = screen(); vm.onToolbarSearch("PSWAP"); advanceUntilIdle()
         assertTrue(vm.state.value.pools.isEmpty()); assertTrue(vm.state.value.ecoSystemTokensState!!.topTokens.isEmpty())
