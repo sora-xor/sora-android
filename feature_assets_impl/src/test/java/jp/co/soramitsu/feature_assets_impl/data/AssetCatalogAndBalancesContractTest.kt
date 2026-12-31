@@ -46,11 +46,15 @@ class AssetCatalogAndBalancesContractTest {
     private val tokenWrites = mutableListOf<List<TokenLocal>>()
     private val tokenUpdates = mutableListOf<List<TokenLocal>>()
     private var active = emptyList<AssetTokenWithFiatLocal>()
-    private var catalog = emptyList<TokenWithFiatLocal>()
+    private var catalog = emptyList<TokenBalanceMetadata>()
+    private fun TokenLocal.metadata() = TokenBalanceMetadata(id, precision, whitelistName)
     private var currency = SoraCurrency("USD", "US Dollar", "$")
     private fun token(id: String, precision: Int = 6, symbol: String = id.uppercase()) = TokenLocal(id, symbol, symbol, precision, true, AssetHolder.DEFAULT_WHITE_LIST_NAME, true)
+    private fun quote(id: String, amount: Double = 2.5, code: String = "USD") =
+        FiatTokenPriceLocal(id, code, amount, 100, 1.0, 20, 0.5, 10, 0.125)
     private fun asset(id: String, precision: Int = 6, exists: Boolean = true, position: Int = 7, amount: String = "9", reserved: String = "0") = AssetTokenWithFiatLocal(token(id, precision), null,
         if (exists) AssetLocal(id, owner, true, position, BigDecimal(amount), BigDecimal(reserved), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, true) else null)
+    private fun foreignAsset(id: String) = asset(id).let { it.copy(assetLocal = it.assetLocal!!.copy(accountAddress = "wallet-two")) }
     private fun atomic(value: String, precision: Int = 18) = BigDecimal(value).movePointRight(precision).toBigIntegerExact()
     private val xorBalance = XorBalanceDto(atomic("10"), atomic("2"), atomic("3"), atomic("4"), atomic("5"), atomic("6"), atomic("7"))
     private fun equalDecimal(expected: String, actual: BigDecimal) = assertEquals(expected, 0, BigDecimal(expected).compareTo(actual))
@@ -62,9 +66,10 @@ class AssetCatalogAndBalancesContractTest {
         every { whitelist.blacklistIds } returns emptySet()
         every { whitelist.getTokenIconUri(any()) } answers { "icon:${firstArg<String>()}" }
         coEvery { calls.fetchAssetsList() } returns emptyList()
-        coEvery { dao.getTokensWithFiatOfCurrency(any()) } answers { catalog }
+        coEvery { dao.getTokenBalanceMetadata() } answers { catalog }
         coEvery { dao.insertTokenList(any()) } answers { tokenWrites += firstArg<List<TokenLocal>>() }
         coEvery { dao.updateTokenList(any()) } answers { tokenUpdates += firstArg<List<TokenLocal>>() }
+        coEvery { dao.hasWhitelistedAssets(owner) } answers { active.any { it.assetLocal != null } }
         coEvery { dao.getAssetsWhitelist(any(), any()) } answers { active }
         coEvery { dao.getAssetsActive(any(), any()) } answers { active }
         coEvery { dao.insertAssets(any()) } answers { inserted += firstArg<List<AssetLocal>>() }
@@ -80,7 +85,7 @@ class AssetCatalogAndBalancesContractTest {
         return AssetsRepositoryImpl(db, mapper, extrinsics, calls, config, manager, whitelist)
     }
     @Test fun `catalog separates new and existing tokens while refreshing exact metadata`() = runTest {
-        catalog = listOf(TokenWithFiatLocal(token("alpha", 18), null))
+        catalog = listOf(token("alpha", 18).metadata())
         coEvery { calls.fetchAssetsList() } returns listOf(TokenInfoDto("alpha", "New alpha", "ALPHA", 6, false), TokenInfoDto("beta", "Beta", "BETA", 12, true))
         subject(); runCurrent()
         val added = tokenWrites.single().single(); val updated = tokenUpdates.single().single()
@@ -88,11 +93,133 @@ class AssetCatalogAndBalancesContractTest {
         assertEquals("alpha", updated.id); assertEquals("New alpha", updated.name); assertEquals(6, updated.precision); assertFalse(updated.isMintable)
         assertEquals(AssetHolder.DEFAULT_WHITE_LIST_NAME, updated.whitelistName)
     }
+    @Test fun `catalog readiness needs neither display currency nor token icons`() = runTest {
+        catalog = listOf(token("alpha").metadata())
+        val repo = subject()
+        repo.updateWhitelistBalancesAfterTokenListWalk(owner)
+        coVerify(exactly = 0) { config.getSelectedCurrency() }
+        verify(exactly = 0) { whitelist.getTokenIconUri(any()) }
+    }
+    @Test fun `catalog indexes the whitelist once across inserted and updated rows`() = runTest {
+        var reads = 0
+        val ids = object : AbstractList<String>() {
+            override val size = 256
+            override fun get(index: Int): String {
+                reads++
+                return "token-$index"
+            }
+        }
+        every { whitelist.whitelistIds } returns ids
+        catalog = (0 until 128).map { token("token-$it").metadata() }
+        coEvery { calls.fetchAssetsList() } returns (0 until 512).map {
+            TokenInfoDto("token-$it", "Token", "T", 6, true)
+        }
+        subject().updateWhitelistBalancesAfterTokenListWalk(owner)
+        assertEquals(ids.size, reads)
+        assertEquals(128, tokenUpdates.single().size)
+        assertEquals(384, tokenWrites.single().size)
+        val listed = (tokenUpdates.single() + tokenWrites.single()).filter {
+            it.whitelistName == AssetHolder.DEFAULT_WHITE_LIST_NAME
+        }
+        assertEquals((0 until 256).map { "token-$it" }, listed.map { it.id })
+    }
     @Test fun `token list reads the selected currency after catalog readiness`() = runTest {
         val repo = subject(); runCurrent(); currency = SoraCurrency("JPY", "Yen", "¥")
         coEvery { dao.getTokensOfWhitelist("JPY") } returns listOf(TokenWithFiatLocal(token("alpha"), null))
         val result = repo.tokensList().single()
         assertEquals("alpha", result.id); assertEquals("¥", result.fiatSymbol); assertEquals("icon:alpha", result.iconFile)
+    }
+    @Test fun `an entire wallet read uses one currency lookup`() = runTest {
+        active = List(50) { index ->
+            val id = "token-$index"
+            asset(id).copy(price = quote(id))
+        }
+        val result = subject().getAssetsActive(owner)
+        assertEquals(active.map { it.token.id }, result.map { it.token.id })
+        assertTrue(result.all { it.token.fiatSymbol == "$" && it.fiat == 22.5 })
+        coVerify(exactly = 1) { config.getSelectedCurrency() }
+    }
+    @Test fun `a token subscription uses the currency its database query requested across emissions`() = runTest {
+        every { dao.subscribeTokens("USD") } returns flow {
+            emit(listOf(TokenWithFiatLocal(token("alpha"), quote("alpha"))))
+            currency = SoraCurrency("JPY", "Yen", "¥")
+            emit(listOf(TokenWithFiatLocal(token("alpha"), quote("alpha", 4.0))))
+        }
+        val rows = subject().subscribeTokensList().toList().map { it.single() }
+        assertEquals(listOf(2.5, 4.0), rows.map { it.fiatPrice })
+        assertEquals(listOf("$", "$"), rows.map { it.fiatSymbol })
+        coVerify(exactly = 1) { config.getSelectedCurrency() }
+    }
+    @Test fun `foreign and invalid quotes never overwrite a wallet row's identity or balance`() = runTest {
+        active = listOf(
+            asset("alpha").copy(price = quote("alpha", code = "JPY")),
+            asset("beta").copy(price = quote("alpha")),
+            asset("gamma").copy(price = quote("gamma", Double.NaN)),
+            asset("delta").copy(price = quote("delta", Double.POSITIVE_INFINITY)),
+            asset("epsilon").copy(price = quote("epsilon", -1.0)),
+            asset("good").copy(price = quote("good", 0.0).copy(fiatChange = Double.NaN)),
+        )
+        val rows = subject().getAssetsActive(owner)
+        assertEquals(active.map { it.token.id }, rows.map { it.token.id })
+        assertTrue(rows.all { it.balance.transferable == BigDecimal("9") && it.token.fiatPriceChange == null })
+        assertTrue(rows.dropLast(1).all { it.fiat == null && it.token.fiatPrice == null })
+        assertEquals(0.0, rows.last().fiat!!, 0.0)
+    }
+    @Test fun `relation loaded by token ID alone cannot label a different currency's quote`() = runTest {
+        val mapped = mapper.map(TokenFiatLocal(token("alpha"), quote("alpha", code = "JPY")))
+        assertEquals("$", mapped.fiatSymbol)
+        assertNull(mapped.fiatPrice)
+        assertNull(mapped.fiatPriceChange)
+    }
+    @Test fun `a mismatched joined balance never appears under another token`() = runTest {
+        active = listOf(asset("alpha").copy(assetLocal = asset("beta").assetLocal), asset("gamma"))
+        val rows = subject().getAssetsActive(owner)
+        assertEquals(listOf("gamma"), rows.map { it.token.id })
+        verify(exactly = 0) { whitelist.getTokenIconUri("alpha") }
+    }
+    @Test fun `single asset reads and subscriptions reject a different owner or requested token`() = runTest {
+        val foreign = foreignAsset("alpha")
+        coEvery { dao.getAssetWithToken(owner, "alpha", "USD") } returns foreign
+        every { dao.subscribeAsset(owner, "alpha", "USD") } returns flowOf(foreign, asset("beta"), asset("alpha"))
+        val repo = subject()
+        assertNull(repo.getAsset("alpha", owner))
+        val result = repo.subscribeAsset(owner, "alpha").toList()
+        assertEquals(listOf(null, null, "alpha"), result.map { it?.token?.id })
+    }
+    @Test fun `all address scoped asset lists discard a foreign balance for the same token`() = runTest {
+        active = listOf(foreignAsset("alpha"), asset("alpha", amount = "2"), asset("new", exists = false))
+        every { dao.subscribeAssetsActive(owner, "USD") } returns flowOf(active)
+        every { dao.subscribeAssetsOfWhitelist(owner, "USD") } returns flowOf(active)
+        every { dao.subscribeAssetsVisible(owner, "USD") } returns flowOf(active)
+        every { dao.subscribeAssetsFavorite(owner, "USD") } returns flowOf(active)
+        every { dao.subscribeAssetsOfWhitelist(owner, "USD", "") } returns flowOf(active)
+        every { whitelist.blacklistIds } returns setOf("alpha")
+        val repo = subject()
+        val lists = listOf(
+            repo.getAssetsActive(owner), repo.subscribeAssetsActive(owner).first(),
+            repo.subscribeAssetsOfWhitelist(owner).first(), repo.subscribeAssetsVisible(owner).first(),
+            repo.subscribeAssetsFavorite(owner).first(), repo.subscribeAssetsNotListed(owner).first(),
+        )
+        for (rows in lists) equalDecimal("2", rows.single().balance.total)
+    }
+    @Test fun `a mismatched balance aborts the whole batch before any fetch or write`() = runTest {
+        val repo = subject()
+        suspend fun rejected(read: suspend () -> Unit) {
+            val failure = runCatching { read() }.exceptionOrNull()
+            assertEquals("SORA2_ASSET_BALANCE_IDENTITY_MISMATCH", failure?.message)
+        }
+        for (bad in listOf(foreignAsset("alpha"), asset("alpha").copy(assetLocal = asset("other").assetLocal))) {
+            active = listOf(asset("new", exists = false), asset("good"), bad)
+            rejected { repo.getAssetsWhitelist(owner) }
+            rejected { repo.updateBalancesVisibleAssets(owner) }
+            rejected { repo.updateWhitelistBalances(owner) }
+        }
+        active = listOf(asset("good"))
+        every { whitelist.blacklistIds } returns setOf("hidden")
+        coEvery { dao.getAssetWithToken(owner, "hidden", "USD") } returns asset("good")
+        rejected { repo.updateBalancesVisibleAssets(owner) }
+        coVerify(exactly = 0) { calls.fetchXORBalances(any(), any()); calls.fetchBalances(any(), any()) }
+        assertTrue(inserted.isEmpty())
     }
     @Test fun `unknown token is absent rather than substituted with another asset`() = runTest {
         coEvery { dao.getTokensByList(listOf("missing"), "USD") } returns emptyList()
@@ -127,6 +254,8 @@ class AssetCatalogAndBalancesContractTest {
         active = listOf(asset(xor, 18), asset("alpha"))
         coEvery { calls.fetchBalances(owner, listOf("alpha")) } returns Collections.unmodifiableList(listOf(atomic("1.25", 6)))
         subject().updateBalancesVisibleAssets(owner)
+        coVerify(exactly = 1) { dao.hasWhitelistedAssets(owner, AssetHolder.DEFAULT_WHITE_LIST_NAME) }
+        coVerify(exactly = 0) { dao.getAssetsWhitelist(any(), any(), any()) }
         val rows = inserted.last(); equalDecimal("1.25", rows.single { it.tokenId == "alpha" }.free)
         equalDecimal("10", rows.single { it.tokenId == xor }.free)
     }
@@ -169,6 +298,8 @@ class AssetCatalogAndBalancesContractTest {
         active = listOf(asset("alpha", amount = "6"), asset("beta", exists = false))
         subject().getAssetsWhitelist(owner)
         val rows = inserted.last(); equalDecimal("6", rows[0].free); equalDecimal("0", rows[1].free)
+        assertSame(active.first().assetLocal, rows.first())
+        assertEquals(owner, rows[1].accountAddress); assertEquals("beta", rows[1].tokenId); assertEquals(8, rows[1].position)
         assertFalse(rows[1].visibility); assertFalse(rows[1].displayAsset)
         coVerify(exactly = 0) { calls.fetchXORBalances(any(), any()); calls.fetchBalances(any(), any()) }
     }
@@ -319,9 +450,9 @@ class AssetCatalogAndBalancesContractTest {
         val walk = CompletableDeferred<List<TokenInfoDto>>()
         coEvery { calls.fetchAssetsList() } coAnswers { walk.await() }
         every { whitelist.whitelistIds } returns listOf(xor, "alpha", "beta")
-        coEvery { dao.getTokensWithFiatOfCurrency(any()) } returnsMany listOf(
-            listOf(TokenWithFiatLocal(token("alpha"), null)),
-            listOf(TokenWithFiatLocal(token("alpha"), null), TokenWithFiatLocal(token("beta"), null)),
+        coEvery { dao.getTokenBalanceMetadata() } returnsMany listOf(
+            listOf(token("alpha").metadata()),
+            listOf(token("alpha").metadata(), token("beta").metadata()),
         )
         return walk
     }
@@ -351,7 +482,7 @@ class AssetCatalogAndBalancesContractTest {
         var notListed = emptySet<String>()
         every { whitelist.blacklistIds } answers { notListed }
         coEvery { whitelist.updateWhitelistStorage() } answers { notListed = setOf("scam") }
-        catalog = listOf(TokenWithFiatLocal(token("alpha"), null), TokenWithFiatLocal(token("scam").copy(whitelistName = ""), null))
+        catalog = listOf(token("alpha").metadata(), token("scam").copy(whitelistName = "").metadata())
         coEvery { dao.getAssetWithToken(owner, "scam", "USD") } returns asset("scam", exists = false)
         val repo = subject(); runCurrent()
         repo.updateWhitelistBalances(owner)
@@ -371,11 +502,11 @@ class AssetCatalogAndBalancesContractTest {
         every { whitelist.blacklistIds } answers { notListed }
         every { whitelist.whitelistIds } answers { listed }
         coEvery { whitelist.updateWhitelistStorage() } answers { notListed = emptySet(); listed = listOf(xor, "alpha", "moved") }
-        catalog = listOf(TokenWithFiatLocal(token("alpha"), null), TokenWithFiatLocal(token("moved").copy(whitelistName = ""), null))
+        catalog = listOf(token("alpha").metadata(), token("moved").copy(whitelistName = "").metadata())
         val room = CompletableDeferred<Unit>()
         coEvery { dao.updateTokenList(any()) } coAnswers {
             room.await()
-            catalog = firstArg<List<TokenLocal>>().map { TokenWithFiatLocal(it, null) }
+            catalog = firstArg<List<TokenLocal>>().map { it.metadata() }
         }
         val repo = subject(); runCurrent()
         walk.complete(listOf(TokenInfoDto("alpha", "ALPHA", "ALPHA", 6, true), TokenInfoDto("moved", "MOVED", "MOVED", 6, true)))
@@ -389,7 +520,7 @@ class AssetCatalogAndBalancesContractTest {
         coEvery { calls.fetchBalances(owner, listOf("alpha", "moved")) } returns listOf(atomic("1.25", 6), atomic("7", 6))
         room.complete(Unit)
         repo.updateWhitelistBalancesAfterTokenListWalk(owner)
-        assertEquals(AssetHolder.DEFAULT_WHITE_LIST_NAME, catalog.single { it.token.id == "moved" }.token.whitelistName)
+        assertEquals(AssetHolder.DEFAULT_WHITE_LIST_NAME, catalog.single { it.id == "moved" }.whitelistName)
         assertEquals(2, inserted.size)
         equalDecimal("7", inserted.last().single { it.tokenId == "moved" }.free)
     }
@@ -397,9 +528,9 @@ class AssetCatalogAndBalancesContractTest {
         // The whitelist is the rows that carry its own name, the test the Room queries make.
         active = listOf(asset(xor, 18), asset("alpha")); val walk = CompletableDeferred<List<TokenInfoDto>>()
         coEvery { calls.fetchAssetsList() } coAnswers { walk.await() }
-        coEvery { dao.getTokensWithFiatOfCurrency(any()) } returnsMany listOf(
-            listOf(TokenWithFiatLocal(token("alpha"), null), TokenWithFiatLocal(token("old").copy(whitelistName = "another_list"), null)),
-            listOf(TokenWithFiatLocal(token("alpha"), null), TokenWithFiatLocal(token("old"), null)),
+        coEvery { dao.getTokenBalanceMetadata() } returnsMany listOf(
+            listOf(token("alpha").metadata(), token("old").copy(whitelistName = "another_list").metadata()),
+            listOf(token("alpha").metadata(), token("old").metadata()),
         )
         val repo = subject(); runCurrent()
         repo.updateWhitelistBalances(owner)
@@ -448,10 +579,27 @@ class AssetCatalogAndBalancesContractTest {
         repo.updateWhitelistBalancesAfterTokenListWalk(owner)
         assertEquals(2, inserted.size)
     }
+    @Test fun `a precision change alone refreshes balances read before the catalog was ready`() = runTest {
+        val walk = CompletableDeferred<List<TokenInfoDto>>()
+        coEvery { calls.fetchAssetsList() } coAnswers { walk.await() }
+        coEvery { dao.getTokenBalanceMetadata() } returnsMany listOf(
+            listOf(token("alpha", 6).metadata()),
+            listOf(token("alpha", 8).metadata()),
+        )
+        active = listOf(asset("alpha", 6))
+        val repo = subject()
+        repo.updateWhitelistBalances(owner)
+        equalDecimal("1.25", inserted.single().single().free)
+        active = listOf(asset("alpha", 8))
+        walk.complete(listOf(TokenInfoDto("alpha", "ALPHA", "ALPHA", 8, true)))
+        repo.updateWhitelistBalancesAfterTokenListWalk(owner)
+        assertEquals(2, inserted.size)
+        equalDecimal("0.0125", inserted.last().single().free)
+    }
     @Test fun `a wallet read during the token list walk is not read again when the walk changes nothing`() = runTest {
         active = listOf(asset(xor, 18), asset("alpha")); val walk = CompletableDeferred<List<TokenInfoDto>>()
         coEvery { calls.fetchAssetsList() } coAnswers { walk.await() }
-        catalog = listOf(TokenWithFiatLocal(token("alpha"), null))
+        catalog = listOf(token("alpha").metadata())
         val repo = subject(); runCurrent()
         repo.updateWhitelistBalances(owner)
         walk.complete(listOf(TokenInfoDto("alpha", "ALPHA", "ALPHA", 6, true)))
@@ -515,7 +663,7 @@ class AssetCatalogAndBalancesContractTest {
             JsonArray(listOf(listed, scam).map { JsonObject(mapOf("address" to JsonPrimitive(it), "icon" to icon)) })
         coEvery { rest.get<JsonArray>(match { it.url.endsWith("/blacklist.json") }) } returns JsonArray(listOf(JsonPrimitive(scam)))
         // The blacklisted token was a listed favourite before; the other one was never listed.
-        catalog = listOf(TokenWithFiatLocal(token(scam), null))
+        catalog = listOf(token(scam).metadata())
         coEvery { calls.fetchAssetsList() } returns listOf(listed, scam, other).map { TokenInfoDto(it, it, "T", 18, false) }
         every { manager.applicationScope } returns this
         val tokens = WhitelistTokensManager(rest, files)
@@ -532,6 +680,29 @@ class AssetCatalogAndBalancesContractTest {
         AssetsRepositoryImpl(db, AssetLocalToAssetMapper(tokens, config), extrinsics, calls, config, manager, tokens)
         runCurrent()
         assertEquals(AssetHolder.DEFAULT_WHITE_LIST_NAME, tokenUpdates.single().single().whitelistName)
+    }
+    @Test fun `a blacklist published before the catalog update cannot duplicate or shift balances`() = runTest {
+        active = listOf(asset(xor, 18), asset("alpha"))
+        every { whitelist.blacklistIds } returns linkedSetOf(xor, "alpha", "beta")
+        coEvery { dao.getAssetWithToken(owner, xor, "USD") } returns asset(xor, 18)
+        coEvery { dao.getAssetWithToken(owner, "alpha", "USD") } returns asset("alpha")
+        coEvery { dao.getAssetWithToken(owner, "beta", "USD") } returns asset("beta", exists = false)
+        coEvery { calls.fetchBalances(owner, listOf("alpha", "beta")) } returns listOf(atomic("1", 6), atomic("2", 6))
+        val repo = subject()
+        repo.updateBalancesVisibleAssets(owner)
+        repo.updateWhitelistBalances(owner)
+        assertEquals(2, inserted.size)
+        inserted.forEach { rows ->
+            assertEquals(3, rows.size)
+            equalDecimal("10", rows.single { it.tokenId == xor }.free)
+            equalDecimal("1", rows.single { it.tokenId == "alpha" }.free)
+            equalDecimal("2", rows.single { it.tokenId == "beta" }.free)
+        }
+        coVerify(exactly = 0) {
+            dao.getAssetWithToken(owner, xor, "USD")
+            dao.getAssetWithToken(owner, "alpha", "USD")
+        }
+        coVerify(exactly = 2) { calls.fetchBalances(owner, listOf("alpha", "beta")) }
     }
     @Test fun `a blacklisted token on the chain has its balance read with the listed ones`() = runTest {
         every { whitelist.blacklistIds } returns setOf("scam", "gone")

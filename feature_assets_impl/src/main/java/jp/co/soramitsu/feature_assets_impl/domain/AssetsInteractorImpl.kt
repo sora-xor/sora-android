@@ -104,10 +104,11 @@ class AssetsInteractorImpl constructor(
             .toHexString(withPrefix)
     }
 
-    override suspend fun getWhitelistAssets(): List<Asset> {
-        val address = userRepository.getCurSoraAccount().substrateAddress
-        return assetsRepository.getAssetsWhitelist(address)
-    }
+    override suspend fun getWhitelistAssets(): List<Asset> =
+        getWhitelistAssets(userRepository.getCurSoraAccount())
+
+    override suspend fun getWhitelistAssets(account: SoraAccount): List<Asset> =
+        assetsRepository.getAssetsWhitelist(account.substrateAddress)
 
     override suspend fun getXorBalance(precision: Int, forDisplay: Boolean): XorAssetBalance {
         return userRepository.getCurSoraAccount()
@@ -239,29 +240,40 @@ class AssetsInteractorImpl constructor(
 
     override fun subscribeAssetsVisibleOfCurAccount(): Flow<List<Asset>> {
         return userRepository.flowCurSoraAccount().flatMapLatest {
-            assetsRepository.subscribeAssetsVisible(it.substrateAddress)
+            subscribeAssetsOfAccount(it, includeHidden = false)
         }
     }
+
+    override fun subscribeAssetsOfAccount(account: SoraAccount, includeHidden: Boolean): Flow<List<Asset>> =
+        if (includeHidden) {
+            assetsRepository.subscribeAssetsOfWhitelist(account.substrateAddress)
+        } else {
+            assetsRepository.subscribeAssetsVisible(account.substrateAddress)
+        }
+
+    override fun subscribeAssetsNotListedOfAccount(account: SoraAccount): Flow<List<Asset>> =
+        assetsRepository.subscribeAssetsNotListed(account.substrateAddress)
 
     override fun subscribeAssetsNotListedOfCurAccount(): Flow<List<Asset>> =
-        userRepository.flowCurSoraAccount().flatMapLatest {
-            assetsRepository.subscribeAssetsNotListed(it.substrateAddress)
-        }
+        userRepository.flowCurSoraAccount().flatMapLatest(::subscribeAssetsNotListedOfAccount)
 
-    override suspend fun toggleVisibilityOfToken(tokenId: String, visibility: Boolean) {
-        val curAccount = userRepository.getCurSoraAccount()
-        assetsRepository.toggleVisibilityOfToken(tokenId, visibility, curAccount)
-    }
+    override suspend fun toggleVisibilityOfToken(tokenId: String, visibility: Boolean) =
+        toggleVisibilityOfToken(tokenId, visibility, userRepository.getCurSoraAccount())
 
-    override suspend fun tokenFavoriteOff(assetIds: List<String>) {
-        val curAccount = userRepository.getCurSoraAccount()
-        return assetsRepository.hideAssets(assetIds, curAccount)
-    }
+    override suspend fun toggleVisibilityOfToken(tokenId: String, visibility: Boolean, account: SoraAccount) =
+        assetsRepository.toggleVisibilityOfToken(tokenId, visibility, account)
 
-    override suspend fun tokenFavoriteOn(assetIds: List<String>) {
-        val curAccount = userRepository.getCurSoraAccount()
-        return assetsRepository.displayAssets(assetIds, curAccount)
-    }
+    override suspend fun tokenFavoriteOff(assetIds: List<String>) =
+        tokenFavoriteOff(assetIds, userRepository.getCurSoraAccount())
+
+    override suspend fun tokenFavoriteOff(assetIds: List<String>, account: SoraAccount) =
+        assetsRepository.hideAssets(assetIds, account)
+
+    override suspend fun tokenFavoriteOn(assetIds: List<String>) =
+        tokenFavoriteOn(assetIds, userRepository.getCurSoraAccount())
+
+    override suspend fun tokenFavoriteOn(assetIds: List<String>, account: SoraAccount) =
+        assetsRepository.displayAssets(assetIds, account)
 
     override suspend fun transfer(to: String, token: Token, amount: BigDecimal): Result<String> {
         val soraAccount = userRepository.getCurSoraAccount()
@@ -270,14 +282,21 @@ class AssetsInteractorImpl constructor(
         }
     }
 
-    override suspend fun updateAssetPositions(assetPositions: Map<String, Int>) {
-        val curAccount = userRepository.getCurSoraAccount()
-        assetsRepository.updateAssetPositions(assetPositions, curAccount)
-    }
+    override suspend fun updateAssetPositions(assetPositions: Map<String, Int>) =
+        updateAssetPositions(assetPositions, userRepository.getCurSoraAccount())
+
+    override suspend fun updateAssetPositions(assetPositions: Map<String, Int>, account: SoraAccount) =
+        assetsRepository.updateAssetPositions(assetPositions, account)
 
     override suspend fun updateBalanceVisibleAssets() {
         val soraAccount = userRepository.getCurSoraAccount()
         assetsRepository.updateBalancesVisibleAssets(soraAccount.substrateAddress)
+    }
+
+    override suspend fun updateBalanceVisibleAssets(account: SoraAccount) {
+        if (isSelected(account.substrateAddress)) {
+            assetsRepository.updateBalancesVisibleAssets(account.substrateAddress)
+        }
     }
 
     override suspend fun fetchBalance(

@@ -32,3 +32,10 @@ data class TokenLocal(
     val whitelistName: String,
     val isHidable: Boolean,
 )
+
+/** The fields that determine which balances to refresh and how to scale them. */
+data class TokenBalanceMetadata(
+    val id: String,
+    val precision: Int,
+    val whitelistName: String,
+)

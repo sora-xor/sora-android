@@ -105,7 +105,7 @@ class AssetsRepositoryTest {
         BDDMockito.given(soraConfigManager.getSelectedCurrency()).willReturn(usdFiat)
         BDDMockito.given(coroutineManager.applicationScope).willReturn(this)
         BDDMockito.given(soraConfigManager.getSelectedCurrency()).willReturn(usdFiat)
-        BDDMockito.given(assetDao.getTokensWithFiatOfCurrency(usdFiat.code)).willReturn(emptyList())
+        BDDMockito.given(assetDao.getTokenBalanceMetadata()).willReturn(emptyList())
         BDDMockito.given(assetDao.insertTokenList(any())).willReturn(Unit)
         BDDMockito.given(assetDao.updateTokenList(any())).willReturn(Unit)
         BDDMockito.given(substrateCalls.fetchAssetsList()).willReturn(emptyList())
@@ -312,7 +312,7 @@ class AssetsRepositoryTest {
     private fun assetLocalList() = listOf(
         AssetLocal(
             "0x0200000000000000000000000000000000000000000000000000000000000000",
-            "someaddress",
+            "address",
             true,
             1,
             BigDecimal.ZERO,
@@ -326,7 +326,7 @@ class AssetsRepositoryTest {
         ),
         AssetLocal(
             "0x0200040000000000000000000000000000000000000000000000000000000000",
-            "someaddress",
+            "address",
             true,
             2,
             BigDecimal.ZERO,

@@ -26,10 +26,14 @@ import jp.co.soramitsu.common.domain.AssetHolder
 import jp.co.soramitsu.common.domain.Token
 import jp.co.soramitsu.common.domain.WhitelistTokensManager
 import jp.co.soramitsu.common_wallet.domain.BalanceWrapper
+import jp.co.soramitsu.core_db.model.AssetLocal
 import jp.co.soramitsu.core_db.model.AssetTokenWithFiatLocal
+import jp.co.soramitsu.core_db.model.FiatTokenPriceLocal
 import jp.co.soramitsu.core_db.model.TokenFiatLocal
+import jp.co.soramitsu.core_db.model.TokenLocal
 import jp.co.soramitsu.core_db.model.TokenWithFiatLocal
 import jp.co.soramitsu.feature_blockexplorer_api.data.SoraConfigManager
+import jp.co.soramitsu.feature_blockexplorer_api.data.models.SoraCurrency
 
 @Singleton
 class AssetLocalToAssetMapper @Inject constructor(
@@ -37,19 +41,8 @@ class AssetLocalToAssetMapper @Inject constructor(
     private val soraConfigManager: SoraConfigManager,
 ) {
 
-    suspend fun map(token: TokenFiatLocal): Token {
-        return Token(
-            id = token.token.id,
-            name = AssetHolder.displayName(token.token.id, token.token.name),
-            symbol = AssetHolder.displaySymbol(token.token.id, token.token.symbol),
-            precision = token.token.precision,
-            isHidable = token.token.isHidable,
-            iconFile = whitelistTokensManager.getTokenIconUri(token.token.id),
-            fiatPrice = token.fiat?.fiatPrice,
-            fiatPriceChange = token.fiat?.fiatChange,
-            fiatSymbol = soraConfigManager.getSelectedCurrency().sign,
-        )
-    }
+    suspend fun map(token: TokenFiatLocal): Token =
+        mapToken(token.token, token.fiat, soraConfigManager.getSelectedCurrency())
 
     @Throws(IllegalArgumentException::class)
     suspend fun mapNullable(asset: AssetTokenWithFiatLocal?): Asset? {
@@ -58,10 +51,17 @@ class AssetLocalToAssetMapper @Inject constructor(
     }
 
     @Throws(IllegalArgumentException::class)
-    suspend fun map(asset: AssetTokenWithFiatLocal): Asset? {
-        val assetLocal = asset.assetLocal ?: return null
+    suspend fun map(asset: AssetTokenWithFiatLocal): Asset? =
+        asset.assetLocal?.let { map(asset, soraConfigManager.getSelectedCurrency(), it) }
+
+    fun map(
+        asset: AssetTokenWithFiatLocal,
+        currency: SoraCurrency,
+        assetLocal: AssetLocal? = asset.assetLocal,
+    ): Asset? {
+        if (assetLocal == null || assetLocal.tokenId != asset.token.id) return null
         return Asset(
-            token = map(TokenWithFiatLocal(asset.token, asset.price)),
+            token = mapToken(asset.token, asset.price, currency),
             balance = BalanceWrapper.mapLocalBalance(assetLocal),
             position = assetLocal.position,
             favorite = assetLocal.displayAsset,
@@ -70,15 +70,26 @@ class AssetLocalToAssetMapper @Inject constructor(
     }
 
     suspend fun map(tokenLocal: TokenWithFiatLocal): Token =
-        Token(
-            id = tokenLocal.token.id,
-            name = AssetHolder.displayName(tokenLocal.token.id, tokenLocal.token.name),
-            symbol = AssetHolder.displaySymbol(tokenLocal.token.id, tokenLocal.token.symbol),
-            precision = tokenLocal.token.precision,
-            isHidable = tokenLocal.token.isHidable,
-            iconFile = whitelistTokensManager.getTokenIconUri(tokenLocal.token.id),
-            fiatPrice = tokenLocal.price?.fiatPrice,
-            fiatPriceChange = tokenLocal.price?.fiatChange,
-            fiatSymbol = soraConfigManager.getSelectedCurrency().sign,
+        map(tokenLocal, soraConfigManager.getSelectedCurrency())
+
+    fun map(tokenLocal: TokenWithFiatLocal, currency: SoraCurrency): Token =
+        mapToken(tokenLocal.token, tokenLocal.price, currency)
+
+    private fun mapToken(token: TokenLocal, price: FiatTokenPriceLocal?, currency: SoraCurrency): Token {
+        // A Room relation can join by token ID alone. Only label quotes in the requested currency.
+        val quote = price?.takeIf {
+            it.tokenIdFiat == token.id && it.currencyId == currency.code && it.fiatPrice.isFinite() && it.fiatPrice >= 0
+        }
+        return Token(
+            id = token.id,
+            name = AssetHolder.displayName(token.id, token.name),
+            symbol = AssetHolder.displaySymbol(token.id, token.symbol),
+            precision = token.precision,
+            isHidable = token.isHidable,
+            iconFile = whitelistTokensManager.getTokenIconUri(token.id),
+            fiatPrice = quote?.fiatPrice,
+            fiatPriceChange = quote?.fiatChange?.takeIf(Double::isFinite),
+            fiatSymbol = currency.sign,
         )
+    }
 }

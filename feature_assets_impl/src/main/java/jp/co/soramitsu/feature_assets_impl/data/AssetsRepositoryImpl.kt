@@ -44,9 +44,11 @@ import jp.co.soramitsu.common_wallet.domain.BalanceWrapper
 import jp.co.soramitsu.core_db.AppDatabase
 import jp.co.soramitsu.core_db.model.AssetLocal
 import jp.co.soramitsu.core_db.model.AssetTokenWithFiatLocal
+import jp.co.soramitsu.core_db.model.TokenBalanceMetadata
 import jp.co.soramitsu.core_db.model.TokenLocal
 import jp.co.soramitsu.feature_assets_api.data.AssetsRepository
 import jp.co.soramitsu.feature_blockexplorer_api.data.SoraConfigManager
+import jp.co.soramitsu.feature_blockexplorer_api.data.models.SoraCurrency
 import jp.co.soramitsu.sora.substrate.models.ExtrinsicSubmitStatus
 import jp.co.soramitsu.sora.substrate.runtime.SubstrateOptionsProvider
 import jp.co.soramitsu.sora.substrate.substrate.ExtrinsicManager
@@ -85,7 +87,7 @@ class AssetsRepositoryImpl @Inject constructor(
     private val whitelistTokensManager: WhitelistTokensManager,
 ) : AssetsRepository {
 
-    private val tokensDeferred = CompletableDeferred<List<Token>>()
+    private val tokensDeferred = CompletableDeferred<Unit>()
     private val assetsMutex = Mutex()
 
     /** Wallets whose balances were read before the token list walk of this run had finished. */
@@ -172,19 +174,28 @@ class AssetsRepositoryImpl @Inject constructor(
         db.assetDao().displayAssets(assetIds, soraAccount.substrateAddress)
     }
 
+    private fun mapAsset(
+        row: AssetTokenWithFiatLocal?,
+        address: String,
+        currency: SoraCurrency,
+        requestedTokenId: String? = null,
+        balance: AssetLocal? = row?.assetLocal,
+    ): Asset? {
+        if (row == null || balance?.accountAddress != address) return null
+        if (requestedTokenId != null && row.token.id != requestedTokenId) return null
+        return assetLocalToAssetMapper.map(row, currency, balance)
+    }
+
     override suspend fun getAsset(assetId: String, address: String): Asset? {
         val selectedCurrency = soraConfigManager.getSelectedCurrency()
-        return db.assetDao().getAssetWithToken(address, assetId, selectedCurrency.code)?.let {
-            assetLocalToAssetMapper.map(it)
-        }
+        val row = db.assetDao().getAssetWithToken(address, assetId, selectedCurrency.code)
+        return mapAsset(row, address, selectedCurrency, assetId)
     }
 
     override suspend fun getAssetsActive(address: String): List<Asset> {
         val selectedCurrency = soraConfigManager.getSelectedCurrency()
         return db.assetDao().getAssetsActive(address, selectedCurrency.code)
-            .mapNotNull {
-                assetLocalToAssetMapper.map(it)
-            }
+            .mapNotNull { mapAsset(it, address, selectedCurrency) }
     }
 
     override suspend fun getAssetsWhitelist(address: String): List<Asset> {
@@ -193,17 +204,15 @@ class AssetsRepositoryImpl @Inject constructor(
             db.assetDao().getAssetsWhitelist(address, selectedCurrency.code)
         val balances = insertAssetsInternal(address, assetsLocal, false)
         return assetsLocal.mapIndexedNotNull { index, local ->
-            assetLocalToAssetMapper.map(local.copy(assetLocal = balances[index]))
+            mapAsset(local, address, selectedCurrency, balance = balances[index])
         }
     }
 
     override suspend fun getToken(tokenId: String): Token? {
         val selectedCurrency = soraConfigManager.getSelectedCurrency()
-        return db.assetDao().getTokensByList(listOf(tokenId), selectedCurrency.code).let {
-            if (it.isEmpty()) null else assetLocalToAssetMapper.map(
-                it.first()
-            )
-        }
+        return db.assetDao().getTokensByList(listOf(tokenId), selectedCurrency.code)
+            .firstOrNull { it.token.id == tokenId }
+            ?.let { assetLocalToAssetMapper.map(it, selectedCurrency) }
     }
 
     override suspend fun getXORBalance(address: String, precision: Int, forDisplay: Boolean): XorAssetBalance {
@@ -323,16 +332,14 @@ class AssetsRepositoryImpl @Inject constructor(
         val selectedCurrency = soraConfigManager.getSelectedCurrency()
         val f = db.assetDao().subscribeAsset(address, tokenId, selectedCurrency.code)
             .distinctUntilChanged()
-            .map { l ->
-                assetLocalToAssetMapper.mapNullable(l)
-            }
+            .map { row -> mapAsset(row, address, selectedCurrency, tokenId) }
         emitAll(f)
     }
 
     override fun subscribeAssetsActive(address: String): Flow<List<Asset>> = flow {
         val selectedCurrency = soraConfigManager.getSelectedCurrency()
         val f = db.assetDao().subscribeAssetsActive(address, selectedCurrency.code).map {
-            it.mapNotNull { l -> assetLocalToAssetMapper.map(l) }
+            it.mapNotNull { row -> mapAsset(row, address, selectedCurrency) }
         }
         emitAll(f)
     }
@@ -340,7 +347,7 @@ class AssetsRepositoryImpl @Inject constructor(
     override fun subscribeAssetsOfWhitelist(address: String): Flow<List<Asset>> = flow {
         val selectedCurrency = soraConfigManager.getSelectedCurrency()
         val f = db.assetDao().subscribeAssetsOfWhitelist(address, selectedCurrency.code).map {
-            it.mapNotNull { l -> assetLocalToAssetMapper.map(l) }
+            it.mapNotNull { row -> mapAsset(row, address, selectedCurrency) }
         }
         emitAll(f)
     }
@@ -348,7 +355,7 @@ class AssetsRepositoryImpl @Inject constructor(
     override fun subscribeAssetsFavorite(address: String): Flow<List<Asset>> = flow {
         val selectedCurrency = soraConfigManager.getSelectedCurrency()
         val f = db.assetDao().subscribeAssetsFavorite(address, selectedCurrency.code).map {
-            it.mapNotNull { l -> assetLocalToAssetMapper.map(l) }
+            it.mapNotNull { row -> mapAsset(row, address, selectedCurrency) }
         }
         emitAll(f)
     }
@@ -356,7 +363,7 @@ class AssetsRepositoryImpl @Inject constructor(
     override fun subscribeAssetsVisible(address: String): Flow<List<Asset>> = flow {
         val selectedCurrency = soraConfigManager.getSelectedCurrency()
         val f = db.assetDao().subscribeAssetsVisible(address, selectedCurrency.code).map {
-            it.mapNotNull { l -> assetLocalToAssetMapper.map(l) }
+            it.mapNotNull { row -> mapAsset(row, address, selectedCurrency) }
         }
         emitAll(f)
     }
@@ -366,9 +373,10 @@ class AssetsRepositoryImpl @Inject constructor(
         // A blacklisted token is stored outside the whitelist, under the empty list name.
         val f = db.assetDao().subscribeAssetsOfWhitelist(address, selectedCurrency.code, whitelist = "").map { rows ->
             val notListed = whitelistTokensManager.blacklistIds
-            rows.filter { it.token.id in notListed }
-                .mapNotNull { assetLocalToAssetMapper.map(it) }
-                .filter { it.balance.total > BigDecimal.ZERO }
+            rows.mapNotNull { row ->
+                if (row.token.id !in notListed) return@mapNotNull null
+                mapAsset(row, address, selectedCurrency)?.takeIf { it.balance.total > BigDecimal.ZERO }
+            }
         }
         emitAll(f)
     }
@@ -385,16 +393,14 @@ class AssetsRepositoryImpl @Inject constructor(
         tokensDeferred.await()
         val selectedCurrency = soraConfigManager.getSelectedCurrency()
         return db.assetDao().getTokensOfWhitelist(selectedCurrency.code).map { local ->
-            assetLocalToAssetMapper.map(local)
+            assetLocalToAssetMapper.map(local, selectedCurrency)
         }
     }
 
     override fun subscribeTokensList(): Flow<List<Token>> = flow {
         val selectedCurrency = soraConfigManager.getSelectedCurrency()
         val tokens = db.assetDao().subscribeTokens(selectedCurrency.code).map { list ->
-            list.map {
-                assetLocalToAssetMapper.map(it)
-            }
+            list.map { assetLocalToAssetMapper.map(it, selectedCurrency) }
         }
         emitAll(tokens)
     }
@@ -411,40 +417,27 @@ class AssetsRepositoryImpl @Inject constructor(
         val tokens: List<TokenInfoDto> = substrateCalls.fetchAssetsList()
         val notListedBefore = whitelistTokensManager.blacklistIds.toSet()
         whitelistTokensManager.updateWhitelistStorage()
-        val whiteList = whitelistTokensManager.whitelistIds
-        val selectedCurrency = soraConfigManager.getSelectedCurrency()
-        val curTokens = db.assetDao().getTokensWithFiatOfCurrency(selectedCurrency.code)
-        val curTokensIds = curTokens.map { it.token.id }
-        val partition = tokens.partition {
-            it.id in curTokensIds
+        val whitelist = whitelistTokensManager.whitelistIds.toHashSet()
+        val dao = db.assetDao()
+        val curTokens = dao.getTokenBalanceMetadata()
+        val existingIds = curTokens.mapTo(HashSet()) { it.id }
+        val inserts = mutableListOf<TokenLocal>()
+        val updates = mutableListOf<TokenLocal>()
+        for (token in tokens) {
+            val target = if (token.id in existingIds) updates else inserts
+            target += TokenLocal(
+                token.id,
+                token.name,
+                token.symbol,
+                token.precision,
+                token.isMintable,
+                if (token.id in whitelist) AssetHolder.DEFAULT_WHITE_LIST_NAME else "",
+                AssetHolder.isHiding(token.id),
+            )
         }
-        db.assetDao().insertTokenList(
-            partition.second.map {
-                TokenLocal(
-                    it.id,
-                    it.name,
-                    it.symbol,
-                    it.precision,
-                    it.isMintable,
-                    if (it.id in whiteList) AssetHolder.DEFAULT_WHITE_LIST_NAME else "",
-                    AssetHolder.isHiding(it.id),
-                )
-            }
-        )
-        db.assetDao().updateTokenList(
-            partition.first.map {
-                TokenLocal(
-                    it.id,
-                    it.name,
-                    it.symbol,
-                    it.precision,
-                    it.isMintable,
-                    if (it.id in whiteList) AssetHolder.DEFAULT_WHITE_LIST_NAME else "",
-                    AssetHolder.isHiding(it.id),
-                )
-            }
-        )
-        val allTokens = db.assetDao().getTokensWithFiatOfCurrency(selectedCurrency.code)
+        dao.insertTokenList(inserts)
+        dao.updateTokenList(updates)
+        val allTokens = dao.getTokenBalanceMetadata()
         // A wallet with stored rows may have read its balances while this walk was running, with
         // the token list as it was. A full refresh reads the whitelisted tokens (the list's name
         // in their row, the test the queries make) and the blacklisted ones, each with its precision. The
@@ -453,20 +446,15 @@ class AssetsRepositoryImpl @Inject constructor(
         // ([updateWhitelistBalancesAfterTokenListWalk]), also when a token only moved from one
         // list to the other and was on neither for a moment in between.
         val notListedAfter = whitelistTokensManager.blacklistIds.toSet()
-        fun isListed(row: jp.co.soramitsu.core_db.model.TokenWithFiatLocal) =
-            row.token.whitelistName == AssetHolder.DEFAULT_WHITE_LIST_NAME
-        fun listed(rows: List<jp.co.soramitsu.core_db.model.TokenWithFiatLocal>) =
-            rows.filter(::isListed).mapTo(HashSet()) { it.token.id }
-        fun precisions(rows: List<jp.co.soramitsu.core_db.model.TokenWithFiatLocal>, notListed: Set<String>) =
-            rows.filter { isListed(it) || it.token.id in notListed }
-                .associate { it.token.id to it.token.precision }
+        fun isListed(row: TokenBalanceMetadata) = row.whitelistName == AssetHolder.DEFAULT_WHITE_LIST_NAME
+        fun listed(rows: List<TokenBalanceMetadata>) =
+            rows.asSequence().filter(::isListed).mapTo(HashSet()) { it.id }
+        fun precisions(rows: List<TokenBalanceMetadata>, notListed: Set<String>) =
+            rows.asSequence().filter { isListed(it) || it.id in notListed }
+                .associate { it.id to it.precision }
         listChangedByWalk = listed(curTokens) != listed(allTokens) || notListedBefore != notListedAfter ||
             precisions(curTokens, notListedBefore) != precisions(allTokens, notListedAfter)
-        tokensDeferred.complete(
-            allTokens.map { tokenLocal ->
-                assetLocalToAssetMapper.map(tokenLocal)
-            }
-        )
+        tokensDeferred.complete(Unit)
     }
 
     override suspend fun updateWhitelistBalancesAfterTokenListWalk(address: String) {
@@ -517,9 +505,9 @@ class AssetsRepositoryImpl @Inject constructor(
         if (assetsMutex.isLocked) return
         assetsMutex.withLock {
             val selectedCurrency = soraConfigManager.getSelectedCurrency()
-            prepareRows(address, selectedCurrency.code)
+            prepareRows(address)
             val assets = db.assetDao().getAssetsActive(address, selectedCurrency.code)
-            insertAssetsInternal(address, assets + notListedAssets(address, selectedCurrency.code), true)
+            refreshBalances(address, selectedCurrency.code, assets)
         }
     }
 
@@ -530,34 +518,56 @@ class AssetsRepositoryImpl @Inject constructor(
             if (onlyWhenOwed && address !in readBeforeWalk) return
             withContext(coroutineManager.io) {
                 val selectedCurrency = soraConfigManager.getSelectedCurrency()
-                prepareRows(address, selectedCurrency.code)
+                prepareRows(address)
                 // A full read that begins after the walk reads the list as the walk left it.
                 val afterWalk = tokensDeferred.isCompleted
                 val assetsLocal =
                     db.assetDao().getAssetsWhitelist(address, selectedCurrency.code)
                 val assetsLocalSorted = assetsLocal.sortedBy { it.token.symbol }
-                insertAssetsInternal(address, assetsLocalSorted + notListedAssets(address, selectedCurrency.code), true)
+                refreshBalances(address, selectedCurrency.code, assetsLocalSorted)
                 if (afterWalk) readBeforeWalk -= address
             }
         }
     }
 
     /**
-     * The rows of the blacklisted tokens that exist on the chain. Their balances are read with the
-     * listed ones, so that [subscribeAssetsNotListed] knows which of them the account holds.
+     * Read held blacklisted tokens too. The blacklist can change before Room finishes updating
+     * the whitelist. Fetch each token once so a duplicate XOR cannot shift later balances.
      */
-    private suspend fun notListedAssets(address: String, code: String): List<AssetTokenWithFiatLocal> =
-        whitelistTokensManager.blacklistIds.mapNotNull { db.assetDao().getAssetWithToken(address, it, code) }
+    private suspend fun refreshBalances(address: String, code: String, listed: List<AssetTokenWithFiatLocal>) {
+        val remaining = whitelistTokensManager.blacklistIds.toMutableSet()
+        for (row in listed) {
+            if (remaining.isEmpty()) break
+            remaining.remove(row.token.id)
+        }
+        val rows = if (remaining.isEmpty()) listed else {
+            listed + remaining.mapNotNull { id ->
+                val row = db.assetDao().getAssetWithToken(address, id, code)
+                check(row == null || row.token.id == id) { "SORA2_ASSET_BALANCE_IDENTITY_MISMATCH" }
+                row
+            }
+        }
+        insertAssetsInternal(address, rows, updateBalance = true)
+    }
 
     private suspend fun insertAssetsInternal(
         address: String,
         locals: List<AssetTokenWithFiatLocal>,
         updateBalance: Boolean,
     ): List<AssetLocal> {
-        val balanceWithXor = if (updateBalance) fetchBalances(address, locals.map { it.token.id }) else null
-        val balance = balanceWithXor?.first
-        val xorBalance = balanceWithXor?.second
-        var lastPosition = locals.mapNotNull { it.assetLocal?.position }.maxOrNull() ?: 0
+        // Validate the entire join before fetching or writing any balances.
+        val ids = if (updateBalance) ArrayList<String>(locals.size) else null
+        var highestPosition: Int? = null
+        for (row in locals) {
+            ids?.add(row.token.id)
+            val local = row.assetLocal ?: continue
+            check(local.accountAddress == address && local.tokenId == row.token.id) {
+                "SORA2_ASSET_BALANCE_IDENTITY_MISMATCH"
+            }
+            if (highestPosition == null || local.position > highestPosition) highestPosition = local.position
+        }
+        val refreshed = ids?.let { fetchBalances(address, it) }
+        var lastPosition = highestPosition ?: 0
         val updated = locals.mapIndexed { index, assetTokenLocal ->
             val local = assetTokenLocal.assetLocal ?: AssetLocal(
                 tokenId = assetTokenLocal.token.id,
@@ -573,7 +583,8 @@ class AssetsRepositoryImpl @Inject constructor(
                 unbonding = BigDecimal.ZERO,
                 visibility = false,
             )
-            if (assetTokenLocal.token.id == SubstrateOptionsProvider.feeAssetId && xorBalance != null) {
+            val (balance, xorBalance) = refreshed ?: return@mapIndexed local
+            if (assetTokenLocal.token.id == SubstrateOptionsProvider.feeAssetId) {
                 local.copy(
                     free = mapBalance(xorBalance.free, assetTokenLocal.token.precision),
                     reserved = mapBalance(xorBalance.reserved, assetTokenLocal.token.precision),
@@ -584,9 +595,7 @@ class AssetsRepositoryImpl @Inject constructor(
                     unbonding = mapBalance(xorBalance.unbonding, assetTokenLocal.token.precision),
                 )
             } else {
-                local.copy(free = balance?.let {
-                    mapBalance(it[index], assetTokenLocal.token.precision)
-                } ?: local.free)
+                local.copy(free = mapBalance(balance[index], assetTokenLocal.token.precision))
             }
         }
         // Without new balances only the missing rows are added: [locals] may be older than what a
@@ -628,18 +637,16 @@ class AssetsRepositoryImpl @Inject constructor(
      * stops the stored tokens from being read. Only a wallet without rows (a first launch, a
      * wallet just imported) waits for the walk: its rows are made from that list.
      */
-    private suspend fun prepareRows(address: String, code: String) {
-        if (hasNoRows(address, code)) {
+    private suspend fun prepareRows(address: String) {
+        val dao = db.assetDao()
+        if (!dao.hasWhitelistedAssets(address)) {
             tokensDeferred.await()
-            if (hasNoRows(address, code)) checkDefaultAssetData(address)
+            if (!dao.hasWhitelistedAssets(address)) checkDefaultAssetData(address)
         } else if (!tokensDeferred.isCompleted) {
             // Remembered for [updateWhitelistBalancesAfterTokenListWalk].
             readBeforeWalk += address
         }
     }
-
-    private suspend fun hasNoRows(address: String, code: String): Boolean =
-        db.assetDao().getAssetsWhitelist(address, code).all { it.assetLocal == null }
 
     private suspend fun checkDefaultAssetData(address: String) {
         val ids = AssetHolder.getIds()

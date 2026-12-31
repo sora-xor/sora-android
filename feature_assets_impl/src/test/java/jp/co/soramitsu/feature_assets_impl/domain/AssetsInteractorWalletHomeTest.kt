@@ -118,6 +118,21 @@ class AssetsInteractorWalletHomeTest {
     }
 
     @Test
+    fun `expanded lists read only the bound wallet regardless of the selection`() = runTest {
+        val other = SoraAccount("wallet-b", "B")
+        val visible = TestAssets.xorAsset()
+        val hidden = TestAssets.pswapAsset().copy(visibility = false)
+        val held = TestAssets.ethAsset()
+        every { assetsRepository.subscribeAssetsVisible(other.substrateAddress) } returns flowOf(listOf(visible))
+        every { assetsRepository.subscribeAssetsOfWhitelist(other.substrateAddress) } returns flowOf(listOf(visible, hidden))
+        every { assetsRepository.subscribeAssetsNotListed(other.substrateAddress) } returns flowOf(listOf(held))
+
+        assertEquals(listOf(visible), interactor.subscribeAssetsOfAccount(other, includeHidden = false).first())
+        assertEquals(listOf(visible, hidden), interactor.subscribeAssetsOfAccount(other, includeHidden = true).first())
+        assertEquals(listOf(held), interactor.subscribeAssetsNotListedOfAccount(other).first())
+    }
+
+    @Test
     fun `edit view changes go to the selected account`() = runTest {
         coEvery { assetsRepository.toggleVisibilityOfToken(any(), any(), any()) } returns Unit
         coEvery { assetsRepository.hideAssets(any(), any()) } returns Unit

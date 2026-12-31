@@ -52,6 +52,9 @@ interface AssetsInteractor {
 
     suspend fun getWhitelistAssets(): List<Asset>
 
+    /** Settings keeps the same account for its initial read and subsequent edits. */
+    suspend fun getWhitelistAssets(account: SoraAccount): List<Asset>
+
     /**
      * The selected account's XOR balance. A balance that is shown is read with every part
      * ([forDisplay]); a caller that only checks what can be spent (a fee) passes false and keeps
@@ -90,18 +93,30 @@ interface AssetsInteractor {
 
     fun subscribeAssetsVisibleOfCurAccount(): Flow<List<Asset>>
 
+    fun subscribeAssetsOfAccount(account: SoraAccount, includeHidden: Boolean): Flow<List<Asset>>
+
+    fun subscribeAssetsNotListedOfAccount(account: SoraAccount): Flow<List<Asset>>
+
     /** See [jp.co.soramitsu.feature_assets_api.data.AssetsRepository.subscribeAssetsNotListed]. */
     fun subscribeAssetsNotListedOfCurAccount(): Flow<List<Asset>>
 
     suspend fun toggleVisibilityOfToken(tokenId: String, visibility: Boolean)
 
+    suspend fun toggleVisibilityOfToken(tokenId: String, visibility: Boolean, account: SoraAccount)
+
     suspend fun tokenFavoriteOff(assetIds: List<String>)
 
+    suspend fun tokenFavoriteOff(assetIds: List<String>, account: SoraAccount)
+
     suspend fun tokenFavoriteOn(assetIds: List<String>)
+
+    suspend fun tokenFavoriteOn(assetIds: List<String>, account: SoraAccount)
 
     suspend fun transfer(to: String, token: Token, amount: BigDecimal): Result<String>
 
     suspend fun updateAssetPositions(assetPositions: Map<String, Int>)
+
+    suspend fun updateAssetPositions(assetPositions: Map<String, Int>, account: SoraAccount)
 
     suspend fun updateWhitelistBalances()
 
@@ -120,6 +135,9 @@ interface AssetsInteractor {
     suspend fun updateWhitelistBalancesAfterTokenListWalk(address: String): Boolean
 
     suspend fun updateBalanceVisibleAssets()
+
+    /** Refresh only if [account] is still selected. */
+    suspend fun updateBalanceVisibleAssets(account: SoraAccount)
 
     suspend fun fetchBalance(
         address: String,

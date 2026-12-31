@@ -30,6 +30,7 @@ import jp.co.soramitsu.core_db.model.AssetAmountsLocal
 import jp.co.soramitsu.core_db.model.AssetLocal
 import jp.co.soramitsu.core_db.model.AssetTokenWithFiatLocal
 import jp.co.soramitsu.core_db.model.FiatTokenPriceLocal
+import jp.co.soramitsu.core_db.model.TokenBalanceMetadata
 import jp.co.soramitsu.core_db.model.TokenLocal
 import jp.co.soramitsu.core_db.model.TokenWithFiatLocal
 import kotlinx.coroutines.flow.Flow
@@ -156,6 +157,19 @@ interface AssetDao {
 
     @Query(
         """
+        select exists(
+            select 1 from assets inner join tokens on assets.tokenId = tokens.id
+            where assets.accountAddress = :address and tokens.whitelistName = :whitelist
+        )
+        """
+    )
+    suspend fun hasWhitelistedAssets(
+        address: String,
+        whitelist: String = AssetHolder.DEFAULT_WHITE_LIST_NAME,
+    ): Boolean
+
+    @Query(
+        """
         select * from ($joinFiatToken) tokensfiats left join assets on assets.tokenId=tokensfiats.id  and assets.accountAddress=:address
         where tokensfiats.id = :assetId order by assets.position
     """
@@ -195,6 +209,9 @@ interface AssetDao {
 
     @Query("select * from tokens where id=:tokenId")
     suspend fun getTokenLocal(tokenId: String): TokenLocal
+
+    @Query("select id, precision, whitelistName from tokens")
+    suspend fun getTokenBalanceMetadata(): List<TokenBalanceMetadata>
 
     @Query(
         """
