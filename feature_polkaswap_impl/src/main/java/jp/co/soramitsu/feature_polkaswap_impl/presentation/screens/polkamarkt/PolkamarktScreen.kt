@@ -153,28 +153,9 @@ internal fun PolkamarktScreen(
                 }
             }
 
-            val filteredMarkets = state.markets.filter { market ->
-                val searchMatches = state.search.isBlank() || listOf(
-                    market.title,
-                    market.description,
-                    market.category,
-                    market.status,
-                    market.creator,
-                ).filterNotNull().any {
-                    it.contains(state.search.trim(), ignoreCase = true)
-                }
-                val statusMatches = PolkamarktWebContract.matchesStatusFilter(
-                    status = market.status,
-                    filter = state.statusFilter,
-                )
-                val categoryMatches = state.categoryFilter == "all" ||
-                    market.category.equals(state.categoryFilter, ignoreCase = true)
-                val ownerMatches = PolkamarktWebContract.matchesOwnerFilter(
-                    creator = market.creator,
-                    selectedAccount = state.accountAddress,
-                    mineOnly = state.mineOnly,
-                )
-                searchMatches && statusMatches && categoryMatches && ownerMatches
+            val filter = MarketFilter(state)
+            val filteredMarkets = remember(state.markets, filter) {
+                filter.applyTo(state.markets)
             }
             if (filteredMarkets.isEmpty() && !state.loading) {
                 Text(stringResource(CommonR.string.wallet_market_empty), modifier = Modifier.padding(vertical = 24.dp))
@@ -487,7 +468,7 @@ private fun MarketRow(
                 )
             }
             Text(
-                market.title ?: "Market ${market.marketId ?: ""}",
+                marketTitle(market.title, market.marketId),
                 style = MaterialTheme.customTypography.headline3,
                 fontWeight = FontWeight.Bold,
             )
@@ -531,7 +512,7 @@ private fun MarketDetail(
     ) {
         Column(Modifier.padding(Dimens.x3)) {
             Text(
-                catalogMarket.title.orEmpty(),
+                marketTitle(catalogMarket.title, catalogMarket.marketId),
                 style = MaterialTheme.customTypography.headline2,
                 fontWeight = FontWeight.Bold,
             )
@@ -978,7 +959,7 @@ private fun PositionRow(
     ) {
         Column(Modifier.padding(Dimens.x2)) {
             Text(
-                position.market?.title ?: "Market ${position.marketId ?: "—"}",
+                marketTitle(position.market?.title, position.marketId),
                 fontWeight = FontWeight.Bold,
             )
             Text(
