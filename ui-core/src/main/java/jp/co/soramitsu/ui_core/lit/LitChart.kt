@@ -126,12 +126,29 @@ fun LitLineChart(
     var scrub by remember { mutableIntStateOf(NOWHERE) }
     var onScreen by remember { mutableStateOf(false) }
     val breath = remember { mutableFloatStateOf(0f) }
+    val curtain = remember { CurtainRenderer() }
+    // Seconds since the line began to be drawn, until the last grain hangs still.
+    val dropped = remember { Animatable(if (motion) 0f else CurtainRenderer.HANGING) }
+    val held = remember { Animatable(0f) }
+    var finger by remember { mutableFloatStateOf(0f) }
     val current by rememberUpdatedState(curve)
     val report by rememberUpdatedState(onScrub)
     val strength by animateFloatAsState(if (waiting) 0.45f else 1f, tween(180), label = "chartWaiting")
 
     LaunchedEffect(motion) {
         if (motion) drawn.animateTo(1f, tween(DRAW_IN_MILLIS, easing = DrawIn)) else drawn.snapTo(1f)
+    }
+    LaunchedEffect(motion) {
+        if (motion) {
+            val left = ((CurtainRenderer.HANGING - dropped.value) * 1_000).roundToInt()
+            dropped.animateTo(CurtainRenderer.HANGING, tween(left, easing = LinearEasing))
+        } else {
+            dropped.snapTo(CurtainRenderer.HANGING)
+        }
+    }
+    LaunchedEffect(scrub != NOWHERE) {
+        val target = if (scrub != NOWHERE) 1f else 0f
+        if (motion) held.animateTo(target, tween(180)) else held.snapTo(target)
     }
     LaunchedEffect(curve) {
         if (shown === curve) return@LaunchedEffect
@@ -172,6 +189,7 @@ fun LitLineChart(
                     val index = current.nearestTo(x.toPlace(size.width - LitChartEndInset.toPx()))
                     if (index != scrub) {
                         scrub = index
+                        finger = shown.placeOf(index.coerceAtMost(shown.points.lastIndex))
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         report(index)
                     }
@@ -213,6 +231,16 @@ fun LitLineChart(
                     }
                 },
         )
+        // Strings of grains hang from the line down to the foot of the chart.
+        if (cloudsAreDrawn) {
+            Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = strength }) {
+                val plot = Plot(size, LitChartEndInset.toPx(), ROOM_ABOVE.toPx(), ROOM_BELOW.toPx())
+                val now = heights()
+                curtain.draw(this, plot.end, palette.red, palette.dark, dropped.value, DRAW_IN_MILLIS / 1_000f, finger, held.value) {
+                    plot.y(LitCurve.heightAt(now, it))
+                }
+            }
+        }
         Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = strength }) {
             val plot = Plot(size, LitChartEndInset.toPx(), ROOM_ABOVE.toPx(), ROOM_BELOW.toPx())
             val now = heights()
@@ -312,7 +340,8 @@ private class Plot(private val size: Size, inset: Float, private val above: Floa
 
 /** The red of the line, thinning out downwards and towards the last point, where the area would otherwise end in a wall. */
 private fun fillBrush(palette: LitPalette, plot: Plot, height: Float, fade: Float): Brush {
-    val strong = palette.red.copy(alpha = if (palette.dark) 0.26f else 0.17f)
+    // The grains carry the area; the red behind them only ties them together.
+    val strong = palette.red.copy(alpha = (if (palette.dark) 0.26f else 0.17f) * if (cloudsAreDrawn) 0.45f else 1f)
     val none = palette.red.copy(alpha = 0f)
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
         // Two gradients cannot be laid over one another there.

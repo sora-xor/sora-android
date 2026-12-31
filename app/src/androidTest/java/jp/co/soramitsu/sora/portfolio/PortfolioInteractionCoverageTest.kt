@@ -605,39 +605,45 @@ class PortfolioInteractionCoverageTest {
         compose.onNodeWithText("$0", substring = true).assertDoesNotExist()
     }
 
-    @Test fun longOrbitAmountsWithTheLargestTextOnANarrowScreenStayOnScreenAndInTheOrbit() {
-        // Three networks (one in front, at the bottom of the ring), long amounts, 320 dp wide, text at twice its size.
+    @Test fun longAmountsUnderTheTokensRingWithTheLargestTextStayOnANarrowScreen() {
         val long = BigDecimal("123456789.123456")
+        val format = PortfolioFormat(NumbersFormatter(), "$")
         val model = model(holdings = listOf(source.copy(total = long), secondary.copy(total = long), testnet.copy(total = long)))
         show {
             Box(Modifier.width(320.dp)) {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
-                    WhereItLivesScreen(model, xor.id, PortfolioFormat(NumbersFormatter(), "$"), TiltState(), rememberScrollState(), actions)
+                    WhereItLivesScreen(model, xor.id, format, TiltState(), rememberScrollState(), actions)
                 }
             }
         }
-        val orbit = compose.onNodeWithTag(ORBIT_TEST_TAG).getUnclippedBoundsInRoot()
-        val amounts = compose.onAllNodesWithTag(ORBIT_AMOUNT_TEST_TAG, useUnmergedTree = true)
-        val badges = compose.onAllNodesWithTag(ORBIT_BADGE_TEST_TAG, useUnmergedTree = true)
-        amounts.assertCountEquals(3)
-        badges.assertCountEquals(3)
-        val pills = List(3) { amounts[it].getUnclippedBoundsInRoot() }
-        val discs = List(3) { badges[it].getUnclippedBoundsInRoot() }
-        pills.forEachIndexed { index, pill ->
-            assertTrue("amount $index starts on screen: $pill", pill.left >= 0.dp)
-            assertTrue("amount $index ends on screen: $pill", pill.right <= 320.dp)
-            assertTrue("amount $index stays in the orbit, above the token's header: $pill in $orbit", pill.bottom <= orbit.bottom)
-            // Never over another satellite's badge or amount.
-            for (other in 0 until 3) {
-                if (other == index) continue
-                assertFalse("amount $index $pill meets badge $other ${discs[other]}", meets(pill, discs[other]))
-                assertFalse("amount $index $pill meets amount $other ${pills[other]}", meets(pill, pills[other]))
-            }
-        }
+        // Test money is in the list, not on the ring.
+        val chips = compose.onAllNodesWithTag(TOKEN_PLACE_TEST_TAG)
+        chips.assertCountEquals(2)
+        val bounds = List(2) { chips[it].getUnclippedBoundsInRoot() }
+        bounds.forEach { assertTrue("on screen: $it", it.left >= 0.dp && it.right <= 320.dp) }
+        assertFalse("one over the other: $bounds", meets(bounds[0], bounds[1]))
     }
 
     private fun meets(a: androidx.compose.ui.unit.DpRect, b: androidx.compose.ui.unit.DpRect) =
         a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+
+    /** A piece of the ring and its chip do the same: the network's holding opens in the list; picked again, the ring is whole. */
+    @Test fun aNetworkPickedOnTheTokensRingOpensItsHolding() {
+        val model = model(holdings = listOf(source.copy(total = BigDecimal(60)), secondary.copy(total = BigDecimal(40))))
+        val format = PortfolioFormat(NumbersFormatter(), "$")
+        show { WhereItLivesScreen(model, xor.id, format, TiltState(), rememberScrollState(), actions) }
+        fun chip(network: WalletNetworkId, amount: Int) =
+            compose.onNodeWithContentDescription(networkName(network) + ", " + format.amount(BigDecimal(amount), xor.symbol))
+        chip(source.network, 60).assertIsNotSelected()
+        // Clockwise from the top, the largest first: the second network's piece ends at the top's left.
+        compose.onNodeWithTag(TOKEN_RINGS_TEST_TAG).performTouchInput {
+            val turn = 0.8 * 2 * Math.PI
+            click(Offset((centerX + 75.dp.toPx() * kotlin.math.sin(turn)).toFloat(), (166.dp.toPx() - 75.dp.toPx() * kotlin.math.cos(turn)).toFloat()))
+        }
+        chip(secondary.network, 40).assertIsSelected()
+        chip(source.network, 60).assertIsNotSelected()
+        chip(secondary.network, 40).performClick().assertIsNotSelected()
+    }
 
     @Test fun aPricedTokenSaysItsShareOfTheTotal() {
         val format = PortfolioFormat(NumbersFormatter(), "$")

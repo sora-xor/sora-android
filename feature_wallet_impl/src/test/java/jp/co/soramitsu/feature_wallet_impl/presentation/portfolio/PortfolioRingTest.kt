@@ -113,10 +113,13 @@ class PortfolioRingTest {
                 RingStretch(if (network == sora2) nexus else sora2, listOf("a" to 1.0 - of)),
             ),
         ).networks.first()
-        assertEquals("SORA Nexus", fittingName("SORA Nexus", piece(0.9, nexus), width))
-        assertEquals("Nexus", fittingName("SORA Nexus", piece(0.2, nexus), width))
-        assertEquals("SORA2", fittingName("SORA2", piece(0.2, sora2), width))
-        assertNull(fittingName("SORA Nexus", piece(0.05, nexus), width))
+        assertEquals("SORA Nexus", fittingName("SORA Nexus", piece(0.9, nexus), width = width))
+        assertEquals("Nexus", fittingName("SORA Nexus", piece(0.2, nexus), width = width))
+        assertEquals("SORA2", fittingName("SORA2", piece(0.2, sora2), width = width))
+        assertNull(fittingName("SORA Nexus", piece(0.05, nexus), width = width))
+        // The outer ring, a token's own, is longer: the same share of it has room for more of a name.
+        assertNull(fittingName("SORA2", piece(0.1, sora2), ChartRing.NETWORKS, width))
+        assertEquals("SORA2", fittingName("SORA2", piece(0.1, sora2), ChartRing.GROUPS, width))
     }
 
     @Test

@@ -1,5 +1,6 @@
 package jp.co.soramitsu.feature_wallet_impl.presentation.cardshub
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,6 +13,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.presentation.compose.neon.BleachedButton
+import jp.co.soramitsu.common.presentation.compose.theme.neon.LocalFx
 import jp.co.soramitsu.common.util.StringPair
 import jp.co.soramitsu.common_wallet.presentation.compose.components.PoolsList
 import jp.co.soramitsu.common_wallet.presentation.compose.states.AssetCardState
@@ -25,6 +27,8 @@ import jp.co.soramitsu.common_wallet.presentation.compose.states.TitledAmountCar
 import jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusPortfolioBalance
 import jp.co.soramitsu.ui_core.component.button.properties.Order
 import jp.co.soramitsu.ui_core.component.button.properties.Size
+import jp.co.soramitsu.ui_core.lit.PearlChartPerformance
+import jp.co.soramitsu.ui_core.lit.litStanding
 import jp.co.soramitsu.ui_core.resources.Dimens
 
 /**
@@ -48,6 +52,8 @@ internal fun PortfolioSecondaryCards(
     isNexusBalanceCurrent: (NexusPortfolioBalance) -> Boolean,
     selectedWalletName: String? = null,
 ) {
+    // Each card lies back a little until the page has brought it in.
+    val standing = Modifier.litStanding(LocalFx.current.litMotion && !PearlChartPerformance.isSlow)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -56,14 +62,16 @@ internal fun PortfolioSecondaryCards(
     ) {
         val walletNetworks = nexusPortfolio.filter { it.walletId == sora2Portfolio?.address }
         if (walletNetworks.isNotEmpty()) {
-            OtherNetworksCard(
-                balances = walletNetworks,
-                xorIcon = sora2Portfolio?.xorIcon,
-                xorName = sora2Portfolio?.xorName,
-                isNexusBalanceCurrent = isNexusBalanceCurrent,
-                onOpen = onNexusOpen,
-                walletName = selectedWalletName,
-            )
+            Box(standing) {
+                OtherNetworksCard(
+                    balances = walletNetworks,
+                    xorIcon = sora2Portfolio?.xorIcon,
+                    xorName = sora2Portfolio?.xorName,
+                    isNexusBalanceCurrent = isNexusBalanceCurrent,
+                    onOpen = onNexusOpen,
+                    walletName = selectedWalletName,
+                )
+            }
             Spacer(modifier = Modifier.size(size = 16.dp))
         }
         // Pools, then backup, then the invitation; the Assets card is the list above.
@@ -77,28 +85,30 @@ internal fun PortfolioSecondaryCards(
                 }
             }
             .forEach { cardState ->
-                when (cardState) {
-                    is TitledAmountCardState -> {
-                        CommonHubCard(
-                            title = cardState.title,
-                            amount = cardState.amount,
-                            onOpenFullCardClick = { onOpenFullCardClick.invoke(cardState.state) },
-                            collapseState = cardState.collapsedState,
-                            onCollapseClick = cardState.onCollapseClick,
-                        ) {
-                            (cardState.state as? FavoritePoolsCardState)?.let { pools ->
-                                PoolsList(pools.state, onPoolClick)
+                Box(standing) {
+                    when (cardState) {
+                        is TitledAmountCardState -> {
+                            CommonHubCard(
+                                title = cardState.title,
+                                amount = cardState.amount,
+                                onOpenFullCardClick = { onOpenFullCardClick.invoke(cardState.state) },
+                                collapseState = cardState.collapsedState,
+                                onCollapseClick = cardState.onCollapseClick,
+                            ) {
+                                (cardState.state as? FavoritePoolsCardState)?.let { pools ->
+                                    PoolsList(pools.state, onPoolClick)
+                                }
                             }
                         }
-                    }
 
-                    is BasicBannerCardState -> {
-                        when (cardState) {
-                            BackupWalletState -> BackupCard(onStartClicked = onBackupBannerClick)
-                            ReferralState -> ReferralCard(
-                                onStartClicked = onReferralClick,
-                                onCloseCard = onReferralClose,
-                            )
+                        is BasicBannerCardState -> {
+                            when (cardState) {
+                                BackupWalletState -> BackupCard(onStartClicked = onBackupBannerClick)
+                                ReferralState -> ReferralCard(
+                                    onStartClicked = onReferralClick,
+                                    onCloseCard = onReferralClose,
+                                )
+                            }
                         }
                     }
                 }

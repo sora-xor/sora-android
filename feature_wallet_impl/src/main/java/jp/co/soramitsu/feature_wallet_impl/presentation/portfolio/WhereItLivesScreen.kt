@@ -5,11 +5,9 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -19,19 +17,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.IconButton
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,39 +41,30 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import java.math.BigDecimal
 import jp.co.soramitsu.common.R
-import jp.co.soramitsu.common.nexus.WalletNetworkId
+import jp.co.soramitsu.common.domain.AssetHolder
 import jp.co.soramitsu.common.presentation.compose.neon.NeonButton
 import jp.co.soramitsu.common.presentation.compose.neon.NeonVariant
 import jp.co.soramitsu.common.presentation.compose.neon.neonChrome
@@ -100,15 +86,11 @@ import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.Readiness
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.TokenLocations
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.isTestnet
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.motion.TiltState
-import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.motion.tiltLayer
 import jp.co.soramitsu.ui_core.component.button.properties.Size as ButtonSize
 import jp.co.soramitsu.ui_core.component.text.FittedText
 import jp.co.soramitsu.ui_core.lit.LitCutGlassPiece
 import jp.co.soramitsu.ui_core.lit.litWell
 import jp.co.soramitsu.ui_core.theme.customTypography
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 internal interface WhereItLivesActions {
     fun onBack()
@@ -120,31 +102,16 @@ internal interface WhereItLivesActions {
     fun onOpenPolkaswap(tokenId: String, holdingKey: String?)
 }
 
-/** Depths of the orbit at full deflection, x then y (portfolio-view SPEC §8). */
-private object OrbitDepth {
-    const val RING = 3f
-    const val ORB = 8f
-    const val SATELLITES = 15f
-    const val POLKASWAP = 24f
-    const val Y_RATIO = 0.6f
-}
+/** The rings, and their legend, for tests. */
+internal const val TOKEN_RINGS_TEST_TAG = "WhereItLivesRings"
+internal const val TOKEN_PLACE_TEST_TAG = "WhereItLivesPlace"
 
-internal val ORBIT_HEIGHT = 252.dp
+/** The rings are on screen while the scroll has not passed their end; the token's name begins there. */
+internal val RINGS_BOTTOM = SkyGeometry.TOKEN_HEIGHT + SkyGeometry.SKIRT
 
-/** The orbit, and each satellite's amount on it, for tests. */
-internal const val ORBIT_TEST_TAG = "WhereItLivesOrbit"
-internal const val ORBIT_AMOUNT_TEST_TAG = "WhereItLivesOrbitAmount"
-internal const val ORBIT_BADGE_TEST_TAG = "WhereItLivesOrbitBadge"
-
-/** The orbit is on screen while the scroll has not passed its bottom (top bar space plus the orbit). */
 /** The top bar: its row starts where the home's top row does. */
 private val TOP_BAR_INSET = 16.dp
 private val TOP_BAR_HEIGHT = 60.dp
-
-/** The orbit starts under the top bar; its ring may pass behind the bar's lower part. */
-private val ORBIT_TOP = TOP_BAR_INSET + TOP_BAR_HEIGHT - 16.dp
-
-internal val ORBIT_BOTTOM = ORBIT_TOP + ORBIT_HEIGHT
 
 /** "Where it lives" for one token (portfolio-view SPEC §5). The holdings list is the accessible truth. */
 @Composable
@@ -179,23 +146,38 @@ internal fun WhereItLivesScreen(
         val selected = selectedKey?.let { key -> locations.holdings.firstOrNull { it.matchesKey(key) } }
             ?: locations.holdings.first()
         val tokenColor = tokenColor(model, tokenId, isDarkTheme)
+        // The network whose piece of the ring stands up.
+        var picked by rememberSaveable(tokenId) { mutableStateOf<String?>(null) }
+        val pick: (String) -> Unit = { key ->
+            picked = key.takeIf { it != picked }
+            if (picked != null) selectedKey = locations.holdings.firstOrNull { it.network.wireId == key }?.key
+        }
+        val density = LocalDensity.current
+        val ringsBottom = with(density) { RINGS_BOTTOM.toPx() }
+        val ringsAreVisible by remember(ringsBottom) { derivedStateOf { scroll.value < ringsBottom } }
+        val dark = isDarkTheme
         Column(
             Modifier
                 .fillMaxSize()
                 .verticalScroll(scroll)
                 .padding(bottom = 28.dp)
         ) {
-            Spacer(Modifier.height(ORBIT_TOP))
-            Orbit(
-                locations = locations,
-                selectedNetwork = selected.network,
+            PortfolioSky(
+                rings = locations.rings,
+                look = remember(locations, dark) { locations.ringLook(dark) },
+                highlighted = picked,
                 tilt = tilt,
-                format = format,
-                onSatellite = { network ->
-                    selectedKey = locations.holdings.firstOrNull { it.network == network }?.key
-                },
-            )
+                onPieceTap = pick,
+                modifier = Modifier.testTag(TOKEN_RINGS_TEST_TAG),
+                heroVisible = ringsAreVisible,
+                scrollDp = { scroll.value / density.density },
+                coin = locations.token.takeIf { it.id != AssetHolder.XOR_ASSET_ID },
+                height = SkyGeometry.TOKEN_HEIGHT,
+            ) {}
+            Spacer(Modifier.height(SkyGeometry.SKIRT))
             TokenHeader(model, locations, format, group.amount)
+            // With one network there is nothing to tell apart: its name stands on the ring.
+            if (locations.places.size > 1) Places(locations, format, picked, pick)
             if (market != null) {
                 Spacer(Modifier.height(18.dp))
                 MarketCard(locations.token, market, format, onRange, Modifier.padding(horizontal = 16.dp))
@@ -226,7 +208,10 @@ internal fun WhereItLivesScreen(
                         format = format,
                         color = tokenColor,
                         actions = actions,
-                        onSelect = { selectedKey = holding.key },
+                        onSelect = {
+                            picked = null
+                            selectedKey = holding.key
+                        },
                     )
                 }
             }
@@ -258,8 +243,8 @@ private fun TopBar(title: String, chrome: () -> Float, onBack: () -> Unit) {
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val back = stringResource(R.string.common_back)
-        IconButton(onClick = onBack, modifier = Modifier.semantics { contentDescription = back }) {
+        // It lies over the rings, so it is a button to see, as the home's are.
+        NeuIconButton(stringResource(R.string.common_back), onBack) {
             PortfolioGlyph(Glyph.BACK, n.link, Modifier.size(20.dp))
         }
         Text(
@@ -278,279 +263,24 @@ private fun TopBar(title: String, chrome: () -> Float, onBack: () -> Unit) {
     }
 }
 
-/** Satellite angles per count (degrees, 0 = right, positive = down): left, right, then in front. */
-private val SATELLITE_ANGLES = mapOf(
-    1 to listOf(200.0),
-    2 to listOf(195.0, 345.0),
-    3 to listOf(190.0, 350.0, 100.0),
-)
-
+/** The ring's legend under the total: each network and the amount there. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Orbit(
-    locations: TokenLocations,
-    selectedNetwork: WalletNetworkId,
-    tilt: TiltState,
-    format: PortfolioFormat,
-    onSatellite: (WalletNetworkId) -> Unit,
-) {
-    val n = MaterialTheme.neon
-    val dark = n.isDark
-    // One satellite per network, in the wallet's order of networks.
-    val networks = locations.networks
-    val (amounts, swapReady) = remember(locations) {
-        val totals = mutableMapOf<WalletNetworkId, BigDecimal>()
-        val ready = mutableSetOf<WalletNetworkId>()
-        for (holding in locations.holdings) {
-            val network = holding.network
-            totals[network] = (totals[network] ?: BigDecimal.ZERO) + holding.total
-            if (network !in ready && PortfolioReadiness.swapBlock(holding) == null) ready.add(network)
-        }
-        totals to ready
-    }
-    val angles = SATELLITE_ANGLES[networks.size.coerceIn(1, 3)].orEmpty()
-    val routeColor = MaterialTheme.neon.redText
-    val lineColor = n.textPrimary.copy(alpha = if (dark) 0.22f else 0.18f)
-    val ringColor = n.textPrimary.copy(alpha = if (dark) 0.16f else 0.14f)
-    val muted = n.textTertiary.copy(alpha = 0.7f)
-    val accent = n.polkaswapText
-    val edge = Color.White.copy(alpha = if (dark) 0.2f else 0.9f)
-    val measurer = rememberTextMeasurer()
-    val density = LocalDensity.current
-    val cy = ORBIT_HEIGHT * 0.54f
-    val ry = 48.dp
-    // The orbit is a picture drawn on a canvas that is not mirrored: it is laid out left to right in every language,
-    // so the satellites and the gate stand where their lines are drawn.
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val width = maxWidth
-            val cx = width / 2
-            // Narrow enough that the side satellites' amounts stay on screen.
-            val rx = min(150.dp, (width - 96.dp) / 2)
-            val gateX = width - 62.dp
-            val gateY = 48.dp
-            val places = with(density) {
-                val onRing = networks.mapIndexed { index, network ->
-                    val angle = (angles.getOrNull(index) ?: 0.0) * PI / 180
-                    val text = format.amount(amounts.getValue(network))
-                    // The pill is never wider than its satellite: a longer amount is set smaller or wraps there, and
-                    // it is never taller than the amount set at full size within that width.
-                    val oneLine = measurer.measure(text, NeonType.amountS, maxLines = 1, softWrap = false).size.width.toDp()
-                    val pillWidth = min(oneLine + SATELLITE_PILL_PADDING * 2, SATELLITE_WIDTH)
-                    val pillHeight = measurer.measure(
-                        text = AnnotatedString(text),
-                        style = NeonType.amountS,
-                        constraints = Constraints(maxWidth = (SATELLITE_WIDTH - SATELLITE_PILL_PADDING * 2).roundToPx()),
-                    ).size.height.toDp() + 2.dp
-                    val x = cx + rx * cos(angle).toFloat()
-                    // A side satellite stands near the screen's edge on a narrow phone: where its amount would not be
-                    // whole on the screen however the phone is tilted, the satellite moves in as far as it must and
-                    // its badge stays on the ring, so the amount stands a little off its badge's middle.
-                    val inward = when {
-                        x - pillWidth / 2 < SATELLITE_EDGE -> SATELLITE_EDGE - (x - pillWidth / 2)
-                        x + pillWidth / 2 > width - SATELLITE_EDGE -> width - SATELLITE_EDGE - (x + pillWidth / 2)
-                        else -> 0.dp
-                    }.coerceIn(-SATELLITE_SHIFT_MAX, SATELLITE_SHIFT_MAX)
-                    SatellitePlace(network, x, cy + ry * sin(angle).toFloat(), inward, pillWidth, pillHeight, front = sin(angle) > 0.5)
-                }
-                // The satellite in front of the ring stands below a side satellite's amount wherever the two would
-                // meet (a long amount, a narrow phone, large text): never one over the other.
-                onRing.map { place ->
-                    val lowest = if (!place.front) null else onRing
-                        .filter { !it.front && it.meets(place) }
-                        .maxOfOrNull { it.pillBottom }
-                    if (lowest == null) place else place.copy(y = maxOf(place.y, lowest + SATELLITE_GAP + SATELLITE_TOP))
-                }
-            }
-            // As tall as its lowest amount needs (tilted as far as it goes): no digit is drawn over what comes under it.
-            val orbitHeight = maxOf(
-                ORBIT_HEIGHT,
-                (places.maxOfOrNull { it.pillBottom } ?: 0.dp) + (OrbitDepth.SATELLITES * OrbitDepth.Y_RATIO).dp,
+private fun Places(locations: TokenLocations, format: PortfolioFormat, picked: String?, onPick: (String) -> Unit) {
+    val dark = isDarkTheme
+    FlowRow(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        locations.places.forEach { (network, amount) ->
+            LegendChip(
+                label = networkName(network),
+                figure = format.amount(amount),
+                description = networkName(network) + ", " + format.amount(amount, locations.token.symbol),
+                color = placeColor(network, dark),
+                selected = network.wireId == picked,
+                onClick = { onPick(network.wireId) },
+                modifier = Modifier.testTag(TOKEN_PLACE_TEST_TAG),
+                wraps = true,
             )
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(orbitHeight)
-                    .testTag(ORBIT_TEST_TAG)
-            ) {
-                // The ring in perspective.
-                Canvas(
-                    Modifier
-                        .fillMaxSize()
-                        .tiltLayer(tilt, OrbitDepth.RING, OrbitDepth.RING * OrbitDepth.Y_RATIO)
-                        .semantics { hideFromAccessibility() }
-                ) {
-                    val center = Offset(cx.toPx(), cy.toPx())
-                    val radius = rx.toPx()
-                    drawOval(
-                        color = ringColor,
-                        topLeft = Offset(center.x - radius, center.y - ry.toPx()),
-                        size = Size(radius * 2, ry.toPx() * 2),
-                        style = Stroke(1.dp.toPx()),
-                    )
-                }
-                // The token's orb.
-                Box(
-                    Modifier
-                        .offset(cx - ORB_SIZE / 2, cy - ORB_SIZE / 2)
-                        .size(ORB_SIZE)
-                        .tiltLayer(tilt, OrbitDepth.ORB, OrbitDepth.ORB * OrbitDepth.Y_RATIO)
-                        .semantics { hideFromAccessibility() }
-                ) {
-                    TokenOrb(locations.token, ORB_SIZE)
-                }
-                // Links and satellites.
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .tiltLayer(tilt, OrbitDepth.SATELLITES, OrbitDepth.SATELLITES * OrbitDepth.Y_RATIO)
-                ) {
-                    Canvas(
-                        Modifier
-                            .fillMaxSize()
-                            .semantics { hideFromAccessibility() }
-                    ) {
-                        val center = Offset(cx.toPx(), cy.toPx())
-                        val gate = Offset(gateX.toPx(), gateY.toPx())
-                        places.forEach { place ->
-                            val network = place.network
-                            val p = Offset(place.x.toPx(), place.y.toPx())
-                            // Up to the orb's edge, so the line never crosses the token's icon.
-                            val toOrb = center - p
-                            val orbEdge = center - toOrb / toOrb.getDistance() * (ORB_SIZE / 2).toPx()
-                            drawLine(lineColor, p, orbEdge, strokeWidth = 1.dp.toPx(), cap = StrokeCap.Round)
-                            val control = Offset((p.x + gate.x) / 2, minOf(p.y, gate.y) - 38.dp.toPx())
-                            val path = Path().apply {
-                                moveTo(p.x, p.y)
-                                quadraticTo(control.x, control.y, gate.x, gate.y)
-                            }
-                            val ready = network in swapReady
-                            drawPath(
-                                path = path,
-                                color = if (ready) routeColor else muted,
-                                style = Stroke(
-                                    width = if (ready) 2.dp.toPx() else 1.5.dp.toPx(),
-                                    cap = StrokeCap.Round,
-                                    pathEffect = if (ready) null else PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 6.dp.toPx())),
-                                ),
-                            )
-                        }
-                    }
-                    val largest = amounts.values.maxOf { it.toDouble() }.takeIf { it > 0.0 } ?: 1.0
-                    places.forEach { place ->
-                        val network = place.network
-                        val inward = place.inward
-                        // Satellites are sized by amount: 32 dp for the smallest, 46 dp for the largest.
-                        val amount = amounts.getValue(network)
-                        val badge = 32.dp + 14.dp * (amount.toDouble() / largest).toFloat()
-                        val label = networkName(network) + ", " + format.amount(amount, locations.token.symbol)
-                        Column(
-                            modifier = Modifier
-                                .offset(place.x + inward - SATELLITE_WIDTH / 2, place.y - SATELLITE_TOP)
-                                .width(SATELLITE_WIDTH)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable(onClickLabel = label, role = Role.Button, onClick = { onSatellite(network) })
-                                .semantics {
-                                    contentDescription = label
-                                    selected = network == selectedNetwork
-                                },
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Box(
-                                Modifier
-                                    .offset(x = -inward)
-                                    .size(SATELLITE_BADGE_BOX)
-                                    .testTag(ORBIT_BADGE_TEST_TAG),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Box(
-                                    Modifier
-                                        .clip(CircleShape)
-                                        .border(2.dp, if (network in swapReady) routeColor else edge, CircleShape)
-                                ) {
-                                    NetworkBadge(network, badge)
-                                }
-                            }
-                            Spacer(Modifier.height(2.dp))
-                            // Set smaller where the pill is narrow, then on a second line: never cut.
-                            FittedText(
-                                AnnotatedString(format.amount(amount)),
-                                NeonType.amountS.copy(color = n.textPrimary, textAlign = TextAlign.Center),
-                                maxLines = Int.MAX_VALUE,
-                                modifier = Modifier
-                                    .testTag(ORBIT_AMOUNT_TEST_TAG)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(if (dark) Color.Black.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.85f))
-                                    .padding(horizontal = SATELLITE_PILL_PADDING, vertical = 1.dp),
-                            )
-                        }
-                    }
-                }
-                // The Polkaswap node.
-                Column(
-                    Modifier
-                        .offset(gateX - 56.dp, gateY - 26.dp)
-                        .width(112.dp)
-                        .tiltLayer(tilt, OrbitDepth.POLKASWAP, OrbitDepth.POLKASWAP * OrbitDepth.Y_RATIO)
-                        .semantics { hideFromAccessibility() },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    PolkaswapDisc(52.dp)
-                    Spacer(Modifier.height(4.dp))
-                    Overline("Polkaswap")
-                }
-            }
         }
-    }
-}
-
-/** The token's icon in the middle of the orbit. */
-private val ORB_SIZE = 76.dp
-
-/** Wide enough for a whole amount under the satellite. */
-private val SATELLITE_WIDTH = 112.dp
-
-/** The least between a satellite's amount and the screen's edge: a margin, and as far as the tilt moves it. */
-private val SATELLITE_EDGE = 4.dp + OrbitDepth.SATELLITES.dp
-
-/** Inside the amount's pill, at each side. */
-private val SATELLITE_PILL_PADDING = 7.dp
-
-/** The furthest a satellite moves in: its badge, moved back onto the ring, stays inside the satellite. */
-private val SATELLITE_SHIFT_MAX = (SATELLITE_WIDTH - 52.dp) / 2
-
-/** A satellite's badge in its square, from the satellite's top; its amount's pill starts under it. */
-private val SATELLITE_BADGE_BOX = 52.dp
-
-/** From a satellite's place on the ring up to its top (the badge's middle is on the ring). */
-private val SATELLITE_TOP = SATELLITE_BADGE_BOX / 2
-
-/** Room kept between the amount of a side satellite and the satellite in front of the ring. */
-private val SATELLITE_GAP = 4.dp
-
-/**
- * Where one satellite stands: its badge's middle at [x], [y] (on the ring, or under it in front), its amount's pill
- * [inward] from the badge's middle, [pillWidth] wide and at most [pillHeight] tall.
- */
-private data class SatellitePlace(
-    val network: WalletNetworkId,
-    val x: Dp,
-    val y: Dp,
-    val inward: Dp,
-    val pillWidth: Dp,
-    val pillHeight: Dp,
-    /** In front of the ring, under the token, rather than to one side. */
-    val front: Boolean,
-) {
-    private val pillLeft get() = x + inward - pillWidth / 2
-    private val pillRight get() = x + inward + pillWidth / 2
-    private val pillTop get() = y - SATELLITE_TOP + SATELLITE_BADGE_BOX + 2.dp
-    val pillBottom get() = pillTop + pillHeight
-
-    /** Whether this satellite's amount and [other]'s badge or amount would stand in the same columns. */
-    fun meets(other: SatellitePlace): Boolean {
-        val otherLeft = minOf(other.x - SATELLITE_TOP, other.pillLeft)
-        val otherRight = maxOf(other.x + SATELLITE_TOP, other.pillRight)
-        return pillLeft < otherRight + SATELLITE_GAP && otherLeft < pillRight + SATELLITE_GAP
     }
 }
 

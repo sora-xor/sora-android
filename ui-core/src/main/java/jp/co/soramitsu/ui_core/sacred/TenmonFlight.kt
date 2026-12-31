@@ -202,6 +202,19 @@ object TenmonFlight {
         return true
     }
 
+    /**
+     * What the screen's theme says of a bar. Until the window is on screen its insets controller does not know of it
+     * and answers no: handed back like that, the icons would stay white over the light pages.
+     */
+    private fun Activity.isLight(bar: Int): Boolean {
+        val themed = obtainStyledAttributes(intArrayOf(bar))
+        return try {
+            themed.getBoolean(0, false)
+        } finally {
+            themed.recycle()
+        }
+    }
+
     private fun cover(activity: Activity, window: Window, decor: ViewGroup, traced: Boolean): Carry {
         val stage = TenmonStage(activity)
         // Over everything the window draws, the bars' own bands included: the scene stands where the startup screen
@@ -223,7 +236,10 @@ object TenmonFlight {
         // until it is let through.
         val content = decor.findViewById<View>(android.R.id.content)
         val made = Carry(
-            stage, bars, bars.isAppearanceLightStatusBars, bars.isAppearanceLightNavigationBars,
+            stage, bars,
+            bars.isAppearanceLightStatusBars || activity.isLight(android.R.attr.windowLightStatusBar),
+            bars.isAppearanceLightNavigationBars ||
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1 && activity.isLight(android.R.attr.windowLightNavigationBar),
             content?.let { WeakReference(it) }, content?.importantForAccessibility ?: View.IMPORTANT_FOR_ACCESSIBILITY_AUTO,
             (content as? ViewGroup)?.descendantFocusability ?: ViewGroup.FOCUS_BEFORE_DESCENDANTS,
         )

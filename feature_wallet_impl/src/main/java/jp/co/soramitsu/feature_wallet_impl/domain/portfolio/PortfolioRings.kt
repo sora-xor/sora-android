@@ -98,6 +98,13 @@ data class PortfolioRings(val groups: List<RingPiece>, val networks: List<RingPi
         }
 
         /**
+         * One token's ring: how it is split among the networks that hold it, in the order given. It lies where the
+         * home's outer ring does, and its pieces wear the networks' names.
+         */
+        fun ofPlaces(amounts: List<Pair<WalletNetworkId, Double>>): PortfolioRings =
+            lay(amounts.map { (network, amount) -> RingStretch(network, listOf(network.wireId to amount)) }).copy(networks = emptyList())
+
+        /**
          * The rings of a scope: the [fan]'s slices of the token [groups], laid along the networks they are on, largest
          * network first. Only counted value is laid, as in the total.
          */

@@ -51,6 +51,7 @@ import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.motion.Deflect
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.motion.TiltState
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.motion.rememberTiltParallax
 import jp.co.soramitsu.ui_core.lit.PearlChartPerformance
+import jp.co.soramitsu.ui_core.lit.litStanding
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -148,7 +149,8 @@ internal fun PortfolioHubScreen(
             // recomposes the freshness chip and not every row of the list.
             val listModel = remember(model.copy(nowMillis = 0L)) { model }
             // The home always lists tokens: no Tokens / Networks / Wallets switch.
-            PortfolioList(listModel, format, homeActions, Modifier.padding(horizontal = 16.dp))
+            val stands = LocalFx.current.litMotion && !PearlChartPerformance.isSlow
+            PortfolioList(listModel, format, homeActions, Modifier.padding(horizontal = 16.dp).litStanding(stands))
             Spacer(Modifier.height(16.dp))
         }
         secondaryCards()
@@ -243,11 +245,11 @@ internal fun PortfolioWhereItLivesRoute(
 ) {
     val format = rememberPortfolioFormat(model)
     val scroll = rememberScrollState()
-    val orbitBottom = with(LocalDensity.current) { ORBIT_BOTTOM.toPx() }
-    val orbitVisible by remember(scroll) { derivedStateOf { scroll.value < orbitBottom } }
+    val ringsBottom = with(LocalDensity.current) { RINGS_BOTTOM.toPx() }
+    val ringsVisible by remember(scroll) { derivedStateOf { scroll.value < ringsBottom } }
     val tilt = rememberTiltParallax(
         enabled = !LocalFx.current.reduceMotion,
-        heroVisible = orbitVisible,
+        heroVisible = ringsVisible,
         pinned = pinned?.toDeflection(),
     )
     if (model == null) return

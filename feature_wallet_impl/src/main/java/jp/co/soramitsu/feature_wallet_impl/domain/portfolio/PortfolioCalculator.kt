@@ -102,7 +102,21 @@ data class TokenLocations(
     val countedFiat: Double,
     val share: Double,
     val networks: List<WalletNetworkId>,
-)
+) {
+    /**
+     * The networks that hold it with the amount on each, the largest first. Test money is no part of what is held: it
+     * has its row in the list, and is here only where there is nothing else.
+     */
+    val places: List<Pair<WalletNetworkId, BigDecimal>> by lazy {
+        val real = holdings.filterNot { it.network.isTestnet }
+        real.ifEmpty { holdings }
+            .groupBy { it.network }
+            .map { (network, held) -> network to held.sumOf { it.total } }
+            .sortedWith(compareByDescending<Pair<WalletNetworkId, BigDecimal>> { it.second }.thenBy { networks.indexOf(it.first) })
+    }
+
+    val rings: PortfolioRings by lazy { PortfolioRings.ofPlaces(places.map { it.first to it.second.toDouble() }) }
+}
 
 /** Pure portfolio arithmetic. Nothing here reads storage, keys or the network. */
 object PortfolioCalculator {

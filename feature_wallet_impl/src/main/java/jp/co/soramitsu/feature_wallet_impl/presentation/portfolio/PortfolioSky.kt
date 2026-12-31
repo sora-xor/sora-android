@@ -84,14 +84,19 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import jp.co.soramitsu.common.domain.AssetHolder
 import jp.co.soramitsu.common.domain.DEFAULT_ICON_URI
+import jp.co.soramitsu.common.nexus.WalletNetworkId
 import jp.co.soramitsu.common.presentation.compose.TokenBadge
 import jp.co.soramitsu.common.presentation.compose.theme.neon.LocalFx
 import jp.co.soramitsu.common.presentation.compose.theme.neon.neon
+import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioLens
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioRings
+import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioSlots
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioToken
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.RingPiece
+import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.TokenLocations
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.motion.TiltState
 import jp.co.soramitsu.feature_wallet_impl.presentation.portfolio.motion.layerOffset
+import jp.co.soramitsu.ui_core.lit.CloudSheetRenderer
 import jp.co.soramitsu.ui_core.lit.HeaderMargins
 import jp.co.soramitsu.ui_core.lit.HeaderScene
 import jp.co.soramitsu.ui_core.lit.PearlChartFrame
@@ -122,6 +127,9 @@ internal object SkyGeometry {
     val HEIGHT: Dp = 280.dp
     val CENTER_Y: Dp = 166.dp
 
+    /** [HEIGHT] on a token's page. No card lies over the rings there: the token's name begins [SKIRT] below. */
+    val TOKEN_HEIGHT: Dp = 264.dp
+
     /** How far beyond the outer ring's pieces a tap still picks one. */
     const val TAP_SLOP = 10f
 
@@ -130,6 +138,9 @@ internal object SkyGeometry {
     val COIN_RIM: Dp = 1.4.dp
     const val COIN_ROOM = 27f
     const val DIMMED_COIN = 0.34f
+
+    /** The token's coin on the mark: it covers it. */
+    val TOKEN_COIN: Dp = 64.dp
 
     /**
      * The rings fill everything above the card. They go on this far below [HEIGHT], behind the card and beside it, and
@@ -247,8 +258,8 @@ internal fun hasRoomForCoin(piece: RingPiece): Boolean =
     piece.sweep * 2 * PI * PearlChartGeometry.GROUP_MIDDLE >= SkyGeometry.COIN_ROOM
 
 /** A network's name if its piece has room for it, its last word if only that fits ("SORA Nexus", "Nexus"). */
-internal fun fittingName(name: String, piece: RingPiece, width: (String) -> Float): String? {
-    val room = piece.sweep * 2 * PI * PearlChartGeometry.NETWORK_MIDDLE - NAME_MARGIN
+internal fun fittingName(name: String, piece: RingPiece, ring: ChartRing = ChartRing.NETWORKS, width: (String) -> Float): String? {
+    val room = piece.sweep * 2 * PI * ring.middle - NAME_MARGIN
     return listOf(name, name.substringAfterLast(' ')).firstOrNull { width(it) <= room }
 }
 
@@ -273,6 +284,15 @@ internal fun PortfolioModel.ringLook(dark: Boolean): RingLook = RingLook(
     tokens = groups.mapNotNull { group -> group.holdings.firstOrNull()?.let { group.key to it.token } }.toMap(),
 )
 
+/** The look of one token's ring. A network keeps its shade here whichever tokens the home counts on it. */
+internal fun TokenLocations.ringLook(dark: Boolean): RingLook =
+    RingLook(places.associate { (network, _) -> network.wireId to placeColor(network, dark) }, emptyMap(), emptyMap())
+
+internal fun placeColor(network: WalletNetworkId, dark: Boolean): Color =
+    PortfolioPalette.network(PortfolioSlots.seed(PortfolioLens.NETWORKS)[network.wireId] ?: TESTNET_SHADE, dark)
+
+private const val TESTNET_SHADE = 2
+
 /**
  * The hero's entrance: the discs spread from under the mark the first time the home is seen, and the chart is laid on
  * them, clockwise from the top; a chart of other pieces (first data, another wallet) is laid anew. Coming back to a
@@ -282,6 +302,9 @@ internal fun PortfolioModel.ringLook(dark: Boolean): RingLook = RingLook(
 internal class SkyIntro(seen: String?) {
     val rise = Animatable(if (seen == null) 0f else 1f)
     val laid = Animatable(if (seen == null) 0f else 1f)
+
+    /** How far the grains over the rings have come to their places. */
+    val gathered = Animatable(if (seen == null) 0f else 1f)
 
     /** The layout of the chart that was laid last; null until the home has been seen. */
     var layout by mutableStateOf(seen)
@@ -293,11 +316,18 @@ internal class SkyIntro(seen: String?) {
         if (!animate) {
             rise.snapTo(1f)
             laid.snapTo(1f)
+            gathered.snapTo(1f)
             return
         }
         coroutineScope {
             val rising = rise.value < 1f
             if (rising) launch { rise.animateTo(1f, tween(SkyGeometry.RISE_MS, easing = LinearEasing)) }
+            if (gathered.value < 1f) {
+                // They set out once the first discs lie.
+                val wait = if (gathered.value == 0f) SkyGeometry.RISE_MS * 3 / 10 else 0
+                val left = ((1f - gathered.value) * CloudSheetRenderer.GATHERING_MS).roundToInt()
+                launch { gathered.animateTo(1f, tween(left, delayMillis = wait, easing = LinearEasing)) }
+            }
             if (next != before) {
                 laid.snapTo(0f)
                 val wait = if (rising) SkyGeometry.LAYING_WAIT_MS else 0
@@ -343,12 +373,13 @@ private fun pieceStates(ring: List<RingPiece>, rings: PortfolioRings, highlighte
 private const val HIGHLIGHT_MS = 220
 
 /**
- * The hero: the SORA mark on a stack of mother of pearl, drawn per pixel in [PearlChartRenderer], whose rings go on to
- * every edge of the header, under the status bar too ([HeaderMargins]). Two of its discs are the chart: pieces of
- * dyed shell let into the outer one for what is held, into the inner one for the networks it is held on, each laid
- * along its network. A sheen goes round them while the home is on screen, and a pulse runs out through them while
- * balances are read. A wave runs out through the shell when another [total] is shown, and when the mark is tapped.
- * Where the shader cannot be had, a plain drawing shows the same scene.
+ * The hero of the home and of a token's page: the SORA mark, or the token's [coin], on a stack of mother of pearl,
+ * drawn per pixel in [PearlChartRenderer], whose rings go on to every edge of the header, under the status bar too
+ * ([HeaderMargins]). Two of its discs are the chart: pieces of dyed shell let into the outer one for what is held, into
+ * the inner one for the networks it is held on, each laid along its network; a token's page has the outer one alone,
+ * divided among the networks that hold it. A sheen goes round them while the home is on screen, and a pulse runs out
+ * through them while balances are read. A wave runs out through the shell when another [total] is shown, and when the
+ * mark is tapped. Where the shader cannot be had, a plain drawing shows the same scene.
  * [overlay] (scope chip and buttons) never moves. Decorative for accessibility; the legend chips are the real buttons.
  */
 @Composable
@@ -368,11 +399,14 @@ internal fun PortfolioSky(
     intro: SkyIntro = rememberSkyIntro(),
     total: String? = null,
     ripples: SkyRipples = remember { SkyRipples() },
+    coin: PortfolioToken? = null,
+    height: Dp = SkyGeometry.HEIGHT,
     overlay: @Composable BoxScope.() -> Unit,
 ) {
     val dark = isDarkTheme
     val fx = LocalFx.current
     val chart = remember { PearlChartRenderer() }
+    val sheet = remember { CloudSheetRenderer() }
     val animate = !fx.reduceMotion
     val layout = rings.layout
     LaunchedEffect(intro, layout, animate) { intro.play(layout, animate) }
@@ -395,7 +429,7 @@ internal fun PortfolioSky(
     val screen = LocalDensity.current
     // From the mark to the sky's farthest corner, the same for the rings beside it.
     val reach = {
-        val low = SkyGeometry.HEIGHT + SkyGeometry.SKIRT - SkyGeometry.CENTER_Y
+        val low = height + SkyGeometry.SKIRT - SkyGeometry.CENTER_Y
         with(screen) { hypot((resting?.width ?: 0f).toDp().value / 2f, maxOf(low, SkyGeometry.CENTER_Y).value) }
     }
     val currentRings by rememberUpdatedState(rings)
@@ -409,27 +443,25 @@ internal fun PortfolioSky(
         val pose = RingPose.at(rest, tilt.x, tilt.y, unit)
         val groupPieces = groups.map { it.drawn(look.color(ChartRing.GROUPS, it.piece)) }
         val networkPieces = networks.map { it.drawn(look.color(ChartRing.NETWORKS, it.piece)) }
+        val frame = PearlChartFrame(
+            center = pose.center / density,
+            tiltX = tilt.x,
+            tiltY = tilt.y,
+            groups = groupPieces,
+            networks = networkPieces,
+            rise = rise(),
+            laid = laid(),
+            sheenAngle = motion.angle,
+            sheenPower = motion.power,
+            pulseClock = motion.clock,
+            bloom = bloom.value,
+            dark = dark,
+            zoom = zoom,
+            ripples = ripples.uniform(reach()),
+            mark = ripples.mark,
+        )
         if (chart.isAvailable) {
-            chart.draw(
-                this,
-                PearlChartFrame(
-                    center = pose.center / density,
-                    tiltX = tilt.x,
-                    tiltY = tilt.y,
-                    groups = groupPieces,
-                    networks = networkPieces,
-                    rise = rise(),
-                    laid = laid(),
-                    sheenAngle = motion.angle,
-                    sheenPower = motion.power,
-                    pulseClock = motion.clock,
-                    bloom = bloom.value,
-                    dark = dark,
-                    zoom = zoom,
-                    ripples = ripples.uniform(reach()),
-                    mark = ripples.mark,
-                ),
-            )
+            chart.draw(this, frame)
         } else {
             drawPlainStack(
                 pose = pose,
@@ -443,12 +475,14 @@ internal fun PortfolioSky(
                 mark = mark,
             )
         }
+        // The grains lie over the plain rings, and stand back under the status bar.
+        sheet.draw(this, frame, motion.seconds, if (animate) intro.gathered.value else 1f, SkyGeometry.CENTER_Y.value)
     }
     val currentStack by rememberUpdatedState(stack)
     val currentVisible by rememberUpdatedState(heroVisible)
     // The rings under the status bar, beside a cutout and beside the page's column: the same stack, seen from there.
     val view = LocalView.current
-    val margins = remember(screen, view) {
+    val margins = remember(screen, view, height) {
         HeaderScene(
             view = view,
             bounds = {
@@ -461,7 +495,7 @@ internal fun PortfolioSky(
                 val lag = (currentScroll() * SkyGeometry.SCROLL_LAG).dp.toPx()
                 val middle = (resting?.width ?: 0f) / 2f
                 currentStack(corner + Offset(middle, SkyGeometry.CENTER_Y.toPx() + lag), skySwell(currentPull()))
-                drawSinking(corner.y)
+                drawSinking(corner.y, height)
             },
         )
     }
@@ -472,13 +506,13 @@ internal fun PortfolioSky(
     Box(
         modifier
             .fillMaxWidth()
-            .height(SkyGeometry.HEIGHT)
+            .height(height)
             .onGloballyPositioned {
                 val corner = it.positionInWindow()
                 resting = with(screen) {
                     Rect(
                         Offset(corner.x, (corner.y + currentScroll().dp.toPx()).roundToInt().toFloat()),
-                        Size(it.size.width.toFloat(), (SkyGeometry.HEIGHT + SkyGeometry.SKIRT).toPx()),
+                        Size(it.size.width.toFloat(), (height + SkyGeometry.SKIRT).toPx()),
                     )
                 }
             }
@@ -487,7 +521,7 @@ internal fun PortfolioSky(
             Modifier
                 .fillMaxWidth()
                 .wrapContentHeight(Alignment.Top, unbounded = true)
-                .height(SkyGeometry.HEIGHT + SkyGeometry.SKIRT)
+                .height(height + SkyGeometry.SKIRT)
                 // The scene is also kept as a picture of its own, for the glass it passes behind.
                 .then(
                     if (capture != null) {
@@ -503,7 +537,7 @@ internal fun PortfolioSky(
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                 .drawWithContent {
                     drawContent()
-                    drawSinking(0f)
+                    drawSinking(0f, height)
                 }
                 // Scrolling moves the finished picture: the scene is drawn again only when it changes itself.
                 .graphicsLayer {
@@ -511,7 +545,7 @@ internal fun PortfolioSky(
                     val swell = skySwell(pullDp())
                     scaleX = swell
                     scaleY = swell
-                    transformOrigin = TransformOrigin(0.5f, SkyGeometry.CENTER_Y / (SkyGeometry.HEIGHT + SkyGeometry.SKIRT))
+                    transformOrigin = TransformOrigin(0.5f, SkyGeometry.CENTER_Y / (height + SkyGeometry.SKIRT))
                 }
                 .clearAndSetSemantics { }
         ) {
@@ -523,7 +557,9 @@ internal fun PortfolioSky(
                 if (heroVisible) stack(Offset(size.width / 2f, SkyGeometry.CENTER_Y.toPx()), 1f)
             }
             RingCoins(groups, look, tilt, laid) { ripples.hop(reach()) }
-            RingNames(networks, tilt, laid)
+            // The names stand on the networks' ring, or on the only one there is.
+            if (networks.isNotEmpty()) RingNames(ChartRing.NETWORKS, networks, tilt, laid) else RingNames(ChartRing.GROUPS, groups, tilt, laid)
+            if (coin != null) TokenCoin(coin, tilt) { ripples.mark }
         }
         Box(
             Modifier
@@ -551,11 +587,11 @@ private fun skySwell(pullDp: Float): Float = 1f + min(pullDp, SkyGeometry.SWELL_
 
 /**
  * Takes the rings out from the card's top edge down, so that they sink into the page beside the card. [top] is the
- * sky's top in this scope, in pixels.
+ * sky's top in this scope, in pixels, and [height] the sky's.
  */
-private fun DrawScope.drawSinking(top: Float) {
-    val from = top + (SkyGeometry.HEIGHT - HERO_CARD_OVERLAP).toPx()
-    val to = top + (SkyGeometry.HEIGHT + SkyGeometry.SKIRT).toPx()
+private fun DrawScope.drawSinking(top: Float, height: Dp) {
+    val from = top + (height - HERO_CARD_OVERLAP).toPx()
+    val to = top + (height + SkyGeometry.SKIRT).toPx()
     if (from >= size.height) return
     drawRect(
         Brush.verticalGradient(0f to Color.Black, 1f to Color.Transparent, startY = from, endY = to),
@@ -661,47 +697,66 @@ private fun CoinLetters(letters: String, color: Color, modifier: Modifier) {
 private const val COIN_LETTERS = 3
 private const val COIN_LETTER_SIZE = 6f
 
-/** Each network's name set along its piece of the inner ring; under the mark the letters turn over. */
+/** The token's coin in the middle of the stack. It gives under a tap as the mark does. */
 @Composable
-private fun BoxScope.RingNames(networks: List<PieceState>, tilt: TiltState, laid: () -> Float) {
+private fun BoxScope.TokenCoin(token: PortfolioToken, tilt: TiltState, size: () -> Float) {
+    TokenOrb(
+        token,
+        SkyGeometry.TOKEN_COIN,
+        Modifier
+            .align(Alignment.TopCenter)
+            .graphicsLayer {
+                val at = RingPose.at(Offset(0f, SkyGeometry.CENTER_Y.toPx()), tilt.x, tilt.y, density).center
+                translationX = at.x
+                translationY = at.y - SkyGeometry.TOKEN_COIN.toPx() / 2f
+                scaleX = size()
+                scaleY = scaleX
+            },
+    )
+}
+
+/** Each network's name set along its piece of [ring]; under the mark the letters turn over. */
+@Composable
+private fun BoxScope.RingNames(ring: ChartRing, networks: List<PieceState>, tilt: TiltState, laid: () -> Float) {
     if (networks.isEmpty()) return
+    val size = if (ring == ChartRing.NETWORKS) NAME_SIZE else OUTER_NAME_SIZE
     val resolver = LocalFontFamilyResolver.current
     val style = MaterialTheme.customTypography.textXSBold
     val typeface = remember(resolver, style) {
         resolver.resolve(style.fontFamily, style.fontWeight ?: FontWeight.Bold).value as? Typeface
     }
-    val paint = remember(typeface) {
+    val paint = remember(typeface, size) {
         Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
             this.typeface = typeface
             textAlign = Paint.Align.CENTER
-            letterSpacing = NAME_TRACKING / NAME_SIZE
+            letterSpacing = NAME_TRACKING / size
         }
     }
     val quiet = MaterialTheme.neon.textTertiary
-    val side = PearlChartGeometry.NETWORK_DISC.dp * 2
+    val side = (ring.middle + ring.half).dp * 2
     Canvas(
         Modifier
             .align(Alignment.TopCenter)
             .size(side)
             .graphicsLayer {
                 val rest = Offset(0f, SkyGeometry.CENTER_Y.toPx())
-                val at = RingPose.at(rest, tilt.x, tilt.y, density).disc(ChartRing.NETWORKS.disc)
+                val at = RingPose.at(rest, tilt.x, tilt.y, density).disc(ring.disc)
                 translationX = at.x
                 translationY = at.y - side.toPx() / 2f
                 alpha = ((laid() - 0.8f) / 0.2f).coerceIn(0f, 1f)
             }
     ) {
-        paint.textSize = NAME_SIZE * density
+        paint.textSize = size * density
         networks.forEach { state ->
-            val name = fittingName(networkName(state.piece.network), state.piece) { paint.measureText(it) / density }
-            if (name != null) drawName(name, state.piece.middle * 360.0, state.strength.value, paint, quiet)
+            val name = fittingName(networkName(state.piece.network), state.piece, ring) { paint.measureText(it) / density }
+            if (name != null) drawName(name, state.piece.middle * 360.0, state.strength.value, ring, paint, quiet)
         }
     }
 }
 
-private fun DrawScope.drawName(name: String, middleDeg: Double, strength: Float, paint: Paint, quiet: Color) {
+private fun DrawScope.drawName(name: String, middleDeg: Double, strength: Float, ring: ChartRing, paint: Paint, quiet: Color) {
     val turnsOver = cos(middleDeg * PI / 180) < -0.2
-    val radius = PearlChartGeometry.NETWORK_MIDDLE.dp.toPx()
+    val radius = ring.middle.dp.toPx()
     // Half the ring, centred on the middle of the piece: the text is set from the middle of the path.
     val from = (middleDeg - 90.0 + if (turnsOver) 90.0 else -90.0).toFloat()
     val path = android.graphics.Path().apply {
@@ -713,11 +768,12 @@ private fun DrawScope.drawName(name: String, middleDeg: Double, strength: Float,
     // White on dyed shell, quiet ink on the plain shell of a piece that is not the chosen one.
     paint.color = lerp(quiet, Color.White, strength).toArgb()
     paint.setShadowLayer(1.6f * density, 0f, 0.6f * density, Color.Black.copy(alpha = 0.55f * strength).toArgb())
-    drawContext.canvas.nativeCanvas.drawTextOnPath(name, path, 0f, NAME_SIZE * density * CAP_HEIGHT / 2f, paint)
+    drawContext.canvas.nativeCanvas.drawTextOnPath(name, path, 0f, paint.textSize * CAP_HEIGHT / 2f, paint)
 }
 
-/** Size, tracking and the room kept at the ends of a name on the inner ring, in dp. Cap height in ems. */
+/** Size on the inner and on the outer ring, tracking and the room kept at the ends of a name, in dp. Cap height in ems. */
 private const val NAME_SIZE = 9.5f
+private const val OUTER_NAME_SIZE = 10f
 private const val NAME_TRACKING = 0.7f
 private const val NAME_MARGIN = 10f
 private const val CAP_HEIGHT = 0.72f
@@ -828,11 +884,16 @@ private class RingMotion {
     var power by mutableFloatStateOf(0f)
     var clock by mutableFloatStateOf(-1f)
 
+    /** The clock of the waves in the grains over the rings. */
+    var seconds by mutableFloatStateOf(0f)
+        private set
+
     val isAlive: Boolean get() = power > 0.002f || clock >= 0f
 
     fun step(dt: Float, running: Boolean, pulsing: Boolean) {
         power += ((if (running) 1f else 0f) - power) * min(dt * 3.5f, 1f)
         angle = (angle + dt * 2f * PI.toFloat() / SHEEN_LAP) % (2f * PI.toFloat())
+        if (running) seconds = (seconds + dt) % CloudSheetRenderer.CLOCK
         if (pulsing || clock >= 0f) {
             val before = clock.coerceAtLeast(0f)
             val now = before + dt

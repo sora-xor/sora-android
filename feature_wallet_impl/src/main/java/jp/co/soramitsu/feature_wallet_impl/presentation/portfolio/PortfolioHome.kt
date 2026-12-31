@@ -128,6 +128,7 @@ import jp.co.soramitsu.feature_blockexplorer_api.stats.RangedStats
 import jp.co.soramitsu.feature_blockexplorer_api.stats.StatsPoint
 import jp.co.soramitsu.feature_blockexplorer_api.stats.StatsRange
 import jp.co.soramitsu.feature_blockexplorer_api.stats.StatsSeries
+import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.FanSlice
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.FreshnessKind
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioGroup
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioHolding
@@ -479,8 +480,8 @@ private fun PortfolioHeroCard(
                         val key = slice.key ?: OTHER_KEY
                         LegendChip(
                             label = legendLabel(model, slice.key),
-                            percent = format.rays(slice.rays, slice.countedFiat),
-                            fiat = format.fiat(slice.countedFiat),
+                            figure = format.rays(slice.rays, slice.countedFiat),
+                            description = legendDescription(legendLabel(model, slice.key), slice, format),
                             color = model.colorOfGroup(slice.key, dark),
                             selected = model.highlighted == key,
                             onClick = { actions.onLegend(key) },
@@ -493,8 +494,8 @@ private fun PortfolioHeroCard(
                             val piece = model.rings.networks.firstOrNull { it.key == slice.key } ?: return@forEach
                             LegendChip(
                                 label = networkName(piece.network),
-                                percent = format.rays(slice.rays, slice.countedFiat),
-                                fiat = format.fiat(slice.countedFiat),
+                                figure = format.rays(slice.rays, slice.countedFiat),
+                                description = legendDescription(networkName(piece.network), slice, format),
                                 color = model.colorOfNetwork(piece.key, dark),
                                 selected = model.highlighted == piece.key,
                                 onClick = { actions.onLegend(piece.key) },
@@ -968,18 +969,22 @@ internal fun ageLabel(elapsedMillis: Long): String {
 }
 
 @Composable
-private fun LegendChip(
+private fun legendDescription(label: String, slice: FanSlice, format: PortfolioFormat): String =
+    stringResource(R.string.portfolio_legend_description, label, format.rays(slice.rays, slice.countedFiat).removeSuffix("%"), format.fiat(slice.countedFiat))
+
+/** A piece of a ring by name: its colour, [label] and [figure]. A [figure] too long for the row [wraps] or is cut. */
+@Composable
+internal fun LegendChip(
     label: String,
-    percent: String,
-    fiat: String,
+    figure: String,
+    description: String,
     color: Color,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    wraps: Boolean = false,
 ) {
     val n = MaterialTheme.neon
-    val description =
-        stringResource(R.string.portfolio_legend_description, label, percent.removeSuffix("%"), fiat)
     val shape = RoundedCornerShape(12.dp)
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -1003,7 +1008,12 @@ private fun LegendChip(
             Spacer(Modifier.width(9.dp))
             Text(label, style = MaterialTheme.customTypography.textSBold, color = n.textPrimary, maxLines = 1)
             Spacer(Modifier.width(6.dp))
-            Text(percent, style = NeonType.amountS.copy(fontWeight = FontWeight.SemiBold), color = n.textSecondary, maxLines = 1)
+            Text(
+                figure,
+                style = NeonType.amountS.copy(fontWeight = FontWeight.SemiBold),
+                color = n.textSecondary,
+                maxLines = if (wraps) Int.MAX_VALUE else 1,
+            )
         }
     }
 }

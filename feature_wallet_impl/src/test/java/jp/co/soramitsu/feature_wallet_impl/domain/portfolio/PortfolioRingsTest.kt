@@ -216,4 +216,28 @@ class PortfolioRingsTest {
         // A turn a rounding error past the last piece is still that piece.
         assertEquals(MINAMOTO.wireId, rings.pieceAt(rings.networks, 1.0)?.key)
     }
+
+    private fun places(vararg holdings: PortfolioHolding): TokenLocations =
+        PortfolioCalculator.tokenLocations(PortfolioFixtures.snapshot(holdings.toList()), listOf(MAIN, SAVINGS), xor.id)!!
+
+    @Test
+    fun `a token's ring is divided among the networks that hold it, all wallets together`() {
+        val held = places(
+            holding(MAIN, xor, "100", network = MINAMOTO), holding(MAIN, xor, "500"), holding(SAVINGS, xor, "400"),
+            holding(MAIN, xor, "9000", network = TAIRA),
+        )
+        assertEquals(listOf(SORA2, MINAMOTO), held.places.map { it.first })
+        assertEquals(listOf(900, 100), held.places.map { it.second.toInt() })
+        assertEquals(listOf(SORA2.wireId, MINAMOTO.wireId), held.rings.groups.map { it.key })
+        assertEquals(0.9, held.rings.groups.first().sweep, 1e-9)
+        assertCloses(held.rings.groups)
+        assertTrue("one ring says it", held.rings.networks.isEmpty())
+    }
+
+    @Test
+    fun `test money is on a token's ring only where there is nothing else, and no price is needed`() {
+        assertEquals(listOf(TAIRA), places(holding(MAIN, xor, "5", network = TAIRA)).places.map { it.first })
+        val unpriced = PortfolioCalculator.tokenLocations(PortfolioFixtures.snapshot(listOf(holding(MAIN, kxor, "7"))), listOf(MAIN), kxor.id)!!
+        assertEquals(1.0, unpriced.rings.groups.single().sweep, 0.0)
+    }
 }

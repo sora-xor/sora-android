@@ -64,6 +64,8 @@ import jp.co.soramitsu.feature_blockexplorer_api.presentation.stats.StatsTags
 import jp.co.soramitsu.feature_ecosystem_impl.R
 import jp.co.soramitsu.ui_core.component.item.CategoryItem
 import jp.co.soramitsu.ui_core.lit.LitSparkline
+import jp.co.soramitsu.ui_core.lit.PearlChartPerformance
+import jp.co.soramitsu.ui_core.lit.litStanding
 import jp.co.soramitsu.ui_core.resources.Dimens
 import jp.co.soramitsu.ui_core.theme.customColors
 import jp.co.soramitsu.ui_core.theme.customTypography
@@ -80,6 +82,7 @@ internal fun ExplorePage(
     onCreatePoolClicked: () -> Unit,
     onCompare: (() -> Unit)? = null,
 ) {
+    val motion = LocalFx.current.litMotion && !PearlChartPerformance.isSlow
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -87,10 +90,11 @@ internal fun ExplorePage(
             .padding(start = Dimens.x2, end = Dimens.x2, top = Dimens.x1, bottom = Dimens.x5),
         verticalArrangement = Arrangement.spacedBy(Dimens.x2),
     ) {
-        state.network?.let { NetworkCard(it) }
+        state.network?.let { NetworkCard(it, Modifier.litStanding(motion, leans = true)) }
         if (marketsVisible) {
             CategoryItem(
                 modifier = Modifier
+                    .litStanding(motion)
                     .testTagAsId("ExploreMarkets")
                     .fillMaxWidth(),
                 title = stringResource(R.string.wallet_market_market_title),
@@ -101,6 +105,7 @@ internal fun ExplorePage(
         }
         ExploreCard(
             title = stringResource(R.string.common_currencies),
+            modifier = Modifier.litStanding(motion, leans = true),
             isLoading = state.tokensLoading,
             isEmpty = state.tokens.isEmpty(),
             headerEnd = {
@@ -150,6 +155,7 @@ internal fun ExplorePage(
         }
         ExploreCard(
             title = stringResource(R.string.common_pools),
+            modifier = Modifier.litStanding(motion, leans = true),
             isLoading = state.poolsLoading,
             isEmpty = state.pools.isEmpty(),
             headerEnd = {
@@ -189,10 +195,11 @@ private fun ExploreCard(
     isLoading: Boolean,
     isEmpty: Boolean,
     headerEnd: @Composable RowScope.() -> Unit,
+    modifier: Modifier = Modifier,
     rows: @Composable () -> Unit,
 ) {
     ContentCard(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         innerPadding = PaddingValues(
             start = Dimens.x1_2,
             end = Dimens.x3,

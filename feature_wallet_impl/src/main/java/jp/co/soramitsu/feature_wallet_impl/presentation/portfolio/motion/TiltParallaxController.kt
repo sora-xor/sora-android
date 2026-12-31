@@ -11,7 +11,7 @@ import android.view.Choreographer
 import kotlin.math.sqrt
 
 /**
- * Android glue for the portfolio sky and the token orbit, ported from the portfolio dashboard
+ * Android glue for the rings of the home and of a token's page, ported from the portfolio dashboard
  * reference (reference/android/TiltParallaxController.kt). It reads the game rotation vector (no
  * magnetometer, no drift toward north), turns it into the rotation since the resting pose, smooths
  * it and reports a deflection in [-1, 1] on each frame. Compose reads the result in the draw phase

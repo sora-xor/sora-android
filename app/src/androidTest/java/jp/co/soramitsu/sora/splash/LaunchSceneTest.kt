@@ -17,10 +17,14 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
+import androidx.core.view.WindowCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.platform.graphics.HardwareRendererCompat
+import androidx.test.runner.lifecycle.ActivityLifecycleCallback
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -158,6 +162,34 @@ class LaunchSceneTest {
             awaitUncovered(first)
             tap(first.key)
             assertEquals("the first tap on the ready screen is the screen's", 1, first.taps.get())
+        }
+    }
+
+    /** The wallet's first screen is covered while it is made, when its window knows nothing yet of its theme's bars. */
+    @Test
+    fun aLightScreenCoveredWhileItIsMadeGetsItsDarkBarIconsBack() {
+        ActivityScenario.launch(ComponentActivity::class.java).use { startup ->
+            lateinit var scene: FirstScreen
+            startup.onActivity { scene = makeFirstScreen(it, motion = false) }
+            val coverIt = ActivityLifecycleCallback { activity, stage ->
+                if (activity === scene.activity) return@ActivityLifecycleCallback
+                if (stage == Stage.PRE_ON_CREATE) activity.setTheme(android.R.style.Theme_Material_Light_LightStatusBar)
+                if (stage == Stage.CREATED) assertTrue(TenmonFlight.carryOn(activity))
+            }
+            val stages = ActivityLifecycleMonitorRegistry.getInstance()
+            instrumentation.runOnMainSync { stages.addLifecycleCallback(coverIt) }
+            try {
+                ActivityScenario.launch(ComponentActivity::class.java).use { wallet ->
+                    wallet.onActivity { TenmonFlight.firstScreenShown(null) }
+                    SystemClock.sleep(1_500)
+                    wallet.onActivity {
+                        val bars = WindowCompat.getInsetsController(it.window, it.window.decorView)
+                        assertTrue("white icons over a light page", bars.isAppearanceLightStatusBars)
+                    }
+                }
+            } finally {
+                instrumentation.runOnMainSync { stages.removeLifecycleCallback(coverIt) }
+            }
         }
     }
 
