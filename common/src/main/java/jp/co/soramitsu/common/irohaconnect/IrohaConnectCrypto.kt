@@ -92,7 +92,10 @@ data class IrohaConnectDirectionKeys(
 }
 
 object IrohaConnectCrypto {
+    /** An ML-KEM-768 public key. */
+    const val APP_KEY_BYTES = 1184
     private val random = SecureRandom()
+    private val sessionIdPrefix = "iroha-connect|sid|ml-kem-768|".toByteArray()
     private val sessionSaltPrefix = "iroha-connect|salt|ml-kem-768|".toByteArray()
     private val appInfo = "iroha-connect|k_app".toByteArray()
     private val walletInfo = "iroha-connect|k_wallet".toByteArray()
@@ -107,8 +110,11 @@ object IrohaConnectCrypto {
 
     fun constantTimeEquals(left: ByteArray, right: ByteArray): Boolean = MessageDigest.isEqual(left, right)
 
+    fun sessionId(networkIdBytes: ByteArray, appPublicKey: ByteArray, nonce: ByteArray): ByteArray =
+        blake2b256(sessionIdPrefix + networkIdBytes + appPublicKey + nonce)
+
     fun encapsulate(sid: ByteArray, appPublicKey: ByteArray): IrohaConnectEncapsulation {
-        require(sid.size == 32 && appPublicKey.size == 1184)
+        require(sid.size == 32 && appPublicKey.size == APP_KEY_BYTES)
         val peer = MLKEMPublicKeyParameters(MLKEMParameters.ml_kem_768, appPublicKey)
         val result = MLKEMGenerator(random).generateEncapsulated(peer)
         try {

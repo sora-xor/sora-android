@@ -56,6 +56,7 @@ class IrohaConnectWalletSession(
 ) : AutoCloseable {
     private sealed interface Phase {
         data class AwaitingOpen(val expiresAtMillis: Long) : Phase
+        /** [open] holds the application key, which [IrohaConnectLaunch.bindsAppKey] has accepted. */
         data class AwaitingPairing(
             val open: IrohaConnectControl.Open,
             val expiresAtMillis: Long,
@@ -129,6 +130,7 @@ class IrohaConnectWalletSession(
             throw IrohaConnectSessionException("The public key does not belong to the selected SORA 3 account")
         }
         val accountPublicKey = publicKey.copyOf()
+        val appPublicKey = pending.open.appPublicKey
         phase = Phase.AuthorizingPairing
 
         val committed = IrohaConnectIdentity.address(accountPublicKey)
@@ -137,12 +139,12 @@ class IrohaConnectWalletSession(
         var signature: ByteArray? = null
         var promoted = false
         return try {
-            val encapsulation = IrohaConnectCrypto.encapsulate(launch.sid, launch.appPublicKey)
+            val encapsulation = IrohaConnectCrypto.encapsulate(launch.sid, appPublicKey)
             directionKeys = encapsulation.keys
             preimage = IrohaConnectApprovalPreimage.modern(
                 networkIdBytes = launch.networkIdBytes,
                 sid = launch.sid,
-                appPublicKey = launch.appPublicKey,
+                appPublicKey = appPublicKey,
                 walletCiphertext = encapsulation.ciphertext,
                 accountPublicKey = accountPublicKey,
                 accountId = committed,
@@ -363,8 +365,8 @@ class IrohaConnectWalletSession(
         }
         val open = frame.control
         if (
-            !IrohaConnectCrypto.constantTimeEquals(open.appPublicKey, launch.appPublicKey) ||
-            !IrohaConnectCrypto.constantTimeEquals(open.constraint.bytes, launch.networkIdBytes)
+            !IrohaConnectCrypto.constantTimeEquals(open.constraint.bytes, launch.networkIdBytes) ||
+            !launch.bindsAppKey(open.appPublicKey)
         ) {
             throw IrohaConnectSessionException(
                 "IrohaConnect Open does not match the scanned session identity",

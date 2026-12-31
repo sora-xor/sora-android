@@ -7,6 +7,12 @@ import jp.co.soramitsu.common.nexus.NexusNetwork
 import jp.co.soramitsu.common.nexus.NexusNetworks
 import jp.co.soramitsu.common.nexus.TairaTestnetContract
 
+/**
+ * A checked wallet link. Version 1 carries the application key. Version 2, which websites show as a
+ * QR code, leaves it out, because an ML-KEM key makes the code too dense to scan well. The launch
+ * therefore holds no key for either version: the session takes it from the Open frame, once
+ * [bindsAppKey] has shown that it is the key of this session.
+ */
 data class IrohaConnectLaunch(
     val sid: ByteArray,
     val sidBase64Url: String,
@@ -16,9 +22,20 @@ data class IrohaConnectLaunch(
     val relayToken: String,
     val networkIdLiteral: String,
     val networkIdBytes: ByteArray,
-    val appPublicKey: ByteArray,
     val nonce: ByteArray,
 ) {
+    /**
+     * Whether the session id is the hash of the network, this key and the nonce. No other key has
+     * that hash, so a relay cannot put in one of its own.
+     */
+    fun bindsAppKey(appPublicKey: ByteArray): Boolean =
+        appPublicKey.size == IrohaConnectCrypto.APP_KEY_BYTES &&
+            appPublicKey.any { it != 0.toByte() } &&
+            IrohaConnectCrypto.constantTimeEquals(
+                sid,
+                IrohaConnectCrypto.sessionId(networkIdBytes, appPublicKey, nonce),
+            )
+
     val webSocketUri: URI
         get() = URI(
             if (node.scheme == "https") "wss" else "ws",
@@ -66,10 +83,10 @@ object IrohaConnectUri {
     // The nine v1 fields fit comfortably even when each ASCII byte is percent-escaped.
     private const val MAX_LINK_CHARACTERS = 8_192
     private val schemes = setOf("iroha", "irohaconnect")
-    private val fields = setOf(
+    private const val APP_KEY_FIELD = "app_pk"
+    private val requiredFields = setOf(
         "sid",
         "network_id",
-        "app_pk",
         "nonce",
         "node",
         "v",
@@ -108,10 +125,10 @@ object IrohaConnectUri {
         }
 
         val parameters = parseQuery(uri.rawQuery)
-        parameters.keys.firstOrNull { it !in fields }?.let {
+        parameters.keys.firstOrNull { it !in requiredFields && it != APP_KEY_FIELD }?.let {
             fail(IrohaConnectUriError.UNSUPPORTED_PARAMETER, "Unsupported IrohaConnect parameter: $it")
         }
-        fields.firstOrNull { it !in parameters }?.let {
+        requiredFields.firstOrNull { it !in parameters }?.let {
             fail(IrohaConnectUriError.MISSING_PARAMETER, "IrohaConnect link is missing $it")
         }
         val sidText = required(parameters, "sid")
@@ -127,8 +144,15 @@ object IrohaConnectUri {
         if (required(parameters, "role") != "wallet") {
             fail(IrohaConnectUriError.INVALID_ROLE, "Open the wallet-role IrohaConnect link")
         }
-        if (required(parameters, "v") != "1") {
-            fail(IrohaConnectUriError.INVALID_VERSION, "IrohaConnect link version must be 1")
+        val carriesAppKey = APP_KEY_FIELD in parameters
+        when (required(parameters, "v")) {
+            "1" -> if (!carriesAppKey) {
+                fail(IrohaConnectUriError.MISSING_PARAMETER, "IrohaConnect link is missing $APP_KEY_FIELD")
+            }
+            "2" -> if (carriesAppKey) {
+                fail(IrohaConnectUriError.INVALID_VERSION, "A version 2 IrohaConnect link must not carry $APP_KEY_FIELD")
+            }
+            else -> fail(IrohaConnectUriError.INVALID_VERSION, "IrohaConnect link version must be 1 or 2")
         }
         val token = required(parameters, "token")
         val relayToken = required(parameters, "relay")
@@ -152,23 +176,18 @@ object IrohaConnectUri {
                 error,
             )
         }
-        val appPublicKey = decodeFixed(parameters, "app_pk", 1184)
+        val appPublicKey = if (carriesAppKey) {
+            decodeFixed(parameters, APP_KEY_FIELD, IrohaConnectCrypto.APP_KEY_BYTES)
+        } else {
+            null
+        }
         val nonce = decodeFixed(parameters, "nonce", 16)
-        if (appPublicKey.all { it == 0.toByte() } || nonce.all { it == 0.toByte() }) {
+        if (appPublicKey?.all { it == 0.toByte() } == true || nonce.all { it == 0.toByte() }) {
             fail(IrohaConnectUriError.INVALID_URI, "IrohaConnect app key and nonce must not be all zero")
         }
         val network = resolveNetwork(networkIdLiteral, parameters.getValue("node"))
         val node = URI(TORII_ROOT)
-        val expectedSid = IrohaConnectCrypto.blake2b256(
-            "iroha-connect|sid|ml-kem-768|".toByteArray() + networkIdBytes + appPublicKey + nonce,
-        )
-        if (!IrohaConnectCrypto.constantTimeEquals(sid, expectedSid)) {
-            fail(
-                IrohaConnectUriError.SESSION_ID_MISMATCH,
-                "IrohaConnect session does not bind its network, app key, and nonce",
-            )
-        }
-        return IrohaConnectLaunch(
+        val launch = IrohaConnectLaunch(
             sid = sid,
             sidBase64Url = sidText,
             network = network,
@@ -177,9 +196,15 @@ object IrohaConnectUri {
             relayToken = relayToken,
             networkIdLiteral = networkIdLiteral,
             networkIdBytes = networkIdBytes,
-            appPublicKey = appPublicKey,
             nonce = nonce,
         )
+        if (appPublicKey != null && !launch.bindsAppKey(appPublicKey)) {
+            fail(
+                IrohaConnectUriError.SESSION_ID_MISMATCH,
+                "IrohaConnect session does not bind its network, app key, and nonce",
+            )
+        }
+        return launch
     }
 
     private fun resolveNetwork(networkIdLiteral: String, rawNode: String): NexusNetwork {

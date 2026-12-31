@@ -28,11 +28,21 @@ class IrohaConnectLinkAdmissionTest {
     @Test fun canonicalLaunchBindsNetworkAppKeyNonceAndAdmittedRelayEndpoint() {
         for (raw in listOf(uri(), uri().replace("irohaconnect:", "iroha:"))) {
             val launch = IrohaConnectUri.parse(raw)
-            assertArrayEquals(sid, launch.sid); assertArrayEquals(appKey, launch.appPublicKey); assertArrayEquals(nonce, launch.nonce)
+            assertArrayEquals(sid, launch.sid); assertTrue(launch.bindsAppKey(appKey)); assertArrayEquals(nonce, launch.nonce)
             assertEquals(NexusNetworks.taira, launch.network); assertEquals("wss", launch.webSocketUri.scheme)
             assertEquals("/v1/connect/ws", launch.webSocketUri.path)
             assertTrue(launch.webSocketUri.query.endsWith("&role=wallet")); assertTrue(launch.tokenProtocol.startsWith("iroha-connect.token.v1."))
         }
+    }
+    @Test fun shortLinkOfAQrCodeLeavesTheAppKeyToTheOpenFrame() {
+        val short = parameters().apply { remove("app_pk"); put("v", "2") }
+        for (raw in listOf(uri(short), uri(short).replace("irohaconnect:", "iroha:"))) {
+            val launch = IrohaConnectUri.parse(raw)
+            assertArrayEquals(sid, launch.sid); assertTrue(launch.bindsAppKey(appKey))
+            assertFalse(launch.bindsAppKey(appKey.copyOf().apply { this[0]++ }))
+        }
+        rejects(uri(parameters().apply { remove("app_pk") }), IrohaConnectUriError.MISSING_PARAMETER)
+        rejects(uri(LinkedHashMap(short).apply { put("v", "3") }), IrohaConnectUriError.INVALID_VERSION)
     }
     @Test fun invalidUriShapesAndQueryAmbiguityAreRejectedBeforeSessionConstruction() {
         val cases = listOf("" to IrohaConnectUriError.EMPTY, " " + uri() to IrohaConnectUriError.INVALID_URI,

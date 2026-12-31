@@ -11,7 +11,14 @@ same network and the same account.
 
 ## Pairing and authentication
 
-The app key in the invitation is a 1,184-byte ML-KEM-768 public key.
+The app key is a 1,184-byte ML-KEM-768 public key. A version 1 link must carry
+it as `app_pk`. A version 2 link, which websites show as a QR code because it
+is much shorter, must not. For both versions the wallet uses only the key in
+the Open frame, and only if the frame names the link's network and `sid` is
+BLAKE2b-256 of `iroha-connect|sid|ml-kem-768|`, the network, that key and the
+nonce. A relay therefore cannot put in a key of its own, and no approval is
+sent before this check.
+
 Pairing checks the requested network and node, session ID, Open frame,
 scopes and selected wallet. Each signing action requires a new PIN approval.
 The wallet grants raw requests only alongside `sign_transaction`, with

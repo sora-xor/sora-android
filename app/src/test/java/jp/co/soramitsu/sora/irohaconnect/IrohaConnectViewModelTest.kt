@@ -107,11 +107,13 @@ class IrohaConnectViewModelTest {
         withTimeout(10_000) { while (withContext(main) { vm.state.value.phase } != expected) delay(5) }
     }
     private suspend fun start() { withContext(main) { vm.start(uri) }; phase(IrohaConnectUiPhase.CONNECTING) }
+    private fun shortUri() = uri.replace("&app_pk=${IrohaConnectEncoding.base64Url(appKeys.publicKey)}", "").replace("&v=1&", "&v=2&")
+    private fun open(appPublicKey: ByteArray) = IrohaConnectWire.encodeOpen(launch.sid, appPublicKey, launch.networkIdBytes,
+        IrohaConnectAppMetadata("Test application", "https://example.test", null), IrohaConnectPermissions(listOf("sign_transaction", "sign_raw"), emptyList(), listOf(domain)))
     private suspend fun pair() {
         start()
         listeners.last().onConnected(); phase(IrohaConnectUiPhase.WAITING_FOR_APP)
-        val frame = IrohaConnectWire.encodeOpen(launch.sid, launch.appPublicKey, launch.networkIdBytes,
-            IrohaConnectAppMetadata("Test application", "https://example.test", null), IrohaConnectPermissions(listOf("sign_transaction", "sign_raw"), emptyList(), listOf(domain)))
+        val frame = open(appKeys.publicKey)
         listeners.last().onBinaryMessage(frame); phase(IrohaConnectUiPhase.PAIRING)
         assertTrue(frame.all { it == 0.toByte() })
     }
@@ -128,6 +130,31 @@ class IrohaConnectViewModelTest {
         val bytes = IrohaConnectCrypto.encrypt(keys.appToWallet, sequence,
             IrohaConnectWire.associatedData(launch.sid, IrohaConnectDirection.APP_TO_WALLET, sequence), IrohaConnectEnvelopeWire.encode(sequence, payload))
         listeners.last().onBinaryMessage(IrohaConnectWire.encodeCiphertext(launch.sid, sequence, bytes, IrohaConnectDirection.APP_TO_WALLET))
+    }
+
+    @Test fun `the short link of a QR code pairs like the full link`() = runBlocking {
+        val full = uri
+        for (link in listOf(shortUri(), full)) {
+            uri = link
+            connect().destroy()
+            assertEquals("Test application", vm.state.value.appName)
+        }
+    }
+
+    @Test fun `a relay that puts in its own key ends the connection before any review with both links`() = runBlocking {
+        val relayKeys = MLKEMPrivateKeyParameters(MLKEMParameters.ml_kem_768, ByteArray(64) { (it + 1).toByte() })
+        try {
+            val full = uri
+            for (link in listOf(shortUri(), full)) {
+                uri = link
+                start()
+                listeners.last().onConnected(); phase(IrohaConnectUiPhase.WAITING_FOR_APP)
+                listeners.last().onBinaryMessage(open(relayKeys.publicKey)); phase(IrohaConnectUiPhase.ERROR)
+                assertNull(vm.state.value.pairing)
+                assertTrue(relays.last().frames.isEmpty()); assertTrue(relays.last().closed)
+            }
+            coVerify(exactly = 0) { credentials.retrieveMnemonic(any()) }
+        } finally { relayKeys.destroy() }
     }
 
     @Test fun `wrong wallet PIN cannot pair and a stale review cannot consume authentication`() = runBlocking {
