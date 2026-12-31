@@ -31,8 +31,10 @@ fun formatFiatAmount(
 ) = currencySymbol + nf.format(value, 2, checkFraction)
 
 fun formatFiatChange(value: Double, nf: NumbersFormatter): String {
+    val percent = value * 100
+    if (!percent.isFinite()) return ""
     val sign = if (value >= 0.0001) "+" else ""
-    return "$sign${nf.format(value * 100, 2)}$nbspace%".trim()
+    return "$sign${nf.format(percent, 2)}$nbspace%".trim()
 }
 
 fun List<Asset>.fiatSum(): Double =
@@ -63,7 +65,7 @@ fun Token.printFiat(amount: BigDecimal, nf: NumbersFormatter): String =
     formatFiat(calcFiat(amount) ?: 0.0, nf)
 
 fun Token.printFiat(amount: String?): String? =
-    amount?.let { "$fiatSymbol$it" }
+    amount?.let { fiatSymbol.orEmpty() + it }
 
 fun Token.formatFiat(
     value: Double,
