@@ -46,7 +46,6 @@
     <string name="portfolio_route_runs_on_sora2">Polkaswap замене се извршавају на SORA2.</string>
     <string name="portfolio_route_none">У овој верзији не постоји путања из %1$s.</string>
     <string name="portfolio_route_test">Средства тестне мреже немају новчану вредност.</string>
-    <string name="portfolio_route_ready">На SORA2. Замените сада на Polkaswap-у помоћу свог SORA2 налога у %1$s.</string>
     <string name="portfolio_receive_on_sora2">Прими на SORA2</string>
     <string name="portfolio_send_unavailable">Слање на %1$s није доступно у овој верзији.</string>
     <string name="portfolio_send_on">Пошаљи на %1$s</string>

@@ -42,7 +42,6 @@
     <string name="portfolio_route_runs_on_sora2">Polkaswap mübadilələri SORA2-də həyata keçirilir.</string>
     <string name="portfolio_route_none">Bu versiyada %1$s-dən marşrut yoxdur.</string>
     <string name="portfolio_route_test">Sınaq şəbəkəsinin aktivlərinin pul dəyəri yoxdur.</string>
-    <string name="portfolio_route_ready">SORA2-dədir. %1$s daxilindəki SORA2 hesabınızla indi Polkaswap-da mübadilə edin.</string>
     <string name="portfolio_receive_on_sora2">SORA2-də qəbul et</string>
     <string name="portfolio_send_unavailable">Bu versiyada %1$s üzərindən göndəriş mümkün deyil.</string>
     <string name="portfolio_send_on">%1$s üzərindən göndər</string>

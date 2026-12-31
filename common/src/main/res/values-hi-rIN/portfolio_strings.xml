@@ -42,7 +42,6 @@
     <string name="portfolio_route_runs_on_sora2">Polkaswap के स्वैप SORA2 पर होते हैं।</string>
     <string name="portfolio_route_none">इस संस्करण में %1$s से कोई मार्ग नहीं है।</string>
     <string name="portfolio_route_test">परीक्षण नेटवर्क की संपत्तियों का कोई मौद्रिक मूल्य नहीं है।</string>
-    <string name="portfolio_route_ready">SORA2 पर है। %1$s में अपने SORA2 खाते से अभी Polkaswap पर स्वैप करें।</string>
     <string name="portfolio_receive_on_sora2">SORA2 पर प्राप्त करें</string>
     <string name="portfolio_send_unavailable">इस संस्करण में %1$s पर भेजना उपलब्ध नहीं है।</string>
     <string name="portfolio_send_on">%1$s पर भेजें</string>

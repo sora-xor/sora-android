@@ -50,7 +50,6 @@
     <string name="portfolio_route_runs_on_sora2">Обмены Polkaswap выполняются в сети SORA2.</string>
     <string name="portfolio_route_none">В этой версии нет маршрута из %1$s.</string>
     <string name="portfolio_route_test">Активы тестовых сетей не имеют денежной стоимости.</string>
-    <string name="portfolio_route_ready">В сети SORA2. Обменивайте на Polkaswap сейчас, используя аккаунт SORA2 в %1$s.</string>
     <string name="portfolio_receive_on_sora2">Получить в сети SORA2</string>
     <string name="portfolio_send_unavailable">Отправка в сети %1$s недоступна в этой версии.</string>
     <string name="portfolio_send_on">Отправить в сети %1$s</string>

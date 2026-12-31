@@ -42,7 +42,6 @@
     <string name="portfolio_route_runs_on_sora2">Polkaswap-vaihdot tehdään SORA2-verkossa.</string>
     <string name="portfolio_route_none">Tässä versiossa ei ole reittiä verkosta %1$s.</string>
     <string name="portfolio_route_test">Testiverkkojen omaisuuserillä ei ole rahallista arvoa.</string>
-    <string name="portfolio_route_ready">SORA2-verkossa. Vaihda nyt Polkaswapissa lompakon %1$s SORA2-tililläsi.</string>
     <string name="portfolio_receive_on_sora2">Vastaanota SORA2-verkossa</string>
     <string name="portfolio_send_unavailable">Lähettäminen verkossa %1$s ei ole saatavilla tässä versiossa.</string>
     <string name="portfolio_send_on">Lähetä verkossa %1$s</string>

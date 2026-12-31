@@ -42,7 +42,6 @@
     <string name="portfolio_route_runs_on_sora2">Polkaswap-bytter skjer på SORA2.</string>
     <string name="portfolio_route_none">Det finnes ingen rute fra %1$s i denne versjonen.</string>
     <string name="portfolio_route_test">Eiendeler på testnett har ingen pengeverdi.</string>
-    <string name="portfolio_route_ready">På SORA2. Bytt på Polkaswap nå med SORA2-kontoen din i %1$s.</string>
     <string name="portfolio_receive_on_sora2">Motta på SORA2</string>
     <string name="portfolio_send_unavailable">Sending på %1$s er ikke tilgjengelig i denne versjonen.</string>
     <string name="portfolio_send_on">Send på %1$s</string>

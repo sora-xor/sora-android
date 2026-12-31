@@ -38,7 +38,6 @@
     <string name="portfolio_route_runs_on_sora2">Polkaswap兌換在SORA2上進行。</string>
     <string name="portfolio_route_none">此版本沒有從%1$s出發的路徑。</string>
     <string name="portfolio_route_test">測試網資產沒有貨幣價值。</string>
-    <string name="portfolio_route_ready">資產位於SORA2。現在可使用%1$s中的SORA2帳戶在Polkaswap上兌換。</string>
     <string name="portfolio_receive_on_sora2">在SORA2上接收</string>
     <string name="portfolio_send_unavailable">此版本不支援在%1$s上傳送。</string>
     <string name="portfolio_send_on">在%1$s上傳送</string>

@@ -42,7 +42,6 @@
     <string name="portfolio_route_runs_on_sora2">Polkaswap-Tauschvorgänge finden auf SORA2 statt.</string>
     <string name="portfolio_route_none">In dieser Version gibt es keine Route von %1$s.</string>
     <string name="portfolio_route_test">Testnetz-Vermögenswerte haben keinen Geldwert.</string>
-    <string name="portfolio_route_ready">Auf SORA2. Tausche jetzt auf Polkaswap mit deinem SORA2-Konto in %1$s.</string>
     <string name="portfolio_receive_on_sora2">Auf SORA2 empfangen</string>
     <string name="portfolio_send_unavailable">Das Senden auf %1$s ist in dieser Version nicht verfügbar.</string>
     <string name="portfolio_send_on">Auf %1$s senden</string>

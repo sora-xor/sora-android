@@ -38,7 +38,6 @@
     <string name="portfolio_route_runs_on_sora2">Pertukaran Polkaswap berlangsung di SORA2.</string>
     <string name="portfolio_route_none">Tidak ada rute dari %1$s dalam versi ini.</string>
     <string name="portfolio_route_test">Aset jaringan uji tidak memiliki nilai uang.</string>
-    <string name="portfolio_route_ready">Di SORA2. Tukar di Polkaswap sekarang dengan akun SORA2 Anda di %1$s.</string>
     <string name="portfolio_receive_on_sora2">Terima di SORA2</string>
     <string name="portfolio_send_unavailable">Pengiriman di %1$s tidak tersedia dalam versi ini.</string>
     <string name="portfolio_send_on">Kirim di %1$s</string>

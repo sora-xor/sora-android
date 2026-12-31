@@ -42,7 +42,6 @@
     <string name="portfolio_route_runs_on_sora2">مبادلات Polkaswap در SORA2 انجام می‌شوند.</string>
     <string name="portfolio_route_none">در این نسخه مسیری از %1$s وجود ندارد.</string>
     <string name="portfolio_route_test">دارایی‌های شبکه آزمایشی ارزش پولی ندارند.</string>
-    <string name="portfolio_route_ready">در SORA2 است. اکنون با حساب SORA2 خود در %1$s، در Polkaswap مبادله کنید.</string>
     <string name="portfolio_receive_on_sora2">دریافت در SORA2</string>
     <string name="portfolio_send_unavailable">ارسال در %1$s در این نسخه در دسترس نیست.</string>
     <string name="portfolio_send_on">ارسال در %1$s</string>

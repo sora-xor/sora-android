@@ -46,7 +46,6 @@
     <string name="portfolio_route_runs_on_sora2">Les échanges Polkaswap s’effectuent sur SORA2.</string>
     <string name="portfolio_route_none">Aucun itinéraire depuis %1$s n’est disponible dans cette version.</string>
     <string name="portfolio_route_test">Les actifs des réseaux de test n’ont aucune valeur monétaire.</string>
-    <string name="portfolio_route_ready">Sur SORA2. Échangez dès maintenant sur Polkaswap avec votre compte SORA2 dans %1$s.</string>
     <string name="portfolio_receive_on_sora2">Recevoir sur SORA2</string>
     <string name="portfolio_send_unavailable">L’envoi sur %1$s n’est pas disponible dans cette version.</string>
     <string name="portfolio_send_on">Envoyer sur %1$s</string>

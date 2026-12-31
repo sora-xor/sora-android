@@ -907,7 +907,6 @@
   <string name="portfolio_route_runs_on_sora2">Polkaswap swaps run on SORA2.</string>
   <string name="portfolio_route_none">There is no route from %1$s in this version.</string>
   <string name="portfolio_route_test">Testnet assets have no monetary value.</string>
-  <string name="portfolio_route_ready">%1$s · SORA2</string>
   <string name="portfolio_receive_on_sora2">Receive on SORA2</string>
   <string name="portfolio_send_unavailable">Sending on %1$s is not available in this version.</string>
   <string name="portfolio_send_on">Send on %1$s</string>

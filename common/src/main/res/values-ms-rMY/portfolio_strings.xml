@@ -38,7 +38,6 @@
     <string name="portfolio_route_runs_on_sora2">Pertukaran Polkaswap berlaku pada SORA2.</string>
     <string name="portfolio_route_none">Tiada laluan daripada %1$s dalam versi ini.</string>
     <string name="portfolio_route_test">Aset rangkaian ujian tidak mempunyai nilai wang.</string>
-    <string name="portfolio_route_ready">Pada SORA2. Tukar di Polkaswap sekarang menggunakan akaun SORA2 anda dalam %1$s.</string>
     <string name="portfolio_receive_on_sora2">Terima pada SORA2</string>
     <string name="portfolio_send_unavailable">Penghantaran pada %1$s tidak tersedia dalam versi ini.</string>
     <string name="portfolio_send_on">Hantar pada %1$s</string>

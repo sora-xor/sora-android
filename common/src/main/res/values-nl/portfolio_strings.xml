@@ -42,7 +42,6 @@
     <string name="portfolio_route_runs_on_sora2">Polkaswap-wisselingen vinden plaats op SORA2.</string>
     <string name="portfolio_route_none">Deze versie heeft geen route vanaf %1$s.</string>
     <string name="portfolio_route_test">Activa op testnetwerken hebben geen geldwaarde.</string>
-    <string name="portfolio_route_ready">Op SORA2. Wissel nu op Polkaswap met je SORA2-account in %1$s.</string>
     <string name="portfolio_receive_on_sora2">Ontvangen op SORA2</string>
     <string name="portfolio_send_unavailable">Verzenden op %1$s is niet beschikbaar in deze versie.</string>
     <string name="portfolio_send_on">Verzenden op %1$s</string>

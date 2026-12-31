@@ -38,7 +38,6 @@
     <string name="portfolio_route_runs_on_sora2">Giao dịch hoán đổi Polkaswap diễn ra trên SORA2.</string>
     <string name="portfolio_route_none">Phiên bản này không có tuyến từ %1$s.</string>
     <string name="portfolio_route_test">Tài sản trên mạng thử nghiệm không có giá trị tiền tệ.</string>
-    <string name="portfolio_route_ready">Trên SORA2. Hoán đổi ngay trên Polkaswap bằng tài khoản SORA2 của bạn trong %1$s.</string>
     <string name="portfolio_receive_on_sora2">Nhận trên SORA2</string>
     <string name="portfolio_send_unavailable">Phiên bản này chưa hỗ trợ gửi trên %1$s.</string>
     <string name="portfolio_send_on">Gửi trên %1$s</string>

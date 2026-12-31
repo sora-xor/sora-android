@@ -46,7 +46,6 @@
     <string name="portfolio_route_runs_on_sora2">החלפות ב-Polkaswap מתבצעות ב-SORA2.</string>
     <string name="portfolio_route_none">בגרסה זו אין מסלול מ-%1$s.</string>
     <string name="portfolio_route_test">לנכסי רשת בדיקה אין ערך כספי.</string>
-    <string name="portfolio_route_ready">ב-SORA2. אפשר להחליף כעת ב-Polkaswap באמצעות חשבון SORA2 שלך ב-%1$s.</string>
     <string name="portfolio_receive_on_sora2">קבלה ב-SORA2</string>
     <string name="portfolio_send_unavailable">שליחה ב-%1$s אינה זמינה בגרסה זו.</string>
     <string name="portfolio_send_on">שליחה ב-%1$s</string>

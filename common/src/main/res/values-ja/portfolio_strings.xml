@@ -31,7 +31,6 @@
     <string name="portfolio_route_runs_on_sora2">PolkaswapのスワップはSORA2上で行われます。</string>
     <string name="portfolio_route_none">このバージョンでは%1$sからのルートはありません。</string>
     <string name="portfolio_route_test">テストネットの資産に金銭的価値はありません。</string>
-    <string name="portfolio_route_ready">%1$s · SORA2</string>
     <string name="portfolio_receive_on_sora2">SORA2で受け取る</string>
     <string name="portfolio_send_unavailable">このバージョンでは%1$sでの送信は利用できません。</string>
     <string name="portfolio_send_on">%1$sで送信</string>

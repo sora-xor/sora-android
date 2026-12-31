@@ -42,7 +42,6 @@
     <string name="portfolio_route_runs_on_sora2">Polkaswap takasları SORA2 üzerinde gerçekleşir.</string>
     <string name="portfolio_route_none">Bu sürümde %1$s üzerinden bir rota yok.</string>
     <string name="portfolio_route_test">Test ağı varlıklarının parasal değeri yoktur.</string>
-    <string name="portfolio_route_ready">SORA2 üzerinde. %1$s içindeki SORA2 hesabınızla şimdi Polkaswap\'ta takas edin.</string>
     <string name="portfolio_receive_on_sora2">SORA2 üzerinden al</string>
     <string name="portfolio_send_unavailable">Bu sürümde %1$s üzerinden gönderim kullanılamıyor.</string>
     <string name="portfolio_send_on">%1$s üzerinden gönder</string>

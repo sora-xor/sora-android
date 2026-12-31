@@ -58,7 +58,6 @@
     <string name="portfolio_route_runs_on_sora2">تجري مبادلات Polkaswap على SORA2.</string>
     <string name="portfolio_route_none">لا يوجد مسار من %1$s في هذا الإصدار.</string>
     <string name="portfolio_route_test">أصول شبكة الاختبار ليست لها قيمة نقدية.</string>
-    <string name="portfolio_route_ready">على SORA2. بادل الآن على Polkaswap باستخدام حساب SORA2 الخاص بك في %1$s.</string>
     <string name="portfolio_receive_on_sora2">الاستلام على SORA2</string>
     <string name="portfolio_send_unavailable">الإرسال على %1$s غير متاح في هذا الإصدار.</string>
     <string name="portfolio_send_on">الإرسال على %1$s</string>
