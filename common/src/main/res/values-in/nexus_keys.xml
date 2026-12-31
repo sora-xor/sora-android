@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="nexus_key_title">Kunci penandatanganan</string>
     <string name="nexus_key_compare">Bandingkan kunci</string>
     <string name="nexus_key_active">Digunakan</string>
@@ -15,8 +15,8 @@
     <string name="nexus_key_ml65">Tanda tangan pascakuantum dengan data lebih sedikit daripada ML-DSA-87. Dukungan aplikasi terbatas.</string>
     <string name="nexus_key_ml87">Kategori keamanan pascakuantum lebih tinggi daripada ML-DSA-65. Kunci dan tanda tangan terbesar.</string>
     <string name="nexus_key_aigis">Tanda tangan pascakuantum dengan hash SM3 dari Tiongkok. Dukungan aplikasi terbatas.</string>
-    <string name="nexus_key_bls_normal">BLS12-381 dengan kunci yang lebih kecil. Tanpa perlindungan pascakuantum.</string>
-    <string name="nexus_key_bls_small">BLS12-381 dengan tanda tangan yang lebih kecil. Tanpa perlindungan pascakuantum.</string>
+    <string name="nexus_key_bls_normal" tools:ignore="TypographyDashes">BLS12-381 dengan kunci yang lebih kecil. Tanpa perlindungan pascakuantum.</string>
+    <string name="nexus_key_bls_small" tools:ignore="TypographyDashes">BLS12-381 dengan tanda tangan yang lebih kecil. Tanpa perlindungan pascakuantum.</string>
     <string name="nexus_key_sm2">Standar nasional Tiongkok. Tanpa perlindungan pascakuantum.</string>
     <string name="nexus_key_gost">Standar nasional Rusia. Tanpa perlindungan pascakuantum.</string>
     <string name="nexus_key_sizes">Kunci publik %1$,d byte · tanda tangan %2$,d byte</string>

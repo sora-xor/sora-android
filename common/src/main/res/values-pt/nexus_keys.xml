@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="nexus_key_title">Chave de assinatura</string>
     <string name="nexus_key_compare">Comparar chaves</string>
     <string name="nexus_key_active">Em uso</string>
@@ -15,8 +15,8 @@
     <string name="nexus_key_ml65">Assinaturas pós-quânticas com menos dados que ML-DSA-87. Suporte limitado em aplicativos.</string>
     <string name="nexus_key_ml87">Categoria de segurança pós-quântica superior à de ML-DSA-65. As maiores chaves e assinaturas.</string>
     <string name="nexus_key_aigis">Assinaturas pós-quânticas com o hash chinês SM3. Suporte limitado em aplicativos.</string>
-    <string name="nexus_key_bls_normal">BLS12-381 com a chave menor. Sem proteção pós-quântica.</string>
-    <string name="nexus_key_bls_small">BLS12-381 com a assinatura menor. Sem proteção pós-quântica.</string>
+    <string name="nexus_key_bls_normal" tools:ignore="TypographyDashes">BLS12-381 com a chave menor. Sem proteção pós-quântica.</string>
+    <string name="nexus_key_bls_small" tools:ignore="TypographyDashes">BLS12-381 com a assinatura menor. Sem proteção pós-quântica.</string>
     <string name="nexus_key_sm2">Padrão nacional da China. Sem proteção pós-quântica.</string>
     <string name="nexus_key_gost">Padrão nacional da Rússia. Sem proteção pós-quântica.</string>
     <string name="nexus_key_sizes">Chave pública de %1$,d bytes · assinatura de %2$,d bytes</string>

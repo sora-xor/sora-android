@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="nexus_key_title">Khóa ký</string>
     <string name="nexus_key_compare">So sánh khóa</string>
     <string name="nexus_key_active">Đang dùng</string>
@@ -15,8 +15,8 @@
     <string name="nexus_key_ml65">Chữ ký hậu lượng tử với ít dữ liệu hơn ML-DSA-87. Ít ứng dụng hỗ trợ.</string>
     <string name="nexus_key_ml87">Hạng mục bảo mật hậu lượng tử cao hơn ML-DSA-65. Khóa và chữ ký lớn nhất.</string>
     <string name="nexus_key_aigis">Chữ ký hậu lượng tử dùng hàm băm SM3 của Trung Quốc. Ít ứng dụng hỗ trợ.</string>
-    <string name="nexus_key_bls_normal">BLS12-381 với khóa nhỏ hơn. Không có bảo vệ hậu lượng tử.</string>
-    <string name="nexus_key_bls_small">BLS12-381 với chữ ký nhỏ hơn. Không có bảo vệ hậu lượng tử.</string>
+    <string name="nexus_key_bls_normal" tools:ignore="TypographyDashes">BLS12-381 với khóa nhỏ hơn. Không có bảo vệ hậu lượng tử.</string>
+    <string name="nexus_key_bls_small" tools:ignore="TypographyDashes">BLS12-381 với chữ ký nhỏ hơn. Không có bảo vệ hậu lượng tử.</string>
     <string name="nexus_key_sm2">Tiêu chuẩn quốc gia của Trung Quốc. Không có bảo vệ hậu lượng tử.</string>
     <string name="nexus_key_gost">Tiêu chuẩn quốc gia của Nga. Không có bảo vệ hậu lượng tử.</string>
     <string name="nexus_key_sizes">Khóa công khai %1$,d byte · chữ ký %2$,d byte</string>

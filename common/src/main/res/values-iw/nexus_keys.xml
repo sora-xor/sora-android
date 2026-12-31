@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="nexus_key_title">מפתח חתימה</string>
     <string name="nexus_key_compare">השוואת מפתחות</string>
     <string name="nexus_key_active">בשימוש</string>
@@ -15,8 +15,8 @@
     <string name="nexus_key_ml65">חתימות פוסט-קוונטיות עם פחות נתונים מ-ML-DSA-87. התמיכה באפליקציות מוגבלת.</string>
     <string name="nexus_key_ml87">קטגוריית אבטחה פוסט-קוונטית גבוהה יותר מ-ML-DSA-65. המפתחות והחתימות הגדולים ביותר.</string>
     <string name="nexus_key_aigis">חתימות פוסט-קוונטיות עם פונקציית הגיבוב הסינית SM3. התמיכה באפליקציות מוגבלת.</string>
-    <string name="nexus_key_bls_normal">‏BLS12-381 עם המפתח הקטן יותר. ללא הגנה פוסט-קוונטית.</string>
-    <string name="nexus_key_bls_small">‏BLS12-381 עם החתימה הקטנה יותר. ללא הגנה פוסט-קוונטית.</string>
+    <string name="nexus_key_bls_normal" tools:ignore="TypographyDashes">‏BLS12-381 עם המפתח הקטן יותר. ללא הגנה פוסט-קוונטית.</string>
+    <string name="nexus_key_bls_small" tools:ignore="TypographyDashes">‏BLS12-381 עם החתימה הקטנה יותר. ללא הגנה פוסט-קוונטית.</string>
     <string name="nexus_key_sm2">התקן הלאומי של סין. ללא הגנה פוסט-קוונטית.</string>
     <string name="nexus_key_gost">התקן הלאומי של רוסיה. ללא הגנה פוסט-קוונטית.</string>
     <string name="nexus_key_sizes">מפתח ציבורי של %1$,d בתים · חתימה של %2$,d בתים</string>

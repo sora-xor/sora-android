@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="nexus_key_title">İmzalama anahtarı</string>
     <string name="nexus_key_compare">Anahtarları karşılaştır</string>
     <string name="nexus_key_active">Kullanımda</string>
@@ -15,8 +15,8 @@
     <string name="nexus_key_ml65">ML-DSA-87’ye göre daha az veri içeren kuantum sonrası imzalar. Uygulama desteği sınırlıdır.</string>
     <string name="nexus_key_ml87">ML-DSA-65’ten daha yüksek kuantum sonrası güvenlik kategorisi. En büyük anahtarlar ve imzalar.</string>
     <string name="nexus_key_aigis">Çin’in SM3 özetini kullanan kuantum sonrası imzalar. Uygulama desteği sınırlıdır.</string>
-    <string name="nexus_key_bls_normal">Daha küçük anahtarlı BLS12-381. Kuantum sonrası koruma yok.</string>
-    <string name="nexus_key_bls_small">Daha küçük imzalı BLS12-381. Kuantum sonrası koruma yok.</string>
+    <string name="nexus_key_bls_normal" tools:ignore="TypographyDashes">Daha küçük anahtarlı BLS12-381. Kuantum sonrası koruma yok.</string>
+    <string name="nexus_key_bls_small" tools:ignore="TypographyDashes">Daha küçük imzalı BLS12-381. Kuantum sonrası koruma yok.</string>
     <string name="nexus_key_sm2">Çin’in ulusal standardı. Kuantum sonrası koruma yok.</string>
     <string name="nexus_key_gost">Rusya’nın ulusal standardı. Kuantum sonrası koruma yok.</string>
     <string name="nexus_key_sizes">%1$,d baytlık açık anahtar · %2$,d baytlık imza</string>

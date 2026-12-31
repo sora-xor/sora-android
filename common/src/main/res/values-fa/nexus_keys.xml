@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="nexus_key_title">کلید امضا</string>
     <string name="nexus_key_compare">مقایسه کلیدها</string>
     <string name="nexus_key_active">در حال استفاده</string>
@@ -15,8 +15,8 @@
     <string name="nexus_key_ml65">امضاهای پساکوانتومی با داده کمتر از ML-DSA-87. پشتیبانی برنامه‌ها محدود است.</string>
     <string name="nexus_key_ml87">دسته امنیت پساکوانتومی بالاتر از ML-DSA-65. بزرگ‌ترین کلیدها و امضاها.</string>
     <string name="nexus_key_aigis">امضاهای پساکوانتومی با تابع درهم‌ساز SM3 چین. پشتیبانی برنامه‌ها محدود است.</string>
-    <string name="nexus_key_bls_normal">BLS12-381 با کلید کوچک‌تر. بدون محافظت پساکوانتومی.</string>
-    <string name="nexus_key_bls_small">BLS12-381 با امضای کوچک‌تر. بدون محافظت پساکوانتومی.</string>
+    <string name="nexus_key_bls_normal" tools:ignore="TypographyDashes">BLS12-381 با کلید کوچک‌تر. بدون محافظت پساکوانتومی.</string>
+    <string name="nexus_key_bls_small" tools:ignore="TypographyDashes">BLS12-381 با امضای کوچک‌تر. بدون محافظت پساکوانتومی.</string>
     <string name="nexus_key_sm2">استاندارد ملی چین. بدون محافظت پساکوانتومی.</string>
     <string name="nexus_key_gost">استاندارد ملی روسیه. بدون محافظت پساکوانتومی.</string>
     <string name="nexus_key_sizes">کلید عمومی %1$,d بایتی · امضای %2$,d بایتی</string>

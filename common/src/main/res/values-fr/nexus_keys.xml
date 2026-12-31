@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="nexus_key_title">Clé de signature</string>
     <string name="nexus_key_compare">Comparer les clés</string>
     <string name="nexus_key_active">Utilisée</string>
@@ -15,8 +15,8 @@
     <string name="nexus_key_ml65">Signatures post-quantiques avec moins de données que ML-DSA-87. Peu d\'applications les prennent en charge.</string>
     <string name="nexus_key_ml87">Catégorie de sécurité post-quantique supérieure à ML-DSA-65. Les clés et les signatures les plus grandes.</string>
     <string name="nexus_key_aigis">Signatures post-quantiques avec le hachage chinois SM3. Peu d\'applications les prennent en charge.</string>
-    <string name="nexus_key_bls_normal">BLS12-381 avec la clé la plus petite. Aucune protection post-quantique.</string>
-    <string name="nexus_key_bls_small">BLS12-381 avec la signature la plus petite. Aucune protection post-quantique.</string>
+    <string name="nexus_key_bls_normal" tools:ignore="TypographyDashes">BLS12-381 avec la clé la plus petite. Aucune protection post-quantique.</string>
+    <string name="nexus_key_bls_small" tools:ignore="TypographyDashes">BLS12-381 avec la signature la plus petite. Aucune protection post-quantique.</string>
     <string name="nexus_key_sm2">Norme nationale chinoise. Aucune protection post-quantique.</string>
     <string name="nexus_key_gost">Norme nationale russe. Aucune protection post-quantique.</string>
     <string name="nexus_key_sizes">Clé publique de %1$,d octets · signature de %2$,d octets</string>

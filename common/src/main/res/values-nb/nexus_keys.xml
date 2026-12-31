@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="nexus_key_title">Signeringsnøkkel</string>
     <string name="nexus_key_compare">Sammenlign nøkler</string>
     <string name="nexus_key_active">I bruk</string>
@@ -15,8 +15,8 @@
     <string name="nexus_key_ml65">Postkvantesignaturer med mindre data enn ML-DSA-87. Begrenset støtte i apper.</string>
     <string name="nexus_key_ml87">Høyere postkvante-sikkerhetskategori enn ML-DSA-65. De største nøklene og signaturene.</string>
     <string name="nexus_key_aigis">Postkvantesignaturer med Kinas SM3-hash. Begrenset støtte i apper.</string>
-    <string name="nexus_key_bls_normal">BLS12-381 med den minste nøkkelen. Ingen postkvantebeskyttelse.</string>
-    <string name="nexus_key_bls_small">BLS12-381 med den minste signaturen. Ingen postkvantebeskyttelse.</string>
+    <string name="nexus_key_bls_normal" tools:ignore="TypographyDashes">BLS12-381 med den minste nøkkelen. Ingen postkvantebeskyttelse.</string>
+    <string name="nexus_key_bls_small" tools:ignore="TypographyDashes">BLS12-381 med den minste signaturen. Ingen postkvantebeskyttelse.</string>
     <string name="nexus_key_sm2">Kinas nasjonale standard. Ingen postkvantebeskyttelse.</string>
     <string name="nexus_key_gost">Russlands nasjonale standard. Ingen postkvantebeskyttelse.</string>
     <string name="nexus_key_sizes">Offentlig nøkkel på %1$,d byte · signatur på %2$,d byte</string>

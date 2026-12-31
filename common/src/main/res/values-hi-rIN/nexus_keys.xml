@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="nexus_key_title">हस्ताक्षर कुंजी</string>
     <string name="nexus_key_compare">कुंजियों की तुलना करें</string>
     <string name="nexus_key_active">उपयोग में</string>
@@ -15,8 +15,8 @@
     <string name="nexus_key_ml65">ML-DSA-87 से कम डेटा वाले पोस्ट-क्वांटम हस्ताक्षर। ऐप समर्थन सीमित है।</string>
     <string name="nexus_key_ml87">ML-DSA-65 से ऊँची पोस्ट-क्वांटम सुरक्षा श्रेणी। सबसे बड़ी कुंजियाँ और सबसे बड़े हस्ताक्षर।</string>
     <string name="nexus_key_aigis">चीन के SM3 हैश वाले पोस्ट-क्वांटम हस्ताक्षर। ऐप समर्थन सीमित है।</string>
-    <string name="nexus_key_bls_normal">छोटी कुंजी वाला BLS12-381। पोस्ट-क्वांटम सुरक्षा नहीं।</string>
-    <string name="nexus_key_bls_small">छोटे हस्ताक्षर वाला BLS12-381। पोस्ट-क्वांटम सुरक्षा नहीं।</string>
+    <string name="nexus_key_bls_normal" tools:ignore="TypographyDashes">छोटी कुंजी वाला BLS12-381। पोस्ट-क्वांटम सुरक्षा नहीं।</string>
+    <string name="nexus_key_bls_small" tools:ignore="TypographyDashes">छोटे हस्ताक्षर वाला BLS12-381। पोस्ट-क्वांटम सुरक्षा नहीं।</string>
     <string name="nexus_key_sm2">चीन का राष्ट्रीय मानक। पोस्ट-क्वांटम सुरक्षा नहीं।</string>
     <string name="nexus_key_gost">रूस का राष्ट्रीय मानक। पोस्ट-क्वांटम सुरक्षा नहीं।</string>
     <string name="nexus_key_sizes">%1$,d-बाइट सार्वजनिक कुंजी · %2$,d-बाइट हस्ताक्षर</string>

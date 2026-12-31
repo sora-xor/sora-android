@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="nexus_key_title">Ключ подписи</string>
     <string name="nexus_key_compare">Сравнить ключи</string>
     <string name="nexus_key_active">Используется</string>
@@ -15,8 +15,8 @@
     <string name="nexus_key_ml65">Постквантовые подписи с меньшим объёмом данных, чем у ML-DSA-87. Поддерживается не всеми приложениями.</string>
     <string name="nexus_key_ml87">Более высокая категория постквантовой стойкости, чем у ML-DSA-65. Самые большие ключи и подписи.</string>
     <string name="nexus_key_aigis">Постквантовые подписи с китайской хеш-функцией SM3. Поддерживается не всеми приложениями.</string>
-    <string name="nexus_key_bls_normal">BLS12-381 с меньшим ключом. Без постквантовой защиты.</string>
-    <string name="nexus_key_bls_small">BLS12-381 с меньшей подписью. Без постквантовой защиты.</string>
+    <string name="nexus_key_bls_normal" tools:ignore="TypographyDashes">BLS12-381 с меньшим ключом. Без постквантовой защиты.</string>
+    <string name="nexus_key_bls_small" tools:ignore="TypographyDashes">BLS12-381 с меньшей подписью. Без постквантовой защиты.</string>
     <string name="nexus_key_sm2">Национальный стандарт Китая. Без постквантовой защиты.</string>
     <string name="nexus_key_gost">Национальный стандарт России. Без постквантовой защиты.</string>
     <string name="nexus_key_sizes">%1$,d-байтовый открытый ключ · %2$,d-байтовая подпись</string>

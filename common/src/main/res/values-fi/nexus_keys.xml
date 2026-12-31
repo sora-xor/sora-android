@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="nexus_key_title">Allekirjoitusavain</string>
     <string name="nexus_key_compare">Vertaa avaimia</string>
     <string name="nexus_key_active">Käytössä</string>
@@ -15,8 +15,8 @@
     <string name="nexus_key_ml65">Jälkikvanttiallekirjoitukset, joissa on vähemmän dataa kuin ML-DSA-87. Sovellustuki on rajallinen.</string>
     <string name="nexus_key_ml87">Korkeampi jälkikvanttiturvallisuusluokka kuin ML-DSA-65. Suurimmat avaimet ja allekirjoitukset.</string>
     <string name="nexus_key_aigis">Jälkikvanttiallekirjoitukset, jotka käyttävät Kiinan SM3-tiivistettä. Sovellustuki on rajallinen.</string>
-    <string name="nexus_key_bls_normal">BLS12-381, jossa avain on pienempi. Ei jälkikvanttisuojausta.</string>
-    <string name="nexus_key_bls_small">BLS12-381, jossa allekirjoitus on pienempi. Ei jälkikvanttisuojausta.</string>
+    <string name="nexus_key_bls_normal" tools:ignore="TypographyDashes">BLS12-381, jossa avain on pienempi. Ei jälkikvanttisuojausta.</string>
+    <string name="nexus_key_bls_small" tools:ignore="TypographyDashes">BLS12-381, jossa allekirjoitus on pienempi. Ei jälkikvanttisuojausta.</string>
     <string name="nexus_key_sm2">Kiinan kansallinen standardi. Ei jälkikvanttisuojausta.</string>
     <string name="nexus_key_gost">Venäjän kansallinen standardi. Ei jälkikvanttisuojausta.</string>
     <string name="nexus_key_sizes">Julkinen avain %1$,d tavua · allekirjoitus %2$,d tavua</string>

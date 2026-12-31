@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="nexus_key_title">Clave de firma</string>
     <string name="nexus_key_compare">Comparar claves</string>
     <string name="nexus_key_active">En uso</string>
@@ -15,8 +15,8 @@
     <string name="nexus_key_ml65">Firmas poscuánticas con menos datos que ML-DSA-87. Compatibilidad limitada con aplicaciones.</string>
     <string name="nexus_key_ml87">Categoría de seguridad poscuántica superior a ML-DSA-65. Las claves y firmas más grandes.</string>
     <string name="nexus_key_aigis">Firmas poscuánticas con el hash chino SM3. Compatibilidad limitada con aplicaciones.</string>
-    <string name="nexus_key_bls_normal">BLS12-381 con la clave más pequeña. Sin protección poscuántica.</string>
-    <string name="nexus_key_bls_small">BLS12-381 con la firma más pequeña. Sin protección poscuántica.</string>
+    <string name="nexus_key_bls_normal" tools:ignore="TypographyDashes">BLS12-381 con la clave más pequeña. Sin protección poscuántica.</string>
+    <string name="nexus_key_bls_small" tools:ignore="TypographyDashes">BLS12-381 con la firma más pequeña. Sin protección poscuántica.</string>
     <string name="nexus_key_sm2">Estándar nacional de China. Sin protección poscuántica.</string>
     <string name="nexus_key_gost">Estándar nacional de Rusia. Sin protección poscuántica.</string>
     <string name="nexus_key_sizes">Clave pública de %1$,d bytes · firma de %2$,d bytes</string>

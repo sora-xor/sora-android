@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="nexus_key_title">Signaturschlüssel</string>
     <string name="nexus_key_compare">Schlüssel vergleichen</string>
     <string name="nexus_key_active">In Verwendung</string>
@@ -15,8 +15,8 @@
     <string name="nexus_key_ml65">Post-Quanten-Signaturen mit weniger Daten als ML-DSA-87. Eingeschränkte App-Unterstützung.</string>
     <string name="nexus_key_ml87">Höhere Post-Quanten-Sicherheitskategorie als ML-DSA-65. Die größten Schlüssel und Signaturen.</string>
     <string name="nexus_key_aigis">Post-Quanten-Signaturen mit Chinas SM3-Hash. Eingeschränkte App-Unterstützung.</string>
-    <string name="nexus_key_bls_normal">BLS12-381 mit dem kleineren Schlüssel. Kein Post-Quanten-Schutz.</string>
-    <string name="nexus_key_bls_small">BLS12-381 mit der kleineren Signatur. Kein Post-Quanten-Schutz.</string>
+    <string name="nexus_key_bls_normal" tools:ignore="TypographyDashes">BLS12-381 mit dem kleineren Schlüssel. Kein Post-Quanten-Schutz.</string>
+    <string name="nexus_key_bls_small" tools:ignore="TypographyDashes">BLS12-381 mit der kleineren Signatur. Kein Post-Quanten-Schutz.</string>
     <string name="nexus_key_sm2">Chinas nationaler Standard. Kein Post-Quanten-Schutz.</string>
     <string name="nexus_key_gost">Russlands nationaler Standard. Kein Post-Quanten-Schutz.</string>
     <string name="nexus_key_sizes">Öffentlicher Schlüssel: %1$,d Byte · Signatur: %2$,d Byte</string>

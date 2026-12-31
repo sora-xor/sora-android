@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="nexus_key_title">Ondertekeningssleutel</string>
     <string name="nexus_key_compare">Sleutels vergelijken</string>
     <string name="nexus_key_active">In gebruik</string>
@@ -15,8 +15,8 @@
     <string name="nexus_key_ml65">Post-kwantumhandtekeningen met minder data dan ML-DSA-87. Beperkte ondersteuning in apps.</string>
     <string name="nexus_key_ml87">Hogere post-kwantumbeveiligingscategorie dan ML-DSA-65. De grootste sleutels en handtekeningen.</string>
     <string name="nexus_key_aigis">Post-kwantumhandtekeningen met de Chinese SM3-hash. Beperkte ondersteuning in apps.</string>
-    <string name="nexus_key_bls_normal">BLS12-381 met de kleinere sleutel. Geen post-kwantumbescherming.</string>
-    <string name="nexus_key_bls_small">BLS12-381 met de kleinere handtekening. Geen post-kwantumbescherming.</string>
+    <string name="nexus_key_bls_normal" tools:ignore="TypographyDashes">BLS12-381 met de kleinere sleutel. Geen post-kwantumbescherming.</string>
+    <string name="nexus_key_bls_small" tools:ignore="TypographyDashes">BLS12-381 met de kleinere handtekening. Geen post-kwantumbescherming.</string>
     <string name="nexus_key_sm2">Nationale standaard van China. Geen post-kwantumbescherming.</string>
     <string name="nexus_key_gost">Nationale standaard van Rusland. Geen post-kwantumbescherming.</string>
     <string name="nexus_key_sizes">Publieke sleutel van %1$,d bytes · handtekening van %2$,d bytes</string>

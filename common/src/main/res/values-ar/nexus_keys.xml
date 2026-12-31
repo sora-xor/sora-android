@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="nexus_key_title">مفتاح التوقيع</string>
     <string name="nexus_key_compare">مقارنة المفاتيح</string>
     <string name="nexus_key_active">قيد الاستخدام</string>
@@ -15,8 +15,8 @@
     <string name="nexus_key_ml65">توقيعات ما بعد الكم ببيانات أقل من ML-DSA-87. دعم التطبيقات محدود.</string>
     <string name="nexus_key_ml87">فئة أمان ما بعد الكم أعلى من ML-DSA-65. أكبر المفاتيح والتوقيعات.</string>
     <string name="nexus_key_aigis">توقيعات ما بعد الكم باستخدام دالة التجزئة الصينية SM3. دعم التطبيقات محدود.</string>
-    <string name="nexus_key_bls_normal">‏BLS12-381 بالمفتاح الأصغر. لا توجد حماية ما بعد الكم.</string>
-    <string name="nexus_key_bls_small">‏BLS12-381 بالتوقيع الأصغر. لا توجد حماية ما بعد الكم.</string>
+    <string name="nexus_key_bls_normal" tools:ignore="TypographyDashes">‏BLS12-381 بالمفتاح الأصغر. لا توجد حماية ما بعد الكم.</string>
+    <string name="nexus_key_bls_small" tools:ignore="TypographyDashes">‏BLS12-381 بالتوقيع الأصغر. لا توجد حماية ما بعد الكم.</string>
     <string name="nexus_key_sm2">المعيار الوطني للصين. لا توجد حماية ما بعد الكم.</string>
     <string name="nexus_key_gost">المعيار الوطني لروسيا. لا توجد حماية ما بعد الكم.</string>
     <string name="nexus_key_sizes">مفتاح عام بحجم %1$,d بايت · توقيع بحجم %2$,d بايت</string>

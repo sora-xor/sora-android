@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="nexus_key_title">Кључ за потписивање</string>
     <string name="nexus_key_compare">Упореди кључеве</string>
     <string name="nexus_key_active">У употреби</string>
@@ -15,8 +15,8 @@
     <string name="nexus_key_ml65">Постквантни потписи са мање података од ML-DSA-87. Подршка у апликацијама је ограничена.</string>
     <string name="nexus_key_ml87">Виша категорија постквантне безбедности од ML-DSA-65. Највећи кључеви и потписи.</string>
     <string name="nexus_key_aigis">Постквантни потписи са кинеским хешом SM3. Подршка у апликацијама је ограничена.</string>
-    <string name="nexus_key_bls_normal">BLS12-381 са мањим кључем. Без постквантне заштите.</string>
-    <string name="nexus_key_bls_small">BLS12-381 са мањим потписом. Без постквантне заштите.</string>
+    <string name="nexus_key_bls_normal" tools:ignore="TypographyDashes">BLS12-381 са мањим кључем. Без постквантне заштите.</string>
+    <string name="nexus_key_bls_small" tools:ignore="TypographyDashes">BLS12-381 са мањим потписом. Без постквантне заштите.</string>
     <string name="nexus_key_sm2">Национални стандард Кине. Без постквантне заштите.</string>
     <string name="nexus_key_gost">Национални стандард Русије. Без постквантне заштите.</string>
     <string name="nexus_key_sizes">%1$,d-бајтни јавни кључ · %2$,d-бајтни потпис</string>

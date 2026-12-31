@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="nexus_key_title">签名密钥</string>
     <string name="nexus_key_compare">比较密钥</string>
     <string name="nexus_key_active">使用中</string>
@@ -15,8 +15,8 @@
     <string name="nexus_key_ml65">后量子签名，数据量少于 ML-DSA-87。支持的应用有限。</string>
     <string name="nexus_key_ml87">后量子安全类别高于 ML-DSA-65。密钥和签名最大。</string>
     <string name="nexus_key_aigis">采用中国 SM3 哈希的后量子签名。支持的应用有限。</string>
-    <string name="nexus_key_bls_normal">密钥较小的 BLS12-381。无后量子保护。</string>
-    <string name="nexus_key_bls_small">签名较小的 BLS12-381。无后量子保护。</string>
+    <string name="nexus_key_bls_normal" tools:ignore="TypographyDashes">密钥较小的 BLS12-381。无后量子保护。</string>
+    <string name="nexus_key_bls_small" tools:ignore="TypographyDashes">签名较小的 BLS12-381。无后量子保护。</string>
     <string name="nexus_key_sm2">中国国家标准。无后量子保护。</string>
     <string name="nexus_key_gost">俄罗斯国家标准。无后量子保护。</string>
     <string name="nexus_key_sizes">公钥 %1$,d 字节 · 签名 %2$,d 字节</string>

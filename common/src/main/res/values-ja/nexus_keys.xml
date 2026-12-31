@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="nexus_key_title">署名鍵</string>
     <string name="nexus_key_compare">鍵を比較</string>
     <string name="nexus_key_active">使用中</string>
@@ -15,8 +15,8 @@
     <string name="nexus_key_ml65">ML-DSA-87 よりデータ量の少ない耐量子署名です。対応アプリは限られます。</string>
     <string name="nexus_key_ml87">ML-DSA-65 より高いセキュリティカテゴリの耐量子署名です。鍵と署名は最も大きくなります。</string>
     <string name="nexus_key_aigis">中国の SM3 ハッシュを使う耐量子署名です。対応アプリは限られます。</string>
-    <string name="nexus_key_bls_normal">鍵が小さいほうの BLS12-381 です。耐量子性はありません。</string>
-    <string name="nexus_key_bls_small">署名が小さいほうの BLS12-381 です。耐量子性はありません。</string>
+    <string name="nexus_key_bls_normal" tools:ignore="TypographyDashes">鍵が小さいほうの BLS12-381 です。耐量子性はありません。</string>
+    <string name="nexus_key_bls_small" tools:ignore="TypographyDashes">署名が小さいほうの BLS12-381 です。耐量子性はありません。</string>
     <string name="nexus_key_sm2">中国の国家標準です。耐量子性はありません。</string>
     <string name="nexus_key_gost">ロシアの国家標準です。耐量子性はありません。</string>
     <string name="nexus_key_sizes">公開鍵 %1$,d バイト · 署名 %2$,d バイト</string>
