@@ -9,6 +9,9 @@ import java.util.Base64
 import jp.co.soramitsu.common.io.FileManager
 import jp.co.soramitsu.xnetworking.lib.engines.rest.api.RestClient
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -52,6 +55,92 @@ class WhitelistTokensManagerTest {
     }
 
     private fun stored(id: String = other, type: String = "svg") = """[{"id":"$id","type":"$type"}]"""
+
+    @Test
+    fun `evicted artwork falls back by asset ID without assigning icons to unknown tokens`() {
+        val id = "0x020004" + "0".repeat(58)
+        every { files.readInternalCacheFileAsUri(any()) } returns null
+        assertEquals("file:///android_asset/tokens/val.png", manager(stored(id, "png")).getTokenIconUri(id))
+        assertEquals(DEFAULT_ICON_URI, manager(stored()).getTokenIconUri(other))
+    }
+
+    @Test
+    fun `cached duplicates use the first icon type in catalog order and still check for eviction`() {
+        val manager = manager(
+            """[{"id":"$other","type":"png"},{"id":"$third","type":"svg"},{"id":"$other","type":"svg"}]"""
+        )
+        every { files.readInternalCacheFileAsUri(any()) } returns null
+        assertEquals(listOf(other, third), manager.whitelistIds)
+        assertSame(manager.whitelistIds, manager.whitelistIds)
+        repeat(2) { manager.getTokenIconUri(other) }
+        manager.getTokenIconUri(xor)
+        verify(exactly = 2) { files.readInternalCacheFileAsUri("$other.png") }
+        verify(exactly = 0) { files.readInternalCacheFileAsUri("$other.svg") }
+        verify(exactly = 0) { files.readInternalCacheFileAsUri("$xor.svg") }
+    }
+
+    @Test
+    fun `duplicate artwork cannot overwrite the first valid row or write an unused image`() = runTest {
+        val manager = manager()
+        response(
+            row(other, "data:image/png;base64,!"),
+            row(third, svg),
+            row(other, svg),
+            row(other, "data:image/svg+xml,%3Clater%2F%3E"),
+            row(other, "data:image/png;base64,AQID"),
+        )
+        blacklisted(ids())
+        manager.updateWhitelistStorage()
+        assertEquals(listOf(third, other), manager.whitelistIds)
+        verify(exactly = 1) { files.writeInternalCacheFile("$other.svg", any<String>()) }
+        verify { files.writeInternalCacheFile("$other.svg", "<svg/>") }
+        verify(exactly = 0) { files.writeInternalCacheFile("$other.png", any<ByteArray>()) }
+        verify { files.writeInternalFile(cache, """[{"id":"$third","type":"svg"},{"id":"$other","type":"svg"}]""") }
+    }
+
+    @Test
+    fun `a blacklist refresh replaces the visible ids without mutating earlier snapshots`() = runTest {
+        val manager = manager(stored(other), ids(third).toString())
+        val previousIds = manager.whitelistIds
+        val previousBlacklist = manager.blacklistIds
+        assertTrue(runCatching { (previousIds as MutableList<String>).clear() }.isFailure)
+        assertTrue(runCatching { (previousBlacklist as MutableSet<String>).clear() }.isFailure)
+        coEvery { rest.get<JsonArray>(any()) } throws IOException("whitelist offline")
+        blacklisted(ids(other))
+        manager.updateWhitelistStorage()
+        assertEquals(listOf(other), previousIds)
+        assertEquals(setOf(third), previousBlacklist)
+        assertTrue(manager.whitelistIds.isEmpty())
+        assertEquals(setOf(other), manager.blacklistIds)
+    }
+
+    @Test
+    fun `overlapping refreshes publish their files and membership in order`() = runTest {
+        val manager = manager(stored())
+        val resumeFirst = CompletableDeferred<Unit>()
+        var reads = 0
+        coEvery { rest.get<JsonArray>(match { it.url.endsWith("/whitelist.json") }) } coAnswers {
+            if (++reads == 1) {
+                resumeFirst.await()
+                JsonArray(listOf(row(xor, svg)))
+            } else {
+                JsonArray(listOf(row(third, svg)))
+            }
+        }
+        blacklisted(ids())
+        val first = launch(start = CoroutineStart.UNDISPATCHED) { manager.updateWhitelistStorage() }
+        val second = launch(start = CoroutineStart.UNDISPATCHED) { manager.updateWhitelistStorage() }
+        try {
+            assertEquals(1, reads)
+            assertEquals(listOf(other), manager.whitelistIds)
+        } finally {
+            resumeFirst.complete(Unit)
+        }
+        first.join()
+        second.join()
+        assertEquals(2, reads)
+        assertEquals(listOf(third), manager.whitelistIds)
+    }
 
     @Test
     fun `first launch has built in tokens before a remote request`() {

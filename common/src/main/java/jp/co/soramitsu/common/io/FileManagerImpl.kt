@@ -131,11 +131,10 @@ class FileManagerImpl(private val context: Context) : FileManager {
 
     override fun readInternalCacheFileAsUri(fileName: String): Uri? =
         runCatching {
-            FileProvider.getUriForFile(
-                context,
-                OptionsProvider.fileProviderAuthority,
-                File(internalCacheDir, fileName)
-            )
+            // FileProvider can construct a URI even after Android evicts the image.
+            val file = internalCacheFile(fileName)
+            if (!file.isFile || file.length() == 0L) return@runCatching null
+            FileProvider.getUriForFile(context, OptionsProvider.fileProviderAuthority, file)
         }.getOrNull()
 
     override fun writeInternalCacheFile(fileName: String, content: String) =

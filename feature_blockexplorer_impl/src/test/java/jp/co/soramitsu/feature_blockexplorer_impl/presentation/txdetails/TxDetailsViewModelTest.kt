@@ -34,7 +34,6 @@ import jp.co.soramitsu.androidfoundation.testing.MainCoroutineRule
 import jp.co.soramitsu.androidfoundation.testing.getOrAwaitValue
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.date.DateTimeFormatter
-import jp.co.soramitsu.common.domain.DEFAULT_ICON_URI
 import jp.co.soramitsu.common.domain.Market
 import jp.co.soramitsu.common.domain.printFiat
 import jp.co.soramitsu.common.util.NumbersFormatter
@@ -111,7 +110,8 @@ class TxDetailsViewModelTest {
 
     private val nf = NumbersFormatter()
 
-    private val mockedUri = DEFAULT_ICON_URI
+    private val xorIcon = "file:///android_asset/tokens/xor.svg"
+    private val valIcon = "file:///android_asset/tokens/val.png"
 
     private val txHash = "txHash"
     private val date = "10 Jan. 2021 12:12"
@@ -226,7 +226,7 @@ class TxDetailsViewModelTest {
                 "+${token.printBalance(amount, nf)}",
                 null,
                 "+${token.printFiat(amount, nf)}",
-                mockedUri,
+                valIcon,
                 null,
                 null,
                 true,
@@ -263,7 +263,7 @@ class TxDetailsViewModelTest {
                 token.printBalance(amount, nf),
                 null,
                 token.printFiat(amount, nf),
-                mockedUri,
+                valIcon,
                 null,
                 null,
                 false,
@@ -302,7 +302,7 @@ class TxDetailsViewModelTest {
                 token.printBalance(amount, nf),
                 null,
                 token.printFiat(amount, nf),
-                mockedUri,
+                valIcon,
                 null,
                 null,
                 false,
@@ -341,7 +341,7 @@ class TxDetailsViewModelTest {
                 token.printBalance(amount, nf),
                 null,
                 token.printFiat(amount, nf),
-                mockedUri,
+                valIcon,
                 null,
                 null,
                 false,
@@ -378,8 +378,8 @@ class TxDetailsViewModelTest {
                 tokenFrom.printBalance(amountFrom, nf),
                 tokenTo.printBalance(amountTo, nf),
                 "=${tokenFrom.printFiat(amountFrom, nf)}",
-                mockedUri,
-                mockedUri,
+                valIcon,
+                xorIcon,
                 null,
                 false,
                 TxType.SWAP
@@ -415,7 +415,7 @@ class TxDetailsViewModelTest {
                 token.printBalance(amount, nf),
                 null,
                 "+${token.printFiat(amount, nf)}",
-                mockedUri,
+                xorIcon,
                 null,
                 null,
                 true,
@@ -457,7 +457,7 @@ class TxDetailsViewModelTest {
                 "--",
                 null,
                 "0",
-                mockedUri,
+                xorIcon,
                 null,
                 null,
                 false,
@@ -499,7 +499,7 @@ class TxDetailsViewModelTest {
                 "-1 invitation",
                 null,
                 "0",
-                mockedUri,
+                xorIcon,
                 null,
                 null,
                 false,
@@ -536,7 +536,7 @@ class TxDetailsViewModelTest {
                 token.printBalance(amount, nf),
                 null,
                 token.printFiat(amount, nf),
-                mockedUri,
+                xorIcon,
                 null,
                 null,
                 false,
@@ -573,8 +573,8 @@ class TxDetailsViewModelTest {
                 token1.printBalance(amount1, nf),
                 token2.printBalance(amount2, nf),
                 token1.printFiat(amount1, nf),
-                mockedUri,
-                mockedUri,
+                valIcon,
+                xorIcon,
                 null,
                 false,
                 TxType.LIQUIDITY
@@ -610,8 +610,8 @@ class TxDetailsViewModelTest {
                 "+${token1.printBalance(amount1, nf)}",
                 "+${token2.printBalance(amount2, nf)}",
                 "+${token1.printFiat(amount1, nf)}",
-                mockedUri,
-                mockedUri,
+                valIcon,
+                xorIcon,
                 null,
                 true,
                 TxType.LIQUIDITY

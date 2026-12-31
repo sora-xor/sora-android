@@ -37,6 +37,7 @@ import coil.compose.SubcomposeAsyncImage
 import jp.co.soramitsu.common.nexus.TairaTestnetContract
 import jp.co.soramitsu.common.domain.AssetHolder
 import jp.co.soramitsu.common.domain.DEFAULT_ICON_URI
+import jp.co.soramitsu.common.domain.tokenIconUri
 import jp.co.soramitsu.common.presentation.compose.theme.neon.neon
 import android.graphics.drawable.Drawable
 import androidx.compose.foundation.layout.size
@@ -49,7 +50,7 @@ import coil.imageLoader
 import coil.request.ImageRequest
 import jp.co.soramitsu.common.R
 
-/** Uses the immutable asset ID for the bundled XOR logo; other assets keep their catalogue artwork. */
+/** Prefer catalogue artwork and use the bundled asset by ID when offline. */
 @Composable
 fun TokenBadge(
     assetId: String,
@@ -80,10 +81,11 @@ fun TokenBadge(
                         fontWeight = FontWeight.Bold, lineHeight = markSize, maxLines = 1)
                 }
             }
-            if (uri.isNullOrBlank() || uri == DEFAULT_ICON_URI) {
+            val source = tokenIconUri(assetId, uri)
+            if (source == DEFAULT_ICON_URI) {
                 monogram()
             } else {
-                SubcomposeAsyncImage(model = uri, contentDescription = null, modifier = Modifier.fillMaxSize(),
+                SubcomposeAsyncImage(model = source, contentDescription = null, modifier = Modifier.fillMaxSize(),
                     loading = { monogram() }, error = { monogram() })
             }
         }

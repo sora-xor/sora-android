@@ -119,7 +119,7 @@ fun List<Token>.getByIdOrEmpty(id: String): Token =
         it.id == id
     } ?: AssetHolder.emptyToken
 
-fun Token.iconUri(): String = this.iconFile ?: DEFAULT_ICON_URI
+fun Token.iconUri(): String = tokenIconUri(id, iconFile)
 
 fun Token.isMatchFilter(filter: String): Boolean =
     name.lowercase().contains(filter.lowercase()) ||
