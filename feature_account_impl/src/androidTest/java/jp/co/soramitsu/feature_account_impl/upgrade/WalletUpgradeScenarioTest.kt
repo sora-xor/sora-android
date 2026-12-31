@@ -1198,8 +1198,16 @@ class WalletUpgradeScenarioTest {
             launch.assertCiphertextsKept(legacy)
             assertEquals(original.address, launch.credentialsDatasource.getAddress())
 
-            // "Restore wallets found on this phone" brings it back without the phrase.
-            launch.userRepository.adoptRetainedWallet(original.address, "Original")
+            // The PIN that stays does not bring a removed account back: its phrase does. The
+            // refusal changes nothing.
+            val refusal = runCatching {
+                launch.userRepository.adoptRetainedWallet(original.address, "Original")
+            }.exceptionOrNull()
+            assertEquals("RETAINED_WALLET_NEEDS_RECOVERY_PHRASE", refusal?.message)
+            launch.assertUsable(listOf(added), selected = added)
+            launch.assertCiphertextsKept(legacy)
+
+            launch.importPhrase(TWELVE_WORDS, "Original")
             launch.assertUsable(listOf(original, added), selected = original)
             launch.assertCiphertextsKept(legacy)
         }
@@ -1233,11 +1241,19 @@ class WalletUpgradeScenarioTest {
             launch.assertUsable(listOf(second), selected = second)
             // The unsuffixed keys derive another address: they were not the removed account's
             // and are kept byte for byte.
-            launch.assertCiphertextsKept(
-                legacy.filterKeys { it != "prefs_address_pure" && it != "user_pin_code" }
-            )
-            launch.userRepository.adoptRetainedWallet(stale.address, "Old")
+            val kept = legacy.filterKeys { it != "prefs_address_pure" && it != "user_pin_code" }
+            launch.assertCiphertextsKept(kept)
+            // Their recorded owner was removed, so they come back only with their own phrase.
+            val refusal = runCatching {
+                launch.userRepository.adoptRetainedWallet(stale.address, "Old")
+            }.exceptionOrNull()
+            assertEquals("RETAINED_WALLET_NEEDS_RECOVERY_PHRASE", refusal?.message)
+            launch.assertUsable(listOf(second), selected = second)
+            launch.assertCiphertextsKept(kept)
+
+            launch.importPhrase(TWELVE_WORDS, "Old")
             launch.assertUsable(listOf(stale, second), selected = stale)
+            launch.assertCiphertextsKept(kept)
         }
     }
 
