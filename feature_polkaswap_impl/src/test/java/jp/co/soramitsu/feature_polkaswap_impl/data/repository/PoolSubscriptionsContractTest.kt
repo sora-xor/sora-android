@@ -133,6 +133,20 @@ class PoolSubscriptionsContractTest {
         assertEquals("liquidityProxy_quote", requests.single().method)
         assertEquals(listOf(1, xor, valId, "1234567890123456789", WithDesired.INPUT.backString, listOf(Market.XYK.backString), "AllowSelected"), requests.single().params)
     }
+    @Test fun `price impact accepts both reference field names in quoted precision and tolerates invalid metadata`() = runTest {
+        for (key in listOf("amount_without_impact", "amountWithoutImpact")) {
+            rpcReply = { mapOf("amount" to "900000", key to "1000000") }
+            val quote = subject.getSwapQuote(TestTokens.xorToken, TestTokens.valToken.copy(precision = 6),
+                BigDecimal.ONE, WithDesired.INPUT, emptyList(), 0)!!
+            assertDecimal("1", quote.amountWithoutImpact!!)
+            assertDecimal("-10", quote.priceImpactPercent(true)!!)
+        }
+        rpcReply = { mapOf("amount" to "900000", "amountWithoutImpact" to "invalid") }
+        val quote = subject.getSwapQuote(TestTokens.xorToken, TestTokens.valToken.copy(precision = 6),
+            BigDecimal.ONE, WithDesired.INPUT, emptyList(), 0)!!
+        assertNull(quote.amountWithoutImpact)
+        assertDecimal("0.9", quote.amount)
+    }
     @Test fun `smart quote uses disabled source filtering and desired output`() = runTest {
         rpcReply = { mapOf("amount" to "7") }
         val quote = subject.getSwapQuote(

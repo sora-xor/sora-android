@@ -60,6 +60,18 @@ class SwapInteractorBehaviorTest {
         xor, valToken, xor, BigDecimal("10.00"), desired, 1.0,
     )
 
+    @Test fun `rate change uses the chosen market and the right side of the quote`() = runTest {
+        discover()
+        coEvery { subscription.getSwapQuote(xor, valToken, any(), any(), any(), 0) } returns
+            SwapQuote(BigDecimal("9"), amountWithoutImpact = BigDecimal.TEN)
+        coEvery { subscription.getSwapQuote(xor, valToken, any(), any(), any(), 1) } returns
+            SwapQuote(BigDecimal("8"), amountWithoutImpact = BigDecimal("6"))
+        assertEquals(0, quote()!!.priceImpactPercent!!.compareTo(BigDecimal("-10")))
+        assertEquals(0, quote(WithDesired.OUTPUT)!!.priceImpactPercent!!.compareTo(BigDecimal("-25")))
+        assertNull(SwapQuote(BigDecimal.ONE).priceImpactPercent(true))
+        assertNull(SwapQuote(BigDecimal.ONE, amountWithoutImpact = BigDecimal.ZERO).priceImpactPercent(true))
+    }
+
     @Test fun `input quote maximizes output and preserves route and minimum received`() = runTest {
         discover()
         coEvery { subscription.getSwapQuote(xor, valToken, any(), WithDesired.INPUT, emptyList(), 0) } returns SwapQuote(BigDecimal("20.00"))

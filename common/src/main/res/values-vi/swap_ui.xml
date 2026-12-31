@@ -1,6 +1,6 @@
 <resources>
-    <string name="swap_pay_label">Trả</string>
-    <string name="swap_receive_label">Nhận</string>
+    <string name="swap_pay_label">Bạn trả</string>
+    <string name="swap_receive_label">Bạn nhận</string>
     <string name="asset_balance_value">Số dư %1$s</string>
     <string name="asset_catalog_retry">Thử lại</string>
     <string name="swap_market_missing_pair">Chọn hai token để xem thị trường.</string>

@@ -129,6 +129,7 @@ class SwapInteractorImpl(
             swapQuote.first.route?.mapNotNull {
                 assetsRepository.getToken(it)?.symbol
             },
+            priceImpactPercent = swapQuote.first.priceImpactPercent(desired == WithDesired.INPUT),
         )
     }
 

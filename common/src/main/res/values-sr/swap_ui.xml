@@ -1,6 +1,6 @@
 <resources>
     <string name="swap_pay_label">Плаћате</string>
-    <string name="swap_receive_label">Добијате</string>
+    <string name="swap_receive_label">Примате</string>
     <string name="asset_balance_value">Салдо %1$s</string>
     <string name="asset_catalog_retry">Покушај поново</string>
     <string name="swap_market_missing_pair">Изаберите два токена да бисте видели тржишта.</string>

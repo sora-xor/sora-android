@@ -1,6 +1,6 @@
 <resources>
-    <string name="swap_pay_label">Pay</string>
-    <string name="swap_receive_label">Receive</string>
+    <string name="swap_pay_label">You pay</string>
+    <string name="swap_receive_label">You receive</string>
     <string name="asset_balance_value">Balance %1$s</string>
     <string name="asset_catalog_retry">Retry</string>
     <string name="swap_market_missing_pair">Choose two tokens to see markets.</string>

@@ -1,6 +1,6 @@
 <resources>
-    <string name="swap_pay_label">Betal</string>
-    <string name="swap_receive_label">Motta</string>
+    <string name="swap_pay_label">Du betaler</string>
+    <string name="swap_receive_label">Du mottar</string>
     <string name="asset_balance_value">Balanse %1$s</string>
     <string name="asset_catalog_retry">Prøv igjen</string>
     <string name="swap_market_missing_pair">Velg to tokener for å se markeder.</string>

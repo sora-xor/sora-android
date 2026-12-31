@@ -175,9 +175,6 @@ class SwapViewModelTest {
             }
         )
         given(swapInteractor.observePoolReserves()).willReturn(poolUpdates)
-        assets.forEach {
-            given(assetsInteractor.getAssetOrThrow(it.token.id)).willReturn(it)
-        }
         given(walletInteractor.getFeeToken()).willReturn(TestTokens.xorToken)
         given(swapInteractor.fetchSwapNetworkFee(anyNonNull())).willAnswer {
             feeFailure?.let { throw it }
@@ -212,6 +209,23 @@ class SwapViewModelTest {
     }
 
     @Test
+    fun `missing preselection keeps active tokens available until that token appears`() = runTest {
+        val pending = TestAssets.valAsset().let { it.copy(token = it.token.copy(id = "pending")) }
+        initViewModel(secondTokenId = pending.token.id)
+        advanceUntilIdle()
+        assertFalse(viewModel.swapMainState.value.assetCatalogUnavailable)
+        assertNull(viewModel.swapMainState.value.tokenToState)
+        viewModel.toCardClicked()
+        assertEquals(assets.drop(1).map { it.token.id }, viewModel.swapTokensFilter.value.tokenIds)
+
+        given(assetsInteractor.subscribeAssetsActiveOfCurAccount()).willReturn(flowOf(assets + pending))
+        viewModel.retryAssets()
+        advanceUntilIdle()
+        assertEquals(pending.token, viewModel.swapMainState.value.tokenToState?.token)
+        kVerify(assetsInteractor, org.mockito.kotlin.never()).getAssetOrThrow(any())
+    }
+
+    @Test
     fun `retry restores assets and keeps the pay token out of the open receive picker`() = runTest {
         initViewModel(emptyCatalog = true)
         advanceUntilIdle()
@@ -220,7 +234,6 @@ class SwapViewModelTest {
         val xor = TestAssets.xorAsset()
         val other = TestAssets.valAsset()
         given(assetsInteractor.subscribeAssetsActiveOfCurAccount()).willReturn(flowOf(listOf(xor, other)))
-        given(assetsInteractor.getAssetOrThrow(xor.token.id)).willReturn(xor)
 
         viewModel.retryAssets()
         advanceUntilIdle()
@@ -273,6 +286,7 @@ class SwapViewModelTest {
         advanceUntilIdle()
 
         kVerify(swapInteractor).fetchAvailableSources(TestTokens.valToken.id, TestTokens.xorToken.id)
+        kVerify(assetsInteractor, org.mockito.kotlin.never()).getAssetOrThrow(any())
         assertEquals("Enter amount", viewModel.swapMainState.value.swapButtonState.text)
 
         viewModel.onFromAmountChange(BigDecimal.ONE)
@@ -991,7 +1005,8 @@ class SwapViewModelTest {
         readyToConfirmSwap()
         val dex = PoolDex(0, assetsListItems.first().tokenId, assetsListItems.last().tokenId)
         given(swapInteractor.calcDetails(any(), any(), any(), any(), any(), anyDouble())).willReturn(
-            SwapDetails(BigDecimal("5"), BigDecimal("0.4"), BigDecimal("2.5"), BigDecimal("4.975"), networkFee, dex),
+            SwapDetails(BigDecimal("5"), BigDecimal("0.4"), BigDecimal("2.5"), BigDecimal("4.975"), networkFee, dex,
+                priceImpactPercent = BigDecimal("-1.25")),
             SwapDetails(BigDecimal("2"), BigDecimal("2.5"), BigDecimal("0.4"), BigDecimal("2.01"), networkFee, dex),
         )
         fun rates() = viewModel.swapMainState.value.details.run {
@@ -1000,10 +1015,12 @@ class SwapViewModelTest {
         viewModel.onFromAmountChange(BigDecimal("2"))
         advanceUntilIdle()
         val inputRates = rates()
+        assertEquals("−1.25%", viewModel.swapMainState.value.details.priceImpact)
         assertEquals(mapOf("XOR / PSWAP" to "0.4", "PSWAP / XOR" to "2.5"), inputRates)
         viewModel.onToAmountChange(BigDecimal("5"))
         advanceUntilIdle()
         assertEquals(inputRates, rates())
+        assertNull(viewModel.swapMainState.value.details.priceImpact)
     }
 
     @Test fun selectingALowerPrecisionTokenValidatesTheEditedSideOnly() = runTest {
@@ -1059,6 +1076,95 @@ class SwapViewModelTest {
         assertEquals(BigDecimal.ONE, viewModel.swapMainState.value.tokenToState?.amount)
         assertNull(viewModel.swapMainState.value.tokenFromState?.amount)
         assertFalse(viewModel.swapMainState.value.confirmButtonState.enabled)
+    }
+
+    @Test fun maxAndDisplayedBalanceUseTheSameEmissionEvenIfTheAssetIsReused() = runTest {
+        initViewModel(xorBalance = BigDecimal("100"))
+        val updates = MutableSharedFlow<List<Asset>>()
+        given(assetsInteractor.subscribeAssetsActiveOfCurAccount()).willReturn(updates)
+        viewModel.retryAssets()
+        runCurrent()
+        updates.emit(assets)
+        advanceUntilIdle()
+        assets.first().balance = TestAssets.xorAsset(BigDecimal("40")).balance
+        viewModel.fromInputPercentClicked(100)
+        assertEquals("100", viewModel.swapMainState.value.tokenFromState?.balance)
+        assertEquals(0, BigDecimal("90").compareTo(viewModel.swapMainState.value.tokenFromState?.amount))
+
+        updates.emit(assets)
+        advanceUntilIdle()
+        assertEquals("40", viewModel.swapMainState.value.tokenFromState?.balance)
+        viewModel.fromInputPercentClicked(100)
+        assertEquals(0, BigDecimal("30").compareTo(viewModel.swapMainState.value.tokenFromState?.amount))
+    }
+
+    @Test fun duplicateBalancesDisableReviewAndRecoverWithTheNextUnambiguousCatalog() = runTest {
+        readyToConfirmSwap()
+        assertTrue(viewModel.swapClicked())
+        val updates = MutableSharedFlow<List<Asset>>()
+        given(assetsInteractor.subscribeAssetsActiveOfCurAccount()).willReturn(updates)
+        viewModel.retryAssets()
+        runCurrent()
+        updates.emit(assets + TestAssets.xorAsset(BigDecimal.ZERO))
+        runCurrent()
+        val expired = viewModel.swapMainState.value
+        assertTrue(expired.assetCatalogUnavailable)
+        assertFalse(expired.confirmButtonState.enabled)
+        assertNull(expired.tokenToState?.amount)
+        assertFalse(viewModel.swapClicked())
+
+        updates.emit(assets)
+        advanceUntilIdle()
+        assertFalse(viewModel.swapMainState.value.assetCatalogUnavailable)
+        assertTrue(viewModel.swapClicked())
+    }
+
+    @Test fun marketsArrivingAfterCatalogLossCannotRecreateTheQuote() = runTest {
+        readyToConfirmSwap()
+        val updates = MutableSharedFlow<List<Asset>>()
+        given(assetsInteractor.subscribeAssetsActiveOfCurAccount()).willReturn(updates)
+        viewModel.retryAssets()
+        runCurrent()
+        val markets = CompletableDeferred<Set<Market>>()
+        val from = assets[1].token.id
+        val to = assets.last().token.id
+        given(swapInteractor.fetchAvailableSources(from, to)).willSuspendableAnswer { markets.await() }
+        viewModel.fromAssetSelected(from)
+        advanceUntilIdle()
+        kVerify(swapInteractor).fetchAvailableSources(from, to)
+        clearInvocations(swapInteractor)
+
+        updates.emit(assets + TestAssets.xorAsset(BigDecimal.ZERO))
+        runCurrent()
+        markets.complete(setOf(Market.SMART))
+        runCurrent()
+        assertTrue(viewModel.swapMainState.value.assetCatalogUnavailable)
+        assertNull(viewModel.swapMainState.value.quote)
+        assertFalse(viewModel.swapClicked())
+        kVerify(swapInteractor, org.mockito.kotlin.never()).calcDetails(any(), any(), any(), any(), any(), anyDouble())
+
+        updates.emit(assets)
+        advanceUntilIdle()
+        kVerify(swapInteractor).fetchAvailableSources(from, to)
+        assertTrue(viewModel.swapClicked())
+    }
+
+    @Test fun walletListPreferencesDoNotRequestAnotherQuoteButPickerOrderTracksTheCatalog() = runTest {
+        readyToConfirmSwap()
+        val updates = MutableSharedFlow<List<Asset>>()
+        given(assetsInteractor.subscribeAssetsActiveOfCurAccount()).willReturn(updates)
+        viewModel.retryAssets()
+        runCurrent()
+        updates.emit(assets)
+        advanceUntilIdle()
+        clearInvocations(swapInteractor)
+        updates.emit(assets.map { it.copy(favorite = !it.favorite) })
+        advanceUntilIdle()
+        kVerify(swapInteractor, org.mockito.kotlin.never()).calcDetails(any(), any(), any(), any(), any(), anyDouble())
+        viewModel.toCardClicked()
+        updates.emit(assets.reversed())
+        advanceUntilIdle()
+        assertEquals(assets.drop(1).reversed().map { it.token.id }, viewModel.swapTokensFilter.value.tokenIds)
     }
 
     @Test fun incompleteBalancesImmediatelyExpireTheReviewAndRecoverTheEditedAmount() = runTest {
@@ -1568,6 +1674,8 @@ class SwapViewModelTest {
         viewModel.toCardClicked()
         assertFalse(viewModel.swapTokensFilter.value.tokenIds.contains(TestTokens.xorToken.id))
         assertTrue(viewModel.swapTokensFilter.value.tokenIds.contains(TestTokens.valToken.id))
+        viewModel.toAssetSelected(TestTokens.xorToken.id)
+        assertEquals(TestTokens.valToken.id, viewModel.swapMainState.value.tokenToState?.token?.id)
         viewModel.onToolbarSearch("VAL")
         viewModel.setCurDestination(jp.co.soramitsu.feature_polkaswap_impl.presentation.screens.swap.SwapRoutes.selectToken)
         assertEquals("VAL", viewModel.swapTokensFilter.value.filter)

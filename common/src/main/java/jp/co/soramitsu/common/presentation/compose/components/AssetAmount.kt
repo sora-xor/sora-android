@@ -72,6 +72,8 @@ import jp.co.soramitsu.ui_core.lit.Lit
 import jp.co.soramitsu.ui_core.lit.NameAndFigures
 import jp.co.soramitsu.ui_core.lit.PickerAndField
 import jp.co.soramitsu.ui_core.lit.litPad
+import jp.co.soramitsu.ui_core.lit.litCoin
+import jp.co.soramitsu.ui_core.lit.litPlate
 import jp.co.soramitsu.ui_core.lit.litWell
 import jp.co.soramitsu.ui_core.resources.Dimens
 import jp.co.soramitsu.ui_core.theme.customColors
@@ -114,12 +116,19 @@ fun AssetAmountInput(
     tokenSelectable: Boolean = true,
     label: String? = null,
     transaction: Boolean = false,
+    raised: Boolean = false,
     onMaxClick: (() -> Unit)? = null,
 ) {
     val focusedInput = remember { mutableStateOf(false) }
     val amountStyle = if (transaction) MaterialTheme.customTypography.displayL else MaterialTheme.customTypography.displayS
     val alignment = if (transaction) TextAlign.Start else TextAlign.End
-    val surface = if (transaction) {
+    val surface = if (raised) {
+        val shape = RoundedCornerShape(Dimens.x2)
+        val ring = if (focusedInput.value) MaterialTheme.neon.focusRing else MaterialTheme.neon.borderInput
+        Modifier.litPlate(shape, elevation = 5.dp).then(
+            if (focusedInput.value || LocalFx.current.highContrast) Modifier.border(2.dp, ring, shape) else Modifier
+        )
+    } else if (transaction) {
         Modifier.transactionField(focusedInput.value)
     } else {
         Modifier.litWell(radius = Lit.ControlRadius, depth = 2.dp, ruled = true)
@@ -142,7 +151,9 @@ fun AssetAmountInput(
         }
         val selectable = tokenSelectable && state?.readOnly != true
         AmountRow(transaction, picker = {
-            val selector = if (transaction) {
+            val selector = if (raised) {
+                Modifier.litPad(CircleShape, elevation = 3.dp).clip(CircleShape)
+            } else if (transaction) {
                 Modifier.clip(RoundedCornerShape(Dimens.x1_5)).background(MaterialTheme.transactionCanvas)
             } else Modifier
             Row(
@@ -167,7 +178,7 @@ fun AssetAmountInput(
                         symbol = state.token.symbol,
                         uri = state.token.iconFile,
                         size = if (transaction) 28.dp else 34.dp,
-                        modifier = Modifier.testTagAsId("TokenIcon"),
+                        modifier = Modifier.testTagAsId("TokenIcon").then(if (raised) Modifier.litCoin() else Modifier),
                         besideSymbol = transaction,
                     )
                 }

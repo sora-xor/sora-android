@@ -1,6 +1,6 @@
 <resources>
-    <string name="swap_pay_label">Bayar</string>
-    <string name="swap_receive_label">Terima</string>
+    <string name="swap_pay_label">Anda bayar</string>
+    <string name="swap_receive_label">Anda terima</string>
     <string name="asset_balance_value">Saldo %1$s</string>
     <string name="asset_catalog_retry">Coba lagi</string>
     <string name="swap_market_missing_pair">Pilih dua token untuk melihat pasar.</string>

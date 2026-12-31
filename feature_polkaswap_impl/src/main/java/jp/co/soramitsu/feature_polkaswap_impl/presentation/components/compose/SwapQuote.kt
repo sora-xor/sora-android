@@ -1,5 +1,6 @@
 package jp.co.soramitsu.feature_polkaswap_impl.presentation.components.compose
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -18,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.Divider
 import androidx.compose.material.Icon
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
@@ -74,16 +74,25 @@ internal fun SwapQuote(details: SwapDetailsState, limitExplanation: String = "")
                 text = stringResource(details.minmaxTitle),
                 hint = limitExplanation.ifBlank { stringResource(details.minmaxHint) },
                 value1 = details.minmaxValue,
-                value1Bold = true,
-                value2 = details.minmaxValueFiat,
+                value2 = details.minmaxValueFiat.let { estimate ->
+                    if (estimate.isBlank() || estimate.startsWith("<")) estimate else "~$estimate"
+                },
             )
         }
         if (details.transactionFee.isNotBlank()) {
             DetailsItemNetworkFee(fee = details.transactionFee, feeFiat = details.transactionFeeFiat, transaction = true)
         }
+        if (details.minmaxValue.isNotBlank()) {
+            DetailsItem(
+                modifier = Modifier.testTagAsId("SwapPriceImpact"),
+                transaction = true,
+                text = stringResource(R.string.swap_price_impact),
+                hint = stringResource(R.string.swap_price_impact_hint),
+                value1 = details.priceImpact ?: "—",
+            )
+        }
         if (details.priceFromToTitle.isNotBlank() || details.priceToFromTitle.isNotBlank() || details.route.isNotBlank()) {
             var expanded by rememberSaveable { mutableStateOf(false) }
-            Divider(color = MaterialTheme.neon.hairline, modifier = Modifier.padding(top = Dimens.x1))
             Row(
                 Modifier.fillMaxWidth()
                     .testTagAsId("SwapQuoteDetails")
@@ -103,13 +112,14 @@ internal fun SwapQuote(details: SwapDetailsState, limitExplanation: String = "")
                     }
                     .heightIn(min = 48.dp)
                     .padding(start = Dimens.x1_2),
+                horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = stringResource(R.string.send_status_details),
-                    modifier = Modifier.weight(1f),
-                    color = MaterialTheme.neon.textPrimary,
-                    style = MaterialTheme.customTypography.textSBold,
+                    modifier = Modifier.padding(end = 6.dp),
+                    color = MaterialTheme.neon.textSecondary,
+                    style = MaterialTheme.customTypography.textM,
                 )
                 Icon(
                     painterResource(R.drawable.ic_chevron_down_rounded_16),

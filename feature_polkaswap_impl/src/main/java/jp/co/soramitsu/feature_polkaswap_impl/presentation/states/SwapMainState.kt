@@ -62,6 +62,7 @@ data class SwapDetailsState(
     val priceToFrom: String,
     val route: String,
     val shouldTransactionReminderInsufficientWarningBeShown: Boolean,
+    val priceImpact: String? = null,
 )
 
 fun defaultSwapDetailsState() =

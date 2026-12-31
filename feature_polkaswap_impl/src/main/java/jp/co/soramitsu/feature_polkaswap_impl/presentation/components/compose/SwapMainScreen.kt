@@ -19,10 +19,11 @@ limitations under the License.
 
 package jp.co.soramitsu.feature_polkaswap_impl.presentation.components.compose
 
+import androidx.compose.foundation.shape.CircleShape
+import jp.co.soramitsu.ui_core.lit.litPad
+import jp.co.soramitsu.common.util.WalletDisplayFormat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,7 +34,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Icon
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
@@ -62,8 +62,6 @@ import jp.co.soramitsu.common.domain.Market
 import jp.co.soramitsu.common.presentation.compose.components.AssetAmountInput
 import jp.co.soramitsu.common.presentation.compose.components.NetworkFeeUnavailableNotice
 import jp.co.soramitsu.common.presentation.compose.components.previewAssetAmountInputState
-import jp.co.soramitsu.common.presentation.compose.components.transactionCanvas
-import jp.co.soramitsu.common.presentation.compose.components.transactionSurface
 import jp.co.soramitsu.common.presentation.compose.neon.ContentCard
 import jp.co.soramitsu.common.presentation.compose.neon.NeonButton
 import jp.co.soramitsu.common.presentation.compose.neon.NeonVariant
@@ -140,6 +138,7 @@ internal fun SwapMainScreen(
                 },
                 state = state.tokenFromState,
                 transaction = true,
+                raised = true,
                 label = stringResource(R.string.swap_pay_label),
                 onMaxClick = onMaxClick,
                 onAmountChange = onAmountChangeFrom,
@@ -159,6 +158,7 @@ internal fun SwapMainScreen(
                 },
                 state = state.tokenToState,
                 transaction = true,
+                raised = true,
                 label = stringResource(R.string.swap_receive_label),
                 onAmountChange = onAmountChangeTo,
                 onSelectToken = onSelectTo,
@@ -179,9 +179,8 @@ internal fun SwapMainScreen(
                         start.linkTo(parent.start)
                         end.linkTo(parent.end)
                     }
-                    .clip(RoundedCornerShape(Dimens.x2))
-                    .background(MaterialTheme.transactionSurface)
-                    .border(Dimens.x1_2, MaterialTheme.transactionCanvas, RoundedCornerShape(Dimens.x2))
+                    .litPad(CircleShape, elevation = 4.dp)
+                    .clip(CircleShape)
                     .clickable(
                         enabled = state.tokenFromState != null || state.tokenToState != null,
                         role = androidx.compose.ui.semantics.Role.Button,
@@ -206,7 +205,7 @@ internal fun SwapMainScreen(
         Spacer(modifier = Modifier.size(Dimens.x1_2))
         SwapMarketSlippageSelector(
             market = stringResource(id = state.market.titleResource),
-            slippage = "${state.slippage}%",
+            slippage = "${WalletDisplayFormat.amount(state.slippage.toBigDecimal())}%",
             isMarketSelectorEnabled = true,
             onMarketClick = onMarketClick,
             onSlippageClick = onSlippageClick,

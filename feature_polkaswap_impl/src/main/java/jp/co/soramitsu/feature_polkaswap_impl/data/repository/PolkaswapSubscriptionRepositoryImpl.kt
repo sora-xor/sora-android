@@ -290,6 +290,10 @@ class PolkaswapSubscriptionRepositoryImpl @Inject constructor(
             SwapQuote(
                 mapBalance(it.amount, quoted.precision),
                 it.route,
+                it.amountWithoutImpact?.takeIf { value -> value.isJsonPrimitive }
+                    ?.asString?.takeIf { value -> value.length in 1..39 && value.all { digit -> digit in '0'..'9' } }
+                    ?.toBigIntegerOrNull()?.takeIf { value -> value.signum() > 0 && value.bitLength() <= 128 }
+                    ?.let { value -> mapBalance(value, quoted.precision) },
             )
         }
     }

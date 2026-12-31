@@ -37,12 +37,12 @@ import jp.co.soramitsu.androidfoundation.fragment.trigger
 import jp.co.soramitsu.androidfoundation.resource.ResourceManager
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.account.WalletRecoveryCapabilityGate
-import jp.co.soramitsu.common.domain.Asset
 import jp.co.soramitsu.common.domain.AssetAmountInputState
 import jp.co.soramitsu.common.domain.AssetHolder
 import jp.co.soramitsu.common.domain.DuplicateWaitingTransactionException
 import jp.co.soramitsu.common.domain.Market
 import jp.co.soramitsu.common.domain.NetworkFeeUnavailable
+import jp.co.soramitsu.common.domain.Token
 import jp.co.soramitsu.common.domain.TransactionOutcome
 import jp.co.soramitsu.common.domain.subtractFee
 import jp.co.soramitsu.common.logger.WalletDiagnostics
@@ -81,6 +81,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 
@@ -105,7 +106,9 @@ class SwapViewModel @AssistedInject constructor(
         ): SwapViewModel
     }
 
-    private val assetsList = mutableListOf<Asset>()
+    private data class SwapAsset(val token: Token, val transferable: BigDecimal)
+
+    private var assetsById: Map<String, SwapAsset> = emptyMap()
     private var assetCatalogUnavailable = false
     private var catalogSubscription: Job? = null
     private val feeTokenAsync by viewModelScope.lazyAsync { walletInteractor.getFeeToken() }
@@ -353,46 +356,22 @@ class SwapViewModel @AssistedInject constructor(
                 WalletDiagnostics.recordException(failure)
                 emit(emptyList())
             }
+            // Asset.balance can be replaced in place. Snapshot the swap fields before comparing
+            // emissions, keeping their order for the picker and ignoring wallet list preferences.
+            .map { assets -> assets.map { SwapAsset(it.token, it.balance.transferable) } }
             .distinctUntilChanged()
             .onEach { assets ->
-                assetsList.clear()
-                assetsList.addAll(assets)
-                if (assets.isEmpty()) {
+                val byId = assets.associateBy { it.token.id }
+                // Never choose between conflicting balances for the same token.
+                if (assets.isEmpty() || byId.size != assets.size) {
                     showCatalogUnavailable()
                     return@onEach
                 }
 
-                if (_swapMainState.value.tokenFromState == null && token1Id.isNotEmpty()) {
-                    assetsInteractor.getAssetOrThrow(token1Id).let { assetFrom ->
-                        _swapMainState.value = _swapMainState.value.copy(
-                            tokenFromState = AssetAmountInputState(
-                                token = assetFrom.token,
-                                balance = getAssetBalanceText(assetFrom),
-                                amount = null,
-                                amountFiat = "",
-                                enabled = false,
-                            ),
-                        )
-                    }
-                }
-
-                if (_swapMainState.value.tokenToState == null && token2Id.isNotEmpty()) {
-                    assetsInteractor.getAssetOrThrow(token2Id).let { assetTo ->
-                        _swapMainState.value = _swapMainState.value.copy(
-                            tokenToState = AssetAmountInputState(
-                                token = assetTo.token,
-                                balance = getAssetBalanceText(assetTo),
-                                amount = null,
-                                amountFiat = "",
-                                enabled = false,
-                            ),
-                        )
-                    }
-                }
-
+                assetsById = byId
                 val previous = _swapMainState.value
-                val from = previous.tokenFromState?.refreshed()
-                val to = previous.tokenToState?.refreshed()
+                val from = previous.tokenFromState?.refreshed() ?: preselected(token1Id, previous.tokenToState)
+                val to = previous.tokenToState?.refreshed() ?: preselected(token2Id, from)
                 assetCatalogUnavailable = false
                 _swapMainState.value = previous.copy(
                     tokenFromState = from,
@@ -427,18 +406,29 @@ class SwapViewModel @AssistedInject constructor(
 
     private fun missingBalance(): Boolean {
         val (from, to) = selectedTokenPair() ?: return false
-        return getAsset(from) == null || getAsset(to) == null || getFeeAsset() == null
+        return from !in assetsById || to !in assetsById || getFeeAsset() == null
+    }
+
+    private fun preselected(tokenId: String, other: AssetAmountInputState?): AssetAmountInputState? {
+        if (tokenId.isEmpty() || tokenId == other?.token?.id) return null
+        val asset = assetsById[tokenId] ?: return null
+        return AssetAmountInputState(
+            token = asset.token,
+            balance = getAssetBalanceText(asset),
+            amountFiat = "",
+            enabled = false,
+        )
     }
 
     private fun AssetAmountInputState.refreshed(): AssetAmountInputState {
-        val asset = getAsset(token.id) ?: return copy(balance = "")
+        val asset = assetsById[token.id] ?: return copy(balance = "")
         val exact = AmountFormat.exactInput(amount, asset.token.precision)
         val incompatible = amount != null && exact == null
         return copy(
             token = asset.token,
             balance = getAssetBalanceText(asset),
             amount = exact,
-            amountFiat = AmountFormat.transactionFiat(asset.token, exact?.takeIf { it.signum() > 0 }, numbersFormatter),
+            amountFiat = SwapDisplay.fiat(asset.token, exact?.takeIf { it.signum() > 0 }),
             error = incompatible || error,
             errorHint = if (incompatible) {
                 resourceManager.getString(R.string.hashi_bridge_error_decimals).format(asset.token.precision)
@@ -447,7 +437,7 @@ class SwapViewModel @AssistedInject constructor(
     }
 
     private fun showCatalogUnavailable() {
-        assetsList.clear()
+        assetsById = emptyMap()
         pickingFrom?.let(::updatePickerTokens)
         assetCatalogUnavailable = true
         availableMarkets.clear()
@@ -537,14 +527,14 @@ class SwapViewModel @AssistedInject constructor(
         val state = _swapMainState.value
         val other = if (from) state.tokenToState else state.tokenFromState
         _swapTokensFilter.value = _swapTokensFilter.value.copy(
-            tokenIds = assetsList.map { it.token.id }.filter { it != other?.token?.id },
+            tokenIds = assetsById.keys.filter { it != other?.token?.id },
             restrictToTokenIds = true,
         )
     }
 
     private suspend fun updateTransactionReminderWarningVisibility() =
         with(_swapMainState.value) {
-            if (tokenFromState == null || tokenToState == null)
+            if (tokenFromState == null || tokenToState == null || missingBalance())
                 return@with
             val change = if (tokenFromState.token.id == SubstrateOptionsProvider.feeAssetId) {
                 tokenFromState.amount
@@ -593,11 +583,11 @@ class SwapViewModel @AssistedInject constructor(
     }
 
     private fun selectToken(tokenId: String, side: WithDesired) {
-        val asset = getAsset(tokenId) ?: return
+        val asset = assetsById[tokenId] ?: return
         val state = _swapMainState.value
         val from = side == WithDesired.INPUT
-        val current = if (from) state.tokenFromState else state.tokenToState
-        if (current?.token?.id == tokenId) return
+        // A picker tap can arrive after the opposite token was preselected.
+        if (state.tokenFromState?.token?.id == tokenId || state.tokenToState?.token?.id == tokenId) return
         // Only the edited side carries a draft. The previous quote belongs to another pair.
         val draft = if (desired != side) null else (if (from) amountFrom else amountTo).nullZero()
         val exact = AmountFormat.exactInput(draft, asset.token.precision)
@@ -606,7 +596,7 @@ class SwapViewModel @AssistedInject constructor(
             token = asset.token,
             balance = getAssetBalanceText(asset),
             amount = exact,
-            amountFiat = AmountFormat.transactionFiat(asset.token, exact, numbersFormatter),
+            amountFiat = SwapDisplay.fiat(asset.token, exact),
             enabled = !from || state.tokenToState != null,
             error = incompatible,
             errorHint = if (incompatible) {
@@ -757,22 +747,23 @@ class SwapViewModel @AssistedInject constructor(
 
     private suspend fun getMarkets() {
         val tokenPair = selectedTokenPair() ?: return
+        // The selection survives a catalog outage, but its markets and quote must expire.
+        fun stillCurrent() = selectedTokenPair() == tokenPair && !missingBalance()
         availableMarkets.clear()
         marketsTokenPair = null
         clearQuote()
         try {
             val markets = swapInteractor.fetchAvailableSources(tokenPair.first, tokenPair.second)
-            // Token selection can change before the debounced collector cancels this lookup.
-            if (selectedTokenPair() == tokenPair) {
-                availableMarkets.addAll(markets.orEmpty())
-                marketsTokenPair = tokenPair
-                if (_swapMainState.value.selectMarketState != null) {
-                    _swapMainState.value = _swapMainState.value.copy(selectMarketState = _swapMainState.value.market to availableMarkets.toList())
-                }
+            if (!stillCurrent()) return
+            availableMarkets.addAll(markets.orEmpty())
+            marketsTokenPair = tokenPair
+            if (_swapMainState.value.selectMarketState != null) {
+                _swapMainState.value = _swapMainState.value.copy(selectMarketState = _swapMainState.value.market to availableMarkets.toList())
             }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {
+            if (!stillCurrent()) return
             onError(error)
             clearQuote(unavailable = true)
         }
@@ -792,7 +783,7 @@ class SwapViewModel @AssistedInject constructor(
                                 fromTokenBalance = getTransferable(fromAsset.token.id),
                                 fromAmount = amountFrom,
                                 swapFee = details.networkFee,
-                                feeBalance = feeAsset.balance.transferable,
+                                feeBalance = feeAsset.transferable,
                                 feeToken = feeAsset.token,
                                 toToken = toAsset.token,
                                 toTokenBalance = getTransferable(toAsset.token.id),
@@ -870,8 +861,8 @@ class SwapViewModel @AssistedInject constructor(
 
         val current = _swapMainState.value
         val quoted = (if (input) current.tokenToState else current.tokenFromState)?.token ?: return clearQuote()
-        val limit = AmountFormat.exact(details.minmax, quoted.symbol, numbersFormatter)
-        val fiat = AmountFormat.transactionFiat(quoted, details.amount, numbersFormatter)
+        val limit = SwapDisplay.exact(details.minmax, quoted.symbol)
+        val fiat = SwapDisplay.fiat(quoted, details.amount)
         val per1 = formatRate(details.per1)
         val per2 = formatRate(details.per2)
         val next = current.copy(
@@ -884,8 +875,8 @@ class SwapViewModel @AssistedInject constructor(
             confirmText = confirmationHint(limit),
             quote = details,
             details = current.details.copy(
-                transactionFee = AmountFormat.exact(details.networkFee, fee.symbol, numbersFormatter),
-                transactionFeeFiat = AmountFormat.transactionFiat(getFeeAsset()?.token ?: fee, details.networkFee, numbersFormatter),
+                transactionFee = SwapDisplay.exact(details.networkFee, fee.symbol),
+                transactionFeeFiat = SwapDisplay.fiat(getFeeAsset()?.token ?: fee, details.networkFee),
                 priceFromTo = if (input) per1 else per2,
                 priceFromToTitle = "${from.token.symbol} / ${to.token.symbol}",
                 priceToFrom = if (input) per2 else per1,
@@ -893,8 +884,9 @@ class SwapViewModel @AssistedInject constructor(
                 minmaxTitle = if (input) R.string.polkaswap_minimum_received else R.string.polkaswap_maximum_sold,
                 minmaxHint = if (input) R.string.polkaswap_minimum_received_info else R.string.polkaswap_maximum_sold_info,
                 minmaxValue = limit,
-                minmaxValueFiat = AmountFormat.transactionFiat(quoted, details.minmax, numbersFormatter),
+                minmaxValueFiat = SwapDisplay.fiat(quoted, details.minmax),
                 route = details.swapRoute?.joinToString("->").orEmpty(),
+                priceImpact = details.priceImpactPercent?.let(SwapDisplay::impact),
             ),
         )
         quoteUnavailable = false
@@ -938,7 +930,7 @@ class SwapViewModel @AssistedInject constructor(
         val loading = value.signum() > 0
         fun AssetAmountInputState.edited() = copy(
             amount = value,
-            amountFiat = if (loading) AmountFormat.transactionFiat(token, value, numbersFormatter) else "",
+            amountFiat = if (loading) SwapDisplay.fiat(token, value) else "",
             error = false,
             errorHint = "",
         )
@@ -1123,7 +1115,7 @@ class SwapViewModel @AssistedInject constructor(
 
     fun fromInputPercentClicked(percent: Int) {
         _swapMainState.value.tokenFromState?.let { fromAsset ->
-            val transferable = getAsset(fromAsset.token.id)?.balance?.transferable ?: return
+            val transferable = assetsById[fromAsset.token.id]?.transferable ?: return
             var amount = PolkaswapFormulas.calculateAmountByPercentage(
                 transferable,
                 percent.toDouble(),
@@ -1138,18 +1130,13 @@ class SwapViewModel @AssistedInject constructor(
         }
     }
 
-    private fun getTransferable(tokenId: String): BigDecimal {
-        return assetsList.find { it.token.id == tokenId }?.balance?.transferable.orZero()
-    }
+    private fun getTransferable(tokenId: String) =
+        assetsById[tokenId]?.transferable.orZero()
 
-    private fun getAsset(tokenId: String) =
-        assetsList.find { it.token.id == tokenId }
+    private fun getFeeAsset() = assetsById[SubstrateOptionsProvider.feeAssetId]
 
-    private fun getFeeAsset() =
-        assetsList.find { it.token.id == SubstrateOptionsProvider.feeAssetId }
-
-    private fun getAssetBalanceText(asset: Asset) =
-        AmountFormat.transactionBalance(asset, numbersFormatter, 3)
+    private fun getAssetBalanceText(asset: SwapAsset) =
+        SwapDisplay.balance(asset.token, asset.transferable)
 
     private companion object {
         const val RESULT_BADGE_MILLIS = 700L

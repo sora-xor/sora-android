@@ -1,6 +1,6 @@
 <resources>
-    <string name="swap_pay_label">Betalen</string>
-    <string name="swap_receive_label">Ontvangen</string>
+    <string name="swap_pay_label">U betaalt</string>
+    <string name="swap_receive_label">U ontvangt</string>
     <string name="asset_balance_value">Balans %1$s</string>
     <string name="asset_catalog_retry">Opnieuw proberen</string>
     <string name="swap_market_missing_pair">Kies twee tokens om markten te zien.</string>
