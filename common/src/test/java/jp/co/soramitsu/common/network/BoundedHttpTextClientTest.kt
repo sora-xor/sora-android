@@ -64,6 +64,80 @@ class BoundedHttpTextClientTest {
     }
 
     @Test
+    fun `every ASCII byte survives and a lone continuation byte is invalid anywhere`() {
+        val bytes = ByteArray(128) { it.toByte() }
+        val expected = (0..127).joinToString("") { it.toChar().toString() }
+        assertEquals(expected, readBoundedStrictUtf8(ByteArrayInputStream(bytes), maximumBytes = 256))
+        for (index in listOf(0, 64, 128)) {
+            val invalid = bytes.copyOf(129).apply { this[index] = 0x80.toByte() }
+            val failure = assertThrows(BoundedHttpTextException::class.java) {
+                readBoundedStrictUtf8(ByteArrayInputStream(invalid), maximumBytes = 256)
+            }
+            assertEquals("BOUNDED_HTTP_UTF8_INVALID", failure.safeCode)
+        }
+    }
+
+    @Test
+    fun `fragmented plain and gzip reads preserve UTF8 across buffer growth`() {
+        val text = "a".repeat(8192) + "🙂" + "東京".repeat(5000)
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        val fragmented = object : ByteArrayInputStream(bytes) {
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+                super.read(buffer, offset, minOf(37, length))
+        }
+        assertEquals(text, readBoundedStrictUtf8(fragmented, bytes.size))
+        assertEquals(text, readBoundedGzipUtf8(ByteArrayInputStream(gzip(text)), bytes.size))
+        assertEquals("", readBoundedStrictUtf8(ByteArrayInputStream(byteArrayOf()), maximumBytes = 32))
+    }
+
+    @Test
+    fun `oversized body consumes only the first excess byte after buffer growth`() {
+        val limit = 20_013
+        val bytes = ByteArray(limit + 1000) { 'a'.code.toByte() }
+        val input = ByteArrayInputStream(bytes)
+        val failure = assertThrows(BoundedHttpTextException::class.java) {
+            readBoundedStrictUtf8(input, limit)
+        }
+        assertEquals("BOUNDED_HTTP_RESPONSE_TOO_LARGE", failure.safeCode)
+        assertEquals(999, input.available())
+    }
+
+    @Test
+    fun `truncated multibyte tail after growth cannot be replaced or padded`() {
+        val bytes = ByteArray(17_000) { 'a'.code.toByte() } + byteArrayOf(0xE2.toByte(), 0x82.toByte())
+        val failure = assertThrows(BoundedHttpTextException::class.java) {
+            readBoundedStrictUtf8(ByteArrayInputStream(bytes), maximumBytes = 65_536)
+        }
+        assertEquals("BOUNDED_HTTP_UTF8_INVALID", failure.safeCode)
+    }
+
+    @Test
+    fun `invalid stream progress fails without retrying or publishing a partial body`() = runBlocking {
+        for (invalid in listOf(0, -2, 99)) {
+            var reads = 0
+            val input = object : InputStream() {
+                override fun read(): Int = error("unexpected single byte read")
+
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int = when (++reads) {
+                    1 -> {
+                        buffer[offset] = 'a'.code.toByte()
+                        1
+                    }
+                    2 -> invalid
+                    else -> -1
+                }
+            }
+            val connection = FakeHttpConnection(URL("https://runtime.example/data"), 200, input = input)
+            val failure = runCatching {
+                readBoundedHttpsUtf8(connection.url.toExternalForm(), 32, BoundedHttpConnectionOpener { connection })
+            }.exceptionOrNull() as BoundedHttpTextException
+            assertEquals("BOUNDED_HTTP_IO", failure.safeCode)
+            assertEquals(2, reads)
+            assertTrue(connection.disconnected)
+        }
+    }
+
+    @Test
     fun `client admits three HTTPS redirects and disables transport redirects`() = runBlocking {
         val openedUrls = mutableListOf<String>()
         val connections = mutableListOf<FakeHttpConnection>()

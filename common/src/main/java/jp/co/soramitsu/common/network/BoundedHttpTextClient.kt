@@ -1,6 +1,5 @@
 package jp.co.soramitsu.common.network
 
-import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
@@ -71,25 +70,39 @@ internal fun readBoundedStrictUtf8(
     require(maximumBytes in 1..BoundedHttpTextClient.MAXIMUM_ALLOWED_BYTES) {
         "BOUNDED_HTTP_LIMIT_INVALID"
     }
-    val output = ByteArrayOutputStream(minOf(maximumBytes, IO_BUFFER_BYTES))
-    val buffer = ByteArray(IO_BUFFER_BYTES)
+    // Grow on demand. One extra byte is enough to detect an overrun.
+    val capacityLimit = maximumBytes + 1
+    var buffer = ByteArray(minOf(capacityLimit, IO_BUFFER_BYTES + 1))
     var total = 0
     while (true) {
-        val readLimit = minOf(buffer.size, maximumBytes - total + 1)
-        val count = input.read(buffer, 0, readLimit)
-        if (count < 0) break
-        if (count == 0) continue
+        if (total == buffer.size) {
+            buffer = buffer.copyOf(minOf(capacityLimit, buffer.size * 2))
+        }
+        val readLimit = minOf(IO_BUFFER_BYTES, buffer.size - total)
+        val count = input.read(buffer, total, readLimit)
+        if (count == -1) break
+        // A positive-length blocking read must either advance or signal EOF.
+        if (count !in 1..readLimit) throw IOException("BOUNDED_HTTP_INVALID_READ_COUNT")
         total += count
         if (total > maximumBytes) {
             throw BoundedHttpTextException("BOUNDED_HTTP_RESPONSE_TOO_LARGE")
         }
-        output.write(buffer, 0, count)
     }
+    // ASCII is valid UTF-8 and can skip the decoder's temporary character buffer.
+    // Scan from both ends so a Unicode suffix also selects the strict decoder quickly.
+    var first = 0
+    var last = total - 1
+    while (first <= last && buffer[first] >= 0 && buffer[last] >= 0) {
+        first++
+        last--
+    }
+    if (first > last) return String(buffer, 0, total, Charsets.US_ASCII)
+
     return try {
         Charsets.UTF_8.newDecoder()
             .onMalformedInput(CodingErrorAction.REPORT)
             .onUnmappableCharacter(CodingErrorAction.REPORT)
-            .decode(ByteBuffer.wrap(output.toByteArray()))
+            .decode(ByteBuffer.wrap(buffer, 0, total))
             .toString()
     } catch (_: Exception) {
         throw BoundedHttpTextException("BOUNDED_HTTP_UTF8_INVALID")
@@ -454,8 +467,8 @@ private fun requireBoundedHttpsUrl(rawUrl: String): URL {
 
 /**
  * Small streaming reader for reviewed configuration artifacts. It deliberately does not expose
- * response bodies, URLs, or transport errors to logs, and never buffers more than the admitted
- * body size. Redirects remain HTTPS-only and bounded.
+ * response bodies, URLs, or transport errors to logs. It reads at most one decoded byte beyond
+ * the body limit to detect overflow. Redirects remain HTTPS-only and bounded.
  */
 @Singleton
 class BoundedHttpTextClient @Inject constructor() {
