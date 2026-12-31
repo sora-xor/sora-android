@@ -47,4 +47,45 @@ class NexusChildAccountsTest {
             legacy.destroy()
         }
     }
+
+    /** As a build before 2026-12-11 recorded it: then a Taira address had Minamoto's layout, which holds the key. */
+    private fun NetworkAccountLocal.asRecordedBefore() =
+        copy(address = "test" + IrohaAddressCodec.encode(publicKey.hexToByteArray(), 753).removePrefix("sora"))
+
+    @Test fun anAccountRecordedWithTheOldTairaAddressKeepsItsKeyAndGetsTheCurrentAddress() {
+        val original = restored(emptyMap())
+        for (algorithm in NexusKeyAlgorithm.entries) {
+            val chosen = NexusChildAccounts.replacement(original.getValue("taira"), phrase, NexusNetworks.taira, algorithm)
+            val before = original + ("taira" to chosen.asRecordedBefore())
+            assertNotEquals(chosen, before.getValue("taira"))
+            assertEquals(original + ("taira" to chosen), restored(before))
+            // Without the phrase, the row alone is enough.
+            assertEquals(listOf(chosen), NexusChildAccounts.withCurrentAddresses(before.values.toList()))
+        }
+        assertTrue(NexusChildAccounts.withCurrentAddresses(original.values.toList()).isEmpty())
+    }
+
+    @Test fun anAccountFirstDerivedFromTheStoredTextKeepsThatKeyWithTheCurrentAddress() {
+        val stored = words.replace(" ", ", ")
+        val network = NexusNetworks.taira
+        val first = IrohaKeyDerivation.derive(stored, network.derivationProfile, phraseText = IrohaKeyDerivation.PhraseText.AS_FIRST_DERIVED)
+        try {
+            val current = restored(emptyMap()).getValue("taira").copy(address = first.address, publicKey = first.publicKey.toHexString())
+            assertEquals(current, NexusChildAccounts.prepare("wallet", stored, phrase, mapOf("taira" to current.asRecordedBefore()), 1)
+                .single { it.networkId == "taira" })
+        } finally {
+            first.destroy()
+        }
+    }
+
+    @Test fun anOldAddressBesideAnotherKeyIsNotRenewed() {
+        val rows = restored(emptyMap())
+        val taira = rows.getValue("taira")
+        val another = taira.asRecordedBefore().copy(publicKey = "42".repeat(32))
+        val minamoto = rows.getValue("minamoto")
+        assertTrue(NexusChildAccounts.withCurrentAddresses(listOf(another, minamoto, minamoto.copy(address = "damaged"),
+            taira.copy(address = "damaged"))).isEmpty())
+        // The verified phrase still decides, as for every other damaged row.
+        assertEquals(taira, restored(mapOf("taira" to another)).getValue("taira"))
+    }
 }

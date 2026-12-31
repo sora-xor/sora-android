@@ -85,7 +85,8 @@ class TairaTransactionSignerTest {
                 val quote = signer.quote(transfer)
                 val signed = signer.sign(transfer, quote)
                 assertEquals(64, signed.transactionHash.length)
-                assertTrue(signed.noritoBytes.size > key.publicKeyBytes)
+                // The transaction carries the sender's key and never the recipient's.
+                assertEquals(transfer.account == ml.account, signed.noritoBytes.size > key.publicKeyBytes)
             }
         }
         assertEquals(6, requests)

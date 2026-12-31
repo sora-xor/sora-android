@@ -45,7 +45,7 @@ class PortfolioReadStoreTest {
                 name = "Main",
                 readAtMillis = 1_000L,
                 sora2 = listOf(xor),
-                networks = listOf(SavedNetworkBalance("taira", "testu1", "25000")),
+                networks = listOf(SavedNetworkBalance("taira", "testQ1", "25000")),
             ),
             "cnOther" to SavedWallet(name = "Other", read = false, readAtMillis = 2_000L),
         ),

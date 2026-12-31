@@ -18,10 +18,18 @@ class TairaSigningClient(
 ) {
     data class Request(val path: String, val body: ByteArray? = null, val headers: Map<String, String> = emptyMap(), val maximum: Int = 65_536)
     data class Draft(val authority: String, val recipient: String, val authorityKey: ByteArray,
-        val recipientKey: ByteArray, val amount: String, val createdAt: Long, val nonce: Long,
+        val amount: String, val createdAt: Long, val nonce: Long,
     ) {
+        internal val authorityId = accountId(authority)
+        private val recipientId = accountId(recipient)
+
+        init {
+            // Only a key can sign for what it receives. Multisig and network accounts are never paid from here.
+            check(recipientId.algorithm != null) { TairaSigningPolicy.DENIED }
+        }
+
         fun payload(fees: List<TairaTransferCodec.FeeLimit>) = TairaTransferCodec.payload(
-            TairaTransferCodec.unhex(TairaTestnetContract.NETWORK_HEX), authorityKey, recipientKey,
+            TairaTransferCodec.unhex(TairaTestnetContract.NETWORK_HEX), authorityId, recipientId,
             TairaTestnetContract.XOR_ASSET_DEFINITION_ID, amount, createdAt, nonce = nonce, fees = fees)
         fun requireFresh(now: Long) {
             check(createdAt <= now + 5_000 && now < createdAt + 80_000) { "TAIRA_QUOTE_EXPIRED" }
@@ -31,12 +39,16 @@ class TairaSigningClient(
                 putJsonObject("domain") { put("kind", "network"); put("value", TairaTestnetContract.NETWORK_LITERAL) }
                 put("authority", authority); put("creation_time_ms", createdAt)
                 putJsonObject("instructions") { put("Instructions", JsonArray(listOf(JsonPrimitive(
-                    TairaTransferCodec.instructionJSON(authorityKey, recipientKey, TairaTestnetContract.XOR_ASSET_DEFINITION_ID, amount))))) }
+                    TairaTransferCodec.instructionJSON(authorityId, recipientId, TairaTestnetContract.XOR_ASSET_DEFINITION_ID, amount))))) }
                 put("time_to_live_ms", TIME_TO_LIVE_MILLIS); put("nonce", nonce)
                 putJsonObject("fee_payment") { put("payer", "authority"); putJsonObject("value") { put("charge_limits", JsonArray(emptyList())); put("gas_limit", JsonNull) } }
                 put("metadata", JsonObject(emptyMap())); put("attachments", JsonNull)
             }
+            put("authority_witness", TairaTransferCodec.witnessJSON(authorityKey))
         }.toString().toByteArray()
+
+        private fun accountId(address: String) =
+            checkNotNull(IrohaAddressCodec.parseAccount(address, NexusNetworks.taira).accountId)
     }
     data class Quote(val fees: List<TairaTransferCodec.FeeLimit>, val payload: ByteArray, val identity: String) {
         val total: String get() = fees.fold(java.math.BigDecimal.ZERO) { total, fee -> total + fee.maximum.toBigDecimal() }.stripTrailingZeros().toPlainString()
@@ -48,12 +60,11 @@ class TairaSigningClient(
         val body = draft.quoteBody(); val timestamp = now(); val nonce = randomNonce()
         val message = authMessage(body, timestamp, nonce); val signature = sign(message)
         check(TairaTransferCodec.verify(draft.authorityKey, message, signature)) { "TAIRA_AUTH_SIGNATURE_INVALID" }
-        val authority = IrohaAddressCodec.parseAccount(draft.authority, NexusNetworks.taira)
-        check(authority.publicKeyHex == TairaTransferCodec.hex(draft.authorityKey)) { "TAIRA_AUTH_KEY_MISMATCH" }
-        val recipient = IrohaAddressCodec.parseAccount(draft.recipient, NexusNetworks.taira)
-        check(recipient.publicKeyHex == TairaTransferCodec.hex(draft.recipientKey)) { "TAIRA_RECIPIENT_KEY_MISMATCH" }
+        check(draft.authorityId == NexusAccountId.of(draft.authorityKey)) { "TAIRA_AUTH_KEY_MISMATCH" }
         val data = transport(Request("/v1/fees/quote", body, mapOf(
-            "X-Iroha-Account" to authority.canonicalHex,
+            "X-Iroha-Account" to "0x" + TairaTransferCodec.hex(draft.authorityId.bytes),
+            // The account ID does not hold the key that checks this signature.
+            "X-Iroha-Public-Key" to Base64.getEncoder().encodeToString(draft.authorityKey),
             "X-Iroha-Signature" to Base64.getEncoder().encodeToString(signature),
             "X-Iroha-Timestamp-Ms" to timestamp.toString(), "X-Iroha-Nonce" to nonce)))
         draft.requireFresh(now())

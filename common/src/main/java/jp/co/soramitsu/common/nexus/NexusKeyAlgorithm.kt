@@ -15,11 +15,18 @@ enum class NexusKeyAlgorithm(
     val signatureBytes: Int,
     internal val curve: Byte,
     internal val wireTag: Byte,
+    private val textPrefix: String,
 ) {
-    ED25519("Ed25519", 32, 64, 1, 0),
-    SECP256K1("secp256k1", 33, 64, 4, 1),
-    ML_DSA_65("ML-DSA-65", 1952, 3309, 2, 4),
-    ML_DSA_87("ML-DSA-87", 2592, 4627, 16, 11);
+    ED25519("Ed25519", 32, 64, 1, 0, "ed0120"),
+    SECP256K1("secp256k1", 33, 64, 4, 1, "e70121"),
+    ML_DSA_65("ML-DSA-65", 1952, 3309, 2, 4, "ee01a00f"),
+    ML_DSA_87("ML-DSA-87", 2592, 4627, 16, 11, "9224a014");
+
+    /** A public key as Iroha writes it in text: its multihash. */
+    fun text(publicKey: ByteArray): String {
+        require(publicKey.size == publicKeyBytes)
+        return textPrefix + publicKey.toHexString(HexFormat.UpperCase)
+    }
 
     val isPostQuantum: Boolean get() = this == ML_DSA_65 || this == ML_DSA_87
 

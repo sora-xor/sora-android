@@ -247,10 +247,10 @@ class NexusPendingOverlayValidatorTest {
     private fun networkAccount() = NetworkAccountLocal(
         walletId = "wallet-id",
         networkId = network.id.wireId,
-        publicKey = IrohaAddressCodec.parse(
+        publicKey = checkNotNull(IrohaAddressCodec.parse(
             recipient,
             network.chainDiscriminant,
-        ).publicKeyHex,
+        ).publicKeyHex),
         address = recipient,
         derivationPath = "m/44'/617'/0'/0'",
         derivationVersion = 1,

@@ -19,8 +19,8 @@ object TairaTestnetContract {
     const val XOR_ASSET_ALIAS = "xor#universal"
     const val XOR_SCALE = 9
     const val I105_DISCRIMINANT = 369
-    const val NETWORK_LITERAL = "hash:4978D0BD15FC32B834672B27BBD8A03653B1DF060A1EEE7E9374D29AF3886D91#6774"
-    const val NETWORK_HEX = "4978d0bd15fc32b834672b27bbd8a03653b1df060a1eee7e9374d29af3886d91"
+    const val NETWORK_LITERAL = "hash:2536F59628AD89451C8B54A43AD37D59C7A002381D38041A682624624FFAEE5B#21F5"
+    const val NETWORK_HEX = "2536f59628ad89451c8b54a43ad37d59c7a002381d38041a682624624ffaee5b"
     const val MCP_PROTOCOL_VERSION = "2026-07-28"
 
     // The immutable local ID binds every newly signed transaction to its genesis. Existing

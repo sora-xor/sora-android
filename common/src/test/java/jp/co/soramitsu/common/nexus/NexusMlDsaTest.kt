@@ -25,13 +25,13 @@ class NexusMlDsaTest {
             "44eefc2c17be3c0ad8b23ba6ed3576d76d3ac712f89ee5167f749ffed2c4cb56")
         vector(NexusNetworks.taira, NexusKeyAlgorithm.SECP256K1, "02000421",
             "4478ef74293dce64005d6a0c5239271be3b9b693e7eed25a82d31be42c86811a",
-            "3148287bb388ccb432e18dfeb230bfea055eaff2fc89d3284760d5759fd1ec4f")
+            "34f0b3d949472766a0972d50929a5c02af10805fad4fcb948e131fe69e2cccd5")
         vector(NexusNetworks.taira, NexusKeyAlgorithm.ML_DSA_65, "02020207a0",
             "1dcb9d980324d83ae058d80292e1c90cd111011888abe24f479026255ebf2130",
-            "bad11307602272e120f234ffb9e520784a9a1391d4972877b75cf450919401d6")
+            "63e8d62a2984564661f580d8b0f762f87e338aeea60cad4491e8f7841f4fae7a")
         vector(NexusNetworks.taira, NexusKeyAlgorithm.ML_DSA_87, "0202100a20",
             "30b0cf90fc4c5997f0cad4644f84eb70561b6af9316beb9a026296874a1671ec",
-            "a1ecbaf0247704620b4dc02346489910efde494556cde1d1668ea4a99bbbfad2")
+            "8fa509cdab13b6350f17cbb87eb06e9337405e4333d5e6c39fa55a2fe3e19848")
     }
 
     private fun vector(network: NexusNetwork, algorithm: NexusKeyAlgorithm, prefix: String, publicKey: String, address: String) {
@@ -39,7 +39,11 @@ class NexusMlDsaTest {
         try {
             val parsed = IrohaAddressCodec.parse(account.address, network.chainDiscriminant)
             assertEquals(algorithm, parsed.algorithm)
-            assertEquals("0x$prefix${account.publicKey.toHexString()}", parsed.canonicalHex)
+            // Minamoto's address holds the key; Taira's holds its commitment.
+            val canonical = if (network == NexusNetworks.taira) NexusAccountId.of(account.publicKey).toString()
+                else prefix + account.publicKey.toHexString()
+            assertEquals("0x$canonical", parsed.canonicalHex)
+            assertTrue(parsed.belongsTo(account.publicKey))
             assertEquals(publicKey, digest(account.publicKey))
             assertEquals(address, digest(account.address.toByteArray()))
             val restored = checkNotNull(IrohaKeyDerivation.deriveExisting(mnemonic.replace(" ", ", "),
@@ -86,7 +90,7 @@ class NexusMlDsaTest {
         for (algorithm in listOf(NexusKeyAlgorithm.ML_DSA_65, NexusKeyAlgorithm.ML_DSA_87)) {
             assertTrue(algorithm.canSelect(WalletNetworkId.TAIRA, TairaSigningPolicy(true, true)))
             val key = ByteArray(algorithm.publicKeyBytes) { 1 }
-            val instruction = TairaTransferCodec.instructionJSON(ByteArray(32) { 1 }, key,
+            val instruction = TairaTransferCodec.instructionJSON(NexusAccountId.of(ByteArray(32) { 1 }), NexusAccountId.of(key),
                 TairaTestnetContract.XOR_ASSET_DEFINITION_ID, "1")
             assertTrue(instruction.isNotBlank())
         }

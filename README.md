@@ -34,9 +34,17 @@ network and moves no funds. A fresh restore starts with Ed25519. Use the same
 12- or 24-word recovery phrase and select the original key type on each network
 to return to its address.
 
-Taira supports Ed25519, secp256k1, ML-DSA-65 and ML-DSA-87. Taira enabled
-ML-DSA-65 (`ml-dsa`, curve 2) at [block 21,758](https://taira.sora.org/v1/pipeline/transactions/status?hash=e6899d51d7d2865adfb11974c597bd2d20e3ec856f6c909645a9556baad2f6b3)
-and ML-DSA-87 (`ml-dsa-87`, curve 16) at [block 21,765](https://taira.sora.org/v1/pipeline/transactions/status?hash=72c6e76837de6372997cfe218bb3de2bc3d893a2469223b8c83655d8e73e7fc3).
+The wallet supports Ed25519, secp256k1, ML-DSA-65 and ML-DSA-87. The Taira network
+started on 2026-12-22 has admitted all of them since block 20,593.
+
+A Taira address is a 50-byte commitment to the public key, 69 characters for every
+algorithm. It begins with `testR` for ML-DSA-87 and with `testQ` for the other three.
+The key itself travels in the transaction's authority witness. Addresses from before
+2026-12-11 (`testu…`) held the key. The network refuses them, so the wallet shows
+and pays the current address of the same key instead. Minamoto still uses the older
+layout. The
+[provenance file](config/taira-portable-codec-provenance.json) names the Iroha
+revision whose vectors the tests compare.
 
 For ML-DSA, the wallet checks the chain policy from `iroha.parameters.get`
 and the node’s signing algorithms and
@@ -47,8 +55,8 @@ when present. A malformed or out-of-order V1 list blocks ML-DSA until the wallet
 can verify a valid response. Only a chain without V1 uses the legacy manifest.
 
 The opt-in tests check all four wallet algorithms on public Taira and read XOR
-balances and activity for both long ML-DSA test addresses. They never submit
-a transaction. Run them from the Android project directory.
+balances and activity for a test address of each. They never submit a transaction.
+Run them from the Android project directory. `taira.sora.org` takes only TLS 1.3.
 
 ```sh
 SORA_LIVE_TAIRA_READS=1 ./gradlew :common:testProductionDebugUnitTest --tests '*NexusLiveTairaReadTest' --rerun
@@ -57,7 +65,7 @@ SORA_LIVE_TAIRA_READS=1 ./gradlew :common:testProductionDebugUnitTest --tests '*
 **Check again** refreshes those answers. The wallet checks again before saving
 a new ML-DSA address and before sending to or from one. If admission changes,
 the saved key and history remain recoverable while sending and receiving are
-disabled for that key. Copy long ML-DSA addresses as text. IrohaConnect
+disabled for that key. Copy long ML-DSA addresses of Minamoto as text. IrohaConnect
 requires Ed25519. SORA Nexus production (Minamoto) remains address-only before
 launch.
 

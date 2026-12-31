@@ -15,6 +15,7 @@ import java.security.MessageDigest
 import jp.co.soramitsu.common.account.SoraAccount
 import jp.co.soramitsu.common.account.Sora2AddressCodec
 import jp.co.soramitsu.common.account.WalletRecoveryCapabilityGate
+import jp.co.soramitsu.common.nexus.IrohaAddressCodec
 import jp.co.soramitsu.common.nexus.IrohaKeyDerivation
 import jp.co.soramitsu.common.nexus.NexusDerivationProfiles
 import jp.co.soramitsu.common.nexus.NexusNetworks
@@ -1183,6 +1184,31 @@ class MigrationManagerSafetyTest {
             assertTrue(report.canSign)
             assertTrue("NEXUS_ACCOUNTS_NOT_PREPARED" in report.diagnostics)
         }
+
+    /** An update opens the same wallet: Taira's old address becomes the current one of the same key. */
+    @Test
+    fun `an account recorded with the old Taira address opens with the current one whatever could be read`() = runTest {
+        val fixture = verifiedPhraseAccount()
+        val current = fixture.storage.networkAccounts.getValue(fixture.address).toSet()
+        val recorded = current.map { row ->
+            if (row.networkId != "taira") return@map row
+            // The layout before 2026-12-11, which Minamoto still has: the address holds the key.
+            val old = IrohaAddressCodec.encode(row.publicKey.hexToByteArray(), 753).removePrefix("sora")
+            row.copy(address = "test$old")
+        }
+        assertFalse(recorded.toSet() == current)
+        val busy = KeyMaterialUnavailableException("KEYSTORE_BUSY", transient = true)
+        val journal = fixture.storage.journal
+        for (phraseIsReadable in listOf(true, false)) {
+            fixture.storage.networkAccounts[fixture.address] = recorded
+            if (!phraseIsReadable) coEvery { fixture.credentials.retrieveMnemonic(any()) } throws busy
+            assertEquals(MigrationOutcome.Verified, fixture.manager.startWithOutcome())
+            assertEquals(current, fixture.storage.networkAccounts.getValue(fixture.address).toSet())
+            assertEquals(journal, fixture.storage.journal)
+            assertTrue(fixture.manager.lastSecretsReports.getValue(fixture.address).canSign)
+        }
+        coVerify(exactly = 0) { fixture.storage.walletDao.recordMigrationFailure(any()) }
+    }
 
     @Test
     fun `a Nexus account first derived from a comma text keeps its identity on later runs`() =

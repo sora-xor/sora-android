@@ -1247,8 +1247,8 @@ interface WalletIdentityDao {
                         (transaction.networkId == "taira" &&
                             transaction.recipient.length <= IrohaAddressCodec.MAX_ADDRESS_CHARACTERS &&
                             runCatching {
-                                IrohaAddressCodec.parse(transaction.recipient, TairaTestnetContract.I105_DISCRIMINANT)
-                                    .algorithm.isPostQuantum
+                                // A row from before 2026-12-11 can hold a long address with the whole key in it.
+                                IrohaAddressCodec.replacementForRetired(transaction.recipient) != null
                             }.getOrDefault(false)))
             ) { "PENDING_TRANSACTION_RECIPIENT_INVALID" }
             check(transaction.state in STATES) { "PENDING_TRANSACTION_STATE_INVALID" }

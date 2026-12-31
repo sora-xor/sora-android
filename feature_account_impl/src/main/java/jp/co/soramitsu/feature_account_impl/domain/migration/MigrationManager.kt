@@ -840,8 +840,8 @@ class MigrationManager @Inject constructor(
                 ?.takeIf { verdict.secretSource == StoredSecretsVerdict.SOURCE_MNEMONIC }
             // Preparing them comes after the signing decision and can never undo it or end the
             // run: whatever the failure (a busy Keystore or disk included), the SORA2 account is
-            // still verified, the recorded Nexus rows are left exactly as they are and the next
-            // start tries again.
+            // still verified, the recorded Nexus rows keep their identity and the next start
+            // tries again.
             var nexusPrepared = true
             if (nexusPhrase != null) {
                 networkAccounts += try {
@@ -861,7 +861,7 @@ class MigrationManager @Inject constructor(
                 } catch (error: Throwable) {
                     WalletDiagnostics.recordException(error)
                     nexusPrepared = false
-                    emptyList()
+                    accountsWithCurrentAddresses(legacy.substrateAddress)
                 }
             }
 
@@ -928,7 +928,7 @@ class MigrationManager @Inject constructor(
      * switch off what depends on it, for example Nexus sends for a phrase account). On the first
      * check there is none, and none is made up: the account is recorded as
      * [StoredSecretsVerdict.SOURCE_BACKUP_NOT_CHECKED], which offers nothing that needs a backup.
-     * Either way the Nexus rows are not touched, the report says what was not judged, and the
+     * Either way the Nexus rows keep their identity ([accountsWithCurrentAddresses]), the report says what was not judged, and the
      * next start judges the backup again.
      */
     private suspend fun verifiedBeforeBackupIsJudged(
@@ -950,8 +950,9 @@ class MigrationManager @Inject constructor(
                 migrationState = "VERIFIED",
                 derivationVersion = DERIVATION_VERSION,
             ),
-            // Only the SORA2 row is stated; rows of other networks stay exactly as recorded.
-            networkAccounts = listOf(
+            // Only the SORA2 row is stated, and what [accountsWithCurrentAddresses] renews; other rows
+            // stay exactly as recorded.
+            networkAccounts = accountsWithCurrentAddresses(legacy.substrateAddress) + listOf(
                 NetworkAccountLocal(
                     walletId = legacy.substrateAddress,
                     networkId = "sora2",
@@ -971,6 +972,19 @@ class MigrationManager @Inject constructor(
                 diagnostics = setOf(BACKUP_MATERIAL_NOT_READ),
             ),
         )
+    }
+
+    /**
+     * The recorded Nexus rows whose address the network no longer takes, with the current address of
+     * the same key. It asks for no secret. A failure leaves the rows as they are for the next start.
+     */
+    private suspend fun accountsWithCurrentAddresses(walletId: String): List<NetworkAccountLocal> = try {
+        NexusChildAccounts.withCurrentAddresses(database.walletIdentityDao().getNetworkAccounts(walletId))
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        WalletDiagnostics.recordException(error)
+        emptyList()
     }
 
     private suspend fun prepareExplicitWatchOnlyWallet(

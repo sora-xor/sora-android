@@ -39,15 +39,16 @@ class NexusAssetPresentation @Inject constructor(
     fun qrCode(address: String): Bitmap = qrCodeGenerator.generateQrBitmap(address)
 
     /**
-     * The address's avatar, drawn from its public key as SORA2 draws an account's, for the size it
-     * is shown at: the picture is not scaled. Null when the text is not an address of [network].
+     * The address's avatar, drawn from its public key as SORA2 draws an account's, or from its
+     * account ID where an address does not hold the key. It is drawn for the size it is shown at:
+     * the picture is not scaled. Null when the text is not an address of [network].
      */
     fun avatar(network: WalletNetworkId, address: String, sizeDp: Int = AVATAR_SIZE_DP): Drawable? = try {
-        val publicKey = IrohaAddressCodec.parse(
+        val account = IrohaAddressCodec.parse(
             address,
             NexusNetworks.require(network).chainDiscriminant,
-        ).publicKeyHex
-        avatarGenerator.createAvatarFromPublicKey(publicKey, sizeDp)
+        )
+        avatarGenerator.createAvatarFromPublicKey(account.publicKeyHex ?: account.accountId.toString(), sizeDp)
     } catch (_: Exception) {
         null
     }

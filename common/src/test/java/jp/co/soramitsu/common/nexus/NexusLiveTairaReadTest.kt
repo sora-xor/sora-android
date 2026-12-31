@@ -25,14 +25,14 @@ class NexusLiveTairaReadTest {
     }
 
     @Test
-    fun `Taira reads XOR balances and movement pages for both long ML-DSA addresses`() = runBlocking {
+    fun `Taira reads XOR balances and movement pages for an address of every algorithm`() = runBlocking {
         assumeTrue(System.getenv("SORA_LIVE_TAIRA_READS") == "1")
         val client = NexusToriiClient(Json { ignoreUnknownKeys = true })
         val network = NexusNetworks.taira
         val xor = TairaTestnetContract.XOR_ASSET_DEFINITION_ID
         // Public BIP-39 fixture from NexusMlDsaTest. Only the address leaves the device.
         val mnemonic = "abandon ".repeat(11) + "about"
-        for (algorithm in listOf(NexusKeyAlgorithm.ML_DSA_65, NexusKeyAlgorithm.ML_DSA_87)) {
+        for (algorithm in NexusKeyAlgorithm.entries) {
             val account = IrohaKeyDerivation.derive(mnemonic, network, algorithm = algorithm)
             val address = try {
                 account.address

@@ -67,7 +67,8 @@ class SendRecipientBookImpl @Inject constructor(
             runtimeManager.isAddressOk(text)
         } else {
             NexusNetworks.find(network)?.let { known ->
-                runCatching { IrohaAddressCodec.parseAccount(text, known) }.isSuccess
+                // History can name accounts no wallet key can own. A transfer never goes to one.
+                runCatching { IrohaAddressCodec.parseAccount(text, known) }.getOrNull()?.algorithm != null
             } ?: false
         }
 }

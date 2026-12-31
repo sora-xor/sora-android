@@ -108,6 +108,8 @@ class SendRecipientBookTest {
         assertFalse(book.isAddress(WalletNetworkId.TAIRA, "cnFriend"))
         // The last letter is part of the checksum: nothing shorter or mistyped passes.
         assertFalse(book.isAddress(WalletNetworkId.TAIRA, nexus(1).dropLast(1)))
+        // The network no longer takes the address layout from before 2026-12-11, which Minamoto keeps.
+        assertFalse(book.isAddress(WalletNetworkId.TAIRA, "test" + nexus(1, taira = false).removePrefix("sora")))
         assertFalse(book.isAddress(WalletNetworkId.TAIRA, ""))
     }
 }

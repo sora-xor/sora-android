@@ -1,13 +1,14 @@
 package jp.co.soramitsu.common_wallet.presentation.compose.send
 
 import jp.co.soramitsu.common.domain.OptionsProvider
+import jp.co.soramitsu.common.nexus.IrohaAddressCodec
 import jp.co.soramitsu.common.nexus.WalletNetworkId
 
 /** What a text in the Send form's recipient field is, for the network the form sends on. */
 sealed interface SendRecipientCheck {
     data object Empty : SendRecipientCheck
 
-    /** A full address of the form's network: it is the recipient at once, with nothing more to tap. */
+    /** A full address of the form's network, as it takes it now: the recipient at once, with nothing more to tap. */
     data class Recipient(val address: String) : SendRecipientCheck
 
     /** The address this very send would come from. */
@@ -39,7 +40,9 @@ class SendRecipientRules(
     private val isAddress: (WalletNetworkId, String) -> Boolean,
 ) {
     fun check(entered: String): SendRecipientCheck {
-        val text = entered.trim()
+        // A Taira address saved or printed before 2026-12-11 names an account by a text the network no longer
+        // takes. The same account's current address stands in for it, and is what the form and review show.
+        val text = IrohaAddressCodec.current(entered.trim())
         return when {
             text.isEmpty() -> SendRecipientCheck.Empty
             text == ownAddress -> SendRecipientCheck.OwnAddress

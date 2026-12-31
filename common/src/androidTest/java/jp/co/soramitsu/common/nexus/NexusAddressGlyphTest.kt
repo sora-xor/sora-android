@@ -21,8 +21,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * SORA Nexus and Taira addresses mix Base58 with halfwidth katakana, and every one starts
- * "sorauﾛ1" or "testuﾛ1". The halfwidth RO (U+FF9B) is a narrow square in every font, so it was
+ * SORA Nexus and Taira addresses mix Base58 with halfwidth katakana, and every SORA Nexus one starts
+ * "sorauﾛ1". The halfwidth RO (U+FF9B) is a narrow square in every font, so it was
  * taken for a missing-glyph box. Inter, the wallet's text font, has no katakana: the system CJK
  * font draws them, and must keep drawing all of them in each style the address screens use.
  */

@@ -307,12 +307,12 @@ class NexusPendingReconciler @Inject constructor(
         val network = requireNetwork(networkId)
         val parsedAddress = IrohaAddressCodec.parseAccount(account.address, network)
         check(
-            account.derivationPath == parsedAddress.algorithm.path(network.derivationProfile) &&
+            account.derivationPath == parsedAddress.requireAlgorithm().path(network.derivationProfile) &&
                 account.derivationVersion == identity.derivationVersion &&
                 account.derivationVersion == SUPPORTED_DERIVATION_VERSION
         ) { "NEXUS_NETWORK_ACCOUNT_DERIVATION_MISMATCH" }
         check(
-            parsedAddress.publicKeyHex == account.publicKey
+            parsedAddress.belongsTo(account.publicKey)
         ) { "NEXUS_NETWORK_ACCOUNT_KEY_MISMATCH" }
         return account
     }

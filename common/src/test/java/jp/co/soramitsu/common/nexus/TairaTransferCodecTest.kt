@@ -35,31 +35,103 @@ class TairaTransferCodecTest {
         assertEquals(TairaTestnetContract.NETWORK_HEX, NexusTransactionHash.normalized(TairaTestnetContract.NETWORK_LITERAL))
     }
 
-    @Test fun `payload and both hashes match current upstream golden fixture`() {
-        val fixture = Json.parseToJsonElement(checkNotNull(javaClass.getResource("/nexus/nexus_connect_transfer_v1.json")).readText()).jsonObject
-        val input = fixture.getValue("transfer_input").jsonObject
-        val expected = fixture.getValue("expected").jsonObject
-        fun text(key: String) = input.getValue(key).jsonPrimitive.content
-        val payload = TairaTransferCodec.payload(
-            TairaTransferCodec.unhex(text("network_id").substring(5, 69)),
-            TairaTransferCodec.unhex(IrohaAddressCodec.parse(text("authority"), 369).publicKeyHex),
-            TairaTransferCodec.unhex(IrohaAddressCodec.parse(text("destination_account_id"), 369).publicKeyHex),
-            text("source_asset_id").substringBefore('#'), text("quantity"), text("creation_time_ms").toLong(),
-            text("ttl_ms").toLong(), text("nonce").toLong(), metadata = mapOf("purpose" to "nexus-app-fixture"),
-        )
-        assertEquals(expected.getValue("payload_bytes_hex").jsonPrimitive.content, TairaTransferCodec.hex(payload))
-        assertEquals(expected.getValue("payload_hash_hex").jsonPrimitive.content, TairaTransferCodec.hex(TairaTransferCodec.signingMessage(payload)))
-        assertEquals(expected.getValue("signed_transaction_hash_hex").jsonPrimitive.content, TairaTransferCodec.transactionHash(payload))
+    private fun fixture(name: String) = Json.parseToJsonElement(checkNotNull(javaClass.getResource("/nexus/$name.json")).readText()).jsonObject
+    private fun JsonObject.text(name: String) = getValue(name).jsonPrimitive.content
+    private fun account(address: String) = checkNotNull(IrohaAddressCodec.parse(address, 369).accountId)
+
+    /** Iroha's own SDK fixtures: an Ed25519 and an ML-DSA-65 sender, the second with its whole signed wire. */
+    @Test fun `payload hashes and envelope match the release's SDK fixtures`() {
+        for (name in listOf("nexus_connect_transfer_v1", "nexus_connect_transfer_ml_dsa_v1")) {
+            val fixture = fixture(name)
+            val input = fixture.getValue("transfer_input").jsonObject
+            val expected = fixture.getValue("expected").jsonObject
+            val payload = TairaTransferCodec.payload(
+                TairaTransferCodec.unhex(input.text("network_id").substring(5, 69)),
+                account(input.text("authority")), account(input.text("destination_account_id")),
+                input.text("source_asset_id").substringBefore('#'), input.text("quantity"), input.text("creation_time_ms").toLong(),
+                input.text("ttl_ms").toLong(), input.text("nonce").toLong(), metadata = mapOf("purpose" to "nexus-app-fixture"),
+            )
+            assertEquals(expected.text("payload_bytes_hex"), TairaTransferCodec.hex(payload))
+            assertEquals(expected.text("payload_hash_hex"), TairaTransferCodec.hex(TairaTransferCodec.signingMessage(payload)))
+            assertEquals(expected.text("signed_transaction_hash_hex"), TairaTransferCodec.transactionHash(payload))
+            val approval = fixture.getValue("connect").jsonObject.getValue("approval_frame").jsonObject
+            val key = TairaTransferCodec.unhex(approval.text("signing_public_key_hex"))
+            assertEquals(account(input.text("authority")), NexusAccountId.of(key))
+            val wire = TairaTransferCodec.envelope(payload, TairaTransferCodec.unhex(expected.text("wallet_signature_hex")), key)
+            expected["signed_transaction_versioned_hex"]?.let { assertEquals(it.jsonPrimitive.content, TairaTransferCodec.hex(wire)) }
+        }
     }
 
-    @Test fun `signatures bind exact payload and key before envelope construction`() {
-        val seed = ByteArray(32) { (it + 1).toByte() }
-        val key = org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters(seed, 0).generatePublicKey().encoded
-        val payload = byteArrayOf(1, 2, 3)
-        val signature = TairaTransferCodec.sign(seed, TairaTransferCodec.signingMessage(payload))
-        assertTrue(TairaTransferCodec.envelope(payload, signature, key).isNotEmpty())
-        assertThrows(IllegalArgumentException::class.java) { TairaTransferCodec.envelope(byteArrayOf(1, 2, 4), signature, key) }
-        seed.fill(0)
+    /**
+     * Written by the Iroha release that runs Taira, for each algorithm the wallet signs with:
+     * payload, hashes, signed envelope and the body of the fee quote.
+     */
+    @Test fun `every algorithm matches the release's own transfers`() {
+        val root = fixture("taira-transfers")
+        assertEquals(TairaTestnetContract.NETWORK_LITERAL, root.text("network"))
+        assertEquals(TairaTestnetContract.NETWORK_HEX, root.text("network_hex"))
+        val network = TairaTransferCodec.unhex(TairaTestnetContract.NETWORK_HEX)
+        val algorithms = mutableSetOf<NexusKeyAlgorithm?>()
+        var quotes = 0
+        for (transfer in root.getValue("transfers").jsonArray.map { it.jsonObject }) {
+            val name = transfer.text("name")
+            val sender = transfer.getValue("sender").jsonObject
+            val recipient = transfer.getValue("recipient").jsonObject
+            val key = TairaTransferCodec.unhex(sender.text("public_key_hex"))
+            val authority = NexusAccountId.of(key)
+            val receiver = NexusAccountId.of(TairaTransferCodec.unhex(recipient.text("public_key_hex")))
+            assertEquals(name, sender.text("account_id_hex"), "0x$authority")
+            assertEquals(name, sender.text("taira"), IrohaAddressCodec.encode(key, 369))
+            assertEquals(name, sender.text("witness_bare_hex"), TairaTransferCodec.hex(TairaTransferCodec.witness(key)))
+            assertEquals(name, sender.getValue("witness_json"), TairaTransferCodec.witnessJSON(key))
+            val nonce = transfer.getValue("nonce").jsonPrimitive.longOrNull
+            val fees = transfer.getValue("fees").jsonArray.map { it.jsonObject }.map {
+                TairaTransferCodec.FeeLimit(it.text("kind").toInt(), TairaTestnetContract.XOR_ASSET_DEFINITION_ID, it.text("maximum"))
+            }
+            val payload = TairaTransferCodec.payload(network, authority, receiver, transfer.text("asset_definition"),
+                transfer.text("amount"), transfer.text("creation_time_ms").toLong(), transfer.text("ttl_ms").toLong(), nonce, fees,
+                transfer.getValue("metadata").jsonObject.mapValues { it.value.jsonPrimitive.content })
+            assertEquals(name, transfer.text("payload_hex"), TairaTransferCodec.hex(payload))
+            assertEquals(name, transfer.text("payload_hash_hex"), TairaTransferCodec.hex(TairaTransferCodec.signingMessage(payload)))
+            assertEquals(name, transfer.text("transaction_hash_hex"), TairaTransferCodec.transactionHash(payload))
+            val wire = TairaTransferCodec.envelope(payload, TairaTransferCodec.unhex(transfer.text("signature_hex")), key)
+            assertEquals(name, transfer.text("envelope_hex"), TairaTransferCodec.hex(wire))
+            algorithms += authority.algorithm
+            // The app's own draft: always XOR, 100 s and a nonce.
+            if (transfer.text("asset_definition") != TairaTestnetContract.XOR_ASSET_DEFINITION_ID ||
+                transfer.text("ttl_ms") != "100000" || nonce == null) continue
+            val draft = TairaSigningClient.Draft(sender.text("taira"), recipient.text("taira"), key,
+                transfer.text("amount"), transfer.text("creation_time_ms").toLong(), nonce)
+            assertArrayEquals(name, payload, draft.payload(fees))
+            assertEquals(name, transfer.getValue("quote_request"), Json.parseToJsonElement(draft.quoteBody().decodeToString()))
+            quotes++
+        }
+        assertEquals(NexusKeyAlgorithm.entries.toSet(), algorithms)
+        assertTrue(quotes >= 3)
+    }
+
+    @Test fun `an envelope carries only a valid signature by the key of the payload's account`() {
+        fun seed(first: Int) = ByteArray(32) { (it + first).toByte() }
+        fun key(seed: ByteArray) = org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters(seed, 0).generatePublicKey().encoded
+        val owner = seed(1)
+        val other = seed(2)
+        val asset = TairaTestnetContract.XOR_ASSET_DEFINITION_ID
+        val network = TairaTransferCodec.unhex(TairaTestnetContract.NETWORK_HEX)
+        val payload = TairaTransferCodec.payload(network, NexusAccountId.of(key(owner)), NexusAccountId.of(key(other)), asset, "1", 1)
+        val message = TairaTransferCodec.signingMessage(payload)
+        val signature = TairaTransferCodec.sign(owner, message)
+        assertTrue(TairaTransferCodec.envelope(payload, signature, key(owner)).isNotEmpty())
+        val changed = payload.clone().also { it[it.lastIndex] = 1 }
+        assertThrows(IllegalArgumentException::class.java) { TairaTransferCodec.envelope(changed, signature, key(owner)) }
+        // A valid signature by a key that is not the account's would be refused by the network.
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            TairaTransferCodec.envelope(payload, TairaTransferCodec.sign(other, message), key(other))
+        }
+        assertEquals("TAIRA_AUTHORITY_KEY_MISMATCH", error.message)
+        for (short in listOf(ByteArray(0), byteArrayOf(1, 2, 3), payload.copyOf(60))) {
+            val signed = TairaTransferCodec.sign(owner, TairaTransferCodec.signingMessage(short))
+            assertThrows(IllegalArgumentException::class.java) { TairaTransferCodec.envelope(short, signed, key(owner)) }
+        }
     }
 
     @Test fun `quantity bounds and asset checksum are enforced`() {
@@ -69,7 +141,7 @@ class TairaTransferCodecTest {
             assertThrows(IllegalArgumentException::class.java) { TairaTransferCodec.canonicalQuantity(amount) }
         }
         assertThrows(IllegalArgumentException::class.java) {
-            TairaTransferCodec.instructionJSON(ByteArray(32) { 1 }, ByteArray(32) { 2 }, "6TEAJqbb8oEPmLncoNiMRbLEK6tx", "1")
+            TairaTransferCodec.instructionJSON(NexusAccountId.of(ByteArray(32) { 1 }), NexusAccountId.of(ByteArray(32) { 2 }), "6TEAJqbb8oEPmLncoNiMRbLEK6tx", "1")
         }
     }
 
@@ -77,8 +149,8 @@ class TairaTransferCodecTest {
         val asset = TairaTestnetContract.XOR_ASSET_DEFINITION_ID
         val padded = "1" + asset
         val network = TairaTransferCodec.unhex(TairaTestnetContract.NETWORK_HEX)
-        val authority = ByteArray(32) { 1 }
-        val recipient = ByteArray(32) { 2 }
+        val authority = NexusAccountId.of(ByteArray(32) { 1 })
+        val recipient = NexusAccountId.of(ByteArray(32) { 2 })
         assertThrows(IllegalArgumentException::class.java) {
             TairaTransferCodec.instructionJSON(authority, recipient, padded, "1")
         }
@@ -93,7 +165,7 @@ class TairaTransferCodecTest {
         val asset = TairaTestnetContract.XOR_ASSET_DEFINITION_ID
         val fees = listOf(TairaTransferCodec.FeeLimit(0, asset, "0.01"), TairaTransferCodec.FeeLimit(1, asset, "0"))
         fun encode(meta: Map<String, String>) = TairaTransferCodec.payload(
-            network, ByteArray(32) { 1 }, ByteArray(32) { 2 }, asset, "100.0100", 1,
+            network, NexusAccountId.of(ByteArray(32) { 1 }), NexusAccountId.of(ByteArray(32) { 2 }), asset, "100.0100", 1,
             nonce = 0xffffffffL, fees = fees, metadata = meta,
         )
         val a = "A" to "界".repeat(43)

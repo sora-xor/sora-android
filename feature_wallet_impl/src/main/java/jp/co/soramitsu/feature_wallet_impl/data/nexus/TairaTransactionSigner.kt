@@ -31,7 +31,7 @@ class TairaTransactionSigner(
         val recipient = IrohaAddressCodec.parseAccount(request.recipient, request.network)
         // Both review and confirm obtain a fresh quote. Reject unsupported keys before auth.
         try {
-            policy.requireTairaSigning(authority.algorithm, recipient.algorithm)
+            policy.requireTairaSigning(authority.requireAlgorithm(), recipient.requireAlgorithm())
         } catch (error: IllegalStateException) {
             // A previous quote can no longer authorize a signature after admission changes.
             mutex.withLock { drafts.remove(request) }
@@ -42,7 +42,6 @@ class TairaTransactionSigner(
             drafts[request]?.draft ?: TairaSigningClient.Draft(
                 authority = request.account.address, recipient = request.recipient,
                 authorityKey = TairaTransferCodec.unhex(request.account.publicKey),
-                recipientKey = TairaTransferCodec.unhex(recipient.publicKeyHex),
                 amount = request.amount, createdAt = now(), nonce = (random.nextInt().toLong() and 0xffffffffL).coerceAtLeast(1),
             ).also {
                 if (drafts.size >= 8) drafts.remove(drafts.keys.first())
@@ -104,8 +103,8 @@ class TairaTransactionSigner(
         check(request.assetDefinitionId == TairaTestnetContract.XOR_ASSET_DEFINITION_ID)
         check(TairaTransferCodec.canonicalQuantity(request.amount) == request.amount)
         val parsed = IrohaAddressCodec.parseAccount(request.account.address, request.network)
-        check(parsed.publicKeyHex == request.account.publicKey &&
-            parsed.algorithm.path(request.network.derivationProfile) == request.account.derivationPath)
+        check(parsed.belongsTo(request.account.publicKey) &&
+            parsed.requireAlgorithm().path(request.network.derivationProfile) == request.account.derivationPath)
         return parsed
     }
 

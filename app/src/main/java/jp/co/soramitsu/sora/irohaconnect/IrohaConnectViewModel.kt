@@ -152,6 +152,7 @@ class IrohaConnectViewModel @Inject constructor(
                     val event = withVerifiedDerivedAccount { derived ->
                         session.approvePairing(
                             accountId = derived.address,
+                            publicKey = derived.publicKey,
                             nowMillis = System.currentTimeMillis(),
                         ) { message ->
                             check(approval == authorizationRevision) { "APPROVAL_CANCELED" }
@@ -462,7 +463,7 @@ class IrohaConnectViewModel @Inject constructor(
             networkAccount.address,
             parsed.network.chainDiscriminant,
         )
-        if (normalizeHex(networkAccount.publicKey) != parsedAddress.publicKeyHex.lowercase()) {
+        if (!parsedAddress.belongsTo(normalizeHex(networkAccount.publicKey))) {
             throw IllegalStateException("SORA 3 address and public key do not match")
         }
         return ActiveAccount(

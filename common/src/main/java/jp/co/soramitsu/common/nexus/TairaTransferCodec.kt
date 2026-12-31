@@ -14,7 +14,10 @@ import org.bouncycastle.crypto.params.ECPublicKeyParameters
 import org.bouncycastle.crypto.signers.ECDSASigner
 import org.bouncycastle.crypto.signers.HMacDSAKCalculator
 import org.bouncycastle.util.BigIntegers
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.bouncycastle.crypto.digests.Blake2bDigest
 import org.bouncycastle.crypto.digests.Blake3Digest
 import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
@@ -24,7 +27,12 @@ import org.bouncycastle.crypto.params.ParametersWithRandom
 import org.bouncycastle.crypto.signers.Ed25519Signer
 import org.bouncycastle.crypto.signers.MLDSASigner
 
-/** Narrow fixed-V1 Norito writer; parity with upstream nexus_connect_transfer_v1 is tested. */
+/**
+ * Narrow fixed-V1 Norito writer; parity with upstream nexus_connect_transfer_v1 is tested.
+ *
+ * An account is its [NexusAccountId], which does not hold the key. The sender's key travels in the
+ * envelope beside the signature, outside the signed payload and the transaction hash.
+ */
 object TairaTransferCodec {
     private val transferSchema = "a4174c78d6341f8f98fc2adae8ed67b9".hexToByteArray()
     private val instructionSchema = "862a7d77075d4d23ff6c1261db027811".hexToByteArray()
@@ -36,9 +44,12 @@ object TairaTransferCodec {
     // Private wire fragment for the immutable network asset. fields() copies it into each result.
     private val xorAsset by lazy { encodeAsset(TairaTestnetContract.XOR_ASSET_DEFINITION_ID) }
 
+    // The payload begins with its network (a length, the variant, a length and 32 bytes), then the authority's length.
+    private const val AUTHORITY_OFFSET = 1 + 4 + 1 + 32 + 1
+
     data class FeeLimit(val kind: Int, val assetDefinition: String, val maximum: String)
 
-    fun payload(network: ByteArray, authorityKey: ByteArray, recipientKey: ByteArray,
+    fun payload(network: ByteArray, authority: NexusAccountId, recipient: NexusAccountId,
         assetDefinition: String, amount: String, creationTimeMs: Long, ttlMs: Long = 100_000,
         nonce: Long? = null, fees: List<FeeLimit> = emptyList(), metadata: Map<String, String> = emptyMap(),
     ): ByteArray {
@@ -46,7 +57,7 @@ object TairaTransferCodec {
         require(creationTimeMs > 0 && ttlMs in 1..100_000 && creationTimeMs <= Long.MAX_VALUE - ttlMs)
         require(nonce == null || nonce in 1..0xffffffffL)
         require(fees.size <= 2) // Only the two distinct, sorted fee kinds below are representable.
-        val instruction = instructionBody(authorityKey, recipientKey, assetDefinition, amount)
+        val instruction = instructionBody(authority, recipient, assetDefinition, amount)
         val executable = fields(fields(instruction, prefix = u64(1)), prefix = u32(0))
         val limits = fees.mapIndexed { index, fee ->
             require(fee.kind in 0..1 && (index == 0 || fees[index - 1].kind < fee.kind))
@@ -61,7 +72,7 @@ object TairaTransferCodec {
             fields(fields(name.toByteArray()), fields(fields(json)))
         }
         return fields(
-            fields(network, prefix = u32(0)), account(authorityKey), u64(creationTimeMs), executable,
+            fields(network, prefix = u32(0)), account(authority), u64(creationTimeMs), executable,
             fields(u64(ttlMs), prefix = present), nonce?.let { fields(u32(it.toInt()), prefix = present) } ?: absent,
             feePayment, fields(*entries.toTypedArray(), prefix = u64(metadata.size.toLong())), absent,
         )
@@ -127,11 +138,28 @@ object TairaTransferCodec {
 
     fun envelope(payload: ByteArray, signature: ByteArray, publicKey: ByteArray): ByteArray {
         require(payload.isNotEmpty() && verify(publicKey, signingMessage(payload), signature)) { "TAIRA_SIGNATURE_INVALID" }
-        return fields(fields(u64(signature.size.toLong()) + byteFields(signature)), payload, absent, prefix = present)
+        // The network takes a key only for the account that commits to it.
+        val authority = account(NexusAccountId.of(publicKey))
+        require(payload.size > AUTHORITY_OFFSET + authority.size && payload[AUTHORITY_OFFSET - 1].toInt() == authority.size &&
+            authority.indices.all { payload[AUTHORITY_OFFSET + it] == authority[it] }) { "TAIRA_AUTHORITY_KEY_MISMATCH" }
+        return fields(fields(u64(signature.size.toLong()) + byteFields(signature)), payload, absent, witness(publicKey), prefix = present)
     }
 
-    fun instructionJSON(authorityKey: ByteArray, recipientKey: ByteArray, assetDefinition: String, amount: String): String =
-        Base64.getEncoder().encodeToString(frame(instructionBody(authorityKey, recipientKey, assetDefinition, amount), instructionSchema))
+    /** `AuthorityWitness::Single`: the key that the payload's authority commits to. */
+    fun witness(publicKey: ByteArray): ByteArray {
+        val algorithm = requireNotNull(NexusKeyAlgorithm.forKeyLength(publicKey.size))
+        require(algorithm.validPublicKey(publicKey))
+        return fields(u32(algorithm.wireTag.toInt()), u64(publicKey.size.toLong()) + publicKey, prefix = u32(0))
+    }
+
+    /** [witness] in the JSON form of a fee quote. */
+    fun witnessJSON(publicKey: ByteArray): JsonObject = buildJsonObject {
+        put("kind", "Single")
+        put("payload", requireNotNull(NexusKeyAlgorithm.forKeyLength(publicKey.size)).text(publicKey))
+    }
+
+    fun instructionJSON(authority: NexusAccountId, recipient: NexusAccountId, assetDefinition: String, amount: String): String =
+        Base64.getEncoder().encodeToString(frame(instructionBody(authority, recipient, assetDefinition, amount), instructionSchema))
 
     fun canonicalQuantity(raw: String, allowZero: Boolean = false): String {
         require(raw.length <= 164) { "TAIRA_QUANTITY_INVALID" }
@@ -149,19 +177,14 @@ object TairaTransferCodec {
 
     fun hex(value: ByteArray): String = value.toHexString()
 
-    private fun instructionBody(authority: ByteArray, recipient: ByteArray, definition: String, amount: String): ByteArray {
+    private fun instructionBody(authority: NexusAccountId, recipient: NexusAccountId, definition: String, amount: String): ByteArray {
         val source = fields(account(authority), asset(definition), u32(0))
         val transfer = fields(source, quantity(amount, false), account(recipient))
         val framed = frame(fields(transfer, prefix = u32(2)), transferSchema)
         return fields(fields(transferName), u64(framed.size.toLong()) + framed)
     }
 
-    private fun account(key: ByteArray): ByteArray {
-        val algorithm = requireNotNull(NexusKeyAlgorithm.forKeyLength(key.size))
-        require(algorithm.validPublicKey(key) && key.any { it != 0.toByte() })
-        val tagged = byteArrayOf(algorithm.wireTag) + key
-        return fields(u64(tagged.size.toLong()) + byteFields(tagged), prefix = u32(0))
-    }
+    private fun account(id: NexusAccountId): ByteArray = u64(NexusAccountId.SIZE.toLong()) + id.bytes
 
     private fun asset(literal: String): ByteArray =
         if (literal == TairaTestnetContract.XOR_ASSET_DEFINITION_ID) xorAsset else encodeAsset(literal)

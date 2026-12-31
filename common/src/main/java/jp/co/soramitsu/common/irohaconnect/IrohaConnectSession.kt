@@ -107,6 +107,7 @@ class IrohaConnectWalletSession(
     @Synchronized
     fun approvePairing(
         accountId: String,
+        publicKey: ByteArray,
         nowMillis: Long,
         signer: (ByteArray) -> ByteArray,
     ): IrohaConnectSessionEvent.SendFrame {
@@ -124,7 +125,10 @@ class IrohaConnectWalletSession(
         if (parsedAccount.algorithm != NexusKeyAlgorithm.ED25519) {
             throw IrohaConnectSessionException("IrohaConnect requires an Ed25519 account")
         }
-        val accountPublicKey = IrohaConnectEncoding.hexDecode(parsedAccount.publicKeyHex)
+        if (!parsedAccount.belongsTo(publicKey)) {
+            throw IrohaConnectSessionException("The public key does not belong to the selected SORA 3 account")
+        }
+        val accountPublicKey = publicKey.copyOf()
         phase = Phase.AuthorizingPairing
 
         val ephemeral = IrohaConnectCrypto.ephemeralX25519()

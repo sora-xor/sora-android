@@ -190,8 +190,8 @@ class NexusTransactionCoordinator internal constructor(
         requirePendingChainRecoveryClear()
         check(!isSending(request.walletId, request.networkId)) { NEXUS_SEND_UNDER_WAY }
         val account = requireActiveAccount(request.walletId, request.networkId)
-        val canonicalRecipient =
-            IrohaAddressCodec.parseAccount(request.recipient, network).address
+        val canonicalRecipient = IrohaAddressCodec.parseAccount(request.recipient, network)
+            .also(IrohaAddressCodec.Parsed::requireAlgorithm).address
         val canonicalAmount = canonicalPositiveQuantity(request.amount)
         requireNetworkXorQuantity(network, canonicalAmount)
 
@@ -426,8 +426,8 @@ class NexusTransactionCoordinator internal constructor(
         val request = prepared.request
         if (network.id == WalletNetworkId.TAIRA) {
             torii.requireTairaSigning(
-                IrohaAddressCodec.parseAccount(prepared.signingRequest.account.address, network).algorithm,
-                IrohaAddressCodec.parseAccount(prepared.canonicalRecipient, network).algorithm,
+                IrohaAddressCodec.parseAccount(prepared.signingRequest.account.address, network).requireAlgorithm(),
+                IrohaAddressCodec.parseAccount(prepared.canonicalRecipient, network).requireAlgorithm(),
             )
         }
         WalletMutationCoordinator.withLock {
@@ -680,12 +680,12 @@ class NexusTransactionCoordinator internal constructor(
         val network = requireNetwork(networkId)
         val parsedAddress = IrohaAddressCodec.parseAccount(account.address, network)
         check(
-            account.derivationPath == parsedAddress.algorithm.path(network.derivationProfile) &&
+            account.derivationPath == parsedAddress.requireAlgorithm().path(network.derivationProfile) &&
                 account.derivationVersion == identity.derivationVersion &&
                 account.derivationVersion == SUPPORTED_DERIVATION_VERSION
         ) { "NEXUS_NETWORK_ACCOUNT_DERIVATION_MISMATCH" }
         check(
-            parsedAddress.publicKeyHex == account.publicKey
+            parsedAddress.belongsTo(account.publicKey)
         ) { "NEXUS_NETWORK_ACCOUNT_KEY_MISMATCH" }
         return account
     }

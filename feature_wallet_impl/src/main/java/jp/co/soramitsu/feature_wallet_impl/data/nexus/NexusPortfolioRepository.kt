@@ -386,10 +386,12 @@ class NexusPortfolioRepository @Inject constructor(
 
     private fun NetworkAccountLocal.requireAlgorithm(network: NexusNetwork): NexusKeyAlgorithm {
         val parsed = IrohaAddressCodec.parseAccount(address, network)
-        check(parsed.publicKeyHex == publicKey.lowercase() && derivationPath == parsed.algorithm.path(network.derivationProfile)) {
+        val algorithm = parsed.algorithm
+        check(algorithm != null && parsed.belongsTo(publicKey.lowercase()) &&
+            derivationPath == algorithm.path(network.derivationProfile)) {
             "NEXUS_NETWORK_ACCOUNT_IDENTITY_MISMATCH"
         }
-        return parsed.algorithm
+        return algorithm
     }
 
     private fun NetworkAccountLocal.emptyBalance(network: NexusNetwork): NexusPortfolioBalance {

@@ -1338,7 +1338,7 @@ class NexusToriiClient internal constructor(
         val account = NexusToriiRoutes.canonicalAccount(network, accountId)
         check(assetDefinitionId == TairaTestnetContract.XOR_ASSET_DEFINITION_ID) { "TAIRA_XOR_ASSET_DEFINITION_MISMATCH" }
         val useMcp = network.id == WalletNetworkId.TAIRA &&
-            IrohaAddressCodec.parseAccount(account, network).algorithm.isPostQuantum
+            IrohaAddressCodec.parseAccount(account, network).algorithm?.isPostQuantum == true
         // Movement IDs, asset IDs and both parties can all carry long I105 literals. Leave
         // room for all four within the same 2 MiB response bound used by ordinary accounts.
         val pageSize = if (useMcp) LONG_ADDRESS_HISTORY_PAGE_SIZE else HISTORY_PAGE_SIZE
@@ -1369,7 +1369,7 @@ class NexusToriiClient internal constructor(
             }
         }
         val useMcp = network.id == WalletNetworkId.TAIRA &&
-            IrohaAddressCodec.parseAccount(accountId, network).algorithm.isPostQuantum
+            IrohaAddressCodec.parseAccount(accountId, network).algorithm?.isPostQuantum == true
         val proof = NexusExactAssetPageProof(
             pageSize = NexusToriiRoutes.DEFAULT_PAGE_SIZE,
             maxPages = MAX_PAGES,

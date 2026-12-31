@@ -1,5 +1,6 @@
 package jp.co.soramitsu.common_wallet.presentation.compose.send
 
+import jp.co.soramitsu.common.nexus.IrohaAddressCodec
 import jp.co.soramitsu.common.nexus.WalletNetworkId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -84,6 +85,46 @@ class SendRecipientTest {
         assertEquals("Savings", state.chosen?.name)
         assertEquals(listOf(savings), accepted)
         assertTrue(state.rows.isEmpty())
+    }
+
+    // ── Taira addresses from before 2026-12-11 ────────────────────────────────────────────────
+
+    private val key = ByteArray(32) { 7 }
+    private val currentTaira = IrohaAddressCodec.encode(key, 369)
+    /** The old layout, which Minamoto still has. The network refuses it, but contacts and QR codes hold it. */
+    private val oldTaira = "test" + IrohaAddressCodec.encode(key, 753).removePrefix("sora")
+    private fun nexusRules(network: WalletNetworkId, ownAddress: String? = null) = SendRecipientRules(
+        network, ownAddress, WalletNetworkId.entries,
+    ) { on, text ->
+        val discriminant = when (on) {
+            WalletNetworkId.SORA2 -> return@SendRecipientRules text.startsWith("cn-")
+            WalletNetworkId.TAIRA -> 369
+            WalletNetworkId.MINAMOTO -> 753
+        }
+        runCatching { IrohaAddressCodec.parse(text, discriminant) }.isSuccess
+    }
+
+    @Test
+    fun `an old Taira address is taken as the current address of the same key`() {
+        for (enter in listOf<(String) -> Unit>(model::edit, model::paste)) {
+            accepted.clear()
+            model.start(nexusRules(WalletNetworkId.TAIRA))
+            enter(" $oldTaira\n")
+            assertEquals(currentTaira, state.chosen?.address)
+            assertNull(state.notice)
+            assertEquals(listOf(currentTaira), accepted)
+        }
+    }
+
+    @Test
+    fun `an old Taira address is still known as the wallet's own and as Taira's elsewhere`() {
+        assertEquals(SendRecipientCheck.OwnAddress, nexusRules(WalletNetworkId.TAIRA, currentTaira).check(oldTaira))
+        for (network in listOf(WalletNetworkId.SORA2, WalletNetworkId.MINAMOTO)) {
+            assertEquals(SendRecipientCheck.OtherNetwork(WalletNetworkId.TAIRA, currentTaira), nexusRules(network).check(oldTaira))
+        }
+        // One wrong letter is no address at all, old or new.
+        val damaged = oldTaira.dropLast(1) + if (oldTaira.last() == '1') '2' else '1'
+        assertEquals(SendRecipientCheck.NotAnAddress, nexusRules(WalletNetworkId.TAIRA).check(damaged))
     }
 
     // ── The wallet's own address ──────────────────────────────────────────────────────────────

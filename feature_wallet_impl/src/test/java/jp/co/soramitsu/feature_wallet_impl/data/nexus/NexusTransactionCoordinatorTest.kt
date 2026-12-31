@@ -729,6 +729,29 @@ class NexusTransactionCoordinatorTest {
     }
 
     @Test
+    fun `prepare rejects addresses that can no longer be paid before quote or submission`() = runTest {
+        val account = verifiedNetworkAccount(WalletNetworkId.TAIRA)
+        every { database.walletIdentityDao() } returns dao
+        stubVerifiedWallet(account)
+        coEvery { featureManager.getStateForNetwork(any()) } returns enabledFeatureState()
+        every { signer.isQualifiedFor(NexusNetworks.taira) } returns true
+        // The layout before 2026-12-11, which Minamoto still has. The form converts it; nothing past the form takes it.
+        val retired = "test" + IrohaAddressCodec.encode(ByteArray(32) { 2 }, 753).removePrefix("sora")
+        // A multisig account from Iroha's own vectors: readable, but no key can receive for it alone.
+        val multisig = "testｶqQｺmJﾊVｼｸﾒxPwﾎmceｴｼ43ｹ1gWﾚdﾄXｦjｾizﾚﾉ2jﾀMzNFPﾓﾂBﾆkｶTXUseAUヱ694ABA"
+        val refused = listOf(retired, multisig).map { recipient ->
+            runCatching {
+                coordinator.prepare(NexusSendRequest(WALLET_ID, WalletNetworkId.TAIRA, recipient, "1"))
+            }.exceptionOrNull()
+        }
+        assertEquals(IrohaAddressCodec.ErrorCode.RETIRED_ADDRESS, (refused[0] as IrohaAddressCodec.AddressException).code)
+        assertEquals(TairaSigningPolicy.DENIED, refused[1]?.message)
+        coVerify(exactly = 0) { torii.resolveXorDefinition(any()) }
+        coVerify(exactly = 0) { signer.quote(any()) }
+        coVerify(exactly = 0) { torii.submit(any(), any(), any()) }
+    }
+
+    @Test
     fun `Taira send is rejected when test networks are hidden`() = runTest {
         val account = verifiedNetworkAccount(WalletNetworkId.TAIRA)
         every { database.walletIdentityDao() } returns dao

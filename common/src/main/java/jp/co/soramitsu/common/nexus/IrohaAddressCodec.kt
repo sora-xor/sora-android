@@ -3,8 +3,12 @@ package jp.co.soramitsu.common.nexus
 import jp.co.soramitsu.common.ethereum.Secp256k1
 
 /**
- * Canonical single-key I105 codec for Ed25519, secp256k1 and extended ML-DSA controllers. It accepts only canonical literals and can therefore
+ * I105 codec for the account addresses of the Iroha networks. It accepts only canonical literals and can therefore
  * be used as the send-screen network boundary.
+ *
+ * The text form is the same on every network, but the bytes in it are not. Since 2026-12-11 Taira addresses hold a
+ * [NexusAccountId], which commits to the key. Minamoto and the other networks still take the older form, which holds
+ * the single key itself, and refuse the new one.
  */
 object IrohaAddressCodec {
     private const val MAX_DISCRIMINANT = 0x3fff
@@ -61,10 +65,31 @@ object IrohaAddressCodec {
     data class Parsed(
         val chainDiscriminant: Int,
         val canonicalHex: String,
-        val publicKeyHex: String,
+        /** Null where the address commits to its key and does not contain it. */
+        val publicKeyHex: String?,
         val address: String,
-        val algorithm: NexusKeyAlgorithm = NexusKeyAlgorithm.ED25519,
-    )
+        /**
+         * Null for an account no wallet key can own: multisig, one of the network's own, or another curve. History
+         * names such accounts, but a transfer never goes to one.
+         */
+        val algorithm: NexusKeyAlgorithm? = NexusKeyAlgorithm.ED25519,
+        /** The account ID where addresses are commitments. */
+        val accountId: NexusAccountId? = null,
+    ) {
+        /** The algorithm of an account that takes part in a transfer. One without a wallet key never does. */
+        fun requireAlgorithm(): NexusKeyAlgorithm = checkNotNull(algorithm) { TairaSigningPolicy.DENIED }
+
+        /** Whether this is the address of [publicKey]: a commitment can be checked, but the key is not in it. */
+        fun belongsTo(publicKey: ByteArray): Boolean = runCatching {
+            if (accountId != null) accountId == NexusAccountId.of(publicKey)
+            else publicKeyHex == publicKey.toHexString()
+        }.getOrDefault(false)
+
+        /** [belongsTo] for a key saved as lower-case hexadecimal text. */
+        fun belongsTo(publicKeyHex: String): Boolean =
+            runCatching { publicKeyHex.hexToByteArray() }.getOrNull()
+                ?.let { it.toHexString() == publicKeyHex && belongsTo(it) } ?: false
+    }
 
     enum class ErrorCode {
         INVALID_PUBLIC_KEY,
@@ -73,6 +98,8 @@ object IrohaAddressCodec {
         INVALID_CHARACTER,
         INVALID_CHECKSUM,
         INVALID_CANONICAL_PAYLOAD,
+        /** A Taira address from before 2026-12-11: see [replacementForRetired]. */
+        RETIRED_ADDRESS,
         NETWORK_MISMATCH,
         NON_CANONICAL_ADDRESS,
     }
@@ -88,11 +115,41 @@ object IrohaAddressCodec {
         if (!algorithm.validPublicKey(publicKey)) {
             throw AddressException(ErrorCode.INVALID_PUBLIC_KEY)
         }
-        val prefix = sentinel(checkedDiscriminant(chainDiscriminant))
-        val payload = algorithm.header() + publicKey
+        return literal(checkedDiscriminant(chainDiscriminant), if (holdsAccountId(chainDiscriminant)) {
+            try {
+                NexusAccountId.of(publicKey).bytes
+            } catch (error: IllegalArgumentException) {
+                throw AddressException(ErrorCode.INVALID_PUBLIC_KEY, error)
+            }
+        } else {
+            algorithm.header() + publicKey
+        })
+    }
+
+    /** The network whose addresses commit to their key. */
+    private fun holdsAccountId(discriminant: Int) = discriminant == NexusDerivationProfiles.taira.chainDiscriminant
+
+    /**
+     * The address Taira takes now for the account that a Taira address from before 2026-12-11 names. Both belong to
+     * the same key. Null when [address] is not such an address.
+     */
+    fun replacementForRetired(address: String): String? = try {
+        val (discriminant, payload) = decode(address)
+        if (!holdsAccountId(discriminant)) return null
+        requireCanonicalPublicKey(payload)
+        val algorithm = NexusKeyAlgorithm.entries.single { it.curve == payload[2] }
+        encode(payload.copyOfRange(payload.size - algorithm.publicKeyBytes, payload.size), discriminant)
+    } catch (_: AddressException) {
+        null
+    }
+
+    /** [address] as its network takes it now. Anything but a retired Taira address is unchanged. */
+    fun current(address: String): String = replacementForRetired(address) ?: address
+
+    private fun literal(discriminant: Int, payload: ByteArray): String {
         val checksum = checksum(payload)
         return buildString {
-            append(prefix)
+            append(sentinel(discriminant))
             appendPayloadDigits(payload)
             for (shift in (CHECKSUM_LENGTH - 1) * 5 downTo 0 step 5) {
                 append(alphabet[(checksum ushr shift) and 31])
@@ -102,8 +159,12 @@ object IrohaAddressCodec {
 
     fun parse(address: String, expectedDiscriminant: Int? = null): Parsed {
         val (discriminant, payload) = validatedPayload(address, expectedDiscriminant)
-        val algorithm = NexusKeyAlgorithm.entries.single { it.curve == payload[2] }
         val canonicalHex = "0x" + payload.toHexString()
+        if (holdsAccountId(discriminant)) {
+            val id = NexusAccountId.parse(payload)
+            return Parsed(discriminant, canonicalHex, publicKeyHex = null, address, id.algorithm, id)
+        }
+        val algorithm = NexusKeyAlgorithm.entries.single { it.curve == payload[2] }
 
         return Parsed(
             chainDiscriminant = discriminant,
@@ -151,6 +212,27 @@ object IrohaAddressCodec {
     }
 
     private fun validatedPayload(address: String, expectedDiscriminant: Int?): Pair<Int, ByteArray> {
+        val (discriminant, payload) = decode(address, expectedDiscriminant)
+        if (holdsAccountId(discriminant)) {
+            try {
+                NexusAccountId.parse(payload)
+            } catch (error: NexusAccountId.FormatException) {
+                throw AddressException(
+                    if (error.failure == NexusAccountId.Failure.RETIRED_LAYOUT) ErrorCode.RETIRED_ADDRESS
+                    else ErrorCode.INVALID_CANONICAL_PAYLOAD,
+                    error,
+                )
+            }
+        } else {
+            requireCanonicalPublicKey(payload)
+        }
+        // Neither header begins with a zero byte. A leading zero digit would have produced a
+        // leading zero byte. All remaining base-105 digits, the sentinel and checksum are unique.
+        return discriminant to payload
+    }
+
+    /** The network and the bytes of an address whose text and checksum are right; the bytes are not judged. */
+    private fun decode(address: String, expectedDiscriminant: Int? = null): Pair<Int, ByteArray> {
         if (
             address.isEmpty() ||
             address.length > MAX_ADDRESS_CHARACTERS ||
@@ -181,9 +263,6 @@ object IrohaAddressCodec {
         if (expectedDiscriminant != null && discriminant != checkedDiscriminant(expectedDiscriminant)) {
             throw AddressException(ErrorCode.NETWORK_MISMATCH)
         }
-        requireCanonicalPublicKey(payload)
-        // The checked header begins with 0x02. A leading zero digit would have produced a
-        // leading zero byte. All remaining base-105 digits, the sentinel and checksum are unique.
         return discriminant to payload
     }
 

@@ -263,7 +263,7 @@ class IrohaConnectProtocolTest {
 
         val account = IrohaKeyDerivation.derive(MNEMONIC, NexusNetworks.taira)
         try {
-            val approvalEvent = session.approvePairing(account.address, 1_200) {
+            val approvalEvent = session.approvePairing(account.address, account.publicKey, 1_200) {
                 IrohaConnectCrypto.signEd25519(account.privateKeySeed, it)
             }
             val approval = IrohaConnectWire.decodeFrame(approvalEvent.bytes)
@@ -459,7 +459,7 @@ class IrohaConnectProtocolTest {
                 val open = IrohaConnectWire.encodeOpen(launch.sid, launch.appPublicKey,
                     launch.networkIdBytes, IrohaConnectAppMetadata("Example", "https://example.com", null), permissions)
                 session.receive(open, 1_100)
-                val approval = IrohaConnectWire.decodeFrame(session.approvePairing(account.address, 1_200) {
+                val approval = IrohaConnectWire.decodeFrame(session.approvePairing(account.address, account.publicKey, 1_200) {
                     IrohaConnectCrypto.signEd25519(account.privateKeySeed, it)
                 }.bytes) as IrohaConnectFrame.Control
                 val walletKey = (approval.control as IrohaConnectControl.Approve).walletPublicKey
@@ -552,21 +552,21 @@ class IrohaConnectProtocolTest {
         val open = IrohaConnectWire.encodeOpen(launch.sid, launch.appPublicKey, launch.networkIdBytes, null, null)
         try {
             IrohaConnectWalletSession(launch, 1_000).use { session ->
-                assertThrows(IrohaConnectSessionException::class.java) { session.approvePairing(account.address, 1_100) { error("not called") } }
+                assertThrows(IrohaConnectSessionException::class.java) { session.approvePairing(account.address, account.publicKey, 1_100) { error("not called") } }
                 assertThrows(IrohaConnectSessionException::class.java) { session.receive(open, 121_001) }
                 assertTrue(session.isClosed)
             }
             IrohaConnectWalletSession(launch, 1_000).use { session ->
                 session.receive(open, 1_100)
-                assertThrows(IrohaConnectSessionException::class.java) { session.approvePairing(account.address, 121_101) { error("not called") } }
+                assertThrows(IrohaConnectSessionException::class.java) { session.approvePairing(account.address, account.publicKey, 121_101) { error("not called") } }
                 assertTrue(session.isClosed)
             }
             listOf(false, true).forEach { throwing ->
                 IrohaConnectWalletSession(launch, 1_000).use { session ->
                     session.receive(open, 1_100)
-                    assertThrows(IrohaConnectSessionException::class.java) { session.approvePairing("invalid account", 1_200) { error("not called") } }
+                    assertThrows(IrohaConnectSessionException::class.java) { session.approvePairing("invalid account", account.publicKey, 1_200) { error("not called") } }
                     var input: ByteArray? = null
-                    assertThrows(IrohaConnectSessionException::class.java) { session.approvePairing(account.address, 1_200) {
+                    assertThrows(IrohaConnectSessionException::class.java) { session.approvePairing(account.address, account.publicKey, 1_200) {
                         input = it
                         if (throwing) error("fixture unavailable key") else ByteArray(64)
                     } }
@@ -684,7 +684,7 @@ class IrohaConnectProtocolTest {
         val account = IrohaKeyDerivation.derive(MNEMONIC, NexusNetworks.taira)
         try {
             session.receive(IrohaConnectWire.encodeOpen(launch.sid, launch.appPublicKey, launch.networkIdBytes, null, permissions), 1_100)
-            val approval = IrohaConnectWire.decodeFrame(session.approvePairing(account.address, 1_200) { IrohaConnectCrypto.signEd25519(account.privateKeySeed, it) }.bytes) as IrohaConnectFrame.Control
+            val approval = IrohaConnectWire.decodeFrame(session.approvePairing(account.address, account.publicKey, 1_200) { IrohaConnectCrypto.signEd25519(account.privateKeySeed, it) }.bytes) as IrohaConnectFrame.Control
             val keys = IrohaConnectCrypto.deriveDirectionKeys(launch.sid, (approval.control as IrohaConnectControl.Approve).walletPublicKey, fixture.appKeys.privateKey)
             try { block(ActivePeer(session, launch, keys, account)) } finally { keys.destroy() }
         } finally { session.close(); account.destroy(); fixture.appKeys.destroy() }
