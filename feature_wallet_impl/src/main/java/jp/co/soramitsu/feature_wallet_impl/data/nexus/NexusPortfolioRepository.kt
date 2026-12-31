@@ -16,6 +16,7 @@ import jp.co.soramitsu.common.nexus.NexusQuantityContract
 import jp.co.soramitsu.common.nexus.NexusToriiException
 import jp.co.soramitsu.common.nexus.NexusToriiReadClient
 import jp.co.soramitsu.common.nexus.NexusTransferHistoryItem
+import jp.co.soramitsu.common.nexus.NexusTransferHistorySlice
 import jp.co.soramitsu.common.nexus.WalletNetworkId
 import jp.co.soramitsu.common.nexus.TairaSigningPolicy
 import jp.co.soramitsu.common.nexus.requireTairaSigning
@@ -604,7 +605,7 @@ class NexusPortfolioRepository @Inject constructor(
     ): NexusPortfolioBalance {
         val assetDefinitionId = read.row.assetDefinitionId
         if (!read.row.historyLoading || assetDefinitionId == null) return read.row
-        var cached = checkNotNull(cache[read.account])
+        val cached = checkNotNull(cache[read.account])
         val history = try {
             while (cached.pages < read.requestedPages && cached.hasMore) {
                 var requests = 0
@@ -612,27 +613,10 @@ class NexusPortfolioRepository @Inject constructor(
                     val slice = torii.committedXorTransferPage(
                         read.network, read.account.address, assetDefinitionId, cached.nextCursor,
                     )
-                    check(slice.sourceItemIds.none(cached.sourceIds::contains)) {
-                        "NEXUS_HISTORY_DUPLICATE_ITEM"
-                    }
-                    check(slice.nextCursor == null || slice.nextCursor !in cached.cursors) {
-                        "NEXUS_HISTORY_REPEATED_PAGE"
-                    }
                     requests += 1
                     val pageComplete = slice.items.isNotEmpty() || slice.nextCursor == null ||
                         requests >= MAX_HISTORY_REQUESTS_PER_PAGE
-                    val next = cached.copy(
-                        items = cached.items + slice.items,
-                        sourceIds = cached.sourceIds + slice.sourceItemIds,
-                        cursors = cached.cursors + listOfNotNull(slice.nextCursor),
-                        nextCursor = slice.nextCursor,
-                        hasMore = slice.nextCursor != null,
-                        pages = if (pageComplete) cached.pages + 1 else cached.pages,
-                    )
-                    // Publish only a whole validated page; cancellation cannot advance a cursor.
-                    currentCoroutineContext().ensureActive()
-                    cache[read.account] = next
-                    cached = next
+                    cached.append(slice, pageComplete)
                 } while (!pageComplete)
             }
             HistoryResult(cached.items, null, cached.hasMore)
@@ -682,15 +666,47 @@ class NexusPortfolioRepository @Inject constructor(
         val historyPageCounts: Map<String, Map<WalletNetworkId, Int>> = emptyMap(),
     )
 
-    private data class CachedRead(
-        val balance: NexusAssetBalance,
-        val items: List<NexusTransferHistoryItem> = emptyList(),
-        val sourceIds: Set<String> = emptySet(),
-        val cursors: Set<String> = emptySet(),
-        val nextCursor: String? = null,
-        val hasMore: Boolean = true,
-        val pages: Int = 0,
-    )
+    // transformLatest joins the previous read, and each account has one reader per pass.
+    // Only the transfer list escapes to the UI. Never mutate a list already on screen.
+    private class CachedRead(val balance: NexusAssetBalance) {
+        private class HistoryIndex(var cursor: String, ids: Set<String>) {
+            val sourceIds = HashSet(ids)
+            val cursors = hashSetOf(cursor)
+        }
+
+        private var index: HistoryIndex? = null
+        var items: List<NexusTransferHistoryItem> = emptyList()
+            private set
+        var pages = 0
+            private set
+        val nextCursor: String? get() = index?.cursor
+        val hasMore: Boolean get() = pages == 0 || index != null
+
+        suspend fun append(slice: NexusTransferHistorySlice, pageComplete: Boolean) {
+            currentCoroutineContext().ensureActive()
+            val previous = index
+            val cursor = slice.nextCursor
+            if (previous != null) {
+                check(slice.sourceItemIds.none(previous.sourceIds::contains)) { "NEXUS_HISTORY_DUPLICATE_ITEM" }
+                check(cursor == null || cursor !in previous.cursors) { "NEXUS_HISTORY_REPEATED_PAGE" }
+            }
+            val nextItems = if (slice.items.isEmpty()) items else items + slice.items
+
+            // A rejected or cancelled range must leave both indexes and the cursor retryable.
+            currentCoroutineContext().ensureActive()
+            when {
+                cursor == null -> index = null // No further pages can refer to these IDs.
+                previous == null -> index = HistoryIndex(cursor, slice.sourceItemIds)
+                else -> {
+                    previous.sourceIds.addAll(slice.sourceItemIds)
+                    previous.cursors.add(cursor)
+                    previous.cursor = cursor
+                }
+            }
+            items = nextItems
+            if (pageComplete) pages++
+        }
+    }
 
     private data class HistoryResult(
         val items: List<NexusTransferHistoryItem>,

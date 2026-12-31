@@ -101,6 +101,22 @@ class NetworkActivityRepositoryTest {
     }
 
     @Test
+    fun `an unchanged history still signals refresh completion`() = runTest {
+        val answer = balance().copy(confirmedTransfers = listOf(transfer("a", 10)))
+        every { portfolio.observeCurrentWallet() } returns flowOf(
+            listOf(answer),
+            listOf(answer.copy(historyLoading = true)),
+            listOf(answer),
+        )
+
+        val results = repository.observeCurrentWallet().toList()
+
+        assertEquals(2, results.size)
+        assertEquals(answer.confirmedTransfers, results.first().single().confirmedTransfers)
+        assertEquals(results.first(), results.last())
+    }
+
+    @Test
     fun `refresh and pagination delegate to the qualified portfolio reader`() {
         every { portfolio.refresh() } returns Unit
         every { portfolio.loadMoreHistory("wallet", WalletNetworkId.TAIRA) } returns Unit

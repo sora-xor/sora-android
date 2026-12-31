@@ -76,6 +76,7 @@ import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.never
 import org.mockito.kotlin.stub
+import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 
@@ -337,6 +338,25 @@ class TransactionHistoryHandlerTest {
     }
 
     @Test
+    fun `a long history formats each day header once and reads its labels once per list`() = runTest {
+        val noon = Calendar.getInstance().apply {
+            clear()
+            set(2026, Calendar.JANUARY, 10, 12, 0, 0)
+        }.timeInMillis
+        val transfers = List(256) { index ->
+            transfer(index + 1, timestamp = noon - (index / 128) * 86_400_000L - index)
+        }
+        stubHistoryPage(1L, TransactionsInfo(transfers, true))
+        transactionHistoryHandler.refreshHistoryEvents()
+
+        val events = (transactionHistoryHandler.historyState.value as HistoryState.History).events
+        assertEquals(listOf(0, 129), events.indices.filter { events[it] is EventUiModel.EventTimeSeparatorUiModel })
+        assertEquals(transfers.map { it.base.txHash }, listedTxHashes())
+        verify(dateTimeFormatter, times(2)).dateToDayWithoutCurrentYear(any(), any(), any())
+        verify(resourceManager, times(2)).getString(any())
+    }
+
+    @Test
     fun `getCachedEvents() called`() = runTest {
         val result = transactionHistoryHandler.getCachedEvents(1)
         val a =
@@ -346,6 +366,14 @@ class TransactionHistoryHandlerTest {
         assertEquals(a.txHash, b.txHash)
         assertEquals(a.timestamp, b.timestamp)
         assertEquals(a.status, b.status)
+    }
+
+    @Test
+    fun `cached events from a wallet deselected during the read are discarded`() = runTest {
+        whenever(userRepository.getCurSoraAccount()).thenReturn(TestAccounts.soraAccount, TestAccounts.soraAccount2)
+
+        assertTrue(transactionHistoryHandler.getCachedEvents(1).isEmpty())
+        verify(transactionHistoryRepository).getLastTransactions(TestAccounts.soraAccount, tokens, 1, null)
     }
 
     @Test

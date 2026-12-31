@@ -37,6 +37,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -753,6 +754,34 @@ class NexusPortfolioTairaVisibilityTest {
     }
 
     @Test
+    fun `empty ranges reuse the published list without changing it when more transfers arrive`() = runTest {
+        fixture()
+        val first = NexusTransferHistoryItem("a".repeat(64), 1, "1", taira.address, taira.address)
+        val second = first.copy(transactionHash = "b".repeat(64))
+        coEvery { torii.committedXorTransferPage(any(), any(), any(), any()) } answers {
+            when (val range = arg<String?>(3)?.toInt() ?: 0) {
+                0 -> NexusTransferHistorySlice(listOf(first), "1", setOf("first"))
+                in 1..12 -> NexusTransferHistorySlice(emptyList(), (range + 1).toString())
+                else -> NexusTransferHistorySlice(listOf(second), null, setOf("second"))
+            }
+        }
+        var rows = emptyList<NexusPortfolioBalance>()
+        backgroundScope.launch { repository.observeCurrentWallet().collect { rows = it } }
+        runCurrent()
+        val published = rows.single().confirmedTransfers
+        repository.loadMoreHistory("wallet", WalletNetworkId.TAIRA)
+        runCurrent()
+        assertSame(published, rows.single().confirmedTransfers)
+        assertTrue(rows.single().historyHasMore)
+
+        repository.loadMoreHistory("wallet", WalletNetworkId.TAIRA)
+        runCurrent()
+        assertEquals(listOf(first, second), rows.single().confirmedTransfers)
+        assertEquals(listOf(first), published)
+        assertFalse(rows.single().historyHasMore)
+    }
+
+    @Test
     fun `paging another wallet leaves pending reads alone and balance-only observers ignore all paging`() = runTest {
         fixture()
         val release = CompletableDeferred<Unit>()
@@ -1100,13 +1129,48 @@ class NexusPortfolioTairaVisibilityTest {
     }
 
     @Test
-    fun `repeated cursor does not append or replace the validated first page`() = runTest {
+    fun `a cancelled page cannot consume a cursor or source ID in the same wallet cache`() = runTest {
+        fixture()
+        val release = CompletableDeferred<Unit>()
+        val first = NexusTransferHistoryItem("a".repeat(64), 1, "1", taira.address, taira.address)
+        val second = first.copy(transactionHash = "b".repeat(64))
+        var attempts = 0
+        coEvery { torii.committedXorTransferPage(any(), any(), any(), null) } returns
+            NexusTransferHistorySlice(listOf(first), "page2", setOf("first"))
+        coEvery { torii.committedXorTransferPage(any(), any(), any(), "page2") } coAnswers {
+            val answer = if (++attempts == 1) {
+                withContext(NonCancellable) { release.await() }
+                second.copy(amount = "42")
+            } else second
+            NexusTransferHistorySlice(listOf(answer), "page3", setOf("second"))
+        }
+        var rows = emptyList<NexusPortfolioBalance>()
+        backgroundScope.launch { repository.observeCurrentWallet().collect { rows = it } }
+        runCurrent()
+        repository.loadMoreHistory("wallet", WalletNetworkId.TAIRA)
+        runCurrent()
+        assertEquals(1, attempts)
+        repository.loadMoreHistory("wallet", WalletNetworkId.TAIRA)
+        runCurrent()
+        release.complete(Unit)
+        runCurrent()
+
+        assertEquals(2, attempts)
+        assertNull(rows.single().historyErrorCode)
+        assertEquals(listOf(first, second), rows.single().confirmedTransfers)
+        assertFalse(rows.single().historyHasMore)
+    }
+
+    @Test
+    fun `a duplicate source rejects the whole page and leaves its new IDs and cursor retryable`() = runTest {
         fixture()
         val first = NexusTransferHistoryItem("a".repeat(64), 1, "1", taira.address, taira.address)
+        val second = first.copy(transactionHash = "b".repeat(64))
         coEvery { torii.committedXorTransferPage(any(), any(), any(), null) } returns
             NexusTransferHistorySlice(listOf(first), "page2", setOf("first"))
         coEvery { torii.committedXorTransferPage(any(), any(), any(), "page2") } returns
-            NexusTransferHistorySlice(listOf(first.copy(amount = "2")), "page2", setOf("second"))
+            NexusTransferHistorySlice(listOf(second, first), "page3", setOf("second", "first")) andThen
+            NexusTransferHistorySlice(listOf(second), "page3", setOf("second"))
         var rows = emptyList<NexusPortfolioBalance>()
         backgroundScope.launch { repository.observeCurrentWallet().collect { rows = it } }
         runCurrent()
@@ -1114,6 +1178,34 @@ class NexusPortfolioTairaVisibilityTest {
         runCurrent()
         assertEquals(listOf(first), rows.single().confirmedTransfers)
         assertEquals("NEXUS_HISTORY_UNAVAILABLE", rows.single().historyErrorCode)
+
+        repository.loadMoreHistory("wallet", WalletNetworkId.TAIRA)
+        runCurrent()
+        assertEquals(listOf(first, second), rows.single().confirmedTransfers)
+        assertNull(rows.single().historyErrorCode)
+    }
+
+    @Test
+    fun `repeated cursor does not append or replace the validated first page`() = runTest {
+        fixture()
+        val first = NexusTransferHistoryItem("a".repeat(64), 1, "1", taira.address, taira.address)
+        coEvery { torii.committedXorTransferPage(any(), any(), any(), null) } returns
+            NexusTransferHistorySlice(listOf(first), "page2", setOf("first"))
+        coEvery { torii.committedXorTransferPage(any(), any(), any(), "page2") } returns
+            NexusTransferHistorySlice(listOf(first.copy(amount = "2")), "page2", setOf("second")) andThen
+            NexusTransferHistorySlice(listOf(first.copy(amount = "3")), null, setOf("second"))
+        var rows = emptyList<NexusPortfolioBalance>()
+        backgroundScope.launch { repository.observeCurrentWallet().collect { rows = it } }
+        runCurrent()
+        repository.loadMoreHistory("wallet", WalletNetworkId.TAIRA)
+        runCurrent()
+        assertEquals(listOf(first), rows.single().confirmedTransfers)
+        assertEquals("NEXUS_HISTORY_UNAVAILABLE", rows.single().historyErrorCode)
+
+        repository.loadMoreHistory("wallet", WalletNetworkId.TAIRA)
+        runCurrent()
+        assertEquals(listOf(first, first.copy(amount = "3")), rows.single().confirmedTransfers)
+        assertNull(rows.single().historyErrorCode)
     }
 
     @Test
