@@ -160,6 +160,8 @@ dependencies {
     }
     implementation(libs.spongycastle.provider)
     implementation(libs.bcprovDep)
+    // TLS 1.3 for Taira on Android 8 and 9, whose own TLS ends at 1.2.
+    implementation(libs.bctlsDep)
     implementation(libs.xercesDep)
 
     api(libs.gsonDep)

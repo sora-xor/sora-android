@@ -166,7 +166,7 @@ class TairaSigningClient(
         }
         internal suspend fun send(
             request: Request,
-            open: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
+            open: (URL) -> HttpURLConnection = TairaTls::open,
         ): ByteArray = abandonableRequest { opened ->
             check(request.path in setOf("/v1/fees/quote", "/v1/bridge/finality/attestation/latest", LATEST_BLOCK_PATH) || Regex("^/v1/explorer/blocks/[1-9][0-9]*$").matches(request.path))
             val connection = open(URL(TairaTestnetContract.TORII_ROOT + request.path))

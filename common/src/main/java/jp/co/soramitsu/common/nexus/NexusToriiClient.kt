@@ -971,7 +971,7 @@ internal fun interface NexusToriiReadTransport {
 class NexusToriiClient internal constructor(
     private val json: Json,
     private val readTransport: NexusToriiReadTransport?,
-    private val connectionFactory: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
+    private val connectionFactory: (URL) -> HttpURLConnection = TairaTls::open,
 ) : NexusToriiReadClient {
     @Inject constructor(json: Json) : this(json, null)
 

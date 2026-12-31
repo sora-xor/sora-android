@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import jp.co.soramitsu.common.irohaconnect.IrohaConnectLaunch
 import jp.co.soramitsu.common.irohaconnect.IrohaConnectWire
+import jp.co.soramitsu.common.nexus.TairaTls
 import kotlinx.coroutines.Job
 
 interface IrohaConnectTransport : AutoCloseable {
@@ -39,6 +40,7 @@ private class NvIrohaConnectTransport(
     private val inboundWindow = Semaphore(INBOUND_WINDOW_UNITS)
     private val socket: WebSocket = WebSocketFactory()
         .setConnectionTimeout(CONNECTION_TIMEOUT_MILLIS)
+        .apply { TairaTls.socketFactoryFor(launch.webSocketUri.host)?.let(::setSSLSocketFactory) }
         .createSocket(launch.webSocketUri)
         .addProtocol(launch.tokenProtocol)
         .setMaxPayloadSize(IrohaConnectWire.MAX_FRAME_BYTES)
