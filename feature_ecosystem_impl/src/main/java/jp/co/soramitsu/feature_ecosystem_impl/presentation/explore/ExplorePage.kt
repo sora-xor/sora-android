@@ -78,6 +78,7 @@ internal fun ExplorePage(
     onTokenClicked: (String) -> Unit,
     onPoolClicked: (StringPair) -> Unit,
     onCreatePoolClicked: () -> Unit,
+    onCompare: (() -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier
@@ -103,16 +104,27 @@ internal fun ExplorePage(
             isLoading = state.tokensLoading,
             isEmpty = state.tokens.isEmpty(),
             headerEnd = {
-                if (!state.tokensLoading && !state.pricesKnown) {
+                if (onCompare != null && !state.tokensLoading) {
                     Text(
-                        text = stringResource(R.string.tx_outcome_quote_unavailable),
-                        style = MaterialTheme.customTypography.textXSBold,
-                        color = MaterialTheme.customColors.fgSecondary,
-                        textAlign = TextAlign.End,
+                        text = stringResource(R.string.explore_compare),
+                        style = MaterialTheme.customTypography.textSBold,
+                        color = MaterialTheme.customColors.accentPrimary,
+                        modifier = Modifier.testTag("ExploreCompare")
+                            .clickable(role = Role.Button, onClick = onCompare)
+                            .padding(vertical = 14.dp, horizontal = 6.dp),
                     )
                 }
             },
         ) {
+            if (!state.tokensLoading && !state.pricesKnown) {
+                Text(
+                    text = stringResource(R.string.tx_outcome_quote_unavailable),
+                    style = MaterialTheme.customTypography.textXSBold,
+                    color = MaterialTheme.customColors.fgSecondary,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             // The figures need the room when the text is large.
             val roomForLines = LocalDensity.current.fontScale < LARGE_TEXT
             state.tokens.forEachIndexed { index, (number, token) ->

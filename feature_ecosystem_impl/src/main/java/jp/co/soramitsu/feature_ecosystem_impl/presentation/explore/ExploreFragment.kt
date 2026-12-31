@@ -90,6 +90,18 @@ class ExploreFragment : SoraBaseFragment<ExploreViewModel>() {
     @Composable
     private fun ExplorerContent(scrollState: ScrollState) {
         val state = viewModel.state.collectAsStateWithLifecycle().value
+        viewModel.comparison.collectAsStateWithLifecycle().value?.let { comparison ->
+            CompareTokens(
+                comparison,
+                onSelect = viewModel::toggleComparison,
+                onRange = viewModel::comparisonRange,
+                onPool = { ids ->
+                    viewModel.closeComparison()
+                    viewModel.onPoolClicked(ids)
+                },
+                onClose = viewModel::closeComparison,
+            )
+        }
         if (state.isSearching) {
             ContentCardEndless(
                 modifier = Modifier
@@ -203,6 +215,7 @@ class ExploreFragment : SoraBaseFragment<ExploreViewModel>() {
                 onTokenClicked = viewModel::onTokenClicked,
                 onPoolClicked = viewModel::onPoolClicked,
                 onCreatePoolClicked = viewModel::onPoolPlus,
+                onCompare = viewModel::openComparison,
             )
         }
     }

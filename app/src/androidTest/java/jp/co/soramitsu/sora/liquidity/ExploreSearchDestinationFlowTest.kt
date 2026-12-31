@@ -42,6 +42,7 @@ class ExploreSearchDestinationFlowTest {
         every { state } returns this@ExploreSearchDestinationFlowTest.screenState
         every { page } returns pageState
         every { marketsVisible } returns MutableStateFlow(true)
+        every { comparison } returns MutableStateFlow(null)
     }
     private fun show() {
         val fragment = ExploreFragment()

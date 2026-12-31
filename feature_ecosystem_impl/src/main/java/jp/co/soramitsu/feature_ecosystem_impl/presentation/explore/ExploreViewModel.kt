@@ -77,6 +77,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 @HiltViewModel
@@ -155,6 +156,70 @@ class ExploreViewModel @Inject constructor(
 
     private fun Map<String, PriceSeries>.curves(): Map<String, LitCurve> =
         mapNotNull { (token, series) -> series.line.curve()?.let { token to it } }.toMap()
+
+    private val _comparison = MutableStateFlow<TokenComparison?>(null)
+    val comparison = _comparison.asStateFlow()
+    private var comparisonCatalog: Job? = null
+    private var comparisonPrices: Job? = null
+
+    /** Read the full token and pool lists only after Compare is opened. */
+    fun openComparison() {
+        closeComparison()
+        _comparison.value = TokenComparison()
+        comparisonCatalog = viewModelScope.launch(coroutineManager.io) {
+            launch {
+                val all = readOrNull { ecoSystemTokensInteractor.getTokensWithTvl() }
+                _comparison.update { state ->
+                    state?.copy(tokens = all?.tokens.orEmpty().distinctBy { it.token.id }, pricesKnown = all?.pricesKnown == true)
+                }
+            }
+            launch {
+                if (readOrNull { exploreHighlightsInteractor.arePoolsPending() } == true) {
+                    guarded { exploreHighlightsInteractor.awaitPools() }
+                }
+                val pools = readOrNull { poolsInteractor.getBasicPools() }
+                _comparison.update { it?.copy(pools = pools) }
+            }
+        }
+    }
+
+    fun closeComparison() {
+        comparisonCatalog?.cancel()
+        comparisonPrices?.cancel()
+        _comparison.value = null
+    }
+
+    fun toggleComparison(id: String) {
+        val state = _comparison.value ?: return
+        val next = when {
+            id in state.ids -> state.ids - id
+            state.ids.size < 2 && state.tokens.orEmpty().any { it.token.id == id } -> state.ids + id
+            else -> return
+        }
+        compare(next, state.range)
+    }
+
+    fun comparisonRange(range: StatsRange) {
+        val state = _comparison.value ?: return
+        compare(state.ids, range)
+    }
+
+    private fun compare(ids: List<String>, range: StatsRange) {
+        comparisonPrices?.cancel()
+        _comparison.update { it?.copy(ids = ids, range = range, series = null, day = null) }
+        if (ids.size != 2) return
+        comparisonPrices = viewModelScope.launch(coroutineManager.io) {
+            val history = async { readOrNull { marketStats.prices(ids, range) }.orEmpty() }
+            val daily = if (range == StatsRange.DAY) history else async {
+                readOrNull { marketStats.prices(ids, StatsRange.DAY) }.orEmpty()
+            }
+            val series = history.await()
+            val day = daily.await()
+            _comparison.update { state ->
+                if (state?.ids == ids && state.range == range) state.copy(series = series, day = day) else state
+            }
+        }
+    }
 
     private val _marketsVisible = MutableStateFlow(false)
     internal val marketsVisible = _marketsVisible.asStateFlow()

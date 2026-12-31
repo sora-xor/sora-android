@@ -28,6 +28,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import jp.co.soramitsu.androidfoundation.coroutine.CoroutineManager
 import jp.co.soramitsu.androidfoundation.testing.MainCoroutineRule
+import jp.co.soramitsu.common.domain.isMatchFilter
 import jp.co.soramitsu.common.util.NumbersFormatter
 import jp.co.soramitsu.demeter.domain.DemeterFarmingBasicPool
 import jp.co.soramitsu.demeter.domain.DemeterFarmingInteractor
@@ -40,6 +41,7 @@ import jp.co.soramitsu.feature_ecosystem_impl.domain.EcoSystemTokens
 import jp.co.soramitsu.feature_ecosystem_impl.domain.EcoSystemTokensInteractor
 import jp.co.soramitsu.feature_ecosystem_impl.domain.ExploreHighlightsInteractor
 import jp.co.soramitsu.feature_ecosystem_impl.presentation.explore.ExploreViewModel
+import jp.co.soramitsu.feature_ecosystem_impl.presentation.explore.comparisonIdHints
 import jp.co.soramitsu.feature_polkaswap_api.domain.interfaces.PoolsInteractor
 import jp.co.soramitsu.feature_polkaswap_api.launcher.PolkaswapRouter
 import jp.co.soramitsu.test_data.PolkaswapTestData.BASIC_POOL_DATA
@@ -144,6 +146,36 @@ class ExploreViewModelTest {
             coroutineManager,
             mockk(relaxed = true),
         )
+    }
+
+    @Test
+    fun `identical tickers stay distinguishable even when the shortened IDs match`() {
+        val ids = listOf("0x02000000aaaaaaaa0000", "0x02000000bbbbbbbb0000", "0x02000001cccccccc0000")
+        val tokens = ids.map { EcoSystemToken(TestTokens.xorToken.copy(id = it), null) }
+        val hints = comparisonIdHints(tokens + EcoSystemToken(TestTokens.valToken, null))
+        assertEquals(mapOf(ids[0] to ids[0], ids[1] to ids[1], ids[2] to "0x02000001…0000"), hints)
+        assertEquals(listOf(tokens[1]), tokens.filter { it.token.isMatchFilter(ids[1]) })
+    }
+
+    @Test
+    fun `comparison uses distinct IDs and only matching pools and clears on close`() = runTest {
+        val first = TestTokens.xorToken.id
+        val second = TestTokens.valToken.id
+        exploreViewModel.openComparison()
+        advanceUntilIdle()
+        exploreViewModel.toggleComparison("unknown")
+        exploreViewModel.toggleComparison(first)
+        exploreViewModel.toggleComparison(second)
+        exploreViewModel.toggleComparison(TestTokens.pswapToken.id)
+        advanceUntilIdle()
+        val pair = checkNotNull(exploreViewModel.comparison.value)
+        assertEquals(listOf(first, second), pair.ids)
+        assertEquals(listOf(BASIC_POOL_DATA), pair.poolsFor(BASIC_POOL_DATA.targetToken.id))
+        assertEquals(emptyList<Any>(), pair.poolsFor("unknown"))
+        exploreViewModel.toggleComparison(first)
+        assertEquals(listOf(second), exploreViewModel.comparison.value?.ids)
+        exploreViewModel.closeComparison()
+        assertEquals(null, exploreViewModel.comparison.value)
     }
 
     @Test
