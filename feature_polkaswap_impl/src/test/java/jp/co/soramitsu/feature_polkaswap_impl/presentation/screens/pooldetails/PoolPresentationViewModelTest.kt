@@ -13,6 +13,8 @@ import jp.co.soramitsu.feature_polkaswap_api.domain.interfaces.PoolsInteractor
 import jp.co.soramitsu.feature_polkaswap_api.launcher.PolkaswapRouter
 import jp.co.soramitsu.feature_polkaswap_impl.presentation.screens.fullpoolsettings.FullPoolSettingsViewModel
 import jp.co.soramitsu.feature_wallet_api.launcher.WalletRouter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
@@ -141,6 +143,38 @@ class PoolPresentationViewModelTest {
         coEvery { pools.getPoolsCacheOfCurAccount() } returns emptyList()
         val vm = settings()
         assertTrue(vm.poolsEmptyState.value); assertEquals("", vm.fiatSum.value)
+    }
+    @Test fun `settings reports a failed read without offering an empty or editable wallet`() = runTest {
+        coEvery { pools.getPoolsCacheOfCurAccount() } throws IllegalStateException("Incomplete pool token metadata")
+        val vm = settings()
+        assertNotNull(vm.errorFromResourceLiveData.value)
+        vm.onToolbarSearch("xor")
+        vm.onToolbarSearch("")
+        assertNull(vm.settingsState.value)
+        assertFalse(vm.poolsEmptyState.value)
+        assertFalse(vm.assetPositionChanged(0, 1))
+        vm.onAction()
+        runCurrent()
+        coVerify(exactly = 0) { pools.updatePoolPosition(any()) }
+    }
+    @Test fun `settings cancellation leaves the list unresolved without an error`() = runTest {
+        coEvery { pools.getPoolsCacheOfCurAccount() } throws CancellationException("screen closed")
+        val vm = settings()
+        assertNull(vm.errorFromResourceLiveData.value)
+        assertNull(vm.settingsState.value)
+        assertFalse(vm.poolsEmptyState.value)
+    }
+    @Test fun `settings applies a pending search only after the positions arrive`() = runTest {
+        val result = CompletableDeferred<List<CommonUserPoolData>>()
+        coEvery { pools.getPoolsCacheOfCurAccount() } coAnswers { result.await() }
+        val vm = settings()
+        vm.onToolbarSearch("ETH")
+        assertNull(vm.settingsState.value)
+        assertFalse(vm.poolsEmptyState.value)
+        result.complete(listOf(CommonUserPoolData(basic(), user()), CommonUserPoolData(basic("eth"), user())))
+        runCurrent()
+        assertEquals(listOf("xor" to "eth"), vm.settingsState.value!!.map { it.id })
+        assertFalse(vm.assetPositionChanged(0, 1))
     }
     @Test fun `settings favorite updates the selected pool and repository`() = runTest {
         val vm = settings(); val first = vm.settingsState.value!!.first()

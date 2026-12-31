@@ -27,6 +27,7 @@ import jp.co.soramitsu.androidfoundation.format.equalTo
 import jp.co.soramitsu.androidfoundation.resource.ResourceManager
 import jp.co.soramitsu.androidfoundation.testing.MainCoroutineRule
 import jp.co.soramitsu.common.R
+import jp.co.soramitsu.common.domain.Asset
 import jp.co.soramitsu.common.domain.PoolDex
 import jp.co.soramitsu.feature_polkaswap_impl.presentation.screens.liquidityadd.LiquidityAddRoutes
 import jp.co.soramitsu.common.domain.DuplicateWaitingTransactionException
@@ -56,6 +57,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -73,6 +76,7 @@ import org.junit.rules.TestRule
 import org.junit.runner.RunWith
 import org.mockito.BDDMockito.given
 import org.mockito.Mock
+import org.mockito.Mockito.clearInvocations
 import org.mockito.Mockito.verify
 import org.mockito.junit.MockitoJUnitRunner
 import org.mockito.kotlin.any
@@ -1218,6 +1222,60 @@ class AddLiquidityViewModelTest {
         assertTrue(confirmButton().enabled)
     }
 
+    @Test fun aReusedBalanceObjectStillRevokesAnUnaffordableDeposit() = runTest {
+        stubEstimateTexts()
+        val xor = TestAssets.xorAsset(BigDecimal.TEN)
+        val values = listOf(xor, VAL_ASSET)
+        val catalog = MutableSharedFlow<List<Asset>>(replay = 1)
+        catalog.emit(values)
+        given(assetsInteractor.subscribeAssetsActiveOfCurAccount()).willReturn(catalog)
+        readyToConfirm()
+        assertTrue(viewModel.onReviewClick())
+        xor.balance = TestAssets.xorAsset(BigDecimal("0.1")).balance
+        catalog.emit(values)
+        runCurrent()
+        assertFalse(viewModel.addState.value.btnState.enabled)
+        assertFalse(confirmButton().enabled)
+        confirm()
+        runCurrent()
+        verifyNothingSigned()
+    }
+
+    @Test fun aFavoriteToggleDoesNotRestartPoolReadsOrRepriceTheDeposit() = runTest {
+        stubEstimateTexts()
+        val catalog = MutableStateFlow(listOf(XOR_ASSET, VAL_ASSET))
+        given(assetsInteractor.subscribeAssetsActiveOfCurAccount()).willReturn(catalog)
+        readyToConfirm()
+        clearInvocations(poolsInteractor)
+        catalog.value = listOf(XOR_ASSET.copy(favorite = !XOR_ASSET.favorite), VAL_ASSET)
+        advanceUntilIdle()
+        kVerify(poolsInteractor, never()).subscribeReservesCache(any(), any())
+        kVerify(poolsInteractor, never()).calcLiquidityDetails(
+            any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()
+        )
+        assertTrue(viewModel.onReviewClick())
+    }
+
+    @Test fun duplicateTokenIdsDisableReviewUntilTheCatalogRecovers() = runTest {
+        stubEstimateTexts()
+        val catalog = MutableStateFlow(listOf(XOR_ASSET, VAL_ASSET))
+        given(assetsInteractor.subscribeAssetsActiveOfCurAccount()).willReturn(catalog)
+        readyToConfirm()
+        assertTrue(viewModel.onReviewClick())
+        catalog.value = catalog.value + TestAssets.xorAsset(BigDecimal.ZERO)
+        runCurrent()
+        assertTrue(viewModel.addState.value.assetCatalogUnavailable)
+        assertFalse(viewModel.addState.value.btnState.enabled)
+        assertFalse(confirmButton().enabled)
+        confirm()
+        runCurrent()
+        verifyNothingSigned()
+        catalog.value = listOf(XOR_ASSET, VAL_ASSET)
+        advanceUntilIdle()
+        assertFalse(viewModel.addState.value.assetCatalogUnavailable)
+        assertEquals(XOR_ASSET.token.id, viewModel.addState.value.assetState1?.token?.id)
+    }
+
     @Test fun aDepositCannotUseFrozenXorForItsFee() = runTest {
         val xor = TestAssets.xorAsset(BigDecimal.TEN)
         val locked = xor.copy(balance = xor.balance.copy(feeFrozen = BigDecimal.TEN))
@@ -1548,6 +1606,62 @@ class AddLiquidityViewModelTest {
         assertEquals(listOf(XOR_ASSET.token.id), viewModel.searchTokenFilter.value.tokenIds)
         viewModel.onToken2Change(VAL_ASSET.token.id)
         assertEquals(VAL_ASSET.token.id, viewModel.addState.value.assetState2!!.token.id)
+    }
+
+    @Test fun lateDexLookupCannotReplaceTheOtherPickerAndNewAssetsAppearInOrder() = runTest {
+        val catalog = MutableStateFlow(listOf(XOR_ASSET, VAL_ASSET))
+        given(assetsInteractor.subscribeAssetsActiveOfCurAccount()).willReturn(catalog)
+        val first = CompletableDeferred<List<PoolDex>>()
+        val xor = PoolDex(0, XOR_ASSET.token.id, "XOR")
+        var requests = 0
+        given(poolsInteractor.getPoolDexList()).willSuspendableAnswer {
+            if (++requests == 1) first.await() else listOf(xor)
+        }
+        setUpViewModel(null)
+        advanceUntilIdle()
+        viewModel.onToken1Click()
+        runCurrent()
+        viewModel.onToken2Click()
+        runCurrent()
+        first.complete(listOf(xor))
+        advanceUntilIdle()
+        assertEquals(listOf(VAL_ASSET.token.id), viewModel.searchTokenFilter.value.tokenIds)
+        catalog.value = listOf(XSTXAU_ASSET, XOR_ASSET, VAL_ASSET)
+        advanceUntilIdle()
+        assertEquals(listOf(XSTXAU_ASSET.token.id, VAL_ASSET.token.id), viewModel.searchTokenFilter.value.tokenIds)
+        assertEquals(2, requests)
+    }
+
+    @Test fun aTokenCannotBeBothSidesOfTheSameDeposit() = runTest {
+        setUpViewModel(XOR_ASSET.token.id)
+        advanceUntilIdle()
+        assertEquals(XOR_ASSET.token.id, viewModel.addState.value.assetState1?.token?.id)
+        assertEquals(null, viewModel.addState.value.assetState2)
+        viewModel.onToken2Change(XOR_ASSET.token.id)
+        assertEquals(null, viewModel.addState.value.assetState2)
+        kVerify(poolsInteractor, never()).subscribeReservesCache(any(), any())
+    }
+
+    @Test fun theSecondPickerReadsTheDexListOnceAndKeepsCatalogOrder() = runTest {
+        var reads = 0
+        val bases = object : AbstractList<PoolDex>() {
+            override val size = 100
+            override fun get(index: Int): PoolDex {
+                reads++
+                return when (index) {
+                    0 -> PoolDex(1, XOR_ASSET.token.id, "XOR")
+                    1 -> PoolDex(0, VAL_ASSET.token.id, "VAL")
+                    else -> PoolDex(index, "token-$index", "Other")
+                }
+            }
+        }
+        given(poolsInteractor.getPoolDexList()).willReturn(bases)
+        setUpViewModel(null)
+        advanceUntilIdle()
+        viewModel.onToken2Click()
+        advanceUntilIdle()
+        assertEquals(XSTXAU_ASSET.token.id, viewModel.searchTokenFilter.value.tokenIds.first())
+        assertEquals(bases.size, reads)
     }
 
     @Test fun `changing the base asset updates its balance and resets the chosen pair`() = runTest {
