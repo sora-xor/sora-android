@@ -11,7 +11,9 @@ object IrohaConnectStdio {
     @JvmStatic
     fun main(args: Array<String>) {
         val uri = readlnOrNull() ?: return
-        val launch = IrohaConnectUri.parse(uri)
+        // A made-up id for the bridge network, as long as the wallet has none.
+        val bridge = System.getProperty("bridge.test.id")?.let(IrohaConnectLedgers::bridge)
+        val launch = IrohaConnectUri.parse(uri, IrohaConnectLedgers.all + listOfNotNull(bridge))
         val controller = seed
         val publicKey = IrohaConnectCrypto.publicKey(controller)
         val address = IrohaAddressCodec.encode(publicKey, launch.network.chainDiscriminant)
@@ -26,7 +28,7 @@ object IrohaConnectStdio {
                     is IrohaConnectSessionEvent.SigningRequested -> {
                         val raw = event.review.kind == IrohaConnectSigningKind.RAW
                         val token = event.review.requestToken
-                        if (event.review.readableMessage == null) session.rejectRequest(token, NOW)
+                        if (!event.review.isReviewable) session.rejectRequest(token, NOW)
                         else session.approveRequest(token, NOW, if (raw) registration else null) {
                             IrohaConnectCrypto.signEd25519(if (raw) auth else controller, it)
                         }

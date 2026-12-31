@@ -80,6 +80,14 @@
     <string name="wallet_connect_action_connect">Hubungkan</string>
     <string name="wallet_connect_action_decline">Tolak</string>
     <string name="wallet_connect_trade_title">Setujui transaksi ini di Uranai?</string>
+    <string name="wallet_connect_request_bridge">Minta persetujuan untuk transfer lewat jembatan</string>
+    <string name="wallet_connect_bridge_title">Setujui transfer lewat jembatan ini?</string>
+    <string name="wallet_connect_bridge_destination">Ke jaringan</string>
+    <string name="wallet_connect_bridge_recipient">Penerima</string>
+    <string name="wallet_connect_bridge_fee">Biaya maksimum</string>
+    <string name="wallet_connect_bridge_limit">Batas transfer</string>
+    <string name="wallet_connect_bridge_limit_value">Ini lebih dari 1.000 %1$s. Jembatan dimulai dengan batas itu untuk satu transfer dan menolak jumlah yang lebih besar sampai Parlemen SORA menaikkannya.</string>
+    <string name="wallet_connect_bridge_revision">Revisi rute jembatan</string>
     <string name="wallet_connect_auth_title">Autentikasi permintaan Torii ini?</string>
     <string name="wallet_connect_signing_key">Kunci publik untuk pendaftaran di luar rantai di Taira</string>
     <string name="wallet_connect_registration_failed">Permintaan ditolak. Pastikan kunci penandatanganan Taira Anda terdaftar dan dapat diakses.</string>

@@ -15,6 +15,7 @@ import jp.co.soramitsu.common.R
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import jp.co.soramitsu.common.irohaconnect.IrohaConnectBridgeTransfer
 import jp.co.soramitsu.common.irohaconnect.IrohaConnectSigningKind
 import jp.co.soramitsu.common.presentation.compose.neon.FilledButton
 import jp.co.soramitsu.ui_core.component.button.properties.Order
@@ -60,7 +61,10 @@ fun IrohaConnectScreen(
                 Detail(stringResource(R.string.wallet_connect_access), buildList {
                     add(stringResource(R.string.wallet_connect_view_address))
                     if ("sign_raw" in methods) add(stringResource(R.string.wallet_connect_request_messages))
-                    if ("sign_transaction" in methods) add(stringResource(R.string.wallet_connect_request_transactions))
+                    if ("sign_transaction" in methods) add(stringResource(
+                        if (review.isBridge) R.string.wallet_connect_request_bridge
+                        else R.string.wallet_connect_request_transactions,
+                    ))
                 }.joinToString("\n"))
                 review.permissions?.resources?.takeIf { it.isNotEmpty() }?.let {
                     Detail(stringResource(R.string.wallet_connect_scopes), it.joinToString("\n"))
@@ -74,7 +78,9 @@ fun IrohaConnectScreen(
             }
             IrohaConnectUiPhase.SIGNING -> state.signing?.let { request ->
                 val readable = request.readableMessage
+                val transfer = request.bridgeTransfer
                 Title(stringResource(when {
+                    transfer != null -> R.string.wallet_connect_bridge_title
                     readable == null -> R.string.wallet_connect_unsupported_title
                     request.kind == IrohaConnectSigningKind.TRANSACTION -> R.string.wallet_connect_trade_title
                     else -> R.string.wallet_connect_auth_title
@@ -82,7 +88,10 @@ fun IrohaConnectScreen(
                 Detail(stringResource(R.string.wallet_connect_application), state.appName)
                 Detail(stringResource(R.string.wallet_connect_network), state.networkName)
                 Detail(stringResource(R.string.wallet_connect_account), "${state.accountName}\n${state.accountAddress}")
-                if (readable == null) {
+                if (transfer != null) {
+                    BridgeTransfer(transfer)
+                    PrimaryAction(stringResource(R.string.wallet_connect_action_sign), "approve_signing", onApproveSigning)
+                } else if (readable == null) {
                     Body(if (request.kind == IrohaConnectSigningKind.TRANSACTION)
                         stringResource(R.string.wallet_connect_unsupported_transaction)
                     else stringResource(R.string.wallet_connect_unsupported_message))
@@ -103,6 +112,7 @@ fun IrohaConnectScreen(
                 var details by remember(request.requestToken) { mutableStateOf(false) }
                 TextButton(onClick = { details = !details }) { Text(if (details) stringResource(R.string.wallet_connect_hide_technical) else stringResource(R.string.wallet_connect_technical)) }
                 if (details) {
+                    transfer?.let { Detail(stringResource(R.string.wallet_connect_bridge_revision), it.routeRevision.toString()) }
                     Detail(stringResource(R.string.wallet_connect_payload_size), stringResource(R.string.wallet_connect_byte_count, request.byteLength))
                     Detail(stringResource(R.string.wallet_connect_payload_hex), request.payloadPreviewHex)
                 }
@@ -129,6 +139,20 @@ fun IrohaConnectScreen(
             }
         }
     }
+}
+
+/** Every value was decoded from the bytes that the wallet signs. */
+@Composable
+private fun BridgeTransfer(transfer: IrohaConnectBridgeTransfer) {
+    Detail(stringResource(R.string.portfolio_amount), "${transfer.amount} ${transfer.symbol}")
+    Detail(stringResource(R.string.wallet_connect_bridge_destination), transfer.destination)
+    Detail(stringResource(R.string.wallet_connect_bridge_recipient), transfer.recipient)
+    Detail(stringResource(R.string.wallet_connect_bridge_fee), "${transfer.maximumFee} XOR")
+    if (transfer.isAboveFirstLimit) {
+        Detail(stringResource(R.string.wallet_connect_bridge_limit),
+            stringResource(R.string.wallet_connect_bridge_limit_value, transfer.symbol))
+    }
+    Body(stringResource(R.string.wallet_connect_signature_warning))
 }
 
 @Composable

@@ -3,7 +3,6 @@ package jp.co.soramitsu.common.irohaconnect
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import jp.co.soramitsu.common.irohaconnect.ConnectNorito.Reader
 import jp.co.soramitsu.common.irohaconnect.ConnectNorito.read
 import jp.co.soramitsu.common.nexus.TairaTestnetContract
@@ -23,7 +22,6 @@ internal object UranaiOrder {
     private const val TRANSFER = "iroha_data_model::isi::transfer::TransferBox"
     private const val INSTRUCTION = "(alloc::string::String, alloc::vec::Vec<u8>)"
     private const val MAX_WIRE_BYTES = 16 * 1024
-    private val asset = ConnectNorito.elements("875a0dfb5998416792b16e308295372d".hexToByteArray())
 
     private data class Deposit(val amount: BigDecimal, val destination: ByteArray)
     private data class Arguments(val market: String, val outcome: BigInteger, val collateral: BigInteger, val minShares: BigInteger)
@@ -33,7 +31,6 @@ internal object UranaiOrder {
         val summary: List<String>,
         val debit: BigDecimal,
     )
-    private data class Fees(val charges: List<Pair<String, BigDecimal>>, val gas: Long)
 
     fun review(bytes: ByteArray, publicKey: ByteArray, now: Long): String {
         require(bytes.size in 1..MAX_WIRE_BYTES)
@@ -47,7 +44,7 @@ internal object UranaiOrder {
             val created = nested { long() }
             val order = nested { batch(authority) }
             val ttl = nested { someLong() }
-            require(ttl in 1..900_000 && created > 0 && created in (now - ttl + 1)..(now + 15_000))
+            requireCurrent(created, ttl, now)
             require(field().contentEquals(byteArrayOf(0))) // No nonce
             val fees = nested { fees() }
             val source = nested { metadata(order.binding) }
@@ -56,7 +53,7 @@ internal object UranaiOrder {
                 addAll(order.summary)
                 add("Fee payer · Your account")
                 for ((kind, amount) in fees.charges) add("Maximum " + kind + " fee " + amount.toPlainString() + " XOR")
-                val total = fees.charges.fold(BigDecimal.ZERO) { sum, charge -> sum + charge.second }
+                val total = fees.total
                 add("Maximum fees " + total.toPlainString() + " XOR")
                 add("Maximum total debit " + (order.debit + total).toPlainString() + " XOR")
                 add("Gas limit " + fees.gas)
@@ -94,7 +91,7 @@ internal object UranaiOrder {
                     nested {
                         nested {
                             nested { require(vector().contentEquals(authority)) }
-                            require(field().contentEquals(asset))
+                            require(field().contentEquals(connectXor))
                             nested { tag(0) }
                         }
                         val amount = nested { quantity(0) }
@@ -195,53 +192,6 @@ internal object UranaiOrder {
             val frame = take(size)
             expect(IrohaConnectCrypto.transactionDigest(frame))
             read(frame) { framed(type, flags, block) }
-        }
-    }
-
-    /** Minimal signed 512-bit little-endian integer, zero encoded with an empty mantissa. */
-    private fun Reader.integer(): BigInteger {
-        val length = ByteBuffer.wrap(take(4)).order(ByteOrder.LITTLE_ENDIAN).int
-        require(length in 0..64)
-        if (length == 0) return BigInteger.ZERO
-        val bytes = take(length).reversedArray()
-        val value = BigInteger(bytes)
-        require(value.signum() > 0 && value.toByteArray().contentEquals(bytes))
-        return value
-    }
-
-    private fun Reader.quantity(maxScale: Int): BigDecimal {
-        val value = nested { integer() }
-        val scale = nested { ByteBuffer.wrap(take(4)).order(ByteOrder.LITTLE_ENDIAN).int }
-        require(value.signum() > 0 && scale in 0..maxScale)
-        require(scale == 0 || value.mod(BigInteger.TEN) != BigInteger.ZERO)
-        return BigDecimal(value, scale)
-    }
-
-    private fun Reader.someLong(): Long {
-        require(byte() == 1)
-        return nested { long() }
-    }
-
-    private fun Reader.fees(): Fees {
-        tag(0) // Authority pays. No sponsor, program, unknown fee assets or unbounded gas.
-        return nested {
-            val charges = nested {
-                val n = long().also { require(it <= 2) }
-                var previous = -1
-                List(n.toInt()) {
-                    nested {
-                        val kind = nested { ByteBuffer.wrap(take(4)).order(ByteOrder.LITTLE_ENDIAN).int }
-                        require(kind in 0..1 && kind > previous)
-                        previous = kind
-                        require(field().contentEquals(asset))
-                        val amount = nested { quantity(TairaTestnetContract.XOR_SCALE) }
-                        (if (kind == 0) "Nexus" else "pipeline gas") to amount
-                    }
-                }
-            }
-            val gas = nested { someLong() }
-            require(gas in 1..9_007_199_254_740_991L)
-            Fees(charges, gas)
         }
     }
 

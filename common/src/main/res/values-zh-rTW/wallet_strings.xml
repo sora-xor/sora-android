@@ -81,6 +81,14 @@
     <string name="wallet_connect_action_connect">連線</string>
     <string name="wallet_connect_action_decline">拒絕</string>
     <string name="wallet_connect_trade_title">要核准在 Uranai 上的這筆交易嗎？</string>
+    <string name="wallet_connect_request_bridge">要求核准跨鏈橋轉帳</string>
+    <string name="wallet_connect_bridge_title">要核准這筆跨鏈橋轉帳嗎？</string>
+    <string name="wallet_connect_bridge_destination">目標網路</string>
+    <string name="wallet_connect_bridge_recipient">接收者</string>
+    <string name="wallet_connect_bridge_fee">最高費用</string>
+    <string name="wallet_connect_bridge_limit">轉帳上限</string>
+    <string name="wallet_connect_bridge_limit_value">超過 1,000 %1$s。跨鏈橋最初的單筆上限就是這個數額，在 SORA 議會提高之前會拒絕更大的轉帳。</string>
+    <string name="wallet_connect_bridge_revision">跨鏈橋路由修訂版</string>
     <string name="wallet_connect_auth_title">要驗證此 Torii 請求的身分嗎？</string>
     <string name="wallet_connect_signing_key">用於 Taira 鏈下註冊的公開金鑰</string>
     <string name="wallet_connect_registration_failed">請求遭拒。請確認您的 Taira 簽署金鑰已註冊且可存取。</string>

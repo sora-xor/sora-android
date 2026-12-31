@@ -77,6 +77,14 @@
     <string name="wallet_connect_action_connect">התחברות</string>
     <string name="wallet_connect_action_decline">סירוב</string>
     <string name="wallet_connect_trade_title">לאשר עסקה זו ב-Uranai?</string>
+    <string name="wallet_connect_request_bridge">בקשת אישור להעברות דרך הגשר</string>
+    <string name="wallet_connect_bridge_title">לאשר העברה זו דרך הגשר?</string>
+    <string name="wallet_connect_bridge_destination">לרשת</string>
+    <string name="wallet_connect_bridge_recipient">נמען</string>
+    <string name="wallet_connect_bridge_fee">עמלה מרבית</string>
+    <string name="wallet_connect_bridge_limit">מגבלת העברה</string>
+    <string name="wallet_connect_bridge_limit_value">זה יותר מ-1,000 %1$s. הגשר מתחיל במגבלה זו להעברה אחת ודוחה סכומים גבוהים יותר עד שהפרלמנט של SORA יעלה אותה.</string>
+    <string name="wallet_connect_bridge_revision">גרסת נתיב הגשר</string>
     <string name="wallet_connect_auth_title">לאמת את בקשת Torii הזו?</string>
     <string name="wallet_connect_signing_key">מפתח ציבורי לרישום מחוץ לשרשרת ב־Taira</string>
     <string name="wallet_connect_registration_failed">הבקשה נדחתה. יש לוודא שמפתח החתימה שלך ב־Taira רשום ונגיש.</string>

@@ -82,6 +82,14 @@
     <string name="wallet_connect_action_connect">Verbinden</string>
     <string name="wallet_connect_action_decline">Ablehnen</string>
     <string name="wallet_connect_trade_title">Diesen Handel über Uranai freigeben?</string>
+    <string name="wallet_connect_request_bridge">Freigabe für Bridge-Überweisungen anfordern</string>
+    <string name="wallet_connect_bridge_title">Diese Bridge-Überweisung freigeben?</string>
+    <string name="wallet_connect_bridge_destination">An Netzwerk</string>
+    <string name="wallet_connect_bridge_recipient">Empfänger</string>
+    <string name="wallet_connect_bridge_fee">Maximale Gebühr</string>
+    <string name="wallet_connect_bridge_limit">Überweisungslimit</string>
+    <string name="wallet_connect_bridge_limit_value">Das sind mehr als 1.000 %1$s. Die Bridge beginnt mit diesem Limit pro Überweisung und lehnt höhere Beträge ab, bis das SORA-Parlament es anhebt.</string>
+    <string name="wallet_connect_bridge_revision">Revision der Bridge-Route</string>
     <string name="wallet_connect_auth_title">Diese Torii-Anfrage authentifizieren?</string>
     <string name="wallet_connect_signing_key">Öffentlicher Schlüssel für die Off-Chain-Registrierung bei Taira</string>
     <string name="wallet_connect_registration_failed">Anfrage abgelehnt. Prüfe, ob dein Taira-Signaturschlüssel registriert und erreichbar ist.</string>

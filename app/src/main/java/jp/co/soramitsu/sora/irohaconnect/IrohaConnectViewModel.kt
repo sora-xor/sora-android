@@ -119,7 +119,7 @@ class IrohaConnectViewModel @Inject constructor(
                         accountAddress = IrohaConnectIdentity.address(
                             normalizeHex(account.networkAccount.publicKey).hexToByteArray(),
                         ),
-                        networkName = parsed.network.displayName + " · " + IrohaConnectUri.TORII_ROOT,
+                        networkName = parsed.networkName,
                         message = resourceManager.getString(jp.co.soramitsu.common.R.string.wallet_connect_opening_relay, parsed.network.displayName),
                     )
                     transport = transportFactory.connect(parsed, listenerFor(attempt))
@@ -215,7 +215,7 @@ class IrohaConnectViewModel @Inject constructor(
                 if (
                     attempt != generation ||
                     _state.value.phase != IrohaConnectUiPhase.SIGNING ||
-                    review == null || review.readableMessage == null || review.requestToken != requestToken
+                    review == null || !review.isReviewable || review.requestToken != requestToken
                 ) {
                     return@withLock
                 }

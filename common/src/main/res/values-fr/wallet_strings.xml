@@ -77,6 +77,14 @@
     <string name="wallet_connect_action_connect">Connecter</string>
     <string name="wallet_connect_action_decline">Refuser</string>
     <string name="wallet_connect_trade_title">Autoriser cette transaction sur Uranai ?</string>
+    <string name="wallet_connect_request_bridge">Demander une autorisation pour les transferts par le pont</string>
+    <string name="wallet_connect_bridge_title">Autoriser ce transfert par le pont ?</string>
+    <string name="wallet_connect_bridge_destination">Vers le réseau</string>
+    <string name="wallet_connect_bridge_recipient">Destinataire</string>
+    <string name="wallet_connect_bridge_fee">Frais maximaux</string>
+    <string name="wallet_connect_bridge_limit">Limite de transfert</string>
+    <string name="wallet_connect_bridge_limit_value">C’est plus de 1 000 %1$s. Le pont commence avec cette limite par transfert et refuse les montants supérieurs jusqu’à ce que le Parlement de SORA la relève.</string>
+    <string name="wallet_connect_bridge_revision">Révision de la route du pont</string>
     <string name="wallet_connect_auth_title">Authentifier cette requête Torii ?</string>
     <string name="wallet_connect_signing_key">Clé publique pour l’enregistrement hors chaîne sur Taira</string>
     <string name="wallet_connect_registration_failed">Demande refusée. Vérifiez que votre clé de signature Taira est enregistrée et accessible.</string>

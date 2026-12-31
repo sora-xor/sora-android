@@ -1,7 +1,7 @@
 # Android Connect on reset Taira
 
 This wallet speaks the Iroha Connect protocol from Iroha revision
-`62e814e6766f34e40692cf2e38c753e23c4ff565`. Connect uses only
+`62e814e6766f34e40692cf2e38c753e23c4ff565`. Except for bridge transfers, Connect uses only
 `https://taira.sora.org` and
 `hash:2536F59628AD89451C8B54A43AD37D59C7A002381D38041A682624624FFAEE5B#21F5`.
 The local Taira wallet record supplies the verified Ed25519 derivation path,
@@ -71,6 +71,36 @@ or zero minimum blocks approval.
 
 Orders preserve the full positive signed 512-bit range for shares and
 minimum proceeds. A purchase still caps the XOR input at 2^53 − 1.
+
+## Bridge transfers
+
+The TONSWAP bridge locks XOR and KUSD on a second Taira network, planned at
+`https://taira.sora.org:9445`. That network is not founded yet, so `BRIDGE_NETWORK_ID` in
+`common/src/main/java/jp/co/soramitsu/common/irohaconnect/IrohaConnectLedgers.kt`
+is empty and the wallet refuses every link that names it. Set the id there once the
+network exists. The address stands next to it. Nothing else changes: the wallet uses
+its Taira account for both networks, and only Connect knows the second one.
+
+On that network the wallet signs bridge transfers and nothing else. On the present
+Taira it never signs one. A site can ask there only for `sign_transaction`.
+
+A bridge transfer is a transaction with exactly one `RecordSccpMessage`. The route's
+tag decides the token and the destination, so no request can show another one:
+
+| Tag | Token | Destination | Recipient |
+| --- | --- | --- | --- |
+| 69 | XOR | TON Testnet | workchain 0, not bounceable |
+| 70 | KUSD | TON Testnet | workchain 0, not bounceable |
+| 71 | XOR | Solana Testnet | Base58 |
+| 72 | XOR | Ethereum Sepolia Testnet | EIP-55 |
+
+The wallet decodes the bytes that it signs and shows the amount, token, destination,
+recipient and largest fee. It refuses every other tag, a second instruction, metadata,
+a sponsor, a wrong checksum, any missing or extra byte, an amount that the
+destination cannot count in 10^-9 and a recipient that the bridge cannot pay. The first
+limit of 1,000 for one transfer is only mentioned, because the SORA Parliament can change it.
+`bridge-transfer.json` holds transfers from the website's own encoder with a made-up network id.
+The JVM peer below accepts that id through `-Dbridge.test.id`.
 
 ## Local tests
 

@@ -69,6 +69,35 @@ class IrohaConnectInteractionTest {
         compose.onNodeWithTag("approve_signing").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(listOf("sign"), actions) }
     }
+    @Test fun bridgeTransferShowsWhatIsSentAndSaysWhenItIsAboveTheFirstLimit() {
+        val recipient = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"
+        val transfer = IrohaConnectBridgeTransfer("12.375", "KUSD", "TON Testnet", recipient, "0.25", 3, false, Long.MAX_VALUE, 7)
+        val request = signing(null, IrohaConnectSigningKind.TRANSACTION).copy(domainTag = null, bridgeTransfer = transfer)
+        val current = mutableStateOf(state(IrohaConnectUiPhase.SIGNING).copy(signing = request))
+        show(current)
+        node(R.string.wallet_connect_bridge_title).assertExists()
+        for (text in listOf("12.375 KUSD", "TON Testnet", recipient, "0.25 XOR")) compose.onNodeWithText(text).assertExists()
+        for (label in listOf(R.string.portfolio_amount, R.string.wallet_connect_bridge_destination, R.string.wallet_connect_bridge_recipient,
+            R.string.wallet_connect_bridge_fee)) node(label).assertExists()
+        node(R.string.wallet_connect_bridge_limit).assertDoesNotExist()
+        node(R.string.wallet_connect_unsupported_transaction).assertDoesNotExist()
+        compose.runOnIdle { assertTrue(actions.isEmpty()) }
+        compose.onNodeWithTag("approve_signing").performScrollTo().performClick()
+        compose.onNodeWithTag("reject_signing").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("sign", "reject"), actions)
+            current.value = current.value.copy(signing = request.copy(bridgeTransfer = transfer.copy(amount = "1000.5", isAboveFirstLimit = true)))
+        }
+        compose.onNodeWithText(compose.activity.getString(R.string.wallet_connect_bridge_limit_value, "KUSD")).assertExists()
+        compose.onNodeWithTag("approve_signing").performScrollTo().assertIsEnabled()
+    }
+    @Test fun pairingWithTheBridgeNetworkOffersBridgeTransfersOnly() {
+        show(mutableStateOf(state(IrohaConnectUiPhase.PAIRING).copy(pairing = review().copy(isBridge = true,
+            permissions = IrohaConnectPermissions(listOf("sign_transaction"), emptyList(), null)))))
+        val access = compose.activity.getString(R.string.wallet_connect_view_address) + "\n" +
+            compose.activity.getString(R.string.wallet_connect_request_bridge)
+        compose.onNodeWithText(access).assertExists()
+    }
     @Test fun opaqueTransactionHasNoSigningActionButCanBeRejected() {
         show(mutableStateOf(state(IrohaConnectUiPhase.SIGNING).copy(signing = signing(null, IrohaConnectSigningKind.TRANSACTION))))
         node(R.string.wallet_connect_unsupported_transaction).assertExists()

@@ -18,6 +18,8 @@ data class IrohaConnectPairingReview(
     val permissions: IrohaConnectPermissions?,
     val sessionFingerprint: String,
     val expiresAtMillis: Long,
+    /** The app may ask for bridge transfers here, and for nothing else. */
+    val isBridge: Boolean = false,
 )
 
 data class IrohaConnectSigningReview(
@@ -28,7 +30,11 @@ data class IrohaConnectSigningReview(
     val payloadPreviewHex: String,
     val expiresAtMillis: Long,
     val readableMessage: String? = null,
-)
+    val bridgeTransfer: IrohaConnectBridgeTransfer? = null,
+) {
+    /** The wallet can show all of what it would sign. Nothing else can be approved. */
+    val isReviewable: Boolean get() = readableMessage != null || bridgeTransfer != null
+}
 
 sealed interface IrohaConnectSessionEvent {
     data class PairingRequested(val review: IrohaConnectPairingReview) : IrohaConnectSessionEvent
@@ -230,7 +236,9 @@ class IrohaConnectWalletSession(
                     message = "The IrohaConnect signing approval expired",
                 )
             }
-            if (IrohaConnectSigningPresentation.review(request.kind, request.message, active.accountPublicKey, nowMillis) == null) {
+            if (readableMessage(active, request.kind, request.message, nowMillis) == null &&
+                bridgeTransfer(active, request.kind, request.message, nowMillis) == null
+            ) {
                 return encryptedError(
                     active,
                     code = "UNSUPPORTED_SIGNING_CONTENT",
@@ -383,11 +391,12 @@ class IrohaConnectWalletSession(
             IrohaConnectPairingReview(
                 appName = open.appMetadata?.name ?: "Unnamed application",
                 appUrl = open.appMetadata?.url,
-                networkName = launch.network.displayName + " · " + IrohaConnectUri.TORII_ROOT,
+                networkName = launch.networkName,
                 accountNetworkId = launch.network.id.wireId,
                 permissions = open.permissions.copyDeep(),
                 sessionFingerprint = fingerprint,
                 expiresAtMillis = expiresAt,
+                isBridge = launch.ledger.isBridge,
             ),
         )
     }
@@ -533,10 +542,25 @@ class IrohaConnectWalletSession(
                 byteLength = input.size,
                 payloadPreviewHex = IrohaConnectEncoding.hex(input.copyOfRange(0, minOf(96, input.size))),
                 expiresAtMillis = request.expiresAtMillis,
-                readableMessage = IrohaConnectSigningPresentation.review(kind, input, active.accountPublicKey, nowMillis),
+                readableMessage = readableMessage(active, kind, input, nowMillis),
+                bridgeTransfer = bridgeTransfer(active, kind, input, nowMillis),
             ),
         )
     }
+
+    // The bridge's network signs bridge transfers only, and the other network everything but them.
+    private fun readableMessage(active: Phase.Active, kind: IrohaConnectSigningKind, input: ByteArray, nowMillis: Long): String? =
+        if (launch.ledger.isBridge) null
+        else IrohaConnectSigningPresentation.review(kind, input, active.accountPublicKey, nowMillis)
+
+    private fun bridgeTransfer(
+        active: Phase.Active,
+        kind: IrohaConnectSigningKind,
+        input: ByteArray,
+        nowMillis: Long,
+    ): IrohaConnectBridgeTransfer? =
+        if (!launch.ledger.isBridge || kind != IrohaConnectSigningKind.TRANSACTION) null
+        else BridgeTransferReview.review(input, active.accountPublicKey, launch.networkIdBytes, nowMillis)
 
     private fun encryptedError(
         active: Phase.Active,
@@ -662,6 +686,9 @@ class IrohaConnectWalletSession(
             ) {
                 throw IrohaConnectSessionException("IrohaConnect resource permission is invalid")
             }
+        }
+        if (launch.ledger.isBridge && METHOD_SIGN_RAW in permissions.methods) {
+            throw IrohaConnectSessionException("The bridge network signs transactions only")
         }
         if (!combinedGrant(permissions) &&
             (METHOD_SIGN_RAW in permissions.methods || permissions.resources != null)

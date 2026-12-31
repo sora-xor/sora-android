@@ -307,6 +307,64 @@ class IrohaConnectViewModelTest {
             coVerify(exactly = 2) { credentials.retrieveMnemonic(wallet) }
         } finally { keys.destroy() }
     }
+    @Test fun `every bridge route is reviewed and signed on the bridge network only`() = runBlocking {
+        val bridge = IrohaConnectLedgers.bridge("hash:" + "1".repeat(64) + "#4667") // No network has this id.
+        val nonce = ByteArray(16) { (it + 1).toByte() }
+        val sid = IrohaConnectCrypto.sessionId(IrohaNetworkId.parse(bridge.networkIdLiteral), appKeys.publicKey, nonce)
+        fun q(value: String) = URLEncoder.encode(value, "UTF-8")
+        val short = shortUri().replace(q(IrohaConnectUri.NETWORK_LITERAL), q(bridge.networkIdLiteral))
+            .replace(q(IrohaConnectUri.TORII_ROOT), q(bridge.toriiRoot)).replace(launch.sidBase64Url, IrohaConnectEncoding.base64Url(sid))
+        val full = short.replace("&v=2&", "&app_pk=${IrohaConnectEncoding.base64Url(appKeys.publicKey)}&v=1&")
+        for (link in listOf(short, full)) {
+            withContext(main) { vm.start(link) }; phase(IrohaConnectUiPhase.ERROR) // The id is not set yet.
+        }
+        assertTrue(relays.isEmpty())
+        mockkObject(IrohaConnectLedgers)
+        try {
+            every { IrohaConnectLedgers.all } returns listOf(IrohaConnectLedgers.taira, bridge)
+            val vector = com.google.gson.JsonParser.parseReader(java.io.File("../common/src/test/resources/irohaconnect/bridge-transfer.json").reader()).asJsonObject
+            fun payload(source: com.google.gson.JsonObject, name: String) = java.util.Base64.getDecoder().decode(source.get(name).asString).also {
+                // The same transfer, made now by the account of this wallet. Neither field is inside the instruction.
+                IrohaConnectIdentity.account(derived.publicKey).copyInto(it, 47)
+                java.nio.ByteBuffer.wrap(it).order(java.nio.ByteOrder.LITTLE_ENDIAN).putLong(98, System.currentTimeMillis())
+            }
+            for (link in listOf(short, full)) {
+                uri = link
+                launch = IrohaConnectUri.parse(link)
+                start(); listeners.last().onConnected(); phase(IrohaConnectUiPhase.WAITING_FOR_APP)
+                assertTrue(vm.state.value.networkName.endsWith("https://taira.sora.org:9445"))
+                listeners.last().onBinaryMessage(IrohaConnectWire.encodeOpen(launch.sid, appKeys.publicKey, launch.networkIdBytes,
+                    IrohaConnectAppMetadata("Test application", "https://example.test", null), IrohaConnectPermissions(listOf("sign_transaction"), emptyList(), null)))
+                phase(IrohaConnectUiPhase.PAIRING)
+                val pairing = requireNotNull(vm.state.value.pairing)
+                assertTrue(pairing.isBridge)
+                withContext(main) { vm.approvePairing("123456", pairing.sessionFingerprint) }; phase(IrohaConnectUiPhase.CONNECTED)
+                assertNull(vm.state.value.signingPublicKey)
+                val approval = (IrohaConnectWire.decodeFrame(relays.last().frames.single()) as IrohaConnectFrame.Control).control as IrohaConnectControl.Approve
+                val shared = MLKEMExtractor(appKeys).extractSecret(approval.walletCiphertext)
+                val keys = IrohaConnectCrypto.deriveDirectionKeys(launch.sid, shared)
+                var sequence = 2L
+                for ((expected, payload) in listOf(
+                    "XOR to TON Testnet" to payload(vector, "payload"),
+                    "KUSD to TON Testnet" to payload(vector, "kusd"),
+                    "XOR to Solana Testnet" to payload(vector.getAsJsonObject("solana"), "payload"),
+                    "XOR to Ethereum Sepolia Testnet" to payload(vector.getAsJsonObject("ethereum"), "payload"),
+                )) {
+                    request(keys, IrohaConnectEnvelopePayload.SignTransaction(payload), sequence++)
+                    phase(IrohaConnectUiPhase.SIGNING)
+                    val review = requireNotNull(vm.state.value.signing)
+                    assertEquals(expected, review.bridgeTransfer?.let { it.symbol + " to " + it.destination })
+                    withContext(main) { vm.approveSigning("000000", review.requestToken) }; phase(IrohaConnectUiPhase.SIGNING)
+                    withContext(main) { vm.approveSigning("123456", review.requestToken) }; phase(IrohaConnectUiPhase.CONNECTED)
+                    val frame = IrohaConnectWire.decodeFrame(relays.last().frames.last()) as IrohaConnectFrame.Ciphertext
+                    val result = IrohaConnectEnvelopeWire.decrypt(keys.walletToApp, launch.sid, IrohaConnectDirection.WALLET_TO_APP,
+                        frame.sequence, frame.aead).payload as IrohaConnectEnvelopePayload.SignResultOk
+                    assertTrue(IrohaConnectCrypto.verifyEd25519(derived.publicKey, IrohaConnectCrypto.transactionDigest(payload), result.signature.signature))
+                }
+                keys.destroy()
+            }
+        } finally { unmockkObject(IrohaConnectLedgers) }
+    }
     @Test fun `readable signing requires an explicit authenticated approval`() = runBlocking {
         val keys = connect()
         try {

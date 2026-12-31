@@ -77,6 +77,14 @@
     <string name="wallet_connect_action_connect">Kết nối</string>
     <string name="wallet_connect_action_decline">Từ chối</string>
     <string name="wallet_connect_trade_title">Phê duyệt giao dịch này trên Uranai?</string>
+    <string name="wallet_connect_request_bridge">Yêu cầu phê duyệt chuyển tiền qua cầu</string>
+    <string name="wallet_connect_bridge_title">Phê duyệt giao dịch chuyển qua cầu này?</string>
+    <string name="wallet_connect_bridge_destination">Đến mạng</string>
+    <string name="wallet_connect_bridge_recipient">Người nhận</string>
+    <string name="wallet_connect_bridge_fee">Phí tối đa</string>
+    <string name="wallet_connect_bridge_limit">Giới hạn chuyển</string>
+    <string name="wallet_connect_bridge_limit_value">Số này lớn hơn 1.000 %1$s. Ban đầu cầu giới hạn mỗi lần chuyển ở mức đó và từ chối số lớn hơn cho đến khi Nghị viện SORA nâng lên.</string>
+    <string name="wallet_connect_bridge_revision">Phiên bản tuyến cầu</string>
     <string name="wallet_connect_auth_title">Xác thực yêu cầu Torii này?</string>
     <string name="wallet_connect_signing_key">Khóa công khai để đăng ký ngoài chuỗi trên Taira</string>
     <string name="wallet_connect_registration_failed">Yêu cầu bị từ chối. Hãy kiểm tra xem khóa ký Taira của bạn đã được đăng ký và có thể truy cập được hay chưa.</string>

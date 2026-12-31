@@ -80,6 +80,14 @@
     <string name="wallet_connect_action_connect">Повежи</string>
     <string name="wallet_connect_action_decline">Одбиј</string>
     <string name="wallet_connect_trade_title">Одобрити ову трговину на платформи Uranai?</string>
+    <string name="wallet_connect_request_bridge">Затражи одобрење за преносе преко моста</string>
+    <string name="wallet_connect_bridge_title">Одобрити овај пренос преко моста?</string>
+    <string name="wallet_connect_bridge_destination">На мрежу</string>
+    <string name="wallet_connect_bridge_recipient">Прималац</string>
+    <string name="wallet_connect_bridge_fee">Највиша накнада</string>
+    <string name="wallet_connect_bridge_limit">Ограничење преноса</string>
+    <string name="wallet_connect_bridge_limit_value">Ово је више од 1.000 %1$s. Мост почиње са тим ограничењем по преносу и одбија веће износе док га SORA парламент не повећа.</string>
+    <string name="wallet_connect_bridge_revision">Ревизија руте моста</string>
     <string name="wallet_connect_auth_title">Потврдити идентитет за овај захтев система Torii?</string>
     <string name="wallet_connect_signing_key">Јавни кључ за регистрацију ван ланца на мрежи Taira</string>
     <string name="wallet_connect_registration_failed">Захтев је одбијен. Проверите да ли је ваш кључ за потписивање на мрежи Taira регистрован и доступан.</string>

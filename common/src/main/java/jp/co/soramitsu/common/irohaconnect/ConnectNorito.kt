@@ -1,5 +1,7 @@
 package jp.co.soramitsu.common.irohaconnect
 
+import java.math.BigDecimal
+import java.math.BigInteger
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import jp.co.soramitsu.common.util.Crc64Xz
@@ -39,6 +41,40 @@ internal object ConnectNorito {
         }
 
         fun long(): Long = ByteBuffer.wrap(take(8)).order(ByteOrder.LITTLE_ENDIAN).long.also { require(it >= 0) }
+
+        fun unsignedInt(): Long = ByteBuffer.wrap(take(4)).order(ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xffff_ffffL
+
+        fun optionalLong(): Long? = optional { long() }
+
+        fun optionalInt(): Long? = optional { unsignedInt() }
+
+        private fun optional(value: Reader.() -> Long): Long? = when (byte()) {
+            0 -> null
+            1 -> nested(value)
+            else -> throw IllegalArgumentException("Invalid Norito option")
+        }
+
+        fun someLong(): Long = requireNotNull(optionalLong())
+
+        /** Minimal signed 512-bit little-endian integer, zero encoded with an empty mantissa. */
+        fun integer(): BigInteger {
+            val length = unsignedInt()
+            require(length in 0..64)
+            if (length == 0L) return BigInteger.ZERO
+            val bytes = take(length.toInt()).reversedArray()
+            val value = BigInteger(bytes)
+            require(value.signum() > 0 && value.toByteArray().contentEquals(bytes))
+            return value
+        }
+
+        /** A positive decimal without trailing zeros. */
+        fun quantity(maxScale: Int): BigDecimal {
+            val value = nested { integer() }
+            val scale = nested { unsignedInt() }
+            require(value.signum() > 0 && scale in 0..maxScale)
+            require(scale == 0L || value.mod(BigInteger.TEN) != BigInteger.ZERO)
+            return BigDecimal(value, scale.toInt())
+        }
 
         fun vector(): ByteArray {
             val length = long()

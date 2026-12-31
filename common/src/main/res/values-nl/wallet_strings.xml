@@ -81,6 +81,14 @@
     <string name="wallet_connect_action_connect">Verbinden</string>
     <string name="wallet_connect_action_decline">Weigeren</string>
     <string name="wallet_connect_trade_title">Deze transactie op Uranai goedkeuren?</string>
+    <string name="wallet_connect_request_bridge">Goedkeuring vragen voor bridge-overboekingen</string>
+    <string name="wallet_connect_bridge_title">Deze bridge-overboeking goedkeuren?</string>
+    <string name="wallet_connect_bridge_destination">Naar netwerk</string>
+    <string name="wallet_connect_bridge_recipient">Ontvanger</string>
+    <string name="wallet_connect_bridge_fee">Maximale kosten</string>
+    <string name="wallet_connect_bridge_limit">Overboekingslimiet</string>
+    <string name="wallet_connect_bridge_limit_value">Dit is meer dan 1.000 %1$s. De bridge begint met deze limiet per overboeking en weigert hogere bedragen totdat het SORA-parlement de limiet verhoogt.</string>
+    <string name="wallet_connect_bridge_revision">Revisie van de bridge-route</string>
     <string name="wallet_connect_auth_title">Dit Torii-verzoek authenticeren?</string>
     <string name="wallet_connect_signing_key">Openbare sleutel voor registratie buiten de blockchain op Taira</string>
     <string name="wallet_connect_registration_failed">Verzoek geweigerd. Controleer of je Taira-ondertekeningssleutel geregistreerd en bereikbaar is.</string>

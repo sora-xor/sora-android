@@ -80,6 +80,14 @@
     <string name="wallet_connect_action_connect">اتصال</string>
     <string name="wallet_connect_action_decline">رد کردن</string>
     <string name="wallet_connect_trade_title">این معامله در Uranai تأیید شود؟</string>
+    <string name="wallet_connect_request_bridge">درخواست تأیید انتقال از طریق پل</string>
+    <string name="wallet_connect_bridge_title">این انتقال از طریق پل تأیید شود؟</string>
+    <string name="wallet_connect_bridge_destination">به شبکه</string>
+    <string name="wallet_connect_bridge_recipient">گیرنده</string>
+    <string name="wallet_connect_bridge_fee">حداکثر کارمزد</string>
+    <string name="wallet_connect_bridge_limit">سقف انتقال</string>
+    <string name="wallet_connect_bridge_limit_value">این بیش از 1,000 %1$s است. پل با همین سقف برای هر انتقال آغاز می‌کند و تا زمانی که پارلمان SORA آن را بالا ببرد، مقدار بیشتر را رد می‌کند.</string>
+    <string name="wallet_connect_bridge_revision">نسخهٔ مسیر پل</string>
     <string name="wallet_connect_auth_title">این درخواست Torii احراز هویت شود؟</string>
     <string name="wallet_connect_signing_key">کلید عمومی برای ثبت خارج از زنجیره در Taira</string>
     <string name="wallet_connect_registration_failed">درخواست رد شد. بررسی کنید که کلید امضای شما در Taira ثبت شده و در دسترس باشد.</string>

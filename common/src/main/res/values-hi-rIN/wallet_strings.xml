@@ -79,6 +79,14 @@
     <string name="wallet_connect_action_connect">कनेक्ट करें</string>
     <string name="wallet_connect_action_decline">अस्वीकार करें</string>
     <string name="wallet_connect_trade_title">Uranai पर इस सौदे को मंज़ूरी दें?</string>
+    <string name="wallet_connect_request_bridge">ब्रिज ट्रांसफ़र की मंज़ूरी माँगें</string>
+    <string name="wallet_connect_bridge_title">इस ब्रिज ट्रांसफ़र को मंज़ूरी दें?</string>
+    <string name="wallet_connect_bridge_destination">इस नेटवर्क पर</string>
+    <string name="wallet_connect_bridge_recipient">प्राप्तकर्ता</string>
+    <string name="wallet_connect_bridge_fee">अधिकतम शुल्क</string>
+    <string name="wallet_connect_bridge_limit">ट्रांसफ़र सीमा</string>
+    <string name="wallet_connect_bridge_limit_value">यह 1,000 %1$s से अधिक है। ब्रिज एक ट्रांसफ़र के लिए इसी सीमा से शुरू होता है और SORA संसद के इसे बढ़ाने तक इससे अधिक राशि को अस्वीकार करता है।</string>
+    <string name="wallet_connect_bridge_revision">ब्रिज रूट का संशोधन</string>
     <string name="wallet_connect_auth_title">क्या इस Torii अनुरोध को प्रमाणित करें?</string>
     <string name="wallet_connect_signing_key">Taira पर ऑफ़-चेन पंजीकरण के लिए सार्वजनिक कुंजी</string>
     <string name="wallet_connect_registration_failed">अनुरोध अस्वीकार कर दिया गया। जाँचें कि आपकी Taira हस्ताक्षर कुंजी पंजीकृत है और उस तक पहुँचा जा सकता है।</string>
