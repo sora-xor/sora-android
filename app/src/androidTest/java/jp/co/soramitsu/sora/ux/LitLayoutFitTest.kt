@@ -1,5 +1,6 @@
 package jp.co.soramitsu.sora.ux
 
+import android.graphics.Bitmap
 import jp.co.soramitsu.ui_core.theme.customTypography
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.test.performTouchInput
@@ -23,11 +24,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -40,6 +39,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import jp.co.soramitsu.common.presentation.compose.neon.NeonButton
 import jp.co.soramitsu.common.presentation.compose.neon.NeonVariant
 import jp.co.soramitsu.common.presentation.compose.theme.SoraAppTheme
+import jp.co.soramitsu.sora.testutil.captureDrawnBitmap
 import jp.co.soramitsu.ui_core.component.button.FilledButton
 import jp.co.soramitsu.ui_core.component.button.properties.Order
 import jp.co.soramitsu.ui_core.component.button.properties.Size
@@ -67,6 +67,14 @@ class LitLayoutFitTest {
 
     @After fun lightAtRest() {
         compose.runOnUiThread { LitLightRig.set(0f, 0f) }
+    }
+
+    /** Where the red action's top left corner is drawn in this picture. */
+    private fun Bitmap.redCorner(): Pair<Int, Int> {
+        fun red(x: Int, y: Int) = getPixel(x, y).let { it shr 16 and 0xFF > 180 && it shr 8 and 0xFF < 90 && it and 0xFF < 90 }
+        val left = (0 until width).firstOrNull { x -> (0 until height).any { y -> red(x, y) } }
+        val top = (0 until height).firstOrNull { y -> (0 until width).any { x -> red(x, y) } }
+        return checkNotNull(left) { "the action is not drawn" } to checkNotNull(top)
     }
 
     private fun bounds(tag: String) = compose.onNodeWithTag(tag).getUnclippedBoundsInRoot()
@@ -253,7 +261,10 @@ class LitLayoutFitTest {
         compose.waitForIdle()
         val sheet = bounds("sheet")
         val action = bounds("action")
-        val atRest = compose.onNodeWithTag("sheet").captureToImage().asAndroidBitmap()
+        // The capture switches drawing on: a test device image leaves it off, and two blank pictures are the same.
+        val atRest = compose.onNodeWithTag("sheet").captureDrawnBitmap()
+        val restingCorner = atRest.redCorner()
+        assertTrue("the picture changes under a still light", atRest.sameAs(compose.onNodeWithTag("sheet").captureDrawnBitmap()))
 
         compose.runOnUiThread { LitLightRig.set(1f, 1f) }
         compose.waitForIdle()
@@ -261,9 +272,12 @@ class LitLayoutFitTest {
         // Laid out where it was: nothing under a sheet is measured or placed again when the phone tilts.
         assertEquals(sheet, bounds("sheet"))
         assertEquals(action, bounds("action"))
-        // Drawn under the moved light, a few dp from where it rests.
-        val tilted = compose.onNodeWithTag("sheet").captureToImage().asAndroidBitmap()
+        // Drawn under the moved light, a few dp from where it rests, with what stands on it.
+        val tilted = compose.onNodeWithTag("sheet").captureDrawnBitmap()
         assertFalse("the sheet looks the same under a moved light", atRest.sameAs(tilted))
+        val movedCorner = tilted.redCorner()
+        assertTrue("the light did not move the sheet: $restingCorner, $movedCorner",
+            movedCorner.first != restingCorner.first && movedCorner.second != restingCorner.second)
         // Touched where it is laid out, to its very edge: a touch one pixel inside the corner the picture has moved
         // away from still lands.
         compose.onNodeWithTag("action").performTouchInput { click(Offset(1f, 1f)) }
