@@ -52,7 +52,11 @@ data class SelectSearchAssetState(
     val failed: Boolean = false,
     val appliedFilter: SearchTokenFilter = emptySearchTokenFilter,
     val ambiguousSymbols: Set<String> = emptySet(),
-)
+) {
+    /** Compose can draw before the effect delivers the new search or allowed IDs. */
+    fun forFilter(requested: SearchTokenFilter): SelectSearchAssetState =
+        if (appliedFilter == requested) this else SelectSearchAssetState(emptyList(), loading = true)
+}
 
 data class SearchTokenFilter(
     val filter: String,
@@ -75,7 +79,7 @@ fun SelectSearchTokenScreen(
     }
     SelectSearchTokenCard(
         scrollState = scrollState,
-        state = state,
+        state = state.forFilter(searchTokenFilter),
         searching = searchTokenFilter.filter.isNotBlank(),
         onAssetSelect = onAssetSelect,
     )

@@ -35,9 +35,8 @@ package jp.co.soramitsu.feature_assets_impl.presentation.screens.fullassetlist
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import jp.co.soramitsu.common.account.SoraAccount
 import jp.co.soramitsu.common.domain.Asset
-import jp.co.soramitsu.common.domain.fiatSum
-import jp.co.soramitsu.common.domain.fiatSymbol
 import jp.co.soramitsu.common.domain.isMatchFilter
 import jp.co.soramitsu.common.presentation.viewmodel.BaseViewModel
 import jp.co.soramitsu.common.util.NumbersFormatter
@@ -50,11 +49,22 @@ import jp.co.soramitsu.ui_core.R
 import jp.co.soramitsu.ui_core.component.toolbar.BasicToolbarState
 import jp.co.soramitsu.ui_core.component.toolbar.SoramitsuToolbarState
 import jp.co.soramitsu.ui_core.component.toolbar.SoramitsuToolbarType
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 @HiltViewModel
@@ -65,13 +75,9 @@ class FullAssetListViewModel @Inject constructor(
 ) : BaseViewModel() {
 
     private val thresholdBalance: Double = 1.0
-    private val invisibleAssets = mutableListOf<Asset>()
-    private val allAssets = mutableListOf<Asset>()
-    private val visAssets = mutableListOf<Asset>()
-    private val notListedAssets = mutableListOf<Asset>()
     private val filter = MutableStateFlow("")
-
-    private val _state = MutableStateFlow(FullAssetListState(false, "", emptyList(), emptyList()))
+    private val emptyState = FullAssetListState(false, "", emptyList(), emptyList())
+    private val _state = MutableStateFlow(emptyState)
     val state = _state.asStateFlow()
 
     init {
@@ -87,75 +93,71 @@ class FullAssetListViewModel @Inject constructor(
             type = SoramitsuToolbarType.Small(),
         )
         viewModelScope.launch {
-            allAssets.addAll(assetsInteractor.getWhitelistAssets())
-            launch {
-                assetsInteractor.subscribeAssetsVisibleOfCurAccount()
-                    .catch { onError(it) }
-                    .collectLatest { assets ->
-                        visAssets.clear()
-                        visAssets.addAll(assets)
-                        calcState(filter.value)
-                    }
-            }
-            launch {
-                assetsInteractor.subscribeAssetsNotListedOfCurAccount()
-                    .catch { onError(it) }
-                    .collectLatest { assets ->
-                        notListedAssets.clear()
-                        notListedAssets.addAll(assets)
-                        calcState(filter.value)
-                    }
-            }
-            launch {
-                filter.debounce(400)
-                    .collectLatest {
-                        calcState(it)
+            guarded {
+                assetsInteractor.flowCurSoraAccount()
+                    .distinctUntilChangedBy { it.substrateAddress }
+                    .collectLatest { account ->
+                        _state.value = emptyState
+                        guarded { observeAccount(account) }
                     }
             }
         }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
+    private suspend fun observeAccount(account: SoraAccount) = coroutineScope {
+        // Creates missing rows for this wallet. Only the live queries below supply displayed balances.
+        guarded { assetsInteractor.getWhitelistAssets(account) }
+        val queries = filter.debounce { if (it.isEmpty()) 0L else 400L }
+            .stateIn(this, SharingStarted.Eagerly, filter.value)
+        val listed = queries.map { it.isNotEmpty() }.distinctUntilChanged().flatMapLatest { search ->
+            // Switch Room queries only when entering or leaving search, never per keystroke.
+            assetsInteractor.subscribeAssetsOfAccount(account, includeHidden = search)
+                .catch {
+                    onError(it)
+                    emit(emptyList())
+                }
+                .map { search to it }
+        }
+        val notListed = assetsInteractor.subscribeAssetsNotListedOfAccount(account)
+            .onStart { emit(emptyList()) }
+            .catch { onError(it) }
+            .distinctUntilChanged()
+        combine(listed, notListed, queries) { (search, assets), held, query ->
+            // Never retain hidden rows while waiting for the visible-only query (or vice versa).
+            val current = if (search == query.isNotEmpty()) assets else emptyList()
+            buildState(current, held, query)
+        }.collect { _state.value = it }
     }
 
     override fun onToolbarSearch(value: String) {
-        _toolbarState.value = toolbarState.value?.copy(
-            basic = toolbarState.value!!.basic.copy(
-                searchValue = value
-            )
-        )
-
-        filter.value = value
+        _toolbarState.value = toolbarState.value?.let {
+            it.copy(basic = it.basic.copy(searchValue = value))
+        }
+        filter.value = value.trim().lowercase()
     }
 
-    private fun calcState(filter: String) {
-        val idMap = visAssets.map { t -> t.token.id }
-        val excluded = allAssets.filter { it.token.id !in idMap }
-        invisibleAssets.clear()
-        invisibleAssets.addAll(excluded)
-        if (filter.isBlank()) {
-            val group = visAssets.groupBy {
-                (it.fiat ?: 0.0) >= thresholdBalance
-            }
-            _state.value = _state.value.copy(
-                searchMode = false,
-                topList = mapAssetsToCardState(
-                    group[true] ?: emptyList(),
-                    numbersFormatter
-                ) + notListedCards(filter),
-                bottomList = mapAssetsToCardState(
-                    group[false] ?: emptyList(),
-                    numbersFormatter
-                ),
-                fiatSum = headerSum(visAssets, visAssets.fiatSymbol(), shownNotListed(filter)),
-            )
-        } else {
-            val topFilter = visAssets.filter { it.token.isMatchFilter(filter) }
-            val bottomFilter = invisibleAssets.filter { it.token.isMatchFilter(filter) }
-            _state.value = _state.value.copy(
-                searchMode = true,
-                topList = mapAssetsToCardState(topFilter, numbersFormatter) + notListedCards(filter),
-                bottomList = mapAssetsToCardState(bottomFilter, numbersFormatter),
-                fiatSum = headerSum(topFilter + bottomFilter, topFilter.fiatSymbol(), shownNotListed(filter)),
-            )
+    private fun buildState(assets: List<Asset>, notListed: List<Asset>, query: String): FullAssetListState {
+        val search = query.isNotEmpty()
+        // Room can briefly emit a token in both queries during a listing change. Keep only its marked row.
+        val unlistedIds = notListed.mapTo(hashSetOf()) { it.token.id }
+        val listed = if (!search && notListed.isEmpty()) assets else assets.filter {
+            it.token.id !in unlistedIds && (!search || it.token.isMatchFilter(query))
         }
+        val held = if (search) notListed.filter { it.token.isMatchFilter(query) } else notListed
+        val (top, bottom) = if (search) {
+            // Same visibility rule as AssetDao's visible-only query.
+            listed.partition { it.visibility || !it.token.isHidable }
+        } else {
+            listed.partition { (it.fiat ?: 0.0) >= thresholdBalance }
+        }
+        val marked = mapAssetsToCardState(held, numbersFormatter).map { it.copy(notListed = true) }
+        return FullAssetListState(
+            searchMode = search,
+            topList = mapAssetsToCardState(top, numbersFormatter) + marked,
+            bottomList = mapAssetsToCardState(bottom, numbersFormatter),
+            fiatSum = headerSum(listed, held),
+        )
     }
 
     /**
@@ -163,30 +165,24 @@ class FullAssetListViewModel @Inject constructor(
      * listed holdings has a price (never "$0" over rows that show no value). Nothing either when the priced rows are
      * all empty while a token that is held has no price: that list is not worth "$0", its worth is not known.
      */
-    private fun headerSum(assets: List<Asset>, symbol: String, alsoShown: List<Asset> = emptyList()): String {
-        val sum = assets.fiatSum()
-        // Every holding on the screen counts here, the held tokens Polkaswap does not list among them.
-        // Held: anything on the account, a reserved or frozen balance as well as a transferable one.
-        val heldWithoutPrice = (assets + alsoShown).any {
-            it.fiat == null && (it.balance.transferable.signum() > 0 || it.balance.total.signum() > 0)
+    private fun headerSum(assets: List<Asset>, alsoShown: List<Asset>): String {
+        var sum = 0.0
+        var symbol: String? = null
+        for (asset in assets) {
+            val value = asset.fiat ?: continue
+            val currency = asset.token.fiatSymbol.orEmpty()
+            if (symbol != null && symbol != currency) return ""
+            symbol = currency
+            sum += value
         }
-        return when {
-            assets.none { it.fiat != null } -> ""
-            sum <= 0.0 && heldWithoutPrice -> ""
-            else -> AmountFormat.fiatAtLeastCent(sum, symbol, numbersFormatter)
-        }
+        if (symbol == null || !sum.isFinite()) return ""
+        // A reserved or frozen balance counts as held even with no transferable amount.
+        if (sum <= 0.0 && (assets.any { it.heldWithoutPrice() } || alsoShown.any { it.heldWithoutPrice() })) return ""
+        return AmountFormat.fiatAtLeastCent(sum, symbol, numbersFormatter)
     }
 
-    /**
-     * Held tokens that Polkaswap's blacklist hides: listed on top whatever their fiat value, since
-     * the account holds them, and marked as not listed.
-     */
-    private fun shownNotListed(filter: String) = notListedAssets.filter { filter.isBlank() || it.token.isMatchFilter(filter) }
-
-    private fun notListedCards(filter: String) = mapAssetsToCardState(
-        shownNotListed(filter),
-        numbersFormatter,
-    ).map { it.copy(notListed = true) }
+    private fun Asset.heldWithoutPrice() =
+        fiat == null && (balance.transferable.signum() > 0 || balance.total.signum() > 0)
 
     override fun onAction() {
         assetsRouter.showFullAssetsSettings()

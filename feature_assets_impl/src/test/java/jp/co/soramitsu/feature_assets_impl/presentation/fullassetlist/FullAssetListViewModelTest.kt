@@ -23,6 +23,7 @@ import androidx.arch.core.executor.testing.InstantTaskExecutorRule
 import java.io.IOException
 import java.math.BigDecimal
 import jp.co.soramitsu.androidfoundation.testing.MainCoroutineRule
+import jp.co.soramitsu.common.account.SoraAccount
 import jp.co.soramitsu.common.domain.Asset
 import jp.co.soramitsu.common.util.NumbersFormatter
 import jp.co.soramitsu.feature_assets_api.domain.AssetsInteractor
@@ -32,9 +33,12 @@ import jp.co.soramitsu.test_data.TestAssets
 import jp.co.soramitsu.test_data.TestTokens
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -45,6 +49,7 @@ import org.junit.rules.TestRule
 import org.junit.runner.RunWith
 import org.mockito.BDDMockito.given
 import org.mockito.Mock
+import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.junit.MockitoJUnitRunner
 
@@ -70,20 +75,25 @@ class FullAssetListViewModelTest {
     private lateinit var router: AssetsRouter
 
     private val nf = NumbersFormatter()
+    private val owner = SoraAccount("wallet-a", "A")
 
     private val pricedXor = TestAssets.xorAsset(BigDecimal.TEN)
         .copy(token = TestTokens.xorToken.copy(fiatPrice = 2.0, fiatSymbol = "$"))
     private val valAsset = TestAssets.valAsset(BigDecimal.ONE)
-    private val pswapAsset = TestAssets.pswapAsset(BigDecimal.ONE)
+    private val pswapAsset = TestAssets.pswapAsset(BigDecimal.ONE).copy(visibility = false)
 
     private suspend fun viewModel(
         visible: Flow<List<Asset>> = flowOf(listOf(pricedXor, valAsset)),
         all: List<Asset> = listOf(pricedXor, valAsset, pswapAsset),
         notListed: Flow<List<Asset>> = flowOf(emptyList()),
+        searchable: Flow<List<Asset>> = flowOf(all),
+        accounts: Flow<SoraAccount> = flowOf(owner),
     ): FullAssetListViewModel {
-        given(assetsInteractor.getWhitelistAssets()).willReturn(all)
-        given(assetsInteractor.subscribeAssetsVisibleOfCurAccount()).willReturn(visible)
-        given(assetsInteractor.subscribeAssetsNotListedOfCurAccount()).willReturn(notListed)
+        given(assetsInteractor.flowCurSoraAccount()).willReturn(accounts)
+        given(assetsInteractor.getWhitelistAssets(owner)).willReturn(all)
+        given(assetsInteractor.subscribeAssetsOfAccount(owner, false)).willReturn(visible)
+        given(assetsInteractor.subscribeAssetsOfAccount(owner, true)).willReturn(searchable)
+        given(assetsInteractor.subscribeAssetsNotListedOfAccount(owner)).willReturn(notListed)
         return FullAssetListViewModel(assetsInteractor, router, nf)
     }
 
@@ -100,6 +110,125 @@ class FullAssetListViewModelTest {
         val toolbar = viewModel.toolbarState.value!!.basic
         assertTrue(toolbar.searchEnabled)
         assertEquals("", toolbar.searchValue)
+        verify(assetsInteractor, never()).subscribeAssetsOfAccount(owner, true)
+    }
+
+    @Test
+    fun `search follows hidden balances and currency without restarting the query per keystroke`() = runTest {
+        val priced = pswapAsset.copy(token = pswapAsset.token.copy(fiatPrice = 3.0, fiatSymbol = "€"))
+        val rows = MutableStateFlow(listOf(pricedXor, priced))
+        val viewModel = viewModel(searchable = rows)
+        advanceUntilIdle()
+        viewModel.onToolbarSearch("  PSW  ")
+        advanceUntilIdle()
+        val state = viewModel.state.value
+        assertTrue(state.fiatSum, state.fiatSum.startsWith("€3"))
+        assertEquals(state.fiatSum, state.bottomList.single().assetFiatAmount)
+        assertEquals("  PSW  ", viewModel.toolbarState.value!!.basic.searchValue)
+
+        viewModel.onToolbarSearch("pswap")
+        advanceUntilIdle()
+        rows.value = listOf(priced.copy(balance = pricedXor.balance))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.fiatSum.startsWith("€30"))
+        rows.value = listOf(priced.copy(token = priced.token.copy(isHidable = false)))
+        advanceUntilIdle()
+        assertEquals(priced.token.id, viewModel.state.value.topList.single().tokenId)
+        assertTrue(viewModel.state.value.bottomList.isEmpty())
+        verify(assetsInteractor).subscribeAssetsOfAccount(owner, true)
+        verify(assetsInteractor).flowCurSoraAccount()
+    }
+
+    @Test
+    fun `clearing search removes hidden hits immediately while visible rows are loading`() = runTest {
+        val visible = MutableSharedFlow<List<Asset>>()
+        val viewModel = viewModel(visible = visible)
+        advanceUntilIdle()
+        viewModel.onToolbarSearch("pswap")
+        advanceUntilIdle()
+        assertEquals(pswapAsset.token.id, viewModel.state.value.bottomList.single().tokenId)
+        assertEquals(0, visible.subscriptionCount.value)
+
+        viewModel.onToolbarSearch("")
+        runCurrent()
+        assertFalse(viewModel.state.value.searchMode)
+        assertTrue(viewModel.state.value.bottomList.isEmpty())
+        assertEquals("", viewModel.state.value.fiatSum)
+        visible.emit(listOf(pricedXor))
+        advanceUntilIdle()
+        assertEquals(pricedXor.token.id, viewModel.state.value.topList.single().tokenId)
+    }
+
+    @Test
+    fun `changing wallets clears all rows before the new search loads and cancels old observers`() = runTest {
+        val accounts = MutableStateFlow(owner)
+        val oldRows = MutableStateFlow(listOf(pricedXor, pswapAsset))
+        val oldHeld = MutableStateFlow(listOf(heldNotListed))
+        val other = SoraAccount("wallet-b", "B")
+        val newRows = MutableSharedFlow<List<Asset>>()
+        given(assetsInteractor.getWhitelistAssets(other)).willReturn(listOf(valAsset))
+        given(assetsInteractor.subscribeAssetsOfAccount(other, true)).willReturn(newRows)
+        given(assetsInteractor.subscribeAssetsNotListedOfAccount(other)).willReturn(flowOf(emptyList()))
+        val viewModel = viewModel(searchable = oldRows, notListed = oldHeld, accounts = accounts)
+        advanceUntilIdle()
+        viewModel.onToolbarSearch("0x")
+        advanceUntilIdle()
+        assertEquals(2, viewModel.state.value.topList.size)
+        assertEquals(1, viewModel.state.value.bottomList.size)
+
+        accounts.value = other
+        advanceUntilIdle()
+        assertEquals(0, oldRows.subscriptionCount.value)
+        assertEquals(0, oldHeld.subscriptionCount.value)
+        assertTrue(viewModel.state.value.topList.isEmpty())
+        assertTrue(viewModel.state.value.bottomList.isEmpty())
+        assertEquals("", viewModel.state.value.fiatSum)
+        newRows.emit(listOf(valAsset))
+        advanceUntilIdle()
+        assertEquals(valAsset.token.id, viewModel.state.value.topList.single().tokenId)
+        assertTrue(viewModel.state.value.bottomList.isEmpty())
+        assertEquals("", viewModel.state.value.fiatSum)
+    }
+
+    @Test
+    fun `a holding transitioning off the list appears once and never inflates the total`() = runTest {
+        val viewModel = viewModel(notListed = flowOf(listOf(pricedXor)))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.topList.single().notListed)
+        assertEquals("", viewModel.state.value.fiatSum)
+        viewModel.onToolbarSearch("xor")
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.topList.single().notListed)
+        assertTrue(viewModel.state.value.bottomList.isEmpty())
+        assertEquals("", viewModel.state.value.fiatSum)
+    }
+
+    @Test
+    fun `the total follows the displayed symbol and suppresses overflow`() = runTest {
+        val noSymbol = pricedXor.copy(token = pricedXor.token.copy(fiatSymbol = null))
+        val visible = MutableStateFlow(listOf(noSymbol))
+        val viewModel = viewModel(visible = visible)
+        advanceUntilIdle()
+        assertEquals(viewModel.state.value.topList.single().assetFiatAmount, viewModel.state.value.fiatSum)
+
+        val large = valAsset.copy(token = valAsset.token.copy(fiatPrice = Double.MAX_VALUE, fiatSymbol = "$"))
+        val other = pswapAsset.copy(visibility = true, token = pswapAsset.token.copy(fiatPrice = Double.MAX_VALUE, fiatSymbol = "$"))
+        visible.value = listOf(large, other)
+        advanceUntilIdle()
+        assertEquals(2, viewModel.state.value.topList.size)
+        assertEquals("", viewModel.state.value.fiatSum)
+    }
+
+    @Test
+    fun `a search never adds amounts in different currencies`() = runTest {
+        val euros = pswapAsset.copy(token = pswapAsset.token.copy(fiatPrice = 3.0, fiatSymbol = "€"))
+        val viewModel = viewModel(all = listOf(pricedXor, euros))
+        advanceUntilIdle()
+        viewModel.onToolbarSearch("0x")
+        advanceUntilIdle()
+        assertEquals("", viewModel.state.value.fiatSum)
+        assertTrue(viewModel.state.value.topList.single().assetFiatAmount.startsWith("$"))
+        assertTrue(viewModel.state.value.bottomList.single().assetFiatAmount.startsWith("€"))
     }
 
     @Test

@@ -52,15 +52,22 @@ class TokenSelectionInteractionTest {
         compose.runOnIdle { assertEquals(listOf("token-dai"), selected) }
     }
     @Test fun emptySearchHasNoStaleSelectableAsset() {
-        query.value = SearchTokenFilter("missing", emptyList())
-        show(); compose.runOnIdle { screenState.value = SelectSearchAssetState(emptyList()) }
+        val filter = SearchTokenFilter("missing", emptyList())
+        query.value = filter
+        show()
+        // The rows on hand answer the search before this one.
+        compose.onNodeWithText("Asset xor").assertDoesNotExist()
+        emptyMessage().assertDoesNotExist()
+        compose.runOnIdle { screenState.value = SelectSearchAssetState(emptyList(), appliedFilter = filter) }
         emptyMessage().assertIsDisplayed(); compose.onNodeWithText("Asset xor").assertDoesNotExist()
         compose.onAllNodes(hasClickAction()).assertCountEquals(0)
     }
     @Test fun newMatchesReplaceTheEmptySearchExplanation() {
-        query.value = SearchTokenFilter("val", emptyList())
-        screenState.value = SelectSearchAssetState(emptyList()); show()
-        compose.runOnIdle { screenState.value = SelectSearchAssetState(listOf(row("val"))) }
+        val filter = SearchTokenFilter("val", emptyList())
+        query.value = filter
+        screenState.value = SelectSearchAssetState(emptyList(), appliedFilter = filter); show()
+        emptyMessage().assertIsDisplayed()
+        compose.runOnIdle { screenState.value = SelectSearchAssetState(listOf(row("val")), appliedFilter = filter) }
         emptyMessage().assertDoesNotExist(); compose.onNodeWithText("Asset val").assertIsDisplayed()
     }
     @Test fun lastMatchingAssetCanBeScrolledIntoViewAndSelected() {

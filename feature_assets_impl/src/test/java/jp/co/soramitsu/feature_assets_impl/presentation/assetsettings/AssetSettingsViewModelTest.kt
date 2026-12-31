@@ -26,6 +26,7 @@ import java.math.BigDecimal
 import java.util.Collections
 import jp.co.soramitsu.androidfoundation.testing.MainCoroutineRule
 import jp.co.soramitsu.androidfoundation.testing.getOrAwaitValue
+import jp.co.soramitsu.common.account.SoraAccount
 import jp.co.soramitsu.common.domain.Asset
 import jp.co.soramitsu.common.domain.AssetHolder
 import jp.co.soramitsu.common.domain.DEFAULT_ICON_URI
@@ -74,6 +75,7 @@ class AssetSettingsViewModelTest {
     @Mock
     private lateinit var router: AssetsRouter
 
+    private val account = SoraAccount("wallet-a", "A")
     private val mockedUri = DEFAULT_ICON_URI
 
     private val nf = NumbersFormatter()
@@ -100,8 +102,10 @@ class AssetSettingsViewModelTest {
         )
     ): List<Asset> {
         val assets = startList(vis)
-        given(assetsInteractor.getWhitelistAssets()).willReturn(assets)
+        given(assetsInteractor.getCurSoraAccount()).willReturn(account)
+        given(assetsInteractor.getWhitelistAssets(account)).willReturn(assets)
         viewModel = FullAssetSettingsViewModel(assetsInteractor, router, nf)
+        viewModel.onScreenResumed()
         return assets
     }
 
@@ -121,14 +125,14 @@ class AssetSettingsViewModelTest {
         advanceUntilIdle()
         viewModel.onFavoriteClick(mappedModels[6])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOn(listOf("token2_id"))
+        verify(assetsInteractor).tokenFavoriteOn(listOf("token2_id"), account)
         viewModel.onAction()
         advanceUntilIdle()
         val map = list.map { it.token.id }.let {
             Collections.swap(it, 5, 6)
             it
         }.mapIndexed { index, s -> s to index }.toMap()
-        verify(assetsInteractor).updateAssetPositions(map)
+        verify(assetsInteractor).updateAssetPositions(map, account)
     }
 
     @Test
@@ -140,10 +144,10 @@ class AssetSettingsViewModelTest {
         advanceUntilIdle()
         viewModel.onFavoriteClick(mappedModels[7])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOn(listOf("token3_id"))
+        verify(assetsInteractor).tokenFavoriteOn(listOf("token3_id"), account)
         viewModel.onFavoriteClick(mappedModels[2])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOn(listOf("0x0200050000000000000000000000000000000000000000000000000000000000"))
+        verify(assetsInteractor).tokenFavoriteOn(listOf("0x0200050000000000000000000000000000000000000000000000000000000000"), account)
         viewModel.onAction()
         advanceUntilIdle()
         val map = list.map { it.token.id }.let {
@@ -151,7 +155,7 @@ class AssetSettingsViewModelTest {
             Collections.swap(it, 5, 6)
             it
         }.mapIndexed { index, s -> s to index }.toMap()
-        verify(assetsInteractor).updateAssetPositions(map)
+        verify(assetsInteractor).updateAssetPositions(map, account)
     }
 
     @Test
@@ -162,13 +166,13 @@ class AssetSettingsViewModelTest {
         advanceUntilIdle()
         viewModel.onFavoriteClick(mappedModels[7])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOn(listOf("token3_id"))
+        verify(assetsInteractor).tokenFavoriteOn(listOf("token3_id"), account)
         viewModel.onFavoriteClick(mappedModels[6])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOn(listOf("token2_id"))
+        verify(assetsInteractor).tokenFavoriteOn(listOf("token2_id"), account)
         viewModel.onFavoriteClick(mappedModels[5])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOff(listOf("token_id"))
+        verify(assetsInteractor).tokenFavoriteOff(listOf("token_id"), account)
         viewModel.onAction()
         advanceUntilIdle()
         val map = list.map { it.token.id }.let {
@@ -176,7 +180,7 @@ class AssetSettingsViewModelTest {
             Collections.swap(it, 6, 7)
             it
         }.mapIndexed { index, s -> s to index }.toMap()
-        verify(assetsInteractor).updateAssetPositions(map)
+        verify(assetsInteractor).updateAssetPositions(map, account)
     }
 
     @Test
@@ -187,23 +191,23 @@ class AssetSettingsViewModelTest {
         advanceUntilIdle()
         viewModel.onFavoriteClick(mappedModels[7])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOn(listOf("token3_id"))
+        verify(assetsInteractor).tokenFavoriteOn(listOf("token3_id"), account)
         viewModel.onFavoriteClick(mappedModels[6])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOff(listOf("token2_id"))
+        verify(assetsInteractor).tokenFavoriteOff(listOf("token2_id"), account)
         viewModel.onFavoriteClick(mappedModels[5])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOn(listOf("token_id"))
+        verify(assetsInteractor).tokenFavoriteOn(listOf("token_id"), account)
         viewModel.onFavoriteClick(mappedModels[8])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOff(listOf("token4_id"))
+        verify(assetsInteractor).tokenFavoriteOff(listOf("token4_id"), account)
         viewModel.onAction()
         advanceUntilIdle()
         val map = list.map { it.token.id }.let {
             Collections.swap(it, 6, 7)
             it
         }.mapIndexed { index, s -> s to index }.toMap()
-        verify(assetsInteractor).updateAssetPositions(map)
+        verify(assetsInteractor).updateAssetPositions(map, account)
     }
 
     @Test
@@ -213,10 +217,10 @@ class AssetSettingsViewModelTest {
         val mappedModels = mapModels(list)
         viewModel.onFavoriteClick(mappedModels[5])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOff(listOf("token_id"))
+        verify(assetsInteractor).tokenFavoriteOff(listOf("token_id"), account)
         viewModel.onFavoriteClick(mappedModels[8])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOn(listOf("token4_id"))
+        verify(assetsInteractor).tokenFavoriteOn(listOf("token4_id"), account)
         viewModel.onAction()
         advanceUntilIdle()
         val map = list.map { it.token.id }.let {
@@ -225,7 +229,7 @@ class AssetSettingsViewModelTest {
             Collections.swap(it, 7, 8)
             it
         }.mapIndexed { index, s -> s to index }.toMap()
-        verify(assetsInteractor).updateAssetPositions(map)
+        verify(assetsInteractor).updateAssetPositions(map, account)
     }
 
     @Test
@@ -235,20 +239,20 @@ class AssetSettingsViewModelTest {
         val mappedModels = mapModels(list)
         viewModel.onFavoriteClick(mappedModels[5])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOn(listOf("token_id"))
+        verify(assetsInteractor).tokenFavoriteOn(listOf("token_id"), account)
         viewModel.onFavoriteClick(mappedModels[6])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOn(listOf("token2_id"))
+        verify(assetsInteractor).tokenFavoriteOn(listOf("token2_id"), account)
         viewModel.onFavoriteClick(mappedModels[7])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOn(listOf("token3_id"))
+        verify(assetsInteractor).tokenFavoriteOn(listOf("token3_id"), account)
         viewModel.onFavoriteClick(mappedModels[8])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOn(listOf("token4_id"))
+        verify(assetsInteractor).tokenFavoriteOn(listOf("token4_id"), account)
         viewModel.onAction()
         advanceUntilIdle()
         val map = list.map { it.token.id }.mapIndexed { index, s -> s to index }.toMap()
-        verify(assetsInteractor).updateAssetPositions(map)
+        verify(assetsInteractor).updateAssetPositions(map, account)
     }
 
     @Test
@@ -258,7 +262,7 @@ class AssetSettingsViewModelTest {
         val mappedModels = mapModels(list)
         viewModel.onFavoriteClick(mappedModels[6])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOff(listOf("token2_id"))
+        verify(assetsInteractor).tokenFavoriteOff(listOf("token2_id"), account)
         viewModel.onAction()
         advanceUntilIdle()
         val map = list.map { it.token.id }.let {
@@ -266,7 +270,7 @@ class AssetSettingsViewModelTest {
             Collections.swap(it, 7, 8)
             it
         }.mapIndexed { index, s -> s to index }.toMap()
-        verify(assetsInteractor).updateAssetPositions(map)
+        verify(assetsInteractor).updateAssetPositions(map, account)
     }
 
     @Test
@@ -276,10 +280,10 @@ class AssetSettingsViewModelTest {
         val mappedModels = mapModels(list)
         viewModel.onFavoriteClick(mappedModels[6])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOff(listOf("token2_id"))
+        verify(assetsInteractor).tokenFavoriteOff(listOf("token2_id"), account)
         viewModel.onFavoriteClick(mappedModels[7])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOff(listOf("token3_id"))
+        verify(assetsInteractor).tokenFavoriteOff(listOf("token3_id"), account)
         viewModel.onAction()
         advanceUntilIdle()
         val map = list.map { it.token.id }.let {
@@ -287,7 +291,7 @@ class AssetSettingsViewModelTest {
             Collections.swap(it, 6, 7)
             it
         }.mapIndexed { index, s -> s to index }.toMap()
-        verify(assetsInteractor).updateAssetPositions(map)
+        verify(assetsInteractor).updateAssetPositions(map, account)
     }
 
     @Test
@@ -297,13 +301,13 @@ class AssetSettingsViewModelTest {
         val mappedModels = mapModels(list)
         viewModel.onFavoriteClick(mappedModels[5])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOff(listOf("token_id"))
+        verify(assetsInteractor).tokenFavoriteOff(listOf("token_id"), account)
         viewModel.onFavoriteClick(mappedModels[6])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOff(listOf("token2_id"))
+        verify(assetsInteractor).tokenFavoriteOff(listOf("token2_id"), account)
         viewModel.onFavoriteClick(mappedModels[7])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOff(listOf("token3_id"))
+        verify(assetsInteractor).tokenFavoriteOff(listOf("token3_id"), account)
         viewModel.onAction()
         advanceUntilIdle()
         val map = list.map { it.token.id }.let {
@@ -312,7 +316,7 @@ class AssetSettingsViewModelTest {
             Collections.swap(it, 5, 6)
             it
         }.mapIndexed { index, s -> s to index }.toMap()
-        verify(assetsInteractor).updateAssetPositions(map)
+        verify(assetsInteractor).updateAssetPositions(map, account)
     }
 
     @Test
@@ -322,20 +326,20 @@ class AssetSettingsViewModelTest {
         advanceUntilIdle()
         viewModel.onFavoriteClick(mappedModels[5])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOff(listOf("token_id"))
+        verify(assetsInteractor).tokenFavoriteOff(listOf("token_id"), account)
         viewModel.onFavoriteClick(mappedModels[6])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOff(listOf("token2_id"))
+        verify(assetsInteractor).tokenFavoriteOff(listOf("token2_id"), account)
         viewModel.onFavoriteClick(mappedModels[7])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOff(listOf("token3_id"))
+        verify(assetsInteractor).tokenFavoriteOff(listOf("token3_id"), account)
         viewModel.onFavoriteClick(mappedModels[8])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOff(listOf("token4_id"))
+        verify(assetsInteractor).tokenFavoriteOff(listOf("token4_id"), account)
         viewModel.onAction()
         advanceUntilIdle()
         val map = list.map { it.token.id }.mapIndexed { index, s -> s to index }.toMap()
-        verify(assetsInteractor).updateAssetPositions(map)
+        verify(assetsInteractor).updateAssetPositions(map, account)
     }
 
     @Test
@@ -345,32 +349,32 @@ class AssetSettingsViewModelTest {
         advanceUntilIdle()
         viewModel.onFavoriteClick(mappedModels[0])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOff(listOf("0x0200000000000000000000000000000000000000000000000000000000000000"))
+        verify(assetsInteractor).tokenFavoriteOff(listOf("0x0200000000000000000000000000000000000000000000000000000000000000"), account)
         viewModel.onFavoriteClick(mappedModels[1])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOff(listOf("0x0200040000000000000000000000000000000000000000000000000000000000"))
+        verify(assetsInteractor).tokenFavoriteOff(listOf("0x0200040000000000000000000000000000000000000000000000000000000000"), account)
         viewModel.onFavoriteClick(mappedModels[2])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOff(listOf("0x0200050000000000000000000000000000000000000000000000000000000000"))
+        verify(assetsInteractor).tokenFavoriteOff(listOf("0x0200050000000000000000000000000000000000000000000000000000000000"), account)
         viewModel.onFavoriteClick(mappedModels[3])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOff(listOf("0x0200060000000000000000000000000000000000000000000000000000000000"))
+        verify(assetsInteractor).tokenFavoriteOff(listOf("0x0200060000000000000000000000000000000000000000000000000000000000"), account)
         viewModel.onFavoriteClick(mappedModels[5])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOff(listOf("token_id"))
+        verify(assetsInteractor).tokenFavoriteOff(listOf("token_id"), account)
         viewModel.onFavoriteClick(mappedModels[6])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOff(listOf("token2_id"))
+        verify(assetsInteractor).tokenFavoriteOff(listOf("token2_id"), account)
         viewModel.onFavoriteClick(mappedModels[7])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOff(listOf("token3_id"))
+        verify(assetsInteractor).tokenFavoriteOff(listOf("token3_id"), account)
         viewModel.onFavoriteClick(mappedModels[8])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOff(listOf("token4_id"))
+        verify(assetsInteractor).tokenFavoriteOff(listOf("token4_id"), account)
         viewModel.onAction()
         advanceUntilIdle()
         val map = list.map { it.token.id }.mapIndexed { index, s -> s to index }.toMap()
-        verify(assetsInteractor).updateAssetPositions(map)
+        verify(assetsInteractor).updateAssetPositions(map, account)
     }
 
     @Test
@@ -380,13 +384,13 @@ class AssetSettingsViewModelTest {
         val mappedModels = mapModels(list)
         viewModel.onFavoriteClick(mappedModels[7])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOff(listOf("token3_id"))
+        verify(assetsInteractor).tokenFavoriteOff(listOf("token3_id"), account)
         viewModel.onFavoriteClick(mappedModels[5])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOff(listOf("token_id"))
+        verify(assetsInteractor).tokenFavoriteOff(listOf("token_id"), account)
         viewModel.onFavoriteClick(mappedModels[6])
         advanceUntilIdle()
-        verify(assetsInteractor).tokenFavoriteOff(listOf("token2_id"))
+        verify(assetsInteractor).tokenFavoriteOff(listOf("token2_id"), account)
         viewModel.onAction()
         advanceUntilIdle()
         val map = list.map { it.token.id }.let {
@@ -395,7 +399,7 @@ class AssetSettingsViewModelTest {
             Collections.swap(it, 5, 6)
             it
         }.mapIndexed { index, s -> s to index }.toMap()
-        verify(assetsInteractor).updateAssetPositions(map)
+        verify(assetsInteractor).updateAssetPositions(map, account)
     }
 
     @Test
@@ -416,7 +420,7 @@ class AssetSettingsViewModelTest {
             Collections.swap(it, 6, 7)
             it
         }.mapIndexed { index, s -> s to index }.toMap()
-        verify(assetsInteractor).updateAssetPositions(map)
+        verify(assetsInteractor).updateAssetPositions(map, account)
     }
 
     @Test
