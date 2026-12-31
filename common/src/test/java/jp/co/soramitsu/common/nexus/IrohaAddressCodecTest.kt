@@ -18,7 +18,8 @@ class IrohaAddressCodecTest {
     private val zerosRetired = "testuﾛ1NcMBm2dﾌBokヱDﾑﾅekAbｶﾍﾜﾇﾐMFｽヱﾋZﾘ2u4WGUMMS63EY6"
 
     /** The layout before 2026-12-11. The text form does not depend on the network but for its prefix. */
-    private fun retired(key: ByteArray) = "test" + IrohaAddressCodec.encode(key, 753).removePrefix("sora")
+    private fun retired(key: ByteArray, algorithm: NexusKeyAlgorithm = NexusKeyAlgorithm.ED25519) =
+        "test" + IrohaAddressCodec.encode(key, 753, algorithm).removePrefix("sora")
 
     @Test
     fun tairaAddressesCommitToTheirKey() {
@@ -32,8 +33,8 @@ class IrohaAddressCodecTest {
         assertEquals(IrohaAddressCodec.Parsed(369, "0x$id", null, current, NexusKeyAlgorithm.ED25519, id), parsed)
         assertTrue(parsed.belongsTo(bytes) && parsed.belongsTo(key))
         for (other in listOf(key.uppercase(), "", "zz", key.dropLast(2), "42".repeat(32))) assertFalse(parsed.belongsTo(other))
-        for (algorithm in NexusKeyAlgorithm.entries.filter { it.isPostQuantum }) {
-            val address = IrohaAddressCodec.encode(ByteArray(algorithm.publicKeyBytes) { 0x42 }, 369)
+        for (algorithm in NexusKeyAlgorithm.entries) {
+            val address = IrohaKeyDerivation.derive("abandon ".repeat(11) + "about", NexusNetworks.taira, algorithm = algorithm).address
             assertEquals(69, address.length)
             assertEquals(algorithm, IrohaAddressCodec.parse(address, 369).algorithm)
         }
@@ -59,11 +60,12 @@ class IrohaAddressCodecTest {
     @Test
     fun aRetiredAddressIsReplacedByTheAddressOfTheSameKeyOnly() {
         assertEquals(onesRetired, retired(ByteArray(32) { -1 }))
-        for (bytes in listOf(key.hexToByteArray(), ByteArray(32) { -1 }, ByteArray(1952) { 0x42 }, ByteArray(2592) { 0x42 })) {
-            val now = IrohaAddressCodec.encode(bytes, 369)
-            assertEquals(now, IrohaAddressCodec.replacementForRetired(retired(bytes)))
-            assertEquals(now, IrohaAddressCodec.current(retired(bytes)))
-            assertError(ErrorCode.RETIRED_ADDRESS, retired(bytes), 369)
+        for ((bytes, algorithm) in listOf(key.hexToByteArray() to NexusKeyAlgorithm.ED25519, ByteArray(32) { -1 } to NexusKeyAlgorithm.ED25519,
+            ByteArray(1952) { 0x42 } to NexusKeyAlgorithm.ML_DSA_65, ByteArray(2592) { 0x42 } to NexusKeyAlgorithm.ML_DSA_87)) {
+            val now = IrohaAddressCodec.encode(bytes, 369, algorithm)
+            assertEquals(now, IrohaAddressCodec.replacementForRetired(retired(bytes, algorithm)))
+            assertEquals(now, IrohaAddressCodec.current(retired(bytes, algorithm)))
+            assertError(ErrorCode.RETIRED_ADDRESS, retired(bytes, algorithm), 369)
         }
         // Everything else stays exactly as it was typed, so the ordinary checks still judge it.
         val swapped = onesRetired.toCharArray().also { it[10] = onesRetired[11]; it[11] = onesRetired[10] }.concatToString()

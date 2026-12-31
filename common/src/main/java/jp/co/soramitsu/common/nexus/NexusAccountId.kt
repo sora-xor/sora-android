@@ -36,9 +36,8 @@ class NexusAccountId private constructor(private val value: ByteArray) {
         private const val SINGLE_KEY: Byte = 0x04
         private val personalization = "iroha:acct:id:v1".toByteArray()
 
-        /** The account of a single key. */
-        fun of(publicKey: ByteArray): NexusAccountId {
-            val algorithm = requireNotNull(NexusKeyAlgorithm.forKeyLength(publicKey.size)) { "NEXUS_KEY_INVALID" }
+        /** The account of a single key. Only an Ed25519 key can leave out its algorithm: no other has 32 bytes. */
+        fun of(publicKey: ByteArray, algorithm: NexusKeyAlgorithm = NexusKeyAlgorithm.ED25519): NexusAccountId {
             require(algorithm.validPublicKey(publicKey) && publicKey.any { it != 0.toByte() }) { "NEXUS_KEY_INVALID" }
             val size = publicKey.size
             val controller = if (size <= 255) {

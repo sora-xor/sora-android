@@ -9,16 +9,10 @@ import org.junit.Test
 /** Opt-in, anonymous public reads only. Never signs, creates accounts or submits transactions. */
 class NexusLiveTairaReadTest {
     @Test
-    fun `Taira chain and node admit Ed25519 secp256k1 ML-DSA-65 and ML-DSA-87`() = runBlocking {
+    fun `Taira chain and node admit every algorithm`() = runBlocking {
         assumeTrue(System.getenv("SORA_LIVE_TAIRA_READS") == "1")
         val policy = NexusToriiClient(Json { ignoreUnknownKeys = true }).tairaSigningPolicy()
-        val required = listOf(
-            NexusKeyAlgorithm.ED25519,
-            NexusKeyAlgorithm.SECP256K1,
-            NexusKeyAlgorithm.ML_DSA_65,
-            NexusKeyAlgorithm.ML_DSA_87
-        )
-        for (key in required) {
+        for (key in NexusKeyAlgorithm.entries) {
             assertTrue("Missing Taira admission for ${key.label}", policy.allows(key))
             assertTrue(key.canSelect(WalletNetworkId.TAIRA, policy))
         }

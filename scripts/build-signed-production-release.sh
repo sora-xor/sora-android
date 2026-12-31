@@ -20,8 +20,8 @@
 #     downloaded again and checked against gradle/verification-metadata.xml.
 #  3. Gradle signs only with a throwaway key made for this build. It never receives the upload
 #     key, its password or a Play credential. On macOS it runs under sandbox-exec and cannot read
-#     or write files in the home directory, apart from the build directory, the Android SDK and
-#     the JDK, so a build plugin cannot read the upload key, SSH keys or tokens either.
+#     or write files in the home directory, apart from the build directory, the Android SDK, the
+#     Rust toolchain and the JDK, so a build plugin cannot read the upload key, SSH keys or tokens either.
 #  4. After Gradle has exited, the throwaway signature is removed and the bundle is signed with
 #     the upload key by jarsigner, the APK by apksigner. Passwords are read from a file, never
 #     from the command line or the environment.
@@ -34,6 +34,8 @@
 #   JAVA_HOME                   JDK 17 (default: Homebrew openjdk@17)
 #   ANDROID_HOME                Android SDK with platform 37 and build-tools 36.0.0
 #                               (default: ~/Library/Android/sdk)
+#   NEXUS_RUST_TOOLCHAIN        directory of the installed Rust toolchain that xcrypto's signing
+#                               library names (default: the one rustup has)
 #   SORA_UPLOAD_KEYSTORE        default ~/.sora-release/sora-upload.jks (PKCS12)
 #   SORA_UPLOAD_KEY_ALIAS       default sora-upload
 #   SORA_UPLOAD_STOREPASS_FILE  file holding the keystore password
@@ -82,6 +84,11 @@ JAVA_HOME=$(cd "$JAVA_HOME" && pwd -P)
 ANDROID_HOME=$(cd "$ANDROID_HOME" && pwd -P)
 APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
 [ -x "$APKSIGNER" ] || fail "build-tools 36.0.0 is missing ($APKSIGNER)"
+
+RUST_CHANNEL=$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$ROOT/xcrypto/src/main/rust/rust-toolchain.toml")
+RUST_TOOLCHAIN=${NEXUS_RUST_TOOLCHAIN:-$("${CARGO_HOME:-$HOME/.cargo}/bin/rustup" run "$RUST_CHANNEL" rustc --print sysroot || true)}
+[ -x "$RUST_TOOLCHAIN/bin/cargo" ] || fail "Rust $RUST_CHANNEL with its Android targets is missing (rustup toolchain install $RUST_CHANNEL)"
+RUST_TOOLCHAIN=$(cd "$RUST_TOOLCHAIN" && pwd -P)
 
 KEYSTORE=${SORA_UPLOAD_KEYSTORE:-$HOME/.sora-release/sora-upload.jks}
 KEY_ALIAS=${SORA_UPLOAD_KEY_ALIAS:-sora-upload}
@@ -168,7 +175,7 @@ sha256() { shasum -a 256 "$1" | cut -d' ' -f1; }
 # directory that holds the throwaway-signed bundle, APK and mapping.
 gradle_build() {
     local name=$1 work="$WORK_ROOT/$1"
-    mkdir -p "$work/src" "$work/gradle-home" "$work/android-user-home" "$work/tmp" "$work/throwaway"
+    mkdir -p "$work/src" "$work/gradle-home" "$work/android-user-home" "$work/tmp" "$work/throwaway" "$work/cargo-home"
     git -C "$ROOT" archive "$REV" | tar -x -C "$work/src"
 
     # A key that exists only for this build, so Gradle's own signing step has something to sign
@@ -194,6 +201,7 @@ gradle_build() {
         profile+="(allow file-read* file-write* (subpath \"$work\"))"
         profile+="(allow file-read* (subpath \"$ANDROID_HOME\"))"
         profile+="(allow file-read* (subpath \"$JAVA_HOME\"))"
+        profile+="(allow file-read* (subpath \"$RUST_TOOLCHAIN\"))"
         profile+="(deny file-read* file-write* (subpath \"$KEY_DIR\"))"
         profile+="(deny file-read* file-write* (subpath \"$PASS_DIR\"))"
         run=(sandbox-exec -p "$profile")
@@ -207,7 +215,7 @@ gradle_build() {
             PATH="$JAVA_HOME/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
             JAVA_HOME="$JAVA_HOME" ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_HOME" \
             ANDROID_USER_HOME="$work/android-user-home" GRADLE_USER_HOME="$work/gradle-home" \
-            TMPDIR="$work/tmp" \
+            TMPDIR="$work/tmp" CARGO_HOME="$work/cargo-home" NEXUS_RUST_TOOLCHAIN="$RUST_TOOLCHAIN" \
             CI_KEYSTORE_PATH="$work/throwaway/throwaway.p12" CI_KEYSTORE_PASS="$throwaway_pass" \
             CI_KEYSTORE_KEY_ALIAS=throwaway CI_KEYSTORE_KEY_PASS="$throwaway_pass" \
             SORA_VERSION_CODE="$SORA_VERSION_CODE" \

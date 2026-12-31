@@ -40,7 +40,7 @@ class NexusMlDsaTest {
             val parsed = IrohaAddressCodec.parse(account.address, network.chainDiscriminant)
             assertEquals(algorithm, parsed.algorithm)
             // Minamoto's address holds the key; Taira's holds its commitment.
-            val canonical = if (network == NexusNetworks.taira) NexusAccountId.of(account.publicKey).toString()
+            val canonical = if (network == NexusNetworks.taira) NexusAccountId.of(account.publicKey, algorithm).toString()
                 else prefix + account.publicKey.toHexString()
             assertEquals("0x$canonical", parsed.canonicalHex)
             assertTrue(parsed.belongsTo(account.publicKey))
@@ -54,8 +54,8 @@ class NexusMlDsaTest {
                 val message = "Nexus".toByteArray()
                 val signature = TairaTransferCodec.sign(restored, message)
                 assertEquals(algorithm.signatureBytes, signature.size)
-                assertTrue(TairaTransferCodec.verify(account.publicKey, message, signature))
-                assertFalse(TairaTransferCodec.verify(account.publicKey, message + 0, signature))
+                assertTrue(TairaTransferCodec.verify(account.publicKey, message, signature, algorithm))
+                assertFalse(TairaTransferCodec.verify(account.publicKey, message + 0, signature, algorithm))
                 if (network == NexusNetworks.taira && algorithm == NexusKeyAlgorithm.SECP256K1) {
                     assertEquals(
                         "c99217065ca7921f81f96dd29d3b74c0ae01cf56db60f282c75e823a66e34e24" +
@@ -64,7 +64,7 @@ class NexusMlDsaTest {
                     )
                     val s = BigInteger(1, signature.copyOfRange(32, 64))
                     val high = signature.copyOf(32) + BigIntegers.asUnsignedByteArray(32, Secp256k1.order - s)
-                    assertFalse(TairaTransferCodec.verify(account.publicKey, message, high))
+                    assertFalse(TairaTransferCodec.verify(account.publicKey, message, high, algorithm))
                 }
             } finally {
                 restored.destroy()
@@ -82,15 +82,19 @@ class NexusMlDsaTest {
         for (length in listOf(33, 34, 1951, 1952, 2592)) {
             assertThrows(IllegalArgumentException::class.java) { IrohaAddressCodec.encode(ByteArray(length), 369) }
         }
+        for (algorithm in NexusKeyAlgorithm.entries) for (key in listOf(ByteArray(algorithm.publicKeyBytes),
+            ByteArray(algorithm.publicKeyBytes - 1) { 1 }, ByteArray(algorithm.publicKeyBytes + 1) { 1 })) {
+            assertThrows(IllegalArgumentException::class.java) { IrohaAddressCodec.encode(key, 369, algorithm) }
+        }
         for (algorithm in NexusKeyAlgorithm.entries) {
             assertFalse(algorithm.canSelect(WalletNetworkId.SORA2))
             assertTrue(algorithm.canSelect(WalletNetworkId.MINAMOTO))
-            assertEquals(!algorithm.isPostQuantum, algorithm.canSelect(WalletNetworkId.TAIRA))
+            assertEquals(!algorithm.needsAdmission, algorithm.canSelect(WalletNetworkId.TAIRA))
         }
         for (algorithm in listOf(NexusKeyAlgorithm.ML_DSA_65, NexusKeyAlgorithm.ML_DSA_87)) {
-            assertTrue(algorithm.canSelect(WalletNetworkId.TAIRA, TairaSigningPolicy(true, true)))
+            assertTrue(algorithm.canSelect(WalletNetworkId.TAIRA, TairaSigningPolicy(setOf(algorithm))))
             val key = ByteArray(algorithm.publicKeyBytes) { 1 }
-            val instruction = TairaTransferCodec.instructionJSON(NexusAccountId.of(ByteArray(32) { 1 }), NexusAccountId.of(key),
+            val instruction = TairaTransferCodec.instructionJSON(NexusAccountId.of(ByteArray(32) { 1 }), NexusAccountId.of(key, algorithm),
                 TairaTestnetContract.XOR_ASSET_DEFINITION_ID, "1")
             assertTrue(instruction.isNotBlank())
         }

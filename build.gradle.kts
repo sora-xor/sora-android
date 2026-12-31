@@ -57,6 +57,14 @@ subprojects {
         lockMode.set(LockMode.STRICT)
     }
 
+    // Their JVM tests sign with every algorithm of Iroha, so they load the native library.
+    if (name in setOf("common", "feature_account_impl", "feature_wallet_impl")) {
+        tasks.withType<Test>().configureEach {
+            dependsOn(":xcrypto:buildNexusSigningHost")
+            systemProperty("java.library.path", rootProject.file("xcrypto/build/nexus-signing/host").path)
+        }
+    }
+
     // Update-availability advisories report what was published upstream after the dependency
     // graph was pinned and verified, so with warningsAsErrors they fail lint on unchanged source.
     // Dependency upgrades are reviewed on their own; every other lint check stays an error.

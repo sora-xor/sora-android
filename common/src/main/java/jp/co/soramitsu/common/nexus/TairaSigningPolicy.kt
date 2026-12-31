@@ -7,31 +7,16 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 
 /** A fresh intersection of chain admission and the serving node's signing capabilities. */
-data class TairaSigningPolicy(
-    val mlDsa65: Boolean,
-    val mlDsa87: Boolean,
-    val ed25519: Boolean = true,
-    val secp256k1: Boolean = true,
-) {
+data class TairaSigningPolicy(val algorithms: Set<NexusKeyAlgorithm>) {
     /** Live admission is distinct from the classic key types the picker can offer offline. */
-    fun allows(algorithm: NexusKeyAlgorithm): Boolean = when (algorithm) {
-        NexusKeyAlgorithm.ED25519 -> ed25519
-        NexusKeyAlgorithm.SECP256K1 -> secp256k1
-        NexusKeyAlgorithm.ML_DSA_65 -> mlDsa65
-        NexusKeyAlgorithm.ML_DSA_87 -> mlDsa87
-    }
+    fun allows(algorithm: NexusKeyAlgorithm): Boolean = algorithm in algorithms
 
     companion object {
         const val DENIED = "NEXUS_KEY_NOT_ADMITTED"
         const val UNAVAILABLE = "NEXUS_KEY_POLICY_UNAVAILABLE"
 
         // Iroha Algorithm discriminants, in canonical tag order. V1 permits only ordered subsets.
-        private val algorithmTags = listOf(
-            "ed25519", "secp256k1", "bls_normal", "bls_small", "ml-dsa",
-            "gost3410-2012-256-paramset-a", "gost3410-2012-256-paramset-b",
-            "gost3410-2012-256-paramset-c", "gost3410-2012-512-paramset-a",
-            "gost3410-2012-512-paramset-b", "sm2", "ml-dsa-87", "aigis-sig2-sm3",
-        )
+        private val algorithmNames = NexusKeyAlgorithm.entries.sortedBy { it.wireTag }.map { it.policyName }
 
         internal fun decode(parameters: JsonObject, capabilities: JsonObject): TairaSigningPolicy {
             val custom = parameters.child("custom")
@@ -52,7 +37,7 @@ data class TairaSigningPolicy(
                 payload.names("allowed_algorithms").also { algorithms ->
                     var previous = -1
                     for (algorithm in algorithms) {
-                        val tag = algorithmTags.indexOf(algorithm)
+                        val tag = algorithmNames.indexOf(algorithm)
                         check(tag > previous) { UNAVAILABLE }
                         previous = tag
                     }
@@ -61,17 +46,11 @@ data class TairaSigningPolicy(
                 payload.names("allowed_signing")
             }
             val curves = if (id == legacy) payload.curves() else null
-            fun admitted(name: String, algorithm: NexusKeyAlgorithm): Boolean {
-                val curve = algorithm.curve.toInt()
-                return name in nodeNames && curve in nodeCurves && name in names &&
+            return TairaSigningPolicy(NexusKeyAlgorithm.entries.filterTo(mutableSetOf()) {
+                val curve = it.curve.toInt()
+                it.policyName in nodeNames && curve in nodeCurves && it.policyName in names &&
                     (curves == null || curve in curves)
-            }
-            return TairaSigningPolicy(
-                mlDsa65 = admitted("ml-dsa", NexusKeyAlgorithm.ML_DSA_65),
-                mlDsa87 = admitted("ml-dsa-87", NexusKeyAlgorithm.ML_DSA_87),
-                ed25519 = admitted("ed25519", NexusKeyAlgorithm.ED25519),
-                secp256k1 = admitted("secp256k1", NexusKeyAlgorithm.SECP256K1),
-            )
+            })
         }
 
         private fun JsonObject.child(name: String) = this[name] as? JsonObject ?: error(UNAVAILABLE)
@@ -99,7 +78,7 @@ fun interface TairaSigningPolicySource {
 
 /** Read outside wallet and signing locks. Nothing is cached across a review or a policy change. */
 suspend fun TairaSigningPolicySource.requireTairaSigning(vararg algorithms: NexusKeyAlgorithm) {
-    if (algorithms.none { it.isPostQuantum }) return
+    if (algorithms.none { it.needsAdmission }) return
     val policy = try {
         tairaSigningPolicy()
     } catch (cancelled: CancellationException) {

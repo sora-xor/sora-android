@@ -49,14 +49,14 @@ class NexusChildAccountsTest {
     }
 
     /** As a build before 2026-12-11 recorded it: then a Taira address had Minamoto's layout, which holds the key. */
-    private fun NetworkAccountLocal.asRecordedBefore() =
-        copy(address = "test" + IrohaAddressCodec.encode(publicKey.hexToByteArray(), 753).removePrefix("sora"))
+    private fun NetworkAccountLocal.asRecordedBefore(algorithm: NexusKeyAlgorithm = NexusKeyAlgorithm.ED25519) =
+        copy(address = "test" + IrohaAddressCodec.encode(publicKey.hexToByteArray(), 753, algorithm).removePrefix("sora"))
 
     @Test fun anAccountRecordedWithTheOldTairaAddressKeepsItsKeyAndGetsTheCurrentAddress() {
         val original = restored(emptyMap())
         for (algorithm in NexusKeyAlgorithm.entries) {
             val chosen = NexusChildAccounts.replacement(original.getValue("taira"), phrase, NexusNetworks.taira, algorithm)
-            val before = original + ("taira" to chosen.asRecordedBefore())
+            val before = original + ("taira" to chosen.asRecordedBefore(algorithm))
             assertNotEquals(chosen, before.getValue("taira"))
             assertEquals(original + ("taira" to chosen), restored(before))
             // Without the phrase, the row alone is enough.

@@ -2,6 +2,9 @@
 // jp.co.soramitsu:xcrypto 1.2.8-sora.2 AAR: the Kotlin/Java sources are that release's
 // (x-crypto 2346144a plus the SORA security patches), and the sr25519 JNI library is
 // built with ndk-build from the in-repo C sources in src/main/jni (see README.md).
+import javax.inject.Inject
+import org.gradle.process.ExecOperations
+
 plugins {
     alias(libs.plugins.androidLibrary)
 }
@@ -52,6 +55,71 @@ android {
             dimension = "default"
         }
     }
+}
+
+/** Builds the signing algorithms of Iroha in src/main/rust: for every ABI, or without an NDK for this computer. */
+abstract class BuildNexusSigning : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sources: ConfigurableFileCollection
+
+    @get:Input
+    @get:Optional
+    abstract val ndkVersion: Property<String>
+
+    @get:Internal
+    abstract val ndk: DirectoryProperty
+
+    @get:Input
+    abstract val minSdk: Property<Int>
+
+    @get:Internal
+    abstract val script: RegularFileProperty
+
+    @get:Internal
+    abstract val cargoTarget: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val libraries: DirectoryProperty
+
+    @get:Inject
+    abstract val execOperations: ExecOperations
+
+    @TaskAction
+    fun build() {
+        val out = libraries.get().asFile
+        out.deleteRecursively()
+        execOperations.exec {
+            commandLine("/bin/sh", script.get().asFile.path, out.path, cargoTarget.get().asFile.path)
+            if (ndkVersion.isPresent) args(ndk.get().asFile.path, minSdk.get().toString())
+        }
+    }
+}
+
+fun BuildNexusSigning.configureNexusSigning() {
+    group = "build"
+    sources.from(fileTree("src/main/rust") { exclude("target/**") })
+    script.set(layout.projectDirectory.file("src/main/rust/build.sh"))
+    cargoTarget.set(layout.buildDirectory.dir("nexus-signing/cargo"))
+    minSdk.set(26)
+}
+
+androidComponents {
+    val ndk = sdkComponents.ndkDirectory
+    onVariants { variant ->
+        val task = tasks.register<BuildNexusSigning>("buildNexusSigning${variant.name.replaceFirstChar(Char::uppercase)}") {
+            configureNexusSigning()
+            ndkVersion.set(libs.versions.ndk)
+            this.ndk.set(ndk)
+        }
+        variant.sources.jniLibs?.addGeneratedSourceDirectory(task, BuildNexusSigning::libraries)
+    }
+}
+
+// The JVM tests of the wallet load the same library, built for this computer.
+tasks.register<BuildNexusSigning>("buildNexusSigningHost") {
+    configureNexusSigning()
+    libraries.set(layout.buildDirectory.dir("nexus-signing/host"))
 }
 
 dependencies {

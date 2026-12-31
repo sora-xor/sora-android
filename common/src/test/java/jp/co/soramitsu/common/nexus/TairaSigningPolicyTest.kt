@@ -13,6 +13,11 @@ class TairaSigningPolicyTest {
     private val classic = """"ed25519","secp256k1","bls_normal""""
     private val both = """$classic,"ml-dsa","ml-dsa-87""""
 
+    /** The policy of a network that takes the classic keys, BLS normal and these. */
+    private fun admitted(mlDsa65: Boolean, mlDsa87: Boolean) = TairaSigningPolicy(setOfNotNull(
+        NexusKeyAlgorithm.ED25519, NexusKeyAlgorithm.SECP256K1, NexusKeyAlgorithm.BLS_NORMAL,
+        NexusKeyAlgorithm.ML_DSA_65.takeIf { mlDsa65 }, NexusKeyAlgorithm.ML_DSA_87.takeIf { mlDsa87 }))
+
     private fun manifest(names: String, ids: String) = """
         {"custom":{"crypto_manifest_meta":{"id":"crypto_manifest_meta","payload":{
             "allowed_signing":[$names],"allowed_curve_ids":[$ids],"default_hash":"blake2b-256"
@@ -76,15 +81,15 @@ class TairaSigningPolicyTest {
 
     @Test fun legacyAndCurrentPoliciesRequireTheNodesAlgorithmsAndCurves() = runBlocking {
         val all = node(both, "1,4,3,2,16")
-        val denied = TairaSigningPolicy(false, false)
+        val denied = admitted(false, false)
         assertEquals(denied, read(manifest(classic, "1,3,4"), node(classic, "1,4,3")))
         assertEquals(denied, read(manifest(classic, "1,3,4"), all))
         assertEquals(denied, read(policy(both), node(classic, "1,4,3")))
-        assertEquals(TairaSigningPolicy(true, true), read(policy(both), all))
-        assertEquals(TairaSigningPolicy(true, true), read(manifest(both, "1,2,3,4,16"), all))
-        assertEquals(TairaSigningPolicy(true, false), read(policy(both), node(both, "1,2,3,4")))
-        assertEquals(TairaSigningPolicy(false, true), read(policy("""$classic,"ml-dsa-87""""), all))
-        assertEquals(TairaSigningPolicy(false, true), read(manifest(both, "1,3,4,16"), all))
+        assertEquals(admitted(true, true), read(policy(both), all))
+        assertEquals(admitted(true, true), read(manifest(both, "1,2,3,4,16"), all))
+        assertEquals(admitted(true, false), read(policy(both), node(both, "1,2,3,4")))
+        assertEquals(admitted(false, true), read(policy("""$classic,"ml-dsa-87""""), all))
+        assertEquals(admitted(false, true), read(manifest(both, "1,3,4,16"), all))
     }
 
     private fun coexist(legacy: String, chain: String): String {
@@ -98,16 +103,30 @@ class TairaSigningPolicyTest {
         val old = manifest(classic, "1,3,4")
         val current = policy("""$classic,"ml-dsa"""")
         val all = node(both, "1,4,3,2,16")
-        assertEquals(TairaSigningPolicy(true, false), read(coexist(old, current), all))
-        assertEquals(TairaSigningPolicy(true, true), read(coexist(old, policy(both)), all))
-        assertEquals(TairaSigningPolicy(false, false), read(coexist(old, current), node(classic, "1,4,3")))
-        assertEquals(TairaSigningPolicy(false, false), read(coexist(old, current), node(both, "1,4,3,16")))
+        assertEquals(admitted(true, false), read(coexist(old, current), all))
+        assertEquals(admitted(true, true), read(coexist(old, policy(both)), all))
+        assertEquals(admitted(false, false), read(coexist(old, current), node(classic, "1,4,3")))
+        assertEquals(admitted(false, false), read(coexist(old, current), node(both, "1,4,3,16")))
         val previouslyAllowed = manifest(both, "1,2,3,4,16")
-        assertEquals(TairaSigningPolicy(false, false), read(coexist(previouslyAllowed, policy(classic)), all))
+        assertEquals(admitted(false, false), read(coexist(previouslyAllowed, policy(classic)), all))
         val extended = policy("""$classic,"bls_small","ml-dsa","gost3410-2012-256-paramset-a",
             "gost3410-2012-256-paramset-b","gost3410-2012-256-paramset-c","gost3410-2012-512-paramset-a",
             "gost3410-2012-512-paramset-b","sm2","ml-dsa-87","aigis-sig2-sm3"""")
-        assertEquals(TairaSigningPolicy(true, true), read(coexist(old, extended), all))
+        assertEquals(admitted(true, true), read(coexist(old, extended), all))
+        // As Taira is since block 20593: every algorithm, on the chain and on its nodes.
+        val every = NexusKeyAlgorithm.entries.sortedBy { it.wireTag }
+        assertEquals((0..12).toList(), every.map { it.wireTag.toInt() })
+        val names = every.joinToString(",") { "\"${it.policyName}\"" }
+        val policy = read(coexist(old, policy(names)), node(names, every.joinToString(",") { it.curve.toString() }))
+        assertEquals(TairaSigningPolicy(NexusKeyAlgorithm.entries.toSet()), policy)
+        for (algorithm in every) assertTrue(algorithm.canSelect(WalletNetworkId.TAIRA, policy))
+        // One missing curve or name takes away that algorithm alone.
+        for (missing in every) {
+            val rest = TairaSigningPolicy(NexusKeyAlgorithm.entries.toSet() - missing)
+            val fewer = (every - missing).joinToString(",") { "\"${it.policyName}\"" }
+            assertEquals(rest, read(policy(fewer), node(names, every.joinToString(",") { it.curve.toString() })))
+            assertEquals(rest, read(policy(names), node(names, (every - missing).joinToString(",") { it.curve.toString() })))
+        }
     }
 
     @Test fun liveAdmissionReportsClassicRegressionsIndependentlyOfOfflineKeySelection() = runBlocking {
@@ -153,8 +172,8 @@ class TairaSigningPolicyTest {
     @Test fun longAddressesUseMcpForBalancesHistoryAndConfirmation() = runBlocking {
         val hash = "ab".repeat(32)
         for (key in listOf(NexusKeyAlgorithm.ML_DSA_65, NexusKeyAlgorithm.ML_DSA_87)) {
-            val account = IrohaAddressCodec.encode(ByteArray(key.publicKeyBytes) { 1 }, network.chainDiscriminant)
-            val peer = IrohaAddressCodec.encode(ByteArray(key.publicKeyBytes) { 2 }, network.chainDiscriminant)
+            val account = IrohaAddressCodec.encode(ByteArray(key.publicKeyBytes) { 1 }, network.chainDiscriminant, key)
+            val peer = IrohaAddressCodec.encode(ByteArray(key.publicKeyBytes) { 2 }, network.chainDiscriminant, key)
             val client = client { tool, arguments ->
                 assertEquals(account, arguments.getValue("path").jsonObject.getValue("account_id").jsonPrimitive.content)
                 val filter = arguments.getValue("filter").jsonPrimitive.content

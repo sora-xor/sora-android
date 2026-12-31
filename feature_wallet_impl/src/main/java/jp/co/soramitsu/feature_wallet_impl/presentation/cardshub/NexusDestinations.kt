@@ -180,7 +180,7 @@ private fun NexusReceiveDestination(
             state = receive.takeIf { it.isFor(balance) }?.screen ?: NexusReceiveUiState().screen,
             scrollState = scrollState,
             onCopy = { address: String ->
-                address == balance.address && hub.copyNexusAddress(balance, announce = balance.keyAlgorithm.isPostQuantum)
+                address == balance.address && hub.copyNexusAddress(balance, announce = balance.address.isTooLongForQr())
             },
             onShare = { hub.shareNexusAddress(balance) },
             onRetry = {

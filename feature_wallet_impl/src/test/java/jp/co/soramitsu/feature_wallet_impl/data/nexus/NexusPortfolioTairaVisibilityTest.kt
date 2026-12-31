@@ -76,14 +76,14 @@ class NexusPortfolioTairaVisibilityTest {
         val network = NexusNetworks.taira
         val account = taira.copy(
             publicKey = "01".repeat(key.publicKeyBytes),
-            address = IrohaAddressCodec.encode(ByteArray(key.publicKeyBytes) { 1 }, network.chainDiscriminant),
+            address = IrohaAddressCodec.encode(ByteArray(key.publicKeyBytes) { 1 }, network.chainDiscriminant, key),
             derivationPath = key.path(network.derivationProfile),
         )
         fixture(listOf(account))
         every { sendQualification.capabilitiesFor(any()) } returns QUALIFIED
         coEvery { torii.getXorBalance(network, account.address) } returns
             NexusAssetBalance(asset = TairaTestnetContract.XOR_ASSET_DEFINITION_ID, quantity = "2")
-        coEvery { torii.tairaSigningPolicy() } returns TairaSigningPolicy(true, false)
+        coEvery { torii.tairaSigningPolicy() } returns TairaSigningPolicy(setOf(NexusKeyAlgorithm.ED25519, NexusKeyAlgorithm.SECP256K1, NexusKeyAlgorithm.ML_DSA_65))
         var rows = emptyList<NexusPortfolioBalance>()
         backgroundScope.launch { repository.observeCurrentWallet().collect { rows = it } }
         runCurrent()
@@ -93,7 +93,7 @@ class NexusPortfolioTairaVisibilityTest {
         assertFalse(rows.single().sendAvailable)
         coVerify { torii.committedXorTransferPage(network, account.address, any(), null) }
 
-        coEvery { torii.tairaSigningPolicy() } returns TairaSigningPolicy(true, true)
+        coEvery { torii.tairaSigningPolicy() } returns TairaSigningPolicy(setOf(NexusKeyAlgorithm.ED25519, NexusKeyAlgorithm.SECP256K1, NexusKeyAlgorithm.ML_DSA_65, NexusKeyAlgorithm.ML_DSA_87))
         repository.refresh()
         runCurrent()
         assertNull(rows.single().keyAccessError)
@@ -112,6 +112,7 @@ class NexusPortfolioTairaVisibilityTest {
         fixture()
         val longAddress = IrohaAddressCodec.encode(
             ByteArray(NexusKeyAlgorithm.ML_DSA_87.publicKeyBytes) { 2 }, NexusNetworks.taira.chainDiscriminant,
+            NexusKeyAlgorithm.ML_DSA_87,
         )
         val send = pendingSend().copy(recipient = longAddress)
         every { dao.observePortfolioPendingTransactions("wallet") } returns flowOf(listOf(send))

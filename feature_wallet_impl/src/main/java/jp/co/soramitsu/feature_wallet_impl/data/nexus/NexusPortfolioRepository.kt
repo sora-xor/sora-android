@@ -404,7 +404,7 @@ class NexusPortfolioRepository @Inject constructor(
             address = address,
             keyAlgorithm = algorithm,
             keyAccessError = TairaSigningPolicy.UNAVAILABLE.takeIf {
-                network.id == WalletNetworkId.TAIRA && algorithm.isPostQuantum
+                network.id == WalletNetworkId.TAIRA && algorithm.needsAdmission
             },
             xorQuantity = null,
             assetDefinitionId = null,
@@ -441,7 +441,7 @@ class NexusPortfolioRepository @Inject constructor(
         val algorithm = account.requireAlgorithm(network)
         // A revoked key still owns its history. Preserve that view, but never offer to fund
         // an address whose signatures the current node and chain cannot both accept.
-        val keyAccessError = if (id == WalletNetworkId.TAIRA && algorithm.isPostQuantum) {
+        val keyAccessError = if (id == WalletNetworkId.TAIRA && algorithm.needsAdmission) {
             try {
                 torii.requireTairaSigning(algorithm)
                 null

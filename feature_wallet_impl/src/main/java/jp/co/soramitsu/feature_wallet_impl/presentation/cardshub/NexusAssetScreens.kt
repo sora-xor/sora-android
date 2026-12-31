@@ -444,7 +444,7 @@ internal fun NexusReceiveScreen(
         WalletErrorMessage(code = code, modifier = Modifier.padding(Dimens.x3), onRetry = onRetry)
         return
     }
-    if (balance.keyAlgorithm.isPostQuantum) {
+    if (balance.address.isTooLongForQr()) {
         NexusLongAddressScreen(balance, scrollState, onCopy)
         return
     }

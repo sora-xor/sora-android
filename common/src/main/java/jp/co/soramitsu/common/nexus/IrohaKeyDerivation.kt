@@ -8,6 +8,7 @@ import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 import jp.co.soramitsu.common.account.RecoveryPhrase
 import jp.co.soramitsu.common.ethereum.Secp256k1
+import jp.co.soramitsu.xcrypto.nexus.NexusSigning
 import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
 
 /**
@@ -122,7 +123,9 @@ object IrohaKeyDerivation {
             val publicKey = when (algorithm) {
                 NexusKeyAlgorithm.ED25519 -> Ed25519PrivateKeyParameters(derived.first, 0).generatePublicKey().encoded
                 NexusKeyAlgorithm.SECP256K1 -> Secp256k1.publicKeyCompressed(derived.first)
-                else -> algorithm.withMlDsaKey(derived.first) { it.publicKey }
+                NexusKeyAlgorithm.ML_DSA_65, NexusKeyAlgorithm.ML_DSA_87 ->
+                    algorithm.withMlDsaKey(derived.first) { it.publicKey }
+                else -> checkNotNull(NexusSigning.publicKey(algorithm.wireTag.toInt(), derived.first)) { "NEXUS_KEY_INVALID" }
             }
             DerivedAccount(
                 network = profile.id,
@@ -131,7 +134,7 @@ object IrohaKeyDerivation {
                 privateKeySeed = derived.first,
                 chainCode = derived.second,
                 publicKey = publicKey,
-                address = IrohaAddressCodec.encode(publicKey, profile.chainDiscriminant),
+                address = IrohaAddressCodec.encode(publicKey, profile.chainDiscriminant, algorithm),
             )
         } catch (error: Throwable) {
             // A successfully constructed DerivedAccount takes ownership of both arrays.
@@ -155,7 +158,12 @@ object IrohaKeyDerivation {
         existingPublicKey: ByteArray,
         passphrase: String = "",
     ): DerivedAccount? {
-        val algorithm = NexusKeyAlgorithm.forKeyLength(existingPublicKey.size) ?: return null
+        // The address names the algorithm; the length of the key does not.
+        val algorithm = try {
+            IrohaAddressCodec.parse(existingAddress, profile.chainDiscriminant).algorithm
+        } catch (_: IllegalArgumentException) {
+            null
+        } ?: return null
         PhraseText.entries.forEach { phraseText ->
             if (phraseText == PhraseText.AS_FIRST_DERIVED && algorithm != NexusKeyAlgorithm.ED25519) return null
             val derived = try {

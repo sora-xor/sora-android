@@ -8,6 +8,7 @@ import java.util.Base64
 import jp.co.soramitsu.common.ethereum.Secp256k1
 import jp.co.soramitsu.common.nexus.IrohaAddressCodec.validPublicKey
 import jp.co.soramitsu.common.util.Crc64Xz
+import jp.co.soramitsu.xcrypto.nexus.NexusSigning
 import org.bouncycastle.crypto.digests.SHA256Digest
 import org.bouncycastle.crypto.params.ECPrivateKeyParameters
 import org.bouncycastle.crypto.params.ECPublicKeyParameters
@@ -104,17 +105,25 @@ object TairaTransferCodec {
                 val (r, s) = signer.generateSignature(MessageDigest.getInstance("SHA-256").digest(message))
                 BigIntegers.asUnsignedByteArray(32, r) + BigIntegers.asUnsignedByteArray(32, Secp256k1.normalizeS(s))
             }
-            else -> account.algorithm.withMlDsaKey(account.privateKeySeed) { key ->
+            NexusKeyAlgorithm.ML_DSA_65, NexusKeyAlgorithm.ML_DSA_87 -> account.algorithm.withMlDsaKey(account.privateKeySeed) { key ->
                 MLDSASigner().run {
                     init(true, ParametersWithRandom(key))
                     update(message, 0, message.size)
                     generateSignature()
                 }
             }
+            else -> checkNotNull(NexusSigning.sign(account.algorithm.wireTag.toInt(), account.privateKeySeed, message)) {
+                "TAIRA_SIGNATURE_INVALID"
+            }
         }
 
-    fun verify(publicKey: ByteArray, message: ByteArray, signature: ByteArray): Boolean {
-        val algorithm = NexusKeyAlgorithm.forKeyLength(publicKey.size) ?: return false
+    /** Here and below, only an Ed25519 key can leave out its algorithm: no other has 32 bytes. */
+    fun verify(
+        publicKey: ByteArray,
+        message: ByteArray,
+        signature: ByteArray,
+        algorithm: NexusKeyAlgorithm = NexusKeyAlgorithm.ED25519,
+    ): Boolean {
         if (signature.size != algorithm.signatureBytes || !algorithm.validPublicKey(publicKey)) return false
         if (algorithm == NexusKeyAlgorithm.SECP256K1) {
             val r = BigInteger(1, signature.copyOfRange(0, 32))
@@ -124,38 +133,45 @@ object TairaTransferCodec {
             verifier.init(false, ECPublicKeyParameters(Secp256k1.decodePoint(publicKey), Secp256k1.domain))
             return verifier.verifySignature(MessageDigest.getInstance("SHA-256").digest(message), r, s)
         }
-        if (algorithm.isPostQuantum) {
+        if (algorithm == NexusKeyAlgorithm.ML_DSA_65 || algorithm == NexusKeyAlgorithm.ML_DSA_87) {
             return MLDSASigner().run {
                 init(false, MLDSAPublicKeyParameters(algorithm.parameters, publicKey))
                 update(message, 0, message.size)
                 verifySignature(signature)
             }
         }
+        if (algorithm != NexusKeyAlgorithm.ED25519) {
+            return NexusSigning.verify(algorithm.wireTag.toInt(), publicKey, message, signature)
+        }
         return Ed25519Signer().run {
             init(false, Ed25519PublicKeyParameters(publicKey, 0)); update(message, 0, message.size); verifySignature(signature)
         }
     }
 
-    fun envelope(payload: ByteArray, signature: ByteArray, publicKey: ByteArray): ByteArray {
-        require(payload.isNotEmpty() && verify(publicKey, signingMessage(payload), signature)) { "TAIRA_SIGNATURE_INVALID" }
+    fun envelope(
+        payload: ByteArray,
+        signature: ByteArray,
+        publicKey: ByteArray,
+        algorithm: NexusKeyAlgorithm = NexusKeyAlgorithm.ED25519,
+    ): ByteArray {
+        require(payload.isNotEmpty() && verify(publicKey, signingMessage(payload), signature, algorithm)) { "TAIRA_SIGNATURE_INVALID" }
         // The network takes a key only for the account that commits to it.
-        val authority = account(NexusAccountId.of(publicKey))
+        val authority = account(NexusAccountId.of(publicKey, algorithm))
         require(payload.size > AUTHORITY_OFFSET + authority.size && payload[AUTHORITY_OFFSET - 1].toInt() == authority.size &&
             authority.indices.all { payload[AUTHORITY_OFFSET + it] == authority[it] }) { "TAIRA_AUTHORITY_KEY_MISMATCH" }
-        return fields(fields(u64(signature.size.toLong()) + byteFields(signature)), payload, absent, witness(publicKey), prefix = present)
+        return fields(fields(u64(signature.size.toLong()) + byteFields(signature)), payload, absent, witness(publicKey, algorithm), prefix = present)
     }
 
     /** `AuthorityWitness::Single`: the key that the payload's authority commits to. */
-    fun witness(publicKey: ByteArray): ByteArray {
-        val algorithm = requireNotNull(NexusKeyAlgorithm.forKeyLength(publicKey.size))
+    fun witness(publicKey: ByteArray, algorithm: NexusKeyAlgorithm = NexusKeyAlgorithm.ED25519): ByteArray {
         require(algorithm.validPublicKey(publicKey))
         return fields(u32(algorithm.wireTag.toInt()), u64(publicKey.size.toLong()) + publicKey, prefix = u32(0))
     }
 
     /** [witness] in the JSON form of a fee quote. */
-    fun witnessJSON(publicKey: ByteArray): JsonObject = buildJsonObject {
+    fun witnessJSON(publicKey: ByteArray, algorithm: NexusKeyAlgorithm = NexusKeyAlgorithm.ED25519): JsonObject = buildJsonObject {
         put("kind", "Single")
-        put("payload", requireNotNull(NexusKeyAlgorithm.forKeyLength(publicKey.size)).text(publicKey))
+        put("payload", algorithm.text(publicKey))
     }
 
     fun instructionJSON(authority: NexusAccountId, recipient: NexusAccountId, assetDefinition: String, amount: String): String =

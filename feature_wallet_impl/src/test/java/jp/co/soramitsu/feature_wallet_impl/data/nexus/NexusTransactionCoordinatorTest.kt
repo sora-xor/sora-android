@@ -1267,7 +1267,7 @@ class NexusTransactionCoordinatorTest {
         val account = verifiedNetworkAccount(WalletNetworkId.TAIRA)
         val network = NexusNetworks.taira
         val destination = if (mlRecipient) IrohaAddressCodec.encode(
-            ByteArray(NexusKeyAlgorithm.ML_DSA_87.publicKeyBytes) { 1 }, network.chainDiscriminant,
+            ByteArray(NexusKeyAlgorithm.ML_DSA_87.publicKeyBytes) { 1 }, network.chainDiscriminant, NexusKeyAlgorithm.ML_DSA_87,
         ) else account.address
         val quote = NexusTransferFeeQuote(
             networkId = WalletNetworkId.TAIRA.wireId,
@@ -1289,7 +1289,7 @@ class NexusTransactionCoordinatorTest {
             enabledFeatureState(),
             enabledFeatureState().copy(nexusAvailable = mlRecipient),
         )
-        coEvery { torii.tairaSigningPolicy() } returns TairaSigningPolicy(true, false)
+        coEvery { torii.tairaSigningPolicy() } returns TairaSigningPolicy(setOf(NexusKeyAlgorithm.ED25519, NexusKeyAlgorithm.SECP256K1, NexusKeyAlgorithm.ML_DSA_65))
         coEvery { torii.getXorBalance(network, account.address) } returns
             NexusAssetBalance(asset = XOR_DEFINITION_ID, quantity = "10")
         coEvery { signer.quote(any()) } returns quote

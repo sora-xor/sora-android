@@ -46,7 +46,7 @@ class TairaTransactionSignerTest {
                 derived.address, derived.derivationPath, 1, true), derived.address, TairaTestnetContract.XOR_ASSET_DEFINITION_ID, "1")
         } finally { derived.destroy() }
     }
-    private var policy = TairaSigningPolicy(false, false)
+    private var policy = TairaSigningPolicy(setOf(NexusKeyAlgorithm.ED25519, NexusKeyAlgorithm.SECP256K1))
     private fun signer(): TairaTransactionSigner {
         every { wallet.substrateAddress } returns "wallet"
         coEvery { users.getSoraAccount("wallet") } returns wallet
@@ -78,7 +78,7 @@ class TairaTransactionSignerTest {
     @Test fun `admitted ML-DSA keys sign and authenticate mixed transfers and policy changes invalidate review`() = runBlocking {
         val signer = signer()
         val ed = request()
-        policy = TairaSigningPolicy(true, true)
+        policy = TairaSigningPolicy(setOf(NexusKeyAlgorithm.ED25519, NexusKeyAlgorithm.SECP256K1, NexusKeyAlgorithm.ML_DSA_65, NexusKeyAlgorithm.ML_DSA_87))
         for (key in listOf(NexusKeyAlgorithm.ML_DSA_65, NexusKeyAlgorithm.ML_DSA_87)) {
             val ml = request(key)
             for (transfer in listOf(ml, ed.copy(recipient = ml.recipient), ml.copy(recipient = ed.recipient))) {
@@ -92,7 +92,7 @@ class TairaTransactionSignerTest {
         assertEquals(6, requests)
         val ml = request(NexusKeyAlgorithm.ML_DSA_87)
         val outstanding = signer.quote(ml)
-        policy = TairaSigningPolicy(true, false)
+        policy = TairaSigningPolicy(setOf(NexusKeyAlgorithm.ED25519, NexusKeyAlgorithm.SECP256K1, NexusKeyAlgorithm.ML_DSA_65))
         assertEquals(TairaSigningPolicy.DENIED, runCatching { signer.quote(ml) }.exceptionOrNull()?.message)
         assertTrue(runCatching { signer.sign(ml, outstanding) }.isFailure)
         assertEquals(7, requests)

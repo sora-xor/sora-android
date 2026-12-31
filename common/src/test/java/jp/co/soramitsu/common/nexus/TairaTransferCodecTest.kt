@@ -56,8 +56,9 @@ class TairaTransferCodecTest {
             assertEquals(expected.text("signed_transaction_hash_hex"), TairaTransferCodec.transactionHash(payload))
             val approval = fixture.getValue("connect").jsonObject.getValue("approval_frame").jsonObject
             val key = TairaTransferCodec.unhex(approval.text("signing_public_key_hex"))
-            assertEquals(account(input.text("authority")), NexusAccountId.of(key))
-            val wire = TairaTransferCodec.envelope(payload, TairaTransferCodec.unhex(expected.text("wallet_signature_hex")), key)
+            val algorithm = checkNotNull(account(input.text("authority")).algorithm)
+            assertEquals(account(input.text("authority")), NexusAccountId.of(key, algorithm))
+            val wire = TairaTransferCodec.envelope(payload, TairaTransferCodec.unhex(expected.text("wallet_signature_hex")), key, algorithm)
             expected["signed_transaction_versioned_hex"]?.let { assertEquals(it.jsonPrimitive.content, TairaTransferCodec.hex(wire)) }
         }
     }
@@ -78,12 +79,14 @@ class TairaTransferCodecTest {
             val sender = transfer.getValue("sender").jsonObject
             val recipient = transfer.getValue("recipient").jsonObject
             val key = TairaTransferCodec.unhex(sender.text("public_key_hex"))
-            val authority = NexusAccountId.of(key)
-            val receiver = NexusAccountId.of(TairaTransferCodec.unhex(recipient.text("public_key_hex")))
+            val algorithm = NexusKeyAlgorithm.entries.single { it.policyName == sender.text("algorithm") }
+            val authority = NexusAccountId.of(key, algorithm)
+            val receiver = NexusAccountId.of(TairaTransferCodec.unhex(recipient.text("public_key_hex")),
+                NexusKeyAlgorithm.entries.single { it.policyName == recipient.text("algorithm") })
             assertEquals(name, sender.text("account_id_hex"), "0x$authority")
-            assertEquals(name, sender.text("taira"), IrohaAddressCodec.encode(key, 369))
-            assertEquals(name, sender.text("witness_bare_hex"), TairaTransferCodec.hex(TairaTransferCodec.witness(key)))
-            assertEquals(name, sender.getValue("witness_json"), TairaTransferCodec.witnessJSON(key))
+            assertEquals(name, sender.text("taira"), IrohaAddressCodec.encode(key, 369, algorithm))
+            assertEquals(name, sender.text("witness_bare_hex"), TairaTransferCodec.hex(TairaTransferCodec.witness(key, algorithm)))
+            assertEquals(name, sender.getValue("witness_json"), TairaTransferCodec.witnessJSON(key, algorithm))
             val nonce = transfer.getValue("nonce").jsonPrimitive.longOrNull
             val fees = transfer.getValue("fees").jsonArray.map { it.jsonObject }.map {
                 TairaTransferCodec.FeeLimit(it.text("kind").toInt(), TairaTestnetContract.XOR_ASSET_DEFINITION_ID, it.text("maximum"))
@@ -94,7 +97,7 @@ class TairaTransferCodecTest {
             assertEquals(name, transfer.text("payload_hex"), TairaTransferCodec.hex(payload))
             assertEquals(name, transfer.text("payload_hash_hex"), TairaTransferCodec.hex(TairaTransferCodec.signingMessage(payload)))
             assertEquals(name, transfer.text("transaction_hash_hex"), TairaTransferCodec.transactionHash(payload))
-            val wire = TairaTransferCodec.envelope(payload, TairaTransferCodec.unhex(transfer.text("signature_hex")), key)
+            val wire = TairaTransferCodec.envelope(payload, TairaTransferCodec.unhex(transfer.text("signature_hex")), key, algorithm)
             assertEquals(name, transfer.text("envelope_hex"), TairaTransferCodec.hex(wire))
             algorithms += authority.algorithm
             // The app's own draft: always XOR, 100 s and a nonce.

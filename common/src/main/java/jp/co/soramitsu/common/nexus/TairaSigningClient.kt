@@ -22,6 +22,8 @@ class TairaSigningClient(
     ) {
         internal val authorityId = accountId(authority)
         private val recipientId = accountId(recipient)
+        /** What the authority's address commits to, together with [authorityKey]. */
+        internal val algorithm = checkNotNull(authorityId.algorithm) { TairaSigningPolicy.DENIED }
 
         init {
             // Only a key can sign for what it receives. Multisig and network accounts are never paid from here.
@@ -44,7 +46,7 @@ class TairaSigningClient(
                 putJsonObject("fee_payment") { put("payer", "authority"); putJsonObject("value") { put("charge_limits", JsonArray(emptyList())); put("gas_limit", JsonNull) } }
                 put("metadata", JsonObject(emptyMap())); put("attachments", JsonNull)
             }
-            put("authority_witness", TairaTransferCodec.witnessJSON(authorityKey))
+            put("authority_witness", TairaTransferCodec.witnessJSON(authorityKey, algorithm))
         }.toString().toByteArray()
 
         private fun accountId(address: String) =
@@ -59,8 +61,8 @@ class TairaSigningClient(
         draft.requireFresh(now())
         val body = draft.quoteBody(); val timestamp = now(); val nonce = randomNonce()
         val message = authMessage(body, timestamp, nonce); val signature = sign(message)
-        check(TairaTransferCodec.verify(draft.authorityKey, message, signature)) { "TAIRA_AUTH_SIGNATURE_INVALID" }
-        check(draft.authorityId == NexusAccountId.of(draft.authorityKey)) { "TAIRA_AUTH_KEY_MISMATCH" }
+        check(TairaTransferCodec.verify(draft.authorityKey, message, signature, draft.algorithm)) { "TAIRA_AUTH_SIGNATURE_INVALID" }
+        check(draft.authorityId == NexusAccountId.of(draft.authorityKey, draft.algorithm)) { "TAIRA_AUTH_KEY_MISMATCH" }
         val data = transport(Request("/v1/fees/quote", body, mapOf(
             "X-Iroha-Account" to "0x" + TairaTransferCodec.hex(draft.authorityId.bytes),
             // The account ID does not hold the key that checks this signature.

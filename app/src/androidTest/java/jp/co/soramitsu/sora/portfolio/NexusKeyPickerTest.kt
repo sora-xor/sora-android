@@ -8,8 +8,12 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import jp.co.soramitsu.common.R
+import jp.co.soramitsu.common.nexus.IrohaAddressCodec
+import jp.co.soramitsu.common.nexus.IrohaKeyDerivation
 import jp.co.soramitsu.common.nexus.NexusKeyAlgorithm
+import jp.co.soramitsu.common.nexus.NexusNetworks
 import jp.co.soramitsu.common.nexus.TairaSigningPolicy
+import jp.co.soramitsu.common.nexus.TairaTransferCodec
 import jp.co.soramitsu.common.nexus.WalletNetworkId
 import jp.co.soramitsu.common.presentation.compose.theme.SoraAppTheme
 import jp.co.soramitsu.feature_wallet_impl.data.nexus.NexusPortfolioBalance
@@ -45,7 +49,7 @@ class NexusKeyPickerTest {
                     candidate
                 }, { row, key, target ->
                     current.value = row.copy(keyAlgorithm = key, address = target)
-                }, loadPolicy = { TairaSigningPolicy(mlDsa65 = ++reads > 1, mlDsa87 = false) })
+                }, loadPolicy = { TairaSigningPolicy(setOfNotNull(NexusKeyAlgorithm.ED25519, NexusKeyAlgorithm.SECP256K1, NexusKeyAlgorithm.ML_DSA_65.takeIf { ++reads > 1 })) })
             }
         }
         compose.onNodeWithTag("NexusKeyPicker").performClick()
@@ -67,12 +71,45 @@ class NexusKeyPickerTest {
         }
     }
 
+    /** The addresses come from the packaged signing library, as in the wallet. */
+    @Test fun everyAlgorithmTheNetworkAdmitsCanBeChosenAndSigns() {
+        val phrase = "abandon ".repeat(11) + "about"
+        val current = mutableStateOf(taira)
+        val addresses = mutableSetOf<String>()
+        compose.setContent {
+            SoraAppTheme {
+                NexusKeyPicker(current.value, { _, key ->
+                    IrohaKeyDerivation.derive(phrase, NexusNetworks.taira, algorithm = key).address
+                }, { row, key, target ->
+                    current.value = row.copy(keyAlgorithm = key, address = target)
+                }, loadPolicy = { TairaSigningPolicy(NexusKeyAlgorithm.entries.toSet()) })
+            }
+        }
+        for (key in NexusKeyAlgorithm.entries.drop(1) + NexusKeyAlgorithm.ED25519) {
+            compose.onNodeWithTag("NexusKeyPicker").performClick()
+            compose.onNodeWithTag("NexusKey.${key.name}").performScrollTo().assertIsEnabled().performClick()
+            compose.onNodeWithTag("NexusKeyApply").assertIsEnabled().performClick()
+            compose.runOnIdle {
+                assertEquals(key, current.value.keyAlgorithm)
+                assertEquals(key, IrohaAddressCodec.parseAccount(current.value.address, NexusNetworks.taira).algorithm)
+                addresses += current.value.address
+            }
+            compose.onNodeWithTag("NexusKeyPicker").assertTextContains(key.label)
+            val account = IrohaKeyDerivation.derive(phrase, NexusNetworks.taira, algorithm = key)
+            val message = ByteArray(32) { it.toByte() }
+            val signature = TairaTransferCodec.sign(account, message)
+            assertTrue(key.label, TairaTransferCodec.verify(account.publicKey, message, signature, key))
+            assertFalse(key.label, TairaTransferCodec.verify(account.publicKey, ByteArray(32), signature, key))
+        }
+        assertEquals(13, addresses.size)
+    }
+
     @Test fun withdrawalBeforeApplyRemovesTheAddressAndRequiresAFreshCheck() {
         compose.setContent {
             SoraAppTheme {
                 NexusKeyPicker(taira, { _, _ -> "test-candidate" }, { _, _, _ ->
                     error(TairaSigningPolicy.DENIED)
-                }, loadPolicy = { TairaSigningPolicy(true, true) })
+                }, loadPolicy = { TairaSigningPolicy(setOf(NexusKeyAlgorithm.ED25519, NexusKeyAlgorithm.SECP256K1, NexusKeyAlgorithm.ML_DSA_65, NexusKeyAlgorithm.ML_DSA_87)) })
             }
         }
         compose.onNodeWithTag("NexusKeyPicker").performClick()

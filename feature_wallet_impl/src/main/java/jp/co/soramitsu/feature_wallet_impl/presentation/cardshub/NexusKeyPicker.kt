@@ -228,11 +228,11 @@ private fun NexusKeySheet(
                 KeyOption(algorithm, algorithm == selected, status, available && !saving) { selected = algorithm }
             }
         }
-        if (allowed && selected.isPostQuantum) {
-            Text(stringResource(R.string.nexus_key_text_only), color = palette.textPrimary,
-                style = MaterialTheme.customTypography.paragraphS)
-        }
         val candidate = address
+        if (allowed && selected != NexusKeyAlgorithm.ED25519) {
+            Text(stringResource(if (candidate?.isTooLongForQr() == true) R.string.nexus_key_text_only else R.string.nexus_key_connect),
+                color = palette.textPrimary, style = MaterialTheme.customTypography.paragraphS)
+        }
         if (candidate != null) {
             KeyAddress(candidate)
         } else if (allowed && error == null) {
@@ -279,12 +279,21 @@ private fun KeyOption(
                 NexusKeyAlgorithm.SECP256K1 -> R.string.nexus_key_secp
                 NexusKeyAlgorithm.ML_DSA_65 -> R.string.nexus_key_ml65
                 NexusKeyAlgorithm.ML_DSA_87 -> R.string.nexus_key_ml87
+                NexusKeyAlgorithm.AIGIS -> R.string.nexus_key_aigis
+                NexusKeyAlgorithm.BLS_NORMAL -> R.string.nexus_key_bls_normal
+                NexusKeyAlgorithm.BLS_SMALL -> R.string.nexus_key_bls_small
+                NexusKeyAlgorithm.SM2 -> R.string.nexus_key_sm2
+                NexusKeyAlgorithm.GOST_256_A, NexusKeyAlgorithm.GOST_256_B, NexusKeyAlgorithm.GOST_256_C,
+                NexusKeyAlgorithm.GOST_512_A, NexusKeyAlgorithm.GOST_512_B -> R.string.nexus_key_gost
             }), style = type.paragraphS, color = palette.textSecondary)
             Text(stringResource(R.string.nexus_key_sizes, algorithm.publicKeyBytes, algorithm.signatureBytes),
                 style = type.paragraphXS, color = if (selected) palette.link else palette.textSecondary)
         }
     }
 }
+
+/** Minamoto addresses hold the whole key; Taira's have one length for every algorithm. */
+internal fun String.isTooLongForQr() = length > 160
 
 internal fun String.shortKeyAddress() = if (length > 80) "${take(22)}…${takeLast(18)}" else this
 

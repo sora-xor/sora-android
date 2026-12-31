@@ -492,7 +492,7 @@ class CardsHubViewModel @Inject constructor(
         }
         // A retry in Compare keys can detect a change before the asset or Receive page refreshes.
         val active = _nexusPortfolio.value.firstOrNull {
-            it.networkId == WalletNetworkId.TAIRA && it.keyAlgorithm.isPostQuantum
+            it.networkId == WalletNetworkId.TAIRA && it.keyAlgorithm.needsAdmission
         }
         if (active != null && result.exceptionOrNull() !is CancellationException) {
             val allowed = result.getOrNull()?.allows(active.keyAlgorithm) == true
@@ -863,8 +863,8 @@ class CardsHubViewModel @Inject constructor(
         nexusReceiveLoad?.cancel()
         _nexusReceive.value = NexusReceiveUiState(current.walletId, current.networkId, current.address)
         if (currentDestination == NexusRoutes.RECEIVE) updateToolbar()
-        // ML-DSA addresses exceed the capacity of a single QR code. Receive offers full text copying.
-        if (current.keyAlgorithm.isPostQuantum) return
+        // An address that holds an ML-DSA key exceeds a single QR code. Receive offers full text copying.
+        if (current.address.isTooLongForQr()) return
         nexusReceiveLoad = viewModelScope.launch {
             try {
                 val (qrCode, avatar) = withContext(coroutineManager.io) {
@@ -923,7 +923,7 @@ class CardsHubViewModel @Inject constructor(
     /** Shares the receive page's QR code with its message, once the page is built. */
     fun shareNexusAddress(balance: NexusPortfolioBalance) {
         val current = currentNexusBalance(balance) ?: return
-        if (current.keyAccessError != null || current.keyAlgorithm.isPostQuantum) return
+        if (current.keyAccessError != null || current.address.isTooLongForQr()) return
         val receive = _nexusReceive.value
         val qrCode = receive.screen.untransformedQrBitmap
         if (!receive.isFor(current) || receive.screen.screenStatus != ScreenStatus.READY_TO_RENDER || qrCode == null) return

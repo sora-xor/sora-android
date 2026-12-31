@@ -1,6 +1,7 @@
 package jp.co.soramitsu.common.nexus
 
 import jp.co.soramitsu.common.ethereum.Secp256k1
+import jp.co.soramitsu.xcrypto.nexus.NexusSigning
 
 /**
  * I105 codec for the account addresses of the Iroha networks. It accepts only canonical literals and can therefore
@@ -81,7 +82,7 @@ object IrohaAddressCodec {
 
         /** Whether this is the address of [publicKey]: a commitment can be checked, but the key is not in it. */
         fun belongsTo(publicKey: ByteArray): Boolean = runCatching {
-            if (accountId != null) accountId == NexusAccountId.of(publicKey)
+            if (accountId != null) accountId == NexusAccountId.of(publicKey, requireAlgorithm())
             else publicKeyHex == publicKey.toHexString()
         }.getOrDefault(false)
 
@@ -109,15 +110,18 @@ object IrohaAddressCodec {
         cause: Throwable? = null,
     ) : IllegalArgumentException(code.name, cause)
 
-    fun encode(publicKey: ByteArray, chainDiscriminant: Int): String {
-        val algorithm = NexusKeyAlgorithm.forKeyLength(publicKey.size)
-            ?: throw AddressException(ErrorCode.INVALID_PUBLIC_KEY)
+    /** Only an Ed25519 key can leave out its algorithm: no other has 32 bytes. */
+    fun encode(
+        publicKey: ByteArray,
+        chainDiscriminant: Int,
+        algorithm: NexusKeyAlgorithm = NexusKeyAlgorithm.ED25519,
+    ): String {
         if (!algorithm.validPublicKey(publicKey)) {
             throw AddressException(ErrorCode.INVALID_PUBLIC_KEY)
         }
         return literal(checkedDiscriminant(chainDiscriminant), if (holdsAccountId(chainDiscriminant)) {
             try {
-                NexusAccountId.of(publicKey).bytes
+                NexusAccountId.of(publicKey, algorithm).bytes
             } catch (error: IllegalArgumentException) {
                 throw AddressException(ErrorCode.INVALID_PUBLIC_KEY, error)
             }
@@ -138,7 +142,7 @@ object IrohaAddressCodec {
         if (!holdsAccountId(discriminant)) return null
         requireCanonicalPublicKey(payload)
         val algorithm = NexusKeyAlgorithm.entries.single { it.curve == payload[2] }
-        encode(payload.copyOfRange(payload.size - algorithm.publicKeyBytes, payload.size), discriminant)
+        encode(payload.copyOfRange(payload.size - algorithm.publicKeyBytes, payload.size), discriminant, algorithm)
     } catch (_: AddressException) {
         null
     }
@@ -341,7 +345,7 @@ object IrohaAddressCodec {
     }
 
     // The extended single-key controller uses a big-endian u16 length.
-    private fun NexusKeyAlgorithm.header(): ByteArray = if (!isPostQuantum) {
+    private fun NexusKeyAlgorithm.header(): ByteArray = if (publicKeyBytes <= 255) {
         byteArrayOf(2, 0, curve, publicKeyBytes.toByte())
     } else {
         byteArrayOf(2, 2, curve, (publicKeyBytes ushr 8).toByte(), publicKeyBytes.toByte())
@@ -356,7 +360,8 @@ object IrohaAddressCodec {
             } catch (_: IllegalArgumentException) {
                 false
             }
-            else -> publicKey.any { it != 0.toByte() }
+            NexusKeyAlgorithm.ML_DSA_65, NexusKeyAlgorithm.ML_DSA_87 -> publicKey.any { it != 0.toByte() }
+            else -> NexusSigning.checkKey(wireTag.toInt(), publicKey)
         }
     }
 

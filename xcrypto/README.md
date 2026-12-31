@@ -24,6 +24,10 @@ XSalsa20-Poly1305 and hashing. It is built from source here, replacing the
     - Two things are new: a chain code that is not 32 bytes throws instead of
       aborting the app, and the invalid-pair message no longer contains the key pair.
 
+- `src/main/rust`: the signing algorithms of Iroha that Android does not have (BLS, ML-DSA, GOST, SM2,
+  Aigis-Sig2), built by Gradle with Cargo and the NDK for the same four ABIs. `nexus/NexusSigning.kt`
+  calls it. See `src/main/rust/README.md` for its origin and its checks.
+
 The C sources were compared with the old Rust/Rust-equivalent library outputs:
 69,000 deterministic results for 3,000 random seeds and chain codes, in 64-bit and
 32-bit arithmetic, plus cross-verification of signatures. The harness is

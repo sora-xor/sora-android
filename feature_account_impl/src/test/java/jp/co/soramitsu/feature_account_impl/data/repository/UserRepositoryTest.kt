@@ -161,7 +161,7 @@ class UserRepositoryTest {
     @MockK
     lateinit var userRepositorySr25519Crypto: UserRepositorySr25519Crypto
 
-    private var policy = TairaSigningPolicy(false, false)
+    private var policy = TairaSigningPolicy(setOf(NexusKeyAlgorithm.ED25519, NexusKeyAlgorithm.SECP256K1))
     private lateinit var userRepository: UserRepositoryImpl
     private var removalListeners = emptySet<WalletRemovalListener>()
 
@@ -1107,9 +1107,9 @@ class UserRepositoryTest {
         assertEquals(TairaSigningPolicy.DENIED, runCatching {
             userRepository.previewNexusKey(wallet, network, original.address, ml)
         }.exceptionOrNull()?.message)
-        policy = TairaSigningPolicy(true, false)
+        policy = TairaSigningPolicy(setOf(NexusKeyAlgorithm.ED25519, NexusKeyAlgorithm.SECP256K1, NexusKeyAlgorithm.ML_DSA_65))
         val address = userRepository.previewNexusKey(wallet, network, original.address, ml)
-        policy = TairaSigningPolicy(false, false)
+        policy = TairaSigningPolicy(setOf(NexusKeyAlgorithm.ED25519, NexusKeyAlgorithm.SECP256K1))
         assertEquals(TairaSigningPolicy.DENIED, runCatching {
             userRepository.selectNexusKey(wallet, network, original.address, ml, address)
         }.exceptionOrNull()?.message)
@@ -1118,10 +1118,10 @@ class UserRepositoryTest {
         assertEquals(candidate, account.address)
         userRepository.selectNexusKey(wallet, network, candidate, NexusKeyAlgorithm.ED25519, original.address)
         assertEquals(original, account)
-        policy = TairaSigningPolicy(true, false)
+        policy = TairaSigningPolicy(setOf(NexusKeyAlgorithm.ED25519, NexusKeyAlgorithm.SECP256K1, NexusKeyAlgorithm.ML_DSA_65))
         userRepository.selectNexusKey(wallet, network, original.address, ml, address)
         assertEquals(address, account.address)
-        policy = TairaSigningPolicy(false, false)
+        policy = TairaSigningPolicy(setOf(NexusKeyAlgorithm.ED25519, NexusKeyAlgorithm.SECP256K1))
         userRepository.selectNexusKey(wallet, network, address, NexusKeyAlgorithm.ED25519, original.address)
         assertEquals(original, account)
     }

@@ -84,7 +84,7 @@ class TairaTransactionSigner(
             TairaTransferCodec.sign(derived, message)
         } finally { derived.destroy() }
         NexusSignedTransaction(
-            TairaTransferCodec.envelope(payload, signature, derived.publicKey),
+            TairaTransferCodec.envelope(payload, signature, derived.publicKey, derived.algorithm),
             TairaTransferCodec.transactionHash(payload),
             expiresAtMillis = cached.draft.createdAt + TairaSigningClient.TIME_TO_LIVE_MILLIS,
         )

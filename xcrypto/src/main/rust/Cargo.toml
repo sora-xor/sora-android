@@ -1,0 +1,46 @@
+[package]
+name = "nexus-signing"
+description = "Iroha's signing algorithms for the SORA wallets"
+version = "1.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "nexus_signing"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+# The Java interface, for Android.
+jni = ["dep:jni-sys"]
+
+[dependencies]
+iroha_aigis = { path = "iroha_aigis" }
+blst = { version = "=0.3.17", default-features = false, features = ["portable"] }
+crypto-bigint = { version = "0.7.10", default-features = false, features = ["alloc", "rand_core", "subtle"] }
+hex = { version = "0.4", default-features = false, features = ["alloc"] }
+hkdf = { version = "0.13.0", default-features = false }
+jni-sys = { version = "0.4", optional = true }
+ml-dsa = { version = "0.1.1", default-features = false, features = ["zeroize"] }
+num-bigint = { version = "0.5.1", default-features = false, features = ["std"] }
+num-traits = { version = "0.2.19", default-features = false, features = ["std"] }
+rand = { version = "0.10.3", default-features = false, features = ["alloc", "sys_rng", "std"] }
+rand_chacha = { version = "0.10.0", default-features = false, features = ["std"] }
+rand_core = { version = "0.10.1", default-features = false }
+sha2 = { version = "0.11.1", default-features = false, features = ["alloc"] }
+sm2 = { version = "0.14.0", default-features = false, features = ["std", "dsa"] }
+streebog = { version = "0.11.0", default-features = false }
+subtle = { version = "2.6", default-features = false }
+zeroize = { version = "1.8.2", default-features = false, features = ["alloc", "std", "derive"] }
+
+[dev-dependencies]
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+strip = "debuginfo"
+
+[workspace]
