@@ -23,7 +23,7 @@ class IrohaConnectSigningPresentationTest {
             UranaiOrder.CODE, UranaiOrder.ABI, IrohaConnectUri.NETWORK_LITERAL,
         )) assertTrue(expected, review.contains(expected))
         val digest = IrohaConnectSigningPresentation.signingMessage(IrohaConnectSigningKind.TRANSACTION, payload, key, null)
-        assertEquals("a4193dbffca57cdcc35b06eeff21387ee887a7c3678043b557b26b706e00be83", digest.toHexString())
+        assertEquals("f694162f28440fc39e87e4001cc2a47083e9bf0a4ce5f0973f2cd70ff52270a3", digest.toHexString())
     }
 
     @Test fun `standalone sale displays shares and proceeds and rejects lost bounds or inserted data`() {
@@ -39,7 +39,7 @@ class IrohaConnectSigningPresentationTest {
             UranaiOrder.CODE, UranaiOrder.ABI,
         )) assertTrue(line, details.contains(line))
         assertFalse(details.contains("Transfer to vault"))
-        assertEquals("ca1ff7e8666b5ae1841be63a582acb0910080e124846f7c09083963fa6f5d9a5", IrohaConnectCrypto.transactionDigest(sale).toHexString())
+        assertEquals("11e81a014bc4f0ac0bfb98cbc9df1dc417c24734f3ab40ba5222125cd9a6fe21", IrohaConnectCrypto.transactionDigest(sale).toHexString())
         assertNull(review(load("uranai-sell-zero-floor")))
         assertNull(review(sale + 0))
         assertNull(review(sale.copyOf(sale.size - 1)))

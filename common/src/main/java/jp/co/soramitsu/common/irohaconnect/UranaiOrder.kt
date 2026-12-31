@@ -15,7 +15,7 @@ import org.bouncycastle.crypto.digests.Blake3Digest
  * complete canonical binding metadata. Never use display text supplied by the app.
  */
 internal object UranaiOrder {
-    internal const val CODE = "fd78c0f81f73f064327957839b7fc23dd231a6073f901e2c21c2620600bc7f2d"
+    internal const val CODE = "11ce5227443125c771356e8e2f62f48d73ef023becb419ce22cf0dcb8fd15181"
     internal const val ABI = "53704f53d8ca5eef21077f3f678b89dcd3d248a7ad25eb5e33514743dcd72ca5"
     private const val BUY = "9cae63ee265fc5c61d4f9887de67e453c5d90bb545c050ab417b101dc6e667ef"
     private const val SELL = "49ce652a06d5f4f286fb43652751c12269e7107b84f156010026c93ee3eab0e5"
