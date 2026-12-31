@@ -40,7 +40,9 @@ class EditCardsHubViewModel @Inject constructor(
     private val cardsHubInteractor: CardsHubInteractorImpl
 ) : BaseViewModel() {
 
-    val state = cardsHubInteractor.subscribeVisibleCardsHubList().map { (_, cardsHubList) ->
+    private val pending = mutableSetOf<Pair<String, String>>()
+
+    val state = cardsHubInteractor.subscribeVisibleCardsHubList().map { (account, cardsHubList) ->
         EditCardsHubScreenState(
             enabledCards = cardsHubList.filter { it.visibility }.map {
                 HubCardState(
@@ -57,6 +59,7 @@ class EditCardsHubViewModel @Inject constructor(
                         it.cardType.userName,
                     )
                 },
+            accountAddress = account.substrateAddress,
         )
     }
         .stateIn(
@@ -82,27 +85,32 @@ class EditCardsHubViewModel @Inject constructor(
         )
     }
 
-    fun onEnabledCardItemClick(position: Int) =
-        viewModelScope.launch {
-            delay(ANIMATION_DURATION_DELAY)
-            state.value.enabledCards.getOrNull(position)?.let { cardHub ->
-                cardsHubInteractor.updateCardVisibilityOnCardHub(
-                    cardId = cardHub.hubName,
-                    visible = false,
-                )
-            }
-        }
+    fun onEnabledCardItemClick(position: Int) = changeVisibility(position, visible = false)
 
-    fun onDisabledCardItemClick(position: Int) =
+    fun onDisabledCardItemClick(position: Int) = changeVisibility(position, visible = true)
+
+    private fun changeVisibility(position: Int, visible: Boolean) {
+        fun source(screen: EditCardsHubScreenState) = if (visible) screen.disabledCards else screen.enabledCards
+
+        // Resolve the tapped row before the animation. Other edits can shift the list in the meantime.
+        val screen = state.value
+        val card = source(screen).getOrNull(position)?.takeIf { it.isEnabled } ?: return
+        val key = screen.accountAddress to card.hubName
+        if (!pending.add(key)) return
         viewModelScope.launch {
-            delay(ANIMATION_DURATION_DELAY)
-            state.value.disabledCards.getOrNull(position)?.let { cardHub ->
-                cardsHubInteractor.updateCardVisibilityOnCardHub(
-                    cardId = cardHub.hubName,
-                    visible = true,
-                )
+            try {
+                delay(ANIMATION_DURATION_DELAY)
+                val current = state.value
+                if (current.accountAddress != screen.accountAddress) return@launch
+                if (source(current).none { it.hubName == card.hubName && it.isEnabled }) return@launch
+                guarded {
+                    cardsHubInteractor.updateCardVisibilityOnCardHub(screen.accountAddress, card.hubName, visible)
+                }
+            } finally {
+                pending.remove(key)
             }
         }
+    }
 
     private companion object {
         const val ANIMATION_DURATION_DELAY = 500L

@@ -32,11 +32,14 @@ interface CardsHubDao {
     @Query("select * from cardsHub where accountAddress = :address order by sortOrder")
     fun getCardsHub(address: String): Flow<List<CardHubLocal>>
 
-    @Query("UPDATE cardsHub SET collapsed = :collapsed WHERE cardId = :cardId")
-    suspend fun updateCardCollapsed(cardId: String, collapsed: Boolean)
+    @Query("UPDATE cardsHub SET collapsed = :collapsed WHERE cardId = :cardId AND accountAddress = :address AND collapsed != :collapsed")
+    suspend fun updateCardCollapsed(address: String, cardId: String, collapsed: Boolean)
 
-    @Query("UPDATE cardsHub SET visibility = :visible WHERE cardId = :cardId")
-    suspend fun updateCardVisibility(cardId: String, visible: Boolean)
+    @Query("UPDATE cardsHub SET visibility = :visible WHERE cardId = :cardId AND accountAddress = :address AND visibility != :visible")
+    suspend fun updateCardVisibility(address: String, cardId: String, visible: Boolean)
+
+    @Query("UPDATE cardsHub SET visibility = :visible WHERE cardId = :cardId AND visibility != :visible")
+    suspend fun updateCardVisibilityForAllAccounts(cardId: String, visible: Boolean)
 
     @Insert
     suspend fun insert(cards: List<CardHubLocal>)

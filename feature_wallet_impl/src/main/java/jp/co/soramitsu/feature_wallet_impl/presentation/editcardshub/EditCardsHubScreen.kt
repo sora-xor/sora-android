@@ -55,7 +55,7 @@ enum class HubCardVisibility {
     NOT_VISIBLE_DISABLED,
 }
 
-class HubCardState(
+data class HubCardState(
     val hubName: String,
     val visibility: HubCardVisibility,
     @StringRes val hubTitle: Int,
@@ -92,6 +92,7 @@ class HubCardState(
 data class EditCardsHubScreenState(
     val enabledCards: List<HubCardState>,
     val disabledCards: List<HubCardState>,
+    val accountAddress: String = "",
 )
 
 @Composable

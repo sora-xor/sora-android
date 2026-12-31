@@ -397,9 +397,12 @@ class CardsHubViewModel @Inject constructor(
                 .withIndex()
                 .flatMapLatest { indexed ->
                     val data = indexed.value
-                    _state.value = _state.value.copy(
-                        accountAddress = data.first.substrateAddress,
+                    val address = data.first.substrateAddress
+                    val previous = _state.value
+                    _state.value = previous.copy(
+                        accountAddress = address,
                         curAccount = data.first.accountTitle(),
+                        cards = if (address == previous.accountAddress) previous.cards else emptyList(),
                     )
                     val flows = data.second.filter { it.visibility }.map { cardHub ->
                         when (cardHub.cardType) {
@@ -456,7 +459,9 @@ class CardsHubViewModel @Inject constructor(
                             }
                         }
                     }
-                    combine(flows) { it.toList() }
+                    if (flows.isEmpty()) flowOf(address to emptyList<Pair<CardHub, Any>>())
+                    // A wallet reopened before its replacement emitted still needs its first list.
+                    else combine(flows) { address to it.toList() }.distinctUntilChanged()
                 }
                 .catch { error ->
                     if (error is CancellationException) throw error
@@ -465,15 +470,15 @@ class CardsHubViewModel @Inject constructor(
                     jp.co.soramitsu.common.logger.WalletDiagnostics.recordException(error)
                     _state.value = _state.value.copy(loading = false, cards = emptyList())
                 }
-                .distinctUntilChanged()
-                .collectLatest { cards ->
+                .collectLatest { (address, cards) ->
+                    if (address != _state.value.accountAddress) return@collectLatest
                     val usableCards = cards.filterNot {
                         (it.first.cardType != CardHubType.ASSETS) &&
                             ((it.second.safeCast<List<*>>()?.size == 0) || (it.second.safeCast<Pair<*, *>>()?.first?.safeCast<List<*>>())?.size == 0)
                     }
                     _state.value = _state.value.copy(
                         loading = false,
-                        cards = mapCardsState(usableCards)
+                        cards = mapCardsState(address, usableCards)
                     )
                 }
         }
@@ -1061,11 +1066,12 @@ class CardsHubViewModel @Inject constructor(
     }
 
     @Suppress("UNCHECKED_CAST")
-    private fun mapCardsState(data: List<Pair<CardHub, Any>>): List<CardState> {
+    private fun mapCardsState(address: String, data: List<Pair<CardHub, Any>>): List<CardState> {
         return data.map {
             when (it.first.cardType) {
-                CardHubType.ASSETS -> mapAssetsCard(it.first.collapsed, it.second as List<Asset>)
+                CardHubType.ASSETS -> mapAssetsCard(address, it.first.collapsed, it.second as List<Asset>)
                 CardHubType.POOLS -> mapPoolsCard(
+                    address,
                     it.first.collapsed,
                     it.second as Pair<List<CommonUserPoolData>, List<DemeterFarmingPool>>
                 )
@@ -1076,18 +1082,19 @@ class CardsHubViewModel @Inject constructor(
         }
     }
 
-    private fun mapAssetsCard(collapsed: Boolean, assets: List<Asset>): CardState {
+    private fun mapAssetsCard(address: String, collapsed: Boolean, assets: List<Asset>): CardState {
         return TitledAmountCardState(
             amount = formatFiatAmount(assets.fiatSum(), assets.fiatSymbol(), numbersFormatter),
             title = CardHubType.ASSETS.userName,
             state = FavoriteAssetsCardState(mapAssetsToCardState(assets, numbersFormatter)),
             collapsedState = collapsed,
-            onCollapseClick = { collapseCardToggle(CardHubType.ASSETS.hubName, !collapsed) },
+            onCollapseClick = { collapseCardToggle(address, CardHubType.ASSETS.hubName, !collapsed) },
             loading = false,
         )
     }
 
     private fun mapPoolsCard(
+        address: String,
         collapsed: Boolean,
         pools: Pair<List<CommonUserPoolData>, List<DemeterFarmingPool>>
     ): CardState {
@@ -1110,17 +1117,15 @@ class CardsHubViewModel @Inject constructor(
                 state = data.first
             ),
             loading = false,
-            onCollapseClick = { collapseCardToggle(CardHubType.POOLS.hubName, !collapsed) },
+            onCollapseClick = { collapseCardToggle(address, CardHubType.POOLS.hubName, !collapsed) },
             collapsedState = collapsed
         )
     }
 
-    private fun collapseCardToggle(cardString: String, collapsed: Boolean) {
+    private fun collapseCardToggle(address: String, cardString: String, collapsed: Boolean) {
         viewModelScope.launch {
-            cardsHubInteractorImpl.updateCardCollapsedStateOnCardHub(
-                cardString,
-                collapsed
-            )
+            if (address != _state.value.accountAddress) return@launch
+            guarded { cardsHubInteractorImpl.updateCardCollapsedStateOnCardHub(address, cardString, collapsed) }
         }
     }
 
@@ -1139,6 +1144,7 @@ class CardsHubViewModel @Inject constructor(
     fun onRemoveReferralCard() {
         viewModelScope.launch {
             cardsHubInteractorImpl.updateCardVisibilityOnCardHub(
+                _state.value.accountAddress,
                 CardHubType.REFERRAL_SYSTEM.hubName,
                 visible = false,
             )

@@ -220,7 +220,7 @@ class CardsHubViewModelTest {
             flow {
                 emit(listOf(POOL_DATA))
             }
-        coEvery { cardsHubInteractorImpl.updateCardVisibilityOnCardHub(any(), any()) } returns Unit
+        coEvery { cardsHubInteractorImpl.updateCardVisibilityOnCardHub(any(), any(), any()) } returns Unit
         // Three accounts on this phone, one of them read-only.
         coEvery { cardsHubInteractorImpl.accountSigningCounts() } returns (3 to 2)
         coEvery { demeterFarmingInteractor.getFarmedPools() } returns emptyList()
@@ -575,6 +575,7 @@ class CardsHubViewModelTest {
         advanceUntilIdle()
         coVerify {
             cardsHubInteractorImpl.updateCardVisibilityOnCardHub(
+                any(),
                 CardHubType.REFERRAL_SYSTEM.hubName,
                 visible = false,
             )
@@ -714,12 +715,49 @@ class CardsHubViewModelTest {
         assertNull(viewModel.sora2Portfolio.value?.xorQuantity)
     }
     @Test fun `collapsing the pool card persists the requested collapsed state`() = runTest {
-        coEvery { cardsHubInteractorImpl.updateCardCollapsedStateOnCardHub(any(), any()) } returns Unit
+        coEvery { cardsHubInteractorImpl.updateCardCollapsedStateOnCardHub(any(), any(), any()) } returns Unit
         advanceUntilIdle()
         val card = cardsHubViewModel.state.value.cards.filterIsInstance<TitledAmountCardState>()
             .first { it.state is FavoritePoolsCardState }
         card.onCollapseClick(); advanceUntilIdle()
-        coVerify(exactly = 1) { cardsHubInteractorImpl.updateCardCollapsedStateOnCardHub(CardHubType.POOLS.hubName, true) }
+        coVerify(exactly = 1) {
+            cardsHubInteractorImpl.updateCardCollapsedStateOnCardHub(account.substrateAddress, CardHubType.POOLS.hubName, true)
+        }
+    }
+
+    @Test fun `identical cards on a new wallet reject stale collapse events while balances load`() = runTest {
+        val cards = listOf(CardHub(CardHubType.ASSETS, true, 0, false))
+        val selected = MutableStateFlow(account to cards)
+        val nextAssets = kotlinx.coroutines.flow.MutableSharedFlow<List<Asset>>()
+        every { cardsHubInteractorImpl.subscribeVisibleCardsHubList() } returns selected
+        every { assetsInteractor.subscribeAssetsFavoriteOfAccount(secondAccount) } returns nextAssets
+        coEvery { cardsHubInteractorImpl.updateCardCollapsedStateOnCardHub(any(), any(), any()) } returns Unit
+        val vm = CardsHubViewModel(
+            assetsInteractor, poolsInteractor, cardsHubInteractorImpl, demeterFarmingInteractor, numbersFormatter,
+            router, mainRouter, assetsRouter, referralRouter, polkaswapRouter, coroutineManager,
+            nexusPortfolioRepository, nexusTransactionCoordinator, nexusPresentation, sendSound,
+        )
+        advanceUntilIdle()
+        val previous = vm.state.value.cards.single() as TitledAmountCardState
+        selected.value = secondAccount to cards
+        advanceUntilIdle()
+        assertTrue(vm.state.value.cards.isEmpty())
+        previous.onCollapseClick()
+        advanceUntilIdle()
+        coVerify(exactly = 0) { cardsHubInteractorImpl.updateCardCollapsedStateOnCardHub(any(), any(), any()) }
+        selected.value = account to cards
+        advanceUntilIdle()
+        assertEquals(1, vm.state.value.cards.size)
+        selected.value = secondAccount to cards
+        advanceUntilIdle()
+        assertTrue(vm.state.value.cards.isEmpty())
+        nextAssets.emit(listOf(TestAssets.valAsset()))
+        advanceUntilIdle()
+        (vm.state.value.cards.single() as TitledAmountCardState).onCollapseClick()
+        advanceUntilIdle()
+        coVerify(exactly = 1) {
+            cardsHubInteractorImpl.updateCardCollapsedStateOnCardHub(secondAccount.substrateAddress, CardHubType.ASSETS.hubName, true)
+        }
     }
     private suspend fun kotlinx.coroutines.test.TestScope.reviewNexusSend(
         requestWallet: String = account.substrateAddress,

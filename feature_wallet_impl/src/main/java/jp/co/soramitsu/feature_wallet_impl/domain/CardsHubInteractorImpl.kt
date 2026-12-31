@@ -77,7 +77,7 @@ class CardsHubInteractorImpl @Inject constructor(
             }
     }
 
-    suspend fun updateCardVisibilityOnCardHub(cardId: String, visible: Boolean) {
+    suspend fun updateCardVisibilityOnCardHub(address: String, cardId: String, visible: Boolean) {
         when (cardId) {
             CardHubType.REFERRAL_SYSTEM.hubName -> {
                 walletRepository.updateCardVisibilityOnGlobalCardsHub(
@@ -87,7 +87,8 @@ class CardsHubInteractorImpl @Inject constructor(
             }
             CardHubType.ASSETS.hubName,
             CardHubType.POOLS.hubName -> {
-                walletRepository.updateCardVisibilityOnCardsHub(
+                walletRepository.updateCardVisibilityForAccount(
+                    address = address,
                     cardId = cardId,
                     visible = visible,
                 )
@@ -95,7 +96,7 @@ class CardsHubInteractorImpl @Inject constructor(
         }
     }
 
-    suspend fun updateCardCollapsedStateOnCardHub(cardId: String, collapsed: Boolean) {
-        walletRepository.updateCardCollapsedState(cardId, collapsed)
+    suspend fun updateCardCollapsedStateOnCardHub(address: String, cardId: String, collapsed: Boolean) {
+        walletRepository.updateCardCollapsedState(address, cardId, collapsed)
     }
 }

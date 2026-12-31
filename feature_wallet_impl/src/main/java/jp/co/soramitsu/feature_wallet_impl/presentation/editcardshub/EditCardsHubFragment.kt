@@ -49,12 +49,12 @@ class EditCardsHubFragment : SoraBaseFragment<EditCardsHubViewModel>() {
         navController: NavHostController,
     ) {
         composable(theOnlyRoute) {
-            val state = viewModel.state.collectAsStateWithLifecycle()
+            val rendered = viewModel.state.collectAsStateWithLifecycle().value
             EditCardsHubScreen(
-                state = state.value,
+                state = rendered,
                 scrollState = scrollState,
-                onCardEnabled = viewModel::onEnabledCardItemClick,
-                onCardDisabled = viewModel::onDisabledCardItemClick
+                onCardEnabled = { if (viewModel.state.value == rendered) viewModel.onEnabledCardItemClick(it) },
+                onCardDisabled = { if (viewModel.state.value == rendered) viewModel.onDisabledCardItemClick(it) },
             )
         }
     }

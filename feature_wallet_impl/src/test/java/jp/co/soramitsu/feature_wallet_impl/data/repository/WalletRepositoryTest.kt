@@ -29,6 +29,7 @@ import jp.co.soramitsu.common.domain.DEFAULT_ICON_URI
 import jp.co.soramitsu.common.domain.Token
 import jp.co.soramitsu.common.domain.TransactionOutcome
 import jp.co.soramitsu.core_db.AppDatabase
+import jp.co.soramitsu.core_db.dao.CardsHubDao
 import jp.co.soramitsu.core_db.dao.GlobalCardsHubDao
 import jp.co.soramitsu.core_db.model.AssetLocal
 import jp.co.soramitsu.core_db.model.GlobalCardHubLocal
@@ -85,6 +86,9 @@ class WalletRepositoryTest {
 
     @Mock
     private lateinit var globalCardsHubDao: GlobalCardsHubDao
+
+    @Mock
+    private lateinit var cardsHubDao: CardsHubDao
 
     @Mock
     private lateinit var extrinsicManager: ExtrinsicManager
@@ -267,6 +271,19 @@ class WalletRepositoryTest {
         walletRepository.updateCardVisibilityOnGlobalCardsHub(cardId = "cardId", visible = true)
 
         verify(globalCardsHubDao).updateCardVisibility(cardId = "cardId", visibility = true)
+    }
+
+    @Test
+    fun `card settings pass the wallet to Room while the backup reminder stays global`() = runTest {
+        given(db.cardsHubDao()).willReturn(cardsHubDao)
+        val pools = CardHubType.POOLS.hubName
+        walletRepository.updateCardVisibilityForAccount("first", pools, false)
+        walletRepository.updateCardCollapsedState("second", pools, true)
+        walletRepository.updateCardVisibilityOnCardsHub(CardHubType.BACKUP.hubName, false)
+        verify(cardsHubDao).updateCardVisibility("first", pools, false)
+        verify(cardsHubDao).updateCardCollapsed("second", pools, true)
+        verify(cardsHubDao).updateCardVisibilityForAllAccounts(CardHubType.BACKUP.hubName, false)
+        verify(cardsHubDao, never()).updateCardVisibilityForAllAccounts(pools, false)
     }
 
     private fun assetLocalList() = listOf(

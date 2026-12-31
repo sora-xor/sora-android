@@ -62,7 +62,10 @@ interface WalletRepository {
 
     suspend fun updateCardVisibilityOnGlobalCardsHub(cardId: String, visible: Boolean)
 
+    /** Only the backup reminder is dismissed for all accounts at once. */
     suspend fun updateCardVisibilityOnCardsHub(cardId: String, visible: Boolean)
 
-    suspend fun updateCardCollapsedState(cardId: String, collapsed: Boolean)
+    suspend fun updateCardVisibilityForAccount(address: String, cardId: String, visible: Boolean)
+
+    suspend fun updateCardCollapsedState(address: String, cardId: String, collapsed: Boolean)
 }
