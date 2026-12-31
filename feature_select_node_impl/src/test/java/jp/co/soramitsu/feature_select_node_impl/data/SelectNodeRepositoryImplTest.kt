@@ -39,12 +39,14 @@ import jp.co.soramitsu.core_db.model.NodeLocal
 import jp.co.soramitsu.feature_blockexplorer_api.data.SoraConfigManager
 import jp.co.soramitsu.feature_blockexplorer_api.data.models.SoraConfigNode
 import jp.co.soramitsu.sora.substrate.substrate.SubstrateCalls
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 
@@ -121,6 +123,93 @@ class SelectNodeRepositoryImplTest {
         coVerify(exactly = 0) { nodeDao.clearTable() }
         coVerify(exactly = 0) { nodeDao.insertNodes(any()) }
         coVerify(exactly = 0) { nodeDao.selectNode(any()) }
+    }
+
+    @Test
+    fun `an unchanged refresh reads the saved list once without rewriting it`() = runTest {
+        val saved = List(100) { index ->
+            NodeLocal("wss://node-$index/", "sora", "Node $index", isDefault = true, isSelected = index == 73)
+        }
+        stubSuccessfulDatabaseRefresh()
+        every { nodeDao.getNodes() } returns saved
+        every { nodeDao.getSelectedNode() } returns saved[73]
+        coEvery { soraConfigManager.getNodes() } returns saved.map { remoteNode(it.address, it.name) }
+
+        val result = repository.fetchDefaultNodes()
+
+        assertEquals(saved.map { it.address }, result.map { it.address })
+        assertEquals(saved[73].address, result.single { it.isSelected }.address)
+        coVerify(exactly = 0) { nodeDao.clearTable() }
+        coVerify(exactly = 0) { nodeDao.insertNodes(any()) }
+        coVerify(exactly = 0) { nodeDao.selectNode(any()) }
+        verify(exactly = 1) { nodeDao.getNodes() }
+        verify(exactly = 0) { nodeDao.getSelectedNode() }
+    }
+
+    @Test
+    fun `a removed default falls back to one normalized node in both the result and saved list`() = runTest {
+        val removed = NodeLocal("wss://old/", "sora", "Old", isDefault = true, isSelected = true)
+        val inserted = slot<List<NodeLocal>>()
+        stubSuccessfulDatabaseRefresh()
+        every { nodeDao.getNodes() } returns listOf(removed)
+        every { nodeDao.getSelectedNode() } returns removed
+        coEvery { nodeDao.insertNodes(capture(inserted)) } just Runs
+        coEvery { soraConfigManager.getNodes() } returns listOf(
+            remoteNode("wss://first"), remoteNode("wss://first/", "First"), remoteNode("wss://second"),
+        )
+
+        val result = repository.fetchDefaultNodes()
+
+        assertEquals(listOf("wss://first/", "wss://second/"), result.map { it.address })
+        assertEquals("wss://first/", result.single { it.isSelected }.address)
+        assertEquals("First", result.first().name)
+        assertEquals(result, inserted.captured.map { NodeConverter().convert(it) })
+        coVerify(exactly = 0) { nodeDao.selectNode(any()) }
+    }
+
+    @Test
+    fun `a custom selection stays unique when its address appears among the defaults`() = runTest {
+        val custom = NodeLocal("wss://custom", "sora", "Mine", isDefault = false, isSelected = true)
+        val inserted = slot<List<NodeLocal>>()
+        stubSuccessfulDatabaseRefresh()
+        every { nodeDao.getNodes() } returns listOf(custom)
+        every { nodeDao.getSelectedNode() } returns custom
+        coEvery { nodeDao.insertNodes(capture(inserted)) } just Runs
+        coEvery { soraConfigManager.getNodes() } returns listOf(remoteNode("wss://custom/"), remoteNode("wss://other"))
+
+        val result = repository.fetchDefaultNodes()
+
+        assertTrue(result.none { it.isSelected })
+        assertEquals(custom, inserted.captured.single { it.isSelected })
+    }
+
+    @Test
+    fun `a saved custom node keeps its name when a new default has the same database key`() = runTest {
+        val custom = NodeLocal("wss://custom/", "sora", "Mine", isDefault = false, isSelected = true)
+        val inserted = slot<List<NodeLocal>>()
+        stubSuccessfulDatabaseRefresh()
+        every { nodeDao.getNodes() } returns listOf(custom)
+        every { nodeDao.getSelectedNode() } returns custom
+        coEvery { nodeDao.insertNodes(capture(inserted)) } just Runs
+        coEvery { soraConfigManager.getNodes() } returns listOf(remoteNode("wss://first"), remoteNode("wss://custom"))
+
+        val result = repository.fetchDefaultNodes()
+
+        assertEquals(listOf("wss://first/"), result.map { it.address })
+        assertEquals(2, inserted.captured.size)
+        assertEquals(custom, inserted.captured.single { it.address == custom.address })
+    }
+
+    @Test
+    fun `cancelling the remote read propagates without opening the database`() = runTest {
+        coEvery { soraConfigManager.getNodes() } throws CancellationException("cancelled")
+        try {
+            repository.fetchDefaultNodes()
+            fail("Expected cancellation")
+        } catch (_: CancellationException) {
+            verify(exactly = 0) { database.nodeDao() }
+            coVerify(exactly = 0) { database.withTransaction<List<ChainNode>>(any()) }
+        }
     }
 
     @Test
