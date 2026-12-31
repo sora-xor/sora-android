@@ -11,6 +11,9 @@
     <string name="hashi_bridge_use_my_address">Dùng tài khoản Ethereum của tôi</string>
     <string name="hashi_bridge_ethereum_account">Tài khoản Ethereum của bạn</string>
     <string name="hashi_bridge_no_ethereum_account">Tài khoản này không được tạo từ cụm từ khôi phục nên không có tài khoản Ethereum.</string>
+    <string name="hashi_transfer_status_title">Trạng thái chuyển</string>
+    <string name="hashi_step_sent_on_sora">Đã gửi trên SORA</string>
+    <string name="hashi_step_received_on_ethereum">Đã nhận trên Ethereum</string>
     <string name="hashi_bridge_history">Lịch sử cầu</string>
     <string name="hashi_bridge_history_empty">Chưa có chuyển khoản</string>
     <string name="hashi_bridge_you_receive">Bạn nhận</string>
@@ -27,7 +30,7 @@
     <string name="hashi_bridge_step_deposit">Nạp trên Ethereum</string>
     <string name="hashi_bridge_step_sora_credit">Nhận trên SORA</string>
     <string name="hashi_bridge_state_waiting">Đang chờ cầu</string>
-    <string name="hashi_bridge_state_ready_to_claim">Đang chờ nhận trên Ethereum</string>
+    <string name="hashi_bridge_state_ready_to_claim">Sẵn sàng nhận</string>
     <string name="hashi_bridge_state_paused">Bị cầu tạm dừng</string>
     <string name="hashi_bridge_state_needs_operators">Cần người vận hành cầu</string>
     <string name="hashi_bridge_state_already_received">Đã nhận</string>

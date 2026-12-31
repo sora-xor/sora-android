@@ -1,5 +1,6 @@
 package jp.co.soramitsu.feature_wallet_impl.bridge
 
+import jp.co.soramitsu.feature_wallet_impl.presentation.bridge.HashiStepStatus
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
 import androidx.lifecycle.SavedStateHandle
 import io.mockk.coEvery
@@ -86,6 +87,18 @@ class HashiTransferPageConfirmationTest {
         )
         sora.status(requestHash, HashiRequestStatus.APPROVALS_READY)
         return checkNotNull(refresh(testAccount, sent.id))
+    }
+
+    @Test
+    fun `a claim is not received until Ethereum confirms it`() = runTest {
+        val ready = service().readyToClaim()
+        for (state in listOf(HashiTransferState.READY_TO_CLAIM, HashiTransferState.CLAIM_SUBMITTED)) {
+            val steps = texts.steps(ready.copy(state = state))
+            assertEquals(HashiStepStatus.ACTIVE, steps[2].status)
+            assertEquals(HashiStepStatus.WAITING, steps[3].status)
+        }
+        assertTrue(texts.steps(ready.copy(state = HashiTransferState.DONE)).all { it.status == HashiStepStatus.DONE })
+        finish()
     }
 
     private fun gasShown(page: HashiTransferViewModel): String {

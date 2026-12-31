@@ -11,6 +11,9 @@
     <string name="hashi_bridge_use_my_address">Käytä omaa Ethereum-tiliäni</string>
     <string name="hashi_bridge_ethereum_account">Ethereum-tilisi</string>
     <string name="hashi_bridge_no_ethereum_account">Tätä tiliä ei luotu palautuslauseesta, joten sillä ei ole Ethereum-tiliä.</string>
+    <string name="hashi_transfer_status_title">Siirron tila</string>
+    <string name="hashi_step_sent_on_sora">Lähetetty SORAssa</string>
+    <string name="hashi_step_received_on_ethereum">Vastaanotettu Ethereumissa</string>
     <string name="hashi_bridge_history">Sillan historia</string>
     <string name="hashi_bridge_history_empty">Ei vielä siirtoja</string>
     <string name="hashi_bridge_you_receive">Saat</string>
@@ -27,7 +30,7 @@
     <string name="hashi_bridge_step_deposit">Talletus Ethereumissa</string>
     <string name="hashi_bridge_step_sora_credit">Vastaanotto SORAssa</string>
     <string name="hashi_bridge_state_waiting">Odottaa siltaa</string>
-    <string name="hashi_bridge_state_ready_to_claim">Odottaa vastaanottoa Ethereumissa</string>
+    <string name="hashi_bridge_state_ready_to_claim">Valmis vastaanotettavaksi</string>
     <string name="hashi_bridge_state_paused">Silta keskeytti</string>
     <string name="hashi_bridge_state_needs_operators">Tarvitsee sillan ylläpitäjiä</string>
     <string name="hashi_bridge_state_already_received">Jo vastaanotettu</string>

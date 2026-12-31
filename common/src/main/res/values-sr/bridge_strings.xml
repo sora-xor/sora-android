@@ -11,6 +11,9 @@
     <string name="hashi_bridge_use_my_address">Користи мој Ethereum налог</string>
     <string name="hashi_bridge_ethereum_account">Ваш Ethereum налог</string>
     <string name="hashi_bridge_no_ethereum_account">Овај налог није направљен од фразе за опоравак, па нема Ethereum налог.</string>
+    <string name="hashi_transfer_status_title">Статус преноса</string>
+    <string name="hashi_step_sent_on_sora">Послато на SORA</string>
+    <string name="hashi_step_received_on_ethereum">Примљено на Ethereum-у</string>
     <string name="hashi_bridge_history">Историја моста</string>
     <string name="hashi_bridge_history_empty">Још нема преноса</string>
     <string name="hashi_bridge_you_receive">Добијате</string>
@@ -27,7 +30,7 @@
     <string name="hashi_bridge_step_deposit">Депозит на Ethereum</string>
     <string name="hashi_bridge_step_sora_credit">Пријем на SORA</string>
     <string name="hashi_bridge_state_waiting">Чека се мост</string>
-    <string name="hashi_bridge_state_ready_to_claim">Чека се пријем на Ethereum</string>
+    <string name="hashi_bridge_state_ready_to_claim">Спремно за пријем</string>
     <string name="hashi_bridge_state_paused">Паузирано од моста</string>
     <string name="hashi_bridge_state_needs_operators">Потребни су оператори моста</string>
     <string name="hashi_bridge_state_already_received">Већ примљено</string>

@@ -1,5 +1,11 @@
 package jp.co.soramitsu.feature_wallet_impl.presentation.bridge
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -545,21 +551,38 @@ fun HashiTransferScreen(
             }
             return
         }
-        ContentCard(modifier = Modifier.fillMaxWidth().testTagAsId("HashiTransferHeader"), innerPadding = PaddingValues(Dimens.x3)) {
-            Column {
-                // Direction and amount are the page's heading; the status below is announced when it changes.
-                Column(modifier = Modifier.semantics(mergeDescendants = true) { heading() }) {
-                    Text(state.title, style = MaterialTheme.customTypography.textXSBold, color = MaterialTheme.customColors.fgSecondary)
-                    Text(state.amount, style = MaterialTheme.customTypography.headline2, color = MaterialTheme.customColors.fgPrimary)
-                }
-                Box(modifier = Modifier.testTagAsId("HashiTransferStatus").semantics { liveRegion = LiveRegionMode.Polite }) {
-                    HashiStatusChip(state.status, state.statusKind, startPadding = false)
-                }
+        Column(
+            modifier = Modifier.fillMaxWidth().testTagAsId("HashiTransferHeader"),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Column(Modifier.semantics(mergeDescendants = true) { heading() }) {
+                Text(state.amount, style = MaterialTheme.customTypography.headline3, color = MaterialTheme.customColors.fgPrimary)
+                Text(state.title, style = MaterialTheme.customTypography.textSBold, color = MaterialTheme.neon.redText)
+            }
+            Text(
+                state.status,
+                Modifier.testTagAsId("HashiTransferStatus").semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.customTypography.headline3,
+                color = when (state.statusKind) {
+                    HashiStatusKind.FAILED -> MaterialTheme.customColors.statusError
+                    HashiStatusKind.DONE -> MaterialTheme.customColors.statusSuccess
+                    else -> MaterialTheme.customColors.fgPrimary
+                },
+            )
+            state.guidance?.let { message ->
+                Text(
+                    modifier = Modifier.padding(top = Dimens.x1).semantics { liveRegion = LiveRegionMode.Polite },
+                    text = stringResource(message),
+                    style = MaterialTheme.customTypography.textM,
+                    color = MaterialTheme.customColors.fgSecondary,
+                )
             }
         }
         ContentCard(modifier = Modifier.fillMaxWidth().testTagAsId("HashiTransferSteps"), innerPadding = PaddingValues(Dimens.x3)) {
             Column(verticalArrangement = Arrangement.spacedBy(Dimens.x2)) {
-                state.steps.forEachIndexed { index, step -> HashiStepRow(index + 1, step) }
+                state.steps.forEachIndexed { index, step ->
+                    HashiStepRow(index + 1, step, actionable = state.action == HashiTransferAction.CLAIM && !state.busy)
+                }
             }
         }
         state.error?.let {
@@ -608,10 +631,9 @@ fun HashiTransferScreen(
 }
 
 @Composable
-private fun HashiStepRow(number: Int, step: HashiStepUi) {
+private fun HashiStepRow(number: Int, step: HashiStepUi, actionable: Boolean) {
     val color = when (step.status) {
-        HashiStepStatus.DONE -> MaterialTheme.customColors.statusSuccess
-        HashiStepStatus.ACTIVE -> MaterialTheme.customColors.accentPrimary
+        HashiStepStatus.DONE, HashiStepStatus.ACTIVE -> MaterialTheme.neon.redText
         HashiStepStatus.FAILED -> MaterialTheme.customColors.statusError
         HashiStepStatus.WAITING -> MaterialTheme.customColors.fgTertiary
     }
@@ -620,7 +642,7 @@ private fun HashiStepRow(number: Int, step: HashiStepUi) {
     val standing = stringResource(
         when (step.status) {
             HashiStepStatus.DONE -> R.string.safe_mode_step_state_done
-            HashiStepStatus.ACTIVE -> R.string.safe_mode_step_state_running
+            HashiStepStatus.ACTIVE -> if (actionable) R.string.hashi_bridge_state_ready_to_claim else R.string.safe_mode_step_state_running
             HashiStepStatus.WAITING -> R.string.safe_mode_step_state_waiting
             HashiStepStatus.FAILED -> R.string.common_failed
         }
@@ -630,27 +652,34 @@ private fun HashiStepRow(number: Int, step: HashiStepUi) {
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.testTagAsId("HashiStep$number").clearAndSetSemantics { contentDescription = spoken },
     ) {
-        Box(
-            modifier = Modifier.size(28.dp).clip(CircleShape).then(Modifier),
-            contentAlignment = Alignment.Center,
-        ) {
+        val mark = Modifier.size(20.dp)
+        Box(modifier = mark, contentAlignment = Alignment.Center) {
             when (step.status) {
-                HashiStepStatus.ACTIVE -> CircularProgressIndicator(modifier = Modifier.size(24.dp), color = color, strokeWidth = 2.dp)
-                else -> Text(
-                    text = when (step.status) {
-                        HashiStepStatus.DONE -> "✓"
-                        HashiStepStatus.FAILED -> "!"
-                        else -> number.toString()
-                    },
-                    style = MaterialTheme.customTypography.textMBold,
-                    color = color,
-                )
+                HashiStepStatus.ACTIVE -> if (actionable) {
+                    // A claim needs a tap. Reserve the loading spinner for pending work.
+                    Canvas(mark) {
+                        drawCircle(color, radius = 9.dp.toPx(), style = Stroke(
+                            width = 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 2.dp.toPx()))
+                        ))
+                    }
+                } else {
+                    CircularProgressIndicator(modifier = mark, color = color, strokeWidth = 2.dp)
+                }
+                HashiStepStatus.WAITING -> Box(mark.border(2.dp, color, CircleShape))
+                HashiStepStatus.DONE, HashiStepStatus.FAILED -> Box(
+                    mark.background(if (step.status == HashiStepStatus.DONE) MaterialTheme.customColors.accentPrimary else color, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(if (step.status == HashiStepStatus.DONE) "✓" else "!",
+                        style = MaterialTheme.customTypography.textSBold, color = Color.White)
+                }
             }
         }
         Column(modifier = Modifier.padding(start = Dimens.x2)) {
             Text(
                 step.label,
-                style = MaterialTheme.customTypography.textMBold,
+                style = if (step.status == HashiStepStatus.ACTIVE) MaterialTheme.customTypography.textSBold
+                    else MaterialTheme.customTypography.textS,
                 color = if (step.status == HashiStepStatus.WAITING) MaterialTheme.customColors.fgSecondary else MaterialTheme.customColors.fgPrimary,
             )
             step.detail?.let { Text(it, style = MaterialTheme.customTypography.textXS, color = MaterialTheme.customColors.fgSecondary) }

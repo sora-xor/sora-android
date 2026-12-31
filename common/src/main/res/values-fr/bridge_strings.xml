@@ -11,6 +11,9 @@
     <string name="hashi_bridge_use_my_address">Utiliser mon compte Ethereum</string>
     <string name="hashi_bridge_ethereum_account">Votre compte Ethereum</string>
     <string name="hashi_bridge_no_ethereum_account">Ce compte n’a pas été créé à partir d’une phrase de récupération, il n’a donc pas de compte Ethereum.</string>
+    <string name="hashi_transfer_status_title">État du transfert</string>
+    <string name="hashi_step_sent_on_sora">Envoyé sur SORA</string>
+    <string name="hashi_step_received_on_ethereum">Reçu sur Ethereum</string>
     <string name="hashi_bridge_history">Historique du pont</string>
     <string name="hashi_bridge_history_empty">Aucun transfert pour l’instant</string>
     <string name="hashi_bridge_you_receive">Vous recevez</string>
@@ -27,7 +30,7 @@
     <string name="hashi_bridge_step_deposit">Dépôt sur Ethereum</string>
     <string name="hashi_bridge_step_sora_credit">Réception sur SORA</string>
     <string name="hashi_bridge_state_waiting">En attente du pont</string>
-    <string name="hashi_bridge_state_ready_to_claim">En attente de réception sur Ethereum</string>
+    <string name="hashi_bridge_state_ready_to_claim">Prêt à recevoir</string>
     <string name="hashi_bridge_state_paused">Mis en pause par le pont</string>
     <string name="hashi_bridge_state_needs_operators">Nécessite les opérateurs du pont</string>
     <string name="hashi_bridge_state_already_received">Déjà reçu</string>

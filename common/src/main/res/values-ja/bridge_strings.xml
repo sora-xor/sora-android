@@ -11,6 +11,9 @@
     <string name="hashi_bridge_use_my_address">自分のEthereumアカウントを使う</string>
     <string name="hashi_bridge_ethereum_account">あなたのEthereumアカウント</string>
     <string name="hashi_bridge_no_ethereum_account">このアカウントはリカバリーフレーズから作成されていないため、Ethereumアカウントがありません。</string>
+    <string name="hashi_transfer_status_title">送金の状況</string>
+    <string name="hashi_step_sent_on_sora">SORAで送信済み</string>
+    <string name="hashi_step_received_on_ethereum">Ethereumで受け取り済み</string>
     <string name="hashi_bridge_history">ブリッジ履歴</string>
     <string name="hashi_bridge_history_empty">送金はまだありません</string>
     <string name="hashi_bridge_you_receive">受け取る数量</string>
@@ -27,7 +30,7 @@
     <string name="hashi_bridge_step_deposit">Ethereumで預け入れ</string>
     <string name="hashi_bridge_step_sora_credit">SORAで受け取り</string>
     <string name="hashi_bridge_state_waiting">ブリッジを待っています</string>
-    <string name="hashi_bridge_state_ready_to_claim">Ethereumでの受け取り待ち</string>
+    <string name="hashi_bridge_state_ready_to_claim">受け取り可能</string>
     <string name="hashi_bridge_state_paused">ブリッジにより一時停止</string>
     <string name="hashi_bridge_state_needs_operators">ブリッジ運営者の対応が必要</string>
     <string name="hashi_bridge_state_already_received">受取済み</string>

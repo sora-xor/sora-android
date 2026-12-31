@@ -11,6 +11,9 @@
     <string name="hashi_bridge_use_my_address">使用我的 Ethereum 帳戶</string>
     <string name="hashi_bridge_ethereum_account">你的 Ethereum 帳戶</string>
     <string name="hashi_bridge_no_ethereum_account">此帳戶不是由助記詞建立的，因此沒有 Ethereum 帳戶。</string>
+    <string name="hashi_transfer_status_title">轉帳狀態</string>
+    <string name="hashi_step_sent_on_sora">已在 SORA 送出</string>
+    <string name="hashi_step_received_on_ethereum">已在 Ethereum 收到</string>
     <string name="hashi_bridge_history">跨鏈紀錄</string>
     <string name="hashi_bridge_history_empty">尚無轉帳</string>
     <string name="hashi_bridge_you_receive">你將收到</string>
@@ -27,7 +30,7 @@
     <string name="hashi_bridge_step_deposit">在 Ethereum 存入</string>
     <string name="hashi_bridge_step_sora_credit">在 SORA 入帳</string>
     <string name="hashi_bridge_state_waiting">等待跨鏈橋</string>
-    <string name="hashi_bridge_state_ready_to_claim">等待在 Ethereum 上領取</string>
+    <string name="hashi_bridge_state_ready_to_claim">可領取</string>
     <string name="hashi_bridge_state_paused">已被跨鏈橋暫停</string>
     <string name="hashi_bridge_state_needs_operators">需要跨鏈橋營運方處理</string>
     <string name="hashi_bridge_state_already_received">已收到</string>

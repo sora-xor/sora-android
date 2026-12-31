@@ -11,6 +11,9 @@
     <string name="hashi_bridge_use_my_address">להשתמש בחשבון ה-Ethereum שלי</string>
     <string name="hashi_bridge_ethereum_account">חשבון ה-Ethereum שלך</string>
     <string name="hashi_bridge_no_ethereum_account">החשבון הזה לא נוצר מביטוי שחזור, ולכן אין לו חשבון Ethereum.</string>
+    <string name="hashi_transfer_status_title">מצב ההעברה</string>
+    <string name="hashi_step_sent_on_sora">נשלח ב-SORA</string>
+    <string name="hashi_step_received_on_ethereum">התקבל ב-Ethereum</string>
     <string name="hashi_bridge_history">היסטוריית הגשר</string>
     <string name="hashi_bridge_history_empty">עדיין אין העברות</string>
     <string name="hashi_bridge_you_receive">תקבל</string>
@@ -27,7 +30,7 @@
     <string name="hashi_bridge_step_deposit">הפקדה ב-Ethereum</string>
     <string name="hashi_bridge_step_sora_credit">קבלה ב-SORA</string>
     <string name="hashi_bridge_state_waiting">ממתין לגשר</string>
-    <string name="hashi_bridge_state_ready_to_claim">ממתין לקבלה ב-Ethereum</string>
+    <string name="hashi_bridge_state_ready_to_claim">מוכן לקבלה</string>
     <string name="hashi_bridge_state_paused">הושהה על ידי הגשר</string>
     <string name="hashi_bridge_state_needs_operators">נדרשים מפעילי הגשר</string>
     <string name="hashi_bridge_state_already_received">כבר התקבל</string>

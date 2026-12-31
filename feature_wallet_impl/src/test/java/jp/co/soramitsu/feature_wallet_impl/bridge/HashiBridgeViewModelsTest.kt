@@ -27,6 +27,7 @@ import jp.co.soramitsu.feature_assets_api.domain.AssetsInteractor
 import jp.co.soramitsu.feature_main_api.domain.model.PinCodeAction
 import jp.co.soramitsu.feature_main_api.launcher.MainRouter
 import jp.co.soramitsu.feature_wallet_api.launcher.WalletRouter
+import jp.co.soramitsu.feature_wallet_impl.presentation.bridge.transferGuidance
 import jp.co.soramitsu.feature_wallet_impl.presentation.bridge.HashiAvailabilityUi
 import jp.co.soramitsu.feature_wallet_impl.presentation.bridge.HashiBridgeViewModel
 import jp.co.soramitsu.feature_wallet_impl.presentation.bridge.HashiTransferAction
@@ -247,6 +248,7 @@ class HashiBridgeViewModelsTest {
         )
         advanceUntilIdle()
         assertEquals(HashiTransferAction.CLAIM, viewModel.state.value.action)
+        assertEquals(R.string.bridge_review_claim, viewModel.state.value.guidance)
         viewModel.onPrimaryAction()
         advanceUntilIdle()
         assertNotNull(viewModel.state.value.confirm)
@@ -258,7 +260,18 @@ class HashiBridgeViewModelsTest {
         assertEquals(1, ethereum.sent.size)
         assertEquals(HashiTransferState.CLAIM_SUBMITTED, store.get(testAccount.substrateAddress, record.id)!!.state)
         assertTrue(viewModel.state.value.canSpeedUp)
+        assertEquals(R.string.bridge_wait_eth, viewModel.state.value.guidance)
         assertEquals(HashiBridgeContract.BRIDGE_ADDRESS.lowercase(), store.get(testAccount.substrateAddress, record.id)!!.step(HashiEthIntent.CLAIM)!!.to)
+    }
+
+    @Test
+    fun `a transfer whose tokens never left the wallet is not told to stop sending`() = runTest {
+        val quote = service.quoteOutgoing(testAccount, USDT_ID, BigDecimal.ONE, TestEthAccount.ADDRESS)
+        val sent = service.sendOutgoing(testAccount, quote, "USDT").copy(state = HashiTransferState.FAILED)
+        for (failure in listOf(HashiFailure.NOT_SENT, HashiFailure.REFUSED_BEFORE_SEND, HashiFailure.FAILED_ON_SORA)) {
+            assertNull(transferGuidance(sent.copy(failure = failure), null))
+        }
+        assertEquals(R.string.bridge_verify, transferGuidance(sent.copy(failure = HashiFailure.FAILED_BY_BRIDGE), null))
     }
 
     @Test

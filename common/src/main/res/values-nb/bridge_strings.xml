@@ -11,6 +11,9 @@
     <string name="hashi_bridge_use_my_address">Bruk Ethereum-kontoen min</string>
     <string name="hashi_bridge_ethereum_account">Din Ethereum-konto</string>
     <string name="hashi_bridge_no_ethereum_account">Denne kontoen ble ikke laget fra en gjenopprettingsfrase, så den har ingen Ethereum-konto.</string>
+    <string name="hashi_transfer_status_title">Overføringsstatus</string>
+    <string name="hashi_step_sent_on_sora">Sendt på SORA</string>
+    <string name="hashi_step_received_on_ethereum">Mottatt på Ethereum</string>
     <string name="hashi_bridge_history">Brohistorikk</string>
     <string name="hashi_bridge_history_empty">Ingen overføringer ennå</string>
     <string name="hashi_bridge_you_receive">Du mottar</string>
@@ -27,7 +30,7 @@
     <string name="hashi_bridge_step_deposit">Innskudd på Ethereum</string>
     <string name="hashi_bridge_step_sora_credit">Mottak på SORA</string>
     <string name="hashi_bridge_state_waiting">Venter på broen</string>
-    <string name="hashi_bridge_state_ready_to_claim">Venter på mottak på Ethereum</string>
+    <string name="hashi_bridge_state_ready_to_claim">Klar til å mottas</string>
     <string name="hashi_bridge_state_paused">Satt på pause av broen</string>
     <string name="hashi_bridge_state_needs_operators">Trenger broens operatører</string>
     <string name="hashi_bridge_state_already_received">Allerede mottatt</string>

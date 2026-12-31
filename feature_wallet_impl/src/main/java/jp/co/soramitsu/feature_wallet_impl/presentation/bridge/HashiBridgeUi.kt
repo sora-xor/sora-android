@@ -1,5 +1,6 @@
 package jp.co.soramitsu.feature_wallet_impl.presentation.bridge
 
+import jp.co.soramitsu.common.util.WalletDisplayFormat
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.math.RoundingMode
@@ -116,6 +117,7 @@ data class HashiTransferUiState(
     val recipient: String = "",
     val status: String = "",
     val statusKind: HashiStatusKind = HashiStatusKind.PROGRESS,
+    val guidance: Int? = null,
     val steps: List<HashiStepUi> = emptyList(),
     val error: String? = null,
     val soraHash: String? = null,
@@ -134,7 +136,7 @@ data class HashiTransferUiState(
 class HashiTexts(private val resources: ResourceManager, private val numbers: NumbersFormatter) {
 
     fun amount(units: BigInteger, decimals: Int, symbol: String): String =
-        "${numbers.formatBigDecimal(HashiAmounts.fromUnits(units, decimals), decimals.coerceAtMost(8))} $symbol"
+        "${WalletDisplayFormat.amount(HashiAmounts.fromUnits(units, decimals), decimals.coerceIn(0, 8))} $symbol"
 
     fun amount(value: BigDecimal, symbol: String): String = "${numbers.formatBigDecimal(value, 8)} $symbol"
 
@@ -320,8 +322,11 @@ class HashiTexts(private val resources: ResourceManager, private val numbers: Nu
             val failed = state == HashiTransferState.FAILED
             listOf(
                 HashiStepUi(
-                    resources.getString(R.string.hashi_bridge_step_sora),
+                    resources.getString(if (soraDone) R.string.hashi_step_sent_on_sora else R.string.hashi_bridge_step_sora),
                     status(soraDone, !soraDone && !failed, failed && !soraDone),
+                    detail = record.soraExtrinsicHash?.takeIf { soraDone }?.let {
+                        if (it.length > 16) it.take(8) + "…" + it.takeLast(6) else it
+                    },
                 ),
                 HashiStepUi(
                     resources.getString(R.string.hashi_bridge_step_approvals),
@@ -339,6 +344,10 @@ class HashiTexts(private val resources: ResourceManager, private val numbers: Nu
                         state == HashiTransferState.READY_TO_CLAIM || state == HashiTransferState.CLAIM_SUBMITTED,
                         state == HashiTransferState.ETHEREUM_STEP_FAILED,
                     ),
+                ),
+                HashiStepUi(
+                    resources.getString(R.string.hashi_step_received_on_ethereum),
+                    status(state == HashiTransferState.DONE, false),
                 ),
             )
         } else {
@@ -386,6 +395,15 @@ class HashiTexts(private val resources: ResourceManager, private val numbers: Nu
         val openStep = record.ethSteps.lastOrNull { it.state.isOpen }
         val lastEthHash = record.ethSteps.lastOrNull()?.let { it.confirmedHash ?: it.latest.hash }
         val failed = record.state == HashiTransferState.FAILED || record.state == HashiTransferState.ETHEREUM_STEP_FAILED
+        val action = when (record.state) {
+            HashiTransferState.READY_TO_CLAIM -> HashiTransferAction.CLAIM
+            HashiTransferState.READY_TO_DEPOSIT -> HashiTransferAction.CONTINUE_DEPOSIT
+            // A transaction mined without its proof is never offered again.
+            HashiTransferState.ETHEREUM_STEP_FAILED -> HashiTransferAction.TRY_AGAIN.takeUnless {
+                record.failure == HashiFailure.ETHEREUM_UNPROVEN || record.failure == HashiFailure.DEPOSIT_UNCONFIRMED
+            }
+            else -> null
+        }
         return HashiTransferUiState(
             loaded = true,
             title = title(record),
@@ -397,8 +415,8 @@ class HashiTexts(private val resources: ResourceManager, private val numbers: Nu
             error = record.approvedAmountMismatch?.let { mismatch ->
                 val (expected, approved) = mismatch.split('/')
                 resources.getString(R.string.hashi_bridge_error_amount_mismatch).format(
-                    amount(BigInteger(approved), record.ethDecimals, record.symbol),
-                    amount(BigInteger(expected), record.ethDecimals, record.symbol),
+                    amountExact(BigInteger(approved), record.ethDecimals, record.symbol),
+                    amountExact(BigInteger(expected), record.ethDecimals, record.symbol),
                 )
             } ?: (if (failed) failure(record) ?: record.error else null)
                 // Broken: both errors the bridge recorded, kept as it gave them.
@@ -406,15 +424,8 @@ class HashiTexts(private val resources: ResourceManager, private val numbers: Nu
                 ?: savedRefusal(record),
             soraHash = record.soraExtrinsicHash,
             ethHash = lastEthHash,
-            action = when (record.state) {
-                HashiTransferState.READY_TO_CLAIM -> HashiTransferAction.CLAIM
-                HashiTransferState.READY_TO_DEPOSIT -> HashiTransferAction.CONTINUE_DEPOSIT
-                // A transaction mined without its proof is never offered again.
-                HashiTransferState.ETHEREUM_STEP_FAILED -> HashiTransferAction.TRY_AGAIN.takeUnless {
-                    record.failure == HashiFailure.ETHEREUM_UNPROVEN || record.failure == HashiFailure.DEPOSIT_UNCONFIRMED
-                }
-                else -> null
-            }.takeUnless { working },
+            action = action.takeUnless { working },
+            guidance = if ((busy || working) && action != null) null else transferGuidance(record, action),
             canSpeedUp = openStep != null,
             // A pending transaction can be made faster while the service waits for it: the service
             // decides under its signing lock, against the saved transfer.
@@ -423,5 +434,28 @@ class HashiTexts(private val resources: ResourceManager, private val numbers: Nu
             quoting = busy,
             confirm = confirm,
         )
+    }
+}
+
+private val KEPT_IN_WALLET = setOf(HashiFailure.NOT_SENT, HashiFailure.REFUSED_BEFORE_SEND, HashiFailure.FAILED_ON_SORA)
+
+/** Explain the action the service actually admits. No retry for an unproven deposit. */
+internal fun transferGuidance(record: HashiTransferRecord, action: HashiTransferAction?): Int? = when {
+    // The error on the page already says that the tokens never left the wallet: sending again is right.
+    record.failure in KEPT_IN_WALLET -> null
+    record.approvedAmountMismatch != null -> R.string.bridge_verify
+    action == HashiTransferAction.CLAIM -> R.string.bridge_review_claim
+    action == HashiTransferAction.CONTINUE_DEPOSIT -> R.string.bridge_review_deposit
+    action == HashiTransferAction.TRY_AGAIN -> R.string.bridge_review_failed
+    else -> when (record.state) {
+        HashiTransferState.SORA_SIGNED, HashiTransferState.SORA_SUBMITTED -> R.string.bridge_wait_sora
+        HashiTransferState.WAITING_APPROVALS -> R.string.bridge_wait_approvals
+        HashiTransferState.WAITING_SORA -> R.string.bridge_wait_credit
+        HashiTransferState.APPROVE_ZERO_SUBMITTED, HashiTransferState.APPROVE_SUBMITTED,
+        HashiTransferState.CLAIM_SUBMITTED, HashiTransferState.DEPOSIT_SUBMITTED -> R.string.bridge_wait_eth
+        HashiTransferState.PAUSED_BY_BRIDGE, HashiTransferState.NEEDS_OPERATORS -> R.string.bridge_stopped
+        HashiTransferState.DONE -> R.string.bridge_complete
+        HashiTransferState.FAILED, HashiTransferState.ETHEREUM_STEP_FAILED,
+        HashiTransferState.READY_TO_CLAIM, HashiTransferState.READY_TO_DEPOSIT -> R.string.bridge_verify
     }
 }

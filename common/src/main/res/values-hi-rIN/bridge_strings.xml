@@ -11,6 +11,9 @@
     <string name="hashi_bridge_use_my_address">मेरा Ethereum खाता इस्तेमाल करें</string>
     <string name="hashi_bridge_ethereum_account">आपका Ethereum खाता</string>
     <string name="hashi_bridge_no_ethereum_account">यह खाता रिकवरी फ़्रेज़ से नहीं बना था, इसलिए इसका कोई Ethereum खाता नहीं है।</string>
+    <string name="hashi_transfer_status_title">ट्रांसफ़र की स्थिति</string>
+    <string name="hashi_step_sent_on_sora">SORA पर भेजा गया</string>
+    <string name="hashi_step_received_on_ethereum">Ethereum पर प्राप्त हुआ</string>
     <string name="hashi_bridge_history">ब्रिज इतिहास</string>
     <string name="hashi_bridge_history_empty">अभी कोई ट्रांसफ़र नहीं</string>
     <string name="hashi_bridge_you_receive">आपको मिलेगा</string>
@@ -27,7 +30,7 @@
     <string name="hashi_bridge_step_deposit">Ethereum पर जमा</string>
     <string name="hashi_bridge_step_sora_credit">SORA पर प्राप्ति</string>
     <string name="hashi_bridge_state_waiting">ब्रिज की प्रतीक्षा</string>
-    <string name="hashi_bridge_state_ready_to_claim">Ethereum पर प्राप्ति की प्रतीक्षा</string>
+    <string name="hashi_bridge_state_ready_to_claim">प्राप्त करने के लिए तैयार</string>
     <string name="hashi_bridge_state_paused">ब्रिज ने रोका</string>
     <string name="hashi_bridge_state_needs_operators">ब्रिज ऑपरेटरों की ज़रूरत</string>
     <string name="hashi_bridge_state_already_received">पहले ही प्राप्त</string>

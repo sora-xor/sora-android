@@ -11,6 +11,9 @@
     <string name="hashi_bridge_use_my_address">Ethereum hesabımı kullan</string>
     <string name="hashi_bridge_ethereum_account">Ethereum hesabınız</string>
     <string name="hashi_bridge_no_ethereum_account">Bu hesap bir kurtarma ifadesinden oluşturulmadığı için Ethereum hesabı yok.</string>
+    <string name="hashi_transfer_status_title">Transfer durumu</string>
+    <string name="hashi_step_sent_on_sora">SORA\'da gönderildi</string>
+    <string name="hashi_step_received_on_ethereum">Ethereum\'da alındı</string>
     <string name="hashi_bridge_history">Köprü geçmişi</string>
     <string name="hashi_bridge_history_empty">Henüz transfer yok</string>
     <string name="hashi_bridge_you_receive">Alacağınız</string>
@@ -27,7 +30,7 @@
     <string name="hashi_bridge_step_deposit">Ethereum’da yatırma</string>
     <string name="hashi_bridge_step_sora_credit">SORA’da alım</string>
     <string name="hashi_bridge_state_waiting">Köprü bekleniyor</string>
-    <string name="hashi_bridge_state_ready_to_claim">Ethereum’da alma bekleniyor</string>
+    <string name="hashi_bridge_state_ready_to_claim">Almaya hazır</string>
     <string name="hashi_bridge_state_paused">Köprü tarafından duraklatıldı</string>
     <string name="hashi_bridge_state_needs_operators">Köprü operatörleri gerekli</string>
     <string name="hashi_bridge_state_already_received">Zaten alındı</string>

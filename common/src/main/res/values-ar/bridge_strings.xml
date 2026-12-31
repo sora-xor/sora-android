@@ -11,6 +11,9 @@
     <string name="hashi_bridge_use_my_address">استخدام حسابي على Ethereum</string>
     <string name="hashi_bridge_ethereum_account">حسابك على Ethereum</string>
     <string name="hashi_bridge_no_ethereum_account">لم يُنشأ هذا الحساب من عبارة استرداد، لذا ليس له حساب على Ethereum.</string>
+    <string name="hashi_transfer_status_title">حالة التحويل</string>
+    <string name="hashi_step_sent_on_sora">أُرسل على SORA</string>
+    <string name="hashi_step_received_on_ethereum">تم الاستلام على Ethereum</string>
     <string name="hashi_bridge_history">سجل الجسر</string>
     <string name="hashi_bridge_history_empty">لا توجد تحويلات بعد</string>
     <string name="hashi_bridge_you_receive">ستستلم</string>
@@ -27,7 +30,7 @@
     <string name="hashi_bridge_step_deposit">الإيداع على Ethereum</string>
     <string name="hashi_bridge_step_sora_credit">الاستلام على SORA</string>
     <string name="hashi_bridge_state_waiting">بانتظار الجسر</string>
-    <string name="hashi_bridge_state_ready_to_claim">بانتظار الاستلام على Ethereum</string>
+    <string name="hashi_bridge_state_ready_to_claim">جاهز للاستلام</string>
     <string name="hashi_bridge_state_paused">أوقفه الجسر مؤقتًا</string>
     <string name="hashi_bridge_state_needs_operators">يحتاج إلى مشغلي الجسر</string>
     <string name="hashi_bridge_state_already_received">استُلم بالفعل</string>

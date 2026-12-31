@@ -11,6 +11,9 @@
     <string name="hashi_bridge_use_my_address">استفاده از حساب Ethereum من</string>
     <string name="hashi_bridge_ethereum_account">حساب Ethereum شما</string>
     <string name="hashi_bridge_no_ethereum_account">این حساب از عبارت بازیابی ساخته نشده است، پس حساب Ethereum ندارد.</string>
+    <string name="hashi_transfer_status_title">وضعیت انتقال</string>
+    <string name="hashi_step_sent_on_sora">در SORA ارسال شد</string>
+    <string name="hashi_step_received_on_ethereum">در Ethereum دریافت شد</string>
     <string name="hashi_bridge_history">تاریخچه پل</string>
     <string name="hashi_bridge_history_empty">هنوز انتقالی نیست</string>
     <string name="hashi_bridge_you_receive">دریافت می‌کنید</string>
@@ -27,7 +30,7 @@
     <string name="hashi_bridge_step_deposit">واریز در Ethereum</string>
     <string name="hashi_bridge_step_sora_credit">دریافت در SORA</string>
     <string name="hashi_bridge_state_waiting">در انتظار پل</string>
-    <string name="hashi_bridge_state_ready_to_claim">در انتظار دریافت در Ethereum</string>
+    <string name="hashi_bridge_state_ready_to_claim">آمادهٔ دریافت</string>
     <string name="hashi_bridge_state_paused">پل متوقف کرد</string>
     <string name="hashi_bridge_state_needs_operators">نیاز به گردانندگان پل</string>
     <string name="hashi_bridge_state_already_received">قبلاً دریافت شده</string>

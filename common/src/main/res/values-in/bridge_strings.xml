@@ -11,6 +11,9 @@
     <string name="hashi_bridge_use_my_address">Gunakan akun Ethereum saya</string>
     <string name="hashi_bridge_ethereum_account">Akun Ethereum Anda</string>
     <string name="hashi_bridge_no_ethereum_account">Akun ini tidak dibuat dari frasa pemulihan, jadi tidak memiliki akun Ethereum.</string>
+    <string name="hashi_transfer_status_title">Status transfer</string>
+    <string name="hashi_step_sent_on_sora">Terkirim di SORA</string>
+    <string name="hashi_step_received_on_ethereum">Diterima di Ethereum</string>
     <string name="hashi_bridge_history">Riwayat jembatan</string>
     <string name="hashi_bridge_history_empty">Belum ada transfer</string>
     <string name="hashi_bridge_you_receive">Anda menerima</string>
@@ -27,7 +30,7 @@
     <string name="hashi_bridge_step_deposit">Setor di Ethereum</string>
     <string name="hashi_bridge_step_sora_credit">Terima di SORA</string>
     <string name="hashi_bridge_state_waiting">Menunggu jembatan</string>
-    <string name="hashi_bridge_state_ready_to_claim">Menunggu penerimaan di Ethereum</string>
+    <string name="hashi_bridge_state_ready_to_claim">Siap diterima</string>
     <string name="hashi_bridge_state_paused">Dijeda oleh jembatan</string>
     <string name="hashi_bridge_state_needs_operators">Perlu operator jembatan</string>
     <string name="hashi_bridge_state_already_received">Sudah diterima</string>

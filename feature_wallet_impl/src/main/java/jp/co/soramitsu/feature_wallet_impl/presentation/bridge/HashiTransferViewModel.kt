@@ -71,7 +71,7 @@ class HashiTransferViewModel @Inject constructor(
     private var notice: String? = null
 
     init {
-        _toolbarState.value = initSmallTitle2(title = R.string.hashi_bridge_title)
+        _toolbarState.value = initSmallTitle2(title = R.string.hashi_transfer_status_title)
         viewModelScope.launch {
             tryCatch {
                 val current = assetsInteractor.getCurSoraAccount()

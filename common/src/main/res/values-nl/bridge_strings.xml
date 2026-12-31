@@ -11,6 +11,9 @@
     <string name="hashi_bridge_use_my_address">Mijn Ethereum-account gebruiken</string>
     <string name="hashi_bridge_ethereum_account">Je Ethereum-account</string>
     <string name="hashi_bridge_no_ethereum_account">Dit account is niet gemaakt met een herstelzin en heeft daarom geen Ethereum-account.</string>
+    <string name="hashi_transfer_status_title">Status van overdracht</string>
+    <string name="hashi_step_sent_on_sora">Verzonden op SORA</string>
+    <string name="hashi_step_received_on_ethereum">Ontvangen op Ethereum</string>
     <string name="hashi_bridge_history">Bridge-geschiedenis</string>
     <string name="hashi_bridge_history_empty">Nog geen overboekingen</string>
     <string name="hashi_bridge_you_receive">Je ontvangt</string>
@@ -27,7 +30,7 @@
     <string name="hashi_bridge_step_deposit">Storten op Ethereum</string>
     <string name="hashi_bridge_step_sora_credit">Ontvangen op SORA</string>
     <string name="hashi_bridge_state_waiting">Wachten op de bridge</string>
-    <string name="hashi_bridge_state_ready_to_claim">Wacht op ontvangst op Ethereum</string>
+    <string name="hashi_bridge_state_ready_to_claim">Klaar om te ontvangen</string>
     <string name="hashi_bridge_state_paused">Gepauzeerd door de bridge</string>
     <string name="hashi_bridge_state_needs_operators">Bridge-beheerders nodig</string>
     <string name="hashi_bridge_state_already_received">Al ontvangen</string>
