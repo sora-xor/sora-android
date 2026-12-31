@@ -53,13 +53,13 @@ class SendRecipientModel(
     val state = _state.asStateFlow()
 
     private var rules: SendRecipientRules? = null
-    private var known = emptyList<SendRecipientRow>()
+    private var known = emptyMap<String, SendRecipientRow>()
     private val avatars = HashMap<String, Drawable?>()
 
     /** A new form: for [rules]' network, with nobody chosen and nobody suggested yet. */
     fun start(rules: SendRecipientRules) {
         this.rules = rules
-        known = emptyList()
+        known = emptyMap()
         avatars.clear()
         _state.value = SendRecipientState()
     }
@@ -67,7 +67,7 @@ class SendRecipientModel(
     /** The form is closed: nothing of it (or of the wallet it was for) is kept. */
     fun stop() {
         rules = null
-        known = emptyList()
+        known = emptyMap()
         avatars.clear()
         _state.value = SendRecipientState()
     }
@@ -81,16 +81,18 @@ class SendRecipientModel(
         val current = _state.value
         when {
             current.chosen?.address == rules.ownAddress && current.chosen != null ->
-                take(current.chosen.address, judged = true)
+                take(current.chosen.address)
             current.notice == SendRecipientNotice.NotAnAddress || current.notice is SendRecipientNotice.OtherNetwork ->
-                take(current.text, judged = true)
+                take(current.text)
             current.chosen == null -> _state.value = current.copy(rows = rowsFor(current.text))
         }
     }
 
     /** Own other wallets first, then the addresses this wallet has sent to. */
     fun suggest(rows: List<SendRecipientRow>) {
-        known = rows.distinctBy { it.address }
+        known = buildMap {
+            for (row in rows) putIfAbsent(row.address, row)
+        }
         val current = _state.value
         val matches = if (current.chosen == null) rowsFor(current.text) else emptyList()
         _state.value = current.copy(
@@ -104,13 +106,11 @@ class SendRecipientModel(
     fun edit(text: String) {
         val current = _state.value
         if (current.chosen != null || text == current.text) return
-        // A text put in at once (the keyboard's own paste) is judged like a pasted one, unless it finds someone.
-        val atOnce = text.length - current.text.length > TYPED_AT_ONCE && rowsFor(text).isEmpty()
-        take(text, judged = atOnce)
+        take(text, fromKeyboard = true)
     }
 
     /** Pasted or scanned: judged at once, in place of whatever was in the field. */
-    fun paste(text: String) = take(text.trim(), judged = true)
+    fun paste(text: String) = take(text.trim())
 
     /** Only an unmatched search needs an error. A request was already submitted when entered. */
     fun leave() {
@@ -124,7 +124,14 @@ class SendRecipientModel(
 
     fun pick(address: String) {
         // A tap from a previous search or wallet may arrive after the offered rows changed.
-        if (_state.value.rows.any { it.address == address }) accept(address)
+        val current = _state.value
+        if (!canEdit() || current.rows.none { it.address == address }) return
+        val row = known[address] ?: return
+        if (rules?.offers(row) == true) {
+            accept(address)
+        } else {
+            _state.value = current.copy(rows = rowsFor(current.text))
+        }
     }
 
     /** [address] is the recipient: chosen on another screen, or read out of a payment request. */
@@ -147,12 +154,12 @@ class SendRecipientModel(
         if (current.chosen == null) _state.value = current.copy(notice = notice)
     }
 
-    private fun take(text: String, judged: Boolean) {
+    private fun take(text: String, fromKeyboard: Boolean = false) {
         if (!canEdit()) return
-        val wasChosen = _state.value.chosen != null
-        fun show(notice: SendRecipientNotice?) {
-            _state.value = SendRecipientState(text = text, rows = rowsFor(text), notice = notice)
-            if (wasChosen) onRecipient("")
+        val current = _state.value
+        fun show(notice: SendRecipientNotice?, rows: List<SendRecipientItem> = rowsFor(text)) {
+            _state.value = SendRecipientState(text = text, rows = rows, notice = notice)
+            if (current.chosen != null) onRecipient("")
         }
         when (val check = rules?.check(text) ?: SendRecipientCheck.NotAnAddress) {
             SendRecipientCheck.Empty -> show(null)
@@ -163,18 +170,24 @@ class SendRecipientModel(
                 show(null)
                 onRequest(check.text)
             }
-            SendRecipientCheck.NotAnAddress -> show(SendRecipientNotice.NotAnAddress.takeIf { judged })
+            SendRecipientCheck.NotAnAddress -> {
+                val rows = rowsFor(text)
+                // A keyboard paste is judged at once unless it found someone by name or address.
+                val judged = !fromKeyboard || (text.length - current.text.length > TYPED_AT_ONCE && rows.isEmpty())
+                show(SendRecipientNotice.NotAnAddress.takeIf { judged }, rows)
+            }
         }
     }
 
     private fun rowsFor(text: String): List<SendRecipientItem> {
+        val currentRules = rules ?: return emptyList()
         val query = text.trim()
-        return known.asSequence()
-            .filter { rules?.offers(it) == true }
+        return known.values.asSequence()
             .filter { row ->
                 query.isEmpty() || row.address.contains(query, ignoreCase = true) ||
                     row.name.orEmpty().contains(query, ignoreCase = true)
             }
+            .filter(currentRules::offers)
             .take(MAX_ROWS)
             .map { item(it.address) }
             .toList()
@@ -182,7 +195,7 @@ class SendRecipientModel(
 
     private fun item(address: String) = SendRecipientItem(
         address = address,
-        name = known.firstOrNull { it.address == address }?.name?.takeIf { it.isNotBlank() },
+        name = known[address]?.name?.takeIf { it.isNotBlank() },
         avatar = avatars.getOrPut(address) { avatar(address) },
     )
 

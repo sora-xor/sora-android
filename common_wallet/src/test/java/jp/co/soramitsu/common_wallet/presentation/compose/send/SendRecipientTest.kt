@@ -246,6 +246,41 @@ class SendRecipientTest {
     }
 
     @Test
+    fun `keyboard searches check only matching addresses once and keep the first wallet name`() {
+        var addressChecks = 0
+        model.start(SendRecipientRules(WalletNetworkId.SORA2, own) { _, text ->
+            text.startsWith("cn-").also { if (it) addressChecks++ }
+        })
+        val rows = List(999) { SendRecipientRow("cn-$it-address") }
+        model.suggest(rows + SendRecipientRow(savings, "Savings") + SendRecipientRow(savings, "Duplicate"))
+        addressChecks = 0
+
+        model.edit("SAVINGS")
+        assertEquals(listOf(SendRecipientItem(savings, "Savings")), state.rows)
+        assertNull(state.notice)
+        assertEquals(1, addressChecks)
+
+        model.edit("Unknown wallet")
+        assertTrue(state.rows.isEmpty())
+        assertEquals(SendRecipientNotice.NotAnAddress, state.notice)
+        assertEquals(1, addressChecks)
+    }
+
+    @Test
+    fun `a suggestion that no longer passes the address check cannot be picked`() {
+        var valid = true
+        model.start(SendRecipientRules(WalletNetworkId.SORA2, own) { _, _ -> valid })
+        model.suggest(listOf(SendRecipientRow(friend)))
+        assertEquals(friend, state.rows.single().address)
+
+        valid = false
+        model.pick(friend)
+        assertNull(state.chosen)
+        assertTrue(accepted.isEmpty())
+        assertTrue(state.rows.isEmpty())
+    }
+
+    @Test
     fun `picking one of them chooses exactly that address, and only one that was offered`() {
         form()
         model.pick("cn-stranger-address")
