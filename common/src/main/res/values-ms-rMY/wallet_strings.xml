@@ -79,6 +79,7 @@
     <string name="wallet_connect_trade_title">Luluskan dagangan ini di Uranai?</string>
     <string name="wallet_connect_request_bridge">Minta kelulusan untuk pemindahan melalui jambatan</string>
     <string name="wallet_connect_bridge_title">Luluskan pemindahan melalui jambatan ini?</string>
+    <string name="wallet_connect_busy">Pautan lain tidak dibuka. Selesaikan atau tutup permintaan ini dahulu.</string>
     <string name="wallet_connect_bridge_destination">Ke rangkaian</string>
     <string name="wallet_connect_bridge_recipient">Penerima</string>
     <string name="wallet_connect_bridge_fee">Yuran maksimum</string>

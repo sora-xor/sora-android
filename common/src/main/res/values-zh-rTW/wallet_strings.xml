@@ -83,6 +83,7 @@
     <string name="wallet_connect_trade_title">要核准在 Uranai 上的這筆交易嗎？</string>
     <string name="wallet_connect_request_bridge">要求核准跨鏈橋轉帳</string>
     <string name="wallet_connect_bridge_title">要核准這筆跨鏈橋轉帳嗎？</string>
+    <string name="wallet_connect_busy">未開啟另一個連結。請先完成或關閉此請求。</string>
     <string name="wallet_connect_bridge_destination">目標網路</string>
     <string name="wallet_connect_bridge_recipient">接收者</string>
     <string name="wallet_connect_bridge_fee">最高費用</string>

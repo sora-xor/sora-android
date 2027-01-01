@@ -82,6 +82,7 @@
     <string name="wallet_connect_trade_title">Aprovar esta negociação na Uranai?</string>
     <string name="wallet_connect_request_bridge">Solicitar aprovação para transferências pela ponte</string>
     <string name="wallet_connect_bridge_title">Aprovar esta transferência pela ponte?</string>
+    <string name="wallet_connect_busy">Outro link não foi aberto. Conclua ou feche primeiro este pedido.</string>
     <string name="wallet_connect_bridge_destination">Para a rede</string>
     <string name="wallet_connect_bridge_recipient">Destinatário</string>
     <string name="wallet_connect_bridge_fee">Taxa máxima</string>

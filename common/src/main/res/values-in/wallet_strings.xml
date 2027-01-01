@@ -82,6 +82,7 @@
     <string name="wallet_connect_trade_title">Setujui transaksi ini di Uranai?</string>
     <string name="wallet_connect_request_bridge">Minta persetujuan untuk transfer lewat jembatan</string>
     <string name="wallet_connect_bridge_title">Setujui transfer lewat jembatan ini?</string>
+    <string name="wallet_connect_busy">Tautan lain tidak dibuka. Selesaikan atau tutup permintaan ini terlebih dahulu.</string>
     <string name="wallet_connect_bridge_destination">Ke jaringan</string>
     <string name="wallet_connect_bridge_recipient">Penerima</string>
     <string name="wallet_connect_bridge_fee">Biaya maksimum</string>

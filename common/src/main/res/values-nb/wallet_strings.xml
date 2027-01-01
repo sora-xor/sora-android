@@ -84,6 +84,7 @@
     <string name="wallet_connect_trade_title">Godkjenn denne handelen på Uranai?</string>
     <string name="wallet_connect_request_bridge">Be om godkjenning av overføringer over broen</string>
     <string name="wallet_connect_bridge_title">Godkjenn denne overføringen over broen?</string>
+    <string name="wallet_connect_busy">En annen lenke ble ikke åpnet. Fullfør eller lukk denne forespørselen først.</string>
     <string name="wallet_connect_bridge_destination">Til nettverk</string>
     <string name="wallet_connect_bridge_recipient">Mottaker</string>
     <string name="wallet_connect_bridge_fee">Høyeste gebyr</string>

@@ -80,6 +80,7 @@
     <string name="wallet_connect_trade_title">هل توافق على هذه الصفقة في Uranai؟</string>
     <string name="wallet_connect_request_bridge">طلب الموافقة على تحويلات الجسر</string>
     <string name="wallet_connect_bridge_title">هل توافق على هذا التحويل عبر الجسر؟</string>
+    <string name="wallet_connect_busy">لم يُفتح رابط آخر. أكمل هذا الطلب أو أغلقه أولاً.</string>
     <string name="wallet_connect_bridge_destination">إلى الشبكة</string>
     <string name="wallet_connect_bridge_recipient">المستلم</string>
     <string name="wallet_connect_bridge_fee">الحد الأقصى للرسوم</string>

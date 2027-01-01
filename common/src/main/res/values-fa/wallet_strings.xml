@@ -82,6 +82,7 @@
     <string name="wallet_connect_trade_title">این معامله در Uranai تأیید شود؟</string>
     <string name="wallet_connect_request_bridge">درخواست تأیید انتقال از طریق پل</string>
     <string name="wallet_connect_bridge_title">این انتقال از طریق پل تأیید شود؟</string>
+    <string name="wallet_connect_busy">پیوند دیگری باز نشد. ابتدا این درخواست را تمام کنید یا ببندید.</string>
     <string name="wallet_connect_bridge_destination">به شبکه</string>
     <string name="wallet_connect_bridge_recipient">گیرنده</string>
     <string name="wallet_connect_bridge_fee">حداکثر کارمزد</string>

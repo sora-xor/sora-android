@@ -139,6 +139,7 @@ class IrohaConnectViewModelTest {
             uri = link
             connect().destroy()
             assertEquals("Test application", vm.state.value.appName)
+            withContext(main) { vm.closeByUser() }; phase(IrohaConnectUiPhase.CLOSED)
         }
     }
 
@@ -356,6 +357,7 @@ class IrohaConnectViewModelTest {
                     assertTrue(IrohaConnectCrypto.verifyEd25519(derived.publicKey, IrohaConnectCrypto.transactionDigest(payload), result.signature.signature))
                 }
                 keys.destroy()
+                withContext(main) { vm.closeByUser() }; phase(IrohaConnectUiPhase.CLOSED)
             }
         } finally { unmockkObject(IrohaConnectUri) }
     }
@@ -435,6 +437,37 @@ class IrohaConnectViewModelTest {
         pair(); selection.value = SoraAccount("other-wallet", "Other")
         phase(IrohaConnectUiPhase.ERROR)
         assertNull(vm.state.value.pairing); assertTrue(relays.last().closed)
+    }
+    @Test fun `a second link never takes the place of a request or a connection`() = runBlocking {
+        suspend fun stays(expected: IrohaConnectUiPhase, link: String?) {
+            val before = withContext(main) { vm.state.value }
+            withContext(main) { vm.start(link) }
+            withTimeout(10_000) { while (withContext(main) { vm.state.value.notice } == null) delay(5) }
+            val after = withContext(main) { vm.state.value }
+            assertEquals(expected, after.phase)
+            assertEquals(before, after.copy(notice = before.notice))
+            assertEquals(1, listeners.size); assertFalse(relays.single().closed)
+        }
+        pair()
+        // A second link for the same wallet, a broken one and an empty one.
+        for (link in listOf(shortUri(), "https://example.test", null)) stays(IrohaConnectUiPhase.PAIRING, link)
+        // The first request still works: its approval goes to the first relay.
+        withContext(main) { vm.approvePairing("123456", vm.state.value.pairing?.sessionFingerprint.orEmpty()) }
+        phase(IrohaConnectUiPhase.CONNECTED)
+        stays(IrohaConnectUiPhase.CONNECTED, shortUri())
+        val approval = (IrohaConnectWire.decodeFrame(relays.single().frames.single()) as IrohaConnectFrame.Control).control as IrohaConnectControl.Approve
+        val shared = MLKEMExtractor(appKeys).extractSecret(approval.walletCiphertext)
+        val keys = IrohaConnectCrypto.deriveDirectionKeys(launch.sid, shared)
+        try {
+            request(keys, IrohaConnectEnvelopePayload.SignRaw(domain, canonicalRequest())); phase(IrohaConnectUiPhase.SIGNING)
+            assertNull("a new request starts without the old notice", vm.state.value.notice)
+            stays(IrohaConnectUiPhase.SIGNING, shortUri())
+            withContext(main) { vm.rejectSigning() }; phase(IrohaConnectUiPhase.CONNECTED)
+            assertEquals(2, relays.single().frames.size)
+        } finally { keys.destroy() }
+        // Once it is closed, the next link opens.
+        withContext(main) { vm.closeByUser() }; phase(IrohaConnectUiPhase.CLOSED)
+        start(); assertNull(vm.state.value.notice); assertEquals(2, listeners.size)
     }
     @Test fun `old relay callbacks cannot change a replacement session`() = runBlocking {
         start(); val old = listeners.single()

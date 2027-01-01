@@ -81,6 +81,7 @@
     <string name="wallet_connect_trade_title">Uranai पर इस सौदे को मंज़ूरी दें?</string>
     <string name="wallet_connect_request_bridge">ब्रिज ट्रांसफ़र की मंज़ूरी माँगें</string>
     <string name="wallet_connect_bridge_title">इस ब्रिज ट्रांसफ़र को मंज़ूरी दें?</string>
+    <string name="wallet_connect_busy">दूसरा लिंक नहीं खोला गया। पहले इस अनुरोध को पूरा करें या बंद करें।</string>
     <string name="wallet_connect_bridge_destination">इस नेटवर्क पर</string>
     <string name="wallet_connect_bridge_recipient">प्राप्तकर्ता</string>
     <string name="wallet_connect_bridge_fee">अधिकतम शुल्क</string>

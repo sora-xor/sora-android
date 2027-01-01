@@ -36,6 +36,9 @@ Iroha and fixes every byte.
 
 Pairing checks the requested network and node, session ID, Open frame,
 scopes and selected wallet. Each signing action requires a new PIN approval.
+"Connect" and "Sign" are enabled once the request has been in front for a
+second. A second link does not replace a request or a connection: the screen
+says that it was not opened.
 The wallet grants raw requests only alongside `sign_transaction`, with
 `sign_raw` second, no events and the single resource
 `iroha:torii:canonical-request:v1`. A transaction permission alone never

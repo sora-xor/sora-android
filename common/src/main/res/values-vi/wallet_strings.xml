@@ -79,6 +79,7 @@
     <string name="wallet_connect_trade_title">Phê duyệt giao dịch này trên Uranai?</string>
     <string name="wallet_connect_request_bridge">Yêu cầu phê duyệt chuyển tiền qua cầu</string>
     <string name="wallet_connect_bridge_title">Phê duyệt giao dịch chuyển qua cầu này?</string>
+    <string name="wallet_connect_busy">Liên kết khác chưa được mở. Trước tiên hãy hoàn tất hoặc đóng yêu cầu này.</string>
     <string name="wallet_connect_bridge_destination">Đến mạng</string>
     <string name="wallet_connect_bridge_recipient">Người nhận</string>
     <string name="wallet_connect_bridge_fee">Phí tối đa</string>

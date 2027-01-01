@@ -375,6 +375,7 @@
     <string name="wallet_connect_declined">Connection request declined</string>
     <string name="wallet_connect_empty">This IrohaConnect link is empty or incomplete</string>
     <string name="wallet_connect_expired">The approval request expired after two minutes</string>
+    <string name="wallet_connect_busy">Another link was not opened. Finish or close this request first.</string>
     <string name="wallet_connect_fingerprint">Session fingerprint</string>
     <string name="wallet_connect_hide_session">Hide session details</string>
     <string name="wallet_connect_hide_technical">Hide technical details</string>

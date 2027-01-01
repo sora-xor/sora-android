@@ -81,6 +81,7 @@
     <string name="wallet_connect_trade_title">¿Autorizar esta operación en Uranai?</string>
     <string name="wallet_connect_request_bridge">Solicitar autorización para transferencias por el puente</string>
     <string name="wallet_connect_bridge_title">¿Autorizar esta transferencia por el puente?</string>
+    <string name="wallet_connect_busy">No se abrió otro enlace. Primero termina o cierra esta solicitud.</string>
     <string name="wallet_connect_bridge_destination">A la red</string>
     <string name="wallet_connect_bridge_recipient">Destinatario</string>
     <string name="wallet_connect_bridge_fee">Comisión máxima</string>

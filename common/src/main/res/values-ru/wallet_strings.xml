@@ -79,6 +79,7 @@
     <string name="wallet_connect_trade_title">Подтвердить эту сделку в Uranai?</string>
     <string name="wallet_connect_request_bridge">Запросить подтверждение переводов через мост</string>
     <string name="wallet_connect_bridge_title">Подтвердить этот перевод через мост?</string>
+    <string name="wallet_connect_busy">Другая ссылка не открыта. Сначала завершите или закройте этот запрос.</string>
     <string name="wallet_connect_bridge_destination">В сеть</string>
     <string name="wallet_connect_bridge_recipient">Получатель</string>
     <string name="wallet_connect_bridge_fee">Максимальная комиссия</string>

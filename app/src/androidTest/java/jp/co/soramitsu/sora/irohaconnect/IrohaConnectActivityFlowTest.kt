@@ -58,6 +58,11 @@ class IrohaConnectActivityFlowTest {
         scenario = ActivityScenario.launch(Intent(app, IrohaConnectActivity::class.java))
         compose.waitForIdle()
     }
+    /** "Connect" and "Sign" count only once the request has been in front for a moment. */
+    private fun approve(tag: String) {
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithTag(tag).performScrollTo().performClick()
+    }
     private fun phase(value: IrohaConnectUiPhase) = compose.runOnUiThread { screenState.value = screenState.value.copy(phase = value) }
     private fun pairing() { screenState.value = screenState.value.copy(phase = IrohaConnectUiPhase.PAIRING,
         pairing = IrohaConnectPairingReview("Fixture app", "https://fixture.invalid", "Taira", "taira",
@@ -111,17 +116,18 @@ class IrohaConnectActivityFlowTest {
         verify(exactly = 1) { vm.rejectSigning() }; verify(exactly = 0) { vm.approveSigning(any(), any()) }
     }
     @Test fun pairingRequiresTheWalletPinAndBindsItToTheReviewedSession() {
-        pairing(); launch(); compose.onNodeWithTag("approve_pairing").performScrollTo().performClick()
+        pairing(); launch(); approve("approve_pairing")
         verify(exactly = 0) { vm.approvePairing(any(), any()) }
         "123456".forEach { compose.onNodeWithText(it.toString(), useUnmergedTree = true).performClick() }
         compose.onNodeWithText(app.getString(R.string.common_confirm)).performClick()
         verify(exactly = 1) { vm.approvePairing("123456", "abcd1234") }
     }
     @Test fun cancelingSignaturePinNeverApprovesAndChangingReviewClosesPrompt() {
-        signing(); launch(); compose.onNodeWithTag("approve_signing").performScrollTo().performClick()
+        signing(); launch(); approve("approve_signing")
         compose.onNodeWithText(app.getString(R.string.common_cancel)).performClick()
         verify(exactly = 0) { vm.approveSigning(any(), any()) }
-        compose.onNodeWithTag("approve_signing").performScrollTo().performClick()
+        approve("approve_signing")
+        compose.onNodeWithText(app.getString(R.string.account_repair_pin_label)).assertExists()
         phase(IrohaConnectUiPhase.CONNECTED)
         compose.onNodeWithText(app.getString(R.string.account_repair_pin_label)).assertDoesNotExist()
         verify(exactly = 0) { vm.approveSigning(any(), any()) }

@@ -83,6 +83,7 @@
     <string name="wallet_connect_trade_title">Deze transactie op Uranai goedkeuren?</string>
     <string name="wallet_connect_request_bridge">Goedkeuring vragen voor bridge-overboekingen</string>
     <string name="wallet_connect_bridge_title">Deze bridge-overboeking goedkeuren?</string>
+    <string name="wallet_connect_busy">Een andere link is niet geopend. Rond dit verzoek eerst af of sluit het.</string>
     <string name="wallet_connect_bridge_destination">Naar netwerk</string>
     <string name="wallet_connect_bridge_recipient">Ontvanger</string>
     <string name="wallet_connect_bridge_fee">Maximale kosten</string>

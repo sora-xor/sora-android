@@ -80,6 +80,7 @@
     <string name="wallet_connect_trade_title">批准在 Uranai 上的这笔交易吗？</string>
     <string name="wallet_connect_request_bridge">请求批准跨链桥转账</string>
     <string name="wallet_connect_bridge_title">批准这笔跨链桥转账吗？</string>
+    <string name="wallet_connect_busy">未打开另一个链接。请先完成或关闭此请求。</string>
     <string name="wallet_connect_bridge_destination">目标网络</string>
     <string name="wallet_connect_bridge_recipient">接收人</string>
     <string name="wallet_connect_bridge_fee">最高费用</string>

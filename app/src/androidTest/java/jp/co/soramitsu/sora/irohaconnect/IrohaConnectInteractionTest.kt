@@ -26,12 +26,17 @@ class IrohaConnectInteractionTest {
         IrohaConnectScreen(current.value, { actions += "pair" }, { actions += "decline" }, { actions += "sign" }, { actions += "reject" }, { actions += "close" })
     } }
     private fun node(id: Int) = compose.onNodeWithText(compose.activity.getString(id))
+    /** "Connect" and "Sign" count only once the request has been in front for a moment. */
+    private fun approve(tag: String) {
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithTag(tag).performScrollTo().performClick()
+    }
 
     @Test fun pairingExplainsAccountAndScopeBeforeExplicitApproval() {
         show(mutableStateOf(state(IrohaConnectUiPhase.PAIRING).copy(pairing = review())))
         for (text in listOf("https://example.test", "Taira Testnet", "Main wallet\ncanonical-address", "test.scope")) compose.onNodeWithText(text).assertExists()
         compose.runOnIdle { assertTrue(actions.isEmpty()) }
-        compose.onNodeWithTag("approve_pairing").performScrollTo().performClick()
+        approve("approve_pairing")
         node(R.string.wallet_connect_action_decline).performScrollTo().performClick()
         compose.runOnIdle { assertEquals(listOf("pair", "decline"), actions) }
     }
@@ -54,7 +59,7 @@ class IrohaConnectInteractionTest {
         compose.onNodeWithText("Approve this exact message").assertExists()
         compose.onNodeWithText("test.scope").assertExists()
         compose.runOnIdle { assertTrue(actions.isEmpty()) }
-        compose.onNodeWithTag("approve_signing").performScrollTo().performClick()
+        approve("approve_signing")
         compose.onNodeWithTag("reject_signing").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(listOf("sign", "reject"), actions) }
     }
@@ -66,7 +71,7 @@ class IrohaConnectInteractionTest {
         node(R.string.wallet_connect_trade_title).assertExists()
         compose.onNodeWithText(message).assertExists()
         compose.runOnIdle { assertTrue(actions.isEmpty()) }
-        compose.onNodeWithTag("approve_signing").performScrollTo().performClick()
+        approve("approve_signing")
         compose.runOnIdle { assertEquals(listOf("sign"), actions) }
     }
     @Test fun bridgeTransferShowsWhatIsSentAndSaysWhenItIsAboveTheFirstLimit() {
@@ -82,14 +87,54 @@ class IrohaConnectInteractionTest {
         node(R.string.wallet_connect_bridge_limit).assertDoesNotExist()
         node(R.string.wallet_connect_unsupported_transaction).assertDoesNotExist()
         compose.runOnIdle { assertTrue(actions.isEmpty()) }
-        compose.onNodeWithTag("approve_signing").performScrollTo().performClick()
+        approve("approve_signing")
         compose.onNodeWithTag("reject_signing").performScrollTo().performClick()
         compose.runOnIdle {
             assertEquals(listOf("sign", "reject"), actions)
             current.value = current.value.copy(signing = request.copy(bridgeTransfer = transfer.copy(amount = "1000.5", isAboveFirstLimit = true)))
         }
         compose.onNodeWithText(compose.activity.getString(R.string.wallet_connect_bridge_limit_value, "KUSD")).assertExists()
+        // The same request stays enabled when its text changes.
         compose.onNodeWithTag("approve_signing").performScrollTo().assertIsEnabled()
+    }
+    @Test fun connectAndSignCountOnlyOnceTheRequestHasBeenInFrontForAMoment() {
+        compose.waitUntil(10_000) { compose.activity.hasWindowFocus() }
+        compose.mainClock.autoAdvance = false
+        val current = mutableStateOf(state(IrohaConnectUiPhase.PAIRING).copy(pairing = review()))
+        show(current)
+        fun checkWait(tag: String) {
+            compose.mainClock.advanceTimeBy(500)
+            compose.onNodeWithTag(tag).assertIsNotEnabled().performClick()
+            assertTrue(actions.isEmpty())
+            compose.mainClock.advanceTimeBy(1_000)
+            compose.onNodeWithTag(tag).assertIsEnabled()
+        }
+        checkWait("approve_pairing")
+        current.value = state(IrohaConnectUiPhase.SIGNING).copy(signing = signing())
+        checkWait("approve_signing")
+        // The next request starts its own time.
+        current.value = current.value.copy(signing = signing().copy(requestToken = "request-2"))
+        checkWait("approve_signing")
+        // Declining never waits.
+        current.value = current.value.copy(signing = signing().copy(requestToken = "request-3"))
+        compose.mainClock.advanceTimeBy(100)
+        compose.onNodeWithTag("approve_signing").assertIsNotEnabled()
+        compose.onNodeWithTag("reject_signing").assertIsEnabled()
+    }
+    @Test fun aSecondLinkIsMentionedBelowTheRequestAndChangesNothingElse() {
+        val current = mutableStateOf(state(IrohaConnectUiPhase.SIGNING).copy(signing = signing()))
+        show(current)
+        fun bounds() = listOf("approve_signing", "reject_signing").map { compose.onNodeWithTag(it).getUnclippedBoundsInRoot() }
+        val before = bounds()
+        val notice = compose.activity.getString(R.string.wallet_connect_busy)
+        compose.onNodeWithTag("connect_notice").assertDoesNotExist()
+        compose.runOnIdle { current.value = current.value.copy(notice = notice) }
+        compose.waitForIdle()
+        assertEquals(before, bounds())
+        compose.onNodeWithText("Approve this exact message").assertExists()
+        compose.onNodeWithText(notice).performScrollTo().assertIsDisplayed()
+        approve("approve_signing")
+        compose.runOnIdle { assertEquals(listOf("sign"), actions) }
     }
     @Test fun pairingNamesBridgeTransfersOnlyWhereTheNetworkHasTheBridge() {
         val request = review().copy(permissions = IrohaConnectPermissions(listOf("sign_transaction"), emptyList(), null))
