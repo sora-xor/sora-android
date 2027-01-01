@@ -105,9 +105,8 @@ class AssetsRepositoryTest {
         BDDMockito.given(soraConfigManager.getSelectedCurrency()).willReturn(usdFiat)
         BDDMockito.given(coroutineManager.applicationScope).willReturn(this)
         BDDMockito.given(soraConfigManager.getSelectedCurrency()).willReturn(usdFiat)
+        BDDMockito.given(assetDao.getTokenLocals()).willReturn(emptyList())
         BDDMockito.given(assetDao.getTokenBalanceMetadata()).willReturn(emptyList())
-        BDDMockito.given(assetDao.insertTokenList(any())).willReturn(Unit)
-        BDDMockito.given(assetDao.updateTokenList(any())).willReturn(Unit)
         BDDMockito.given(substrateCalls.fetchAssetsList()).willReturn(emptyList())
         assetsRepository = AssetsRepositoryImpl(
             db = db,

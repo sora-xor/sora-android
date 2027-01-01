@@ -30,6 +30,7 @@ import jp.co.soramitsu.common.domain.AssetHolder
 import jp.co.soramitsu.core_db.model.AssetLocal
 import jp.co.soramitsu.core_db.model.FiatTokenPriceLocal
 import jp.co.soramitsu.core_db.model.SoraAccountLocal
+import jp.co.soramitsu.core_db.model.TokenBalanceMetadata
 import jp.co.soramitsu.core_db.model.TokenLocal
 import jp.co.soramitsu.test_data.TestTokens
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -63,6 +64,19 @@ class AssetDaoTests {
     @After
     fun closeDb() {
         db.close()
+    }
+
+    @Test
+    fun tokenMetadataIncludesOnlyRequestedRowsThatExist() = runTest {
+        val xor = map(TestTokens.xorToken).copy(whitelistName = "Community")
+        val other = map(TestTokens.valToken).copy(whitelistName = "", precision = 0)
+        dao.insertTokenList(listOf(xor, other, map(TestTokens.pswapToken)))
+
+        val rows = dao.getTokenBalanceMetadataByIds(listOf(other.id, "missing", xor.id, other.id))
+        assertEquals(
+            setOf(TokenBalanceMetadata(xor.id, xor.precision, "Community"), TokenBalanceMetadata(other.id, 0, "")),
+            rows.toSet(),
+        )
     }
 
     @Test

@@ -21,6 +21,7 @@ package jp.co.soramitsu.core_db.dao
 
 import androidx.room.Dao
 import androidx.room.Insert
+import androidx.room.MapColumn
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
@@ -207,11 +208,17 @@ interface AssetDao {
     @Update
     suspend fun updateTokenList(tokens: List<TokenLocal>)
 
+    @Query("select * from tokens")
+    suspend fun getTokenLocals(): List<TokenLocal>
+
     @Query("select * from tokens where id=:tokenId")
     suspend fun getTokenLocal(tokenId: String): TokenLocal
 
     @Query("select id, precision, whitelistName from tokens")
     suspend fun getTokenBalanceMetadata(): List<TokenBalanceMetadata>
+
+    @Query("select id, precision, whitelistName from tokens where id in (:ids)")
+    suspend fun getTokenBalanceMetadataByIds(ids: List<String>): List<TokenBalanceMetadata>
 
     @Query(
         """
@@ -265,6 +272,9 @@ interface AssetDao {
 
     @Query("UPDATE assets SET displayAsset = 1 WHERE tokenId in (:assetIds) and accountAddress = :address")
     suspend fun displayAssets(assetIds: List<String>, address: String)
+
+    @Query("SELECT tokenId, position FROM assets WHERE accountAddress = :address")
+    suspend fun getAssetPositions(address: String): Map<@MapColumn(columnName = "tokenId") String, @MapColumn(columnName = "position") Int>
 
     @Query("UPDATE assets SET position = :position WHERE tokenId = :assetId and accountAddress = :address")
     fun updateAssetPosition(assetId: String, position: Int, address: String)

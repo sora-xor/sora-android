@@ -419,13 +419,13 @@ class AssetsRepositoryImpl @Inject constructor(
         whitelistTokensManager.updateWhitelistStorage()
         val whitelist = whitelistTokensManager.whitelistIds.toHashSet()
         val dao = db.assetDao()
-        val curTokens = dao.getTokenBalanceMetadata()
-        val existingIds = curTokens.mapTo(HashSet()) { it.id }
+        val stored = dao.getTokenLocals()
+        val existing = stored.associateByTo(HashMap()) { it.id }
+        val curTokens = stored.map { TokenBalanceMetadata(it.id, it.precision, it.whitelistName) }
         val inserts = mutableListOf<TokenLocal>()
         val updates = mutableListOf<TokenLocal>()
         for (token in tokens) {
-            val target = if (token.id in existingIds) updates else inserts
-            target += TokenLocal(
+            val local = TokenLocal(
                 token.id,
                 token.name,
                 token.symbol,
@@ -434,9 +434,18 @@ class AssetsRepositoryImpl @Inject constructor(
                 if (token.id in whitelist) AssetHolder.DEFAULT_WHITE_LIST_NAME else "",
                 AssetHolder.isHiding(token.id),
             )
+            // Compare repeated IDs against the last queued update. New IDs stay in insert order.
+            val previous = existing.replace(local.id, local)
+            if (previous == null) inserts += local
+            else if (previous != local) updates += local
         }
-        dao.insertTokenList(inserts)
-        dao.updateTokenList(updates)
+        // Observers also read the blacklist and icon files, which refresh outside Room.
+        // Keep one notification for an unchanged nonempty catalog so they remap those values.
+        if (inserts.isEmpty() && updates.isEmpty() && tokens.isNotEmpty()) {
+            updates += existing.getValue(tokens.first().id)
+        }
+        if (inserts.isNotEmpty()) dao.insertTokenList(inserts)
+        if (updates.isNotEmpty()) dao.updateTokenList(updates)
         val allTokens = dao.getTokenBalanceMetadata()
         // A wallet with stored rows may have read its balances while this walk was running, with
         // the token list as it was. A full refresh reads the whitelisted tokens (the list's name
@@ -494,9 +503,15 @@ class AssetsRepositoryImpl @Inject constructor(
         assetPositions: Map<String, Int>,
         soraAccount: SoraAccount
     ) {
+        if (assetPositions.isEmpty()) return
         db.withTransaction {
-            assetPositions.entries.forEach {
-                db.assetDao().updateAssetPosition(it.key, it.value, soraAccount.substrateAddress)
+            val dao = db.assetDao()
+            val address = soraAccount.substrateAddress
+            // A retry may follow a committed save. Compare the full snapshot with storage each time.
+            val stored = dao.getAssetPositions(address)
+            for ((id, position) in assetPositions) {
+                val current = stored[id] ?: continue
+                if (current != position) dao.updateAssetPosition(id, position, address)
             }
         }
     }
@@ -555,19 +570,23 @@ class AssetsRepositoryImpl @Inject constructor(
         locals: List<AssetTokenWithFiatLocal>,
         updateBalance: Boolean,
     ): List<AssetLocal> {
-        // Validate the entire join before fetching or writing any balances.
-        val ids = if (updateBalance) ArrayList<String>(locals.size) else null
+        if (locals.isEmpty()) return emptyList()
+        // Check the full join before any read or write. Each token must have exactly one
+        // position in the balance response, including XOR which is read separately.
+        val ids = LinkedHashSet<String>(locals.size)
         var highestPosition: Int? = null
         for (row in locals) {
-            ids?.add(row.token.id)
+            check(row.token.id.isNotBlank() && ids.add(row.token.id)) { "SORA2_ASSET_BALANCE_IDENTITY_MISMATCH" }
+            check(row.token.precision in 0..255) { "SORA2_ASSET_PRECISION_INVALID" }
             val local = row.assetLocal ?: continue
             check(local.accountAddress == address && local.tokenId == row.token.id) {
                 "SORA2_ASSET_BALANCE_IDENTITY_MISMATCH"
             }
             if (highestPosition == null || local.position > highestPosition) highestPosition = local.position
         }
-        val refreshed = ids?.let { fetchBalances(address, it) }
+        val refreshed = if (updateBalance) fetchBalances(address, ids.toList()) else null
         var lastPosition = highestPosition ?: 0
+        val writes = mutableListOf<AssetLocal>()
         val updated = locals.mapIndexed { index, assetTokenLocal ->
             val local = assetTokenLocal.assetLocal ?: AssetLocal(
                 tokenId = assetTokenLocal.token.id,
@@ -583,26 +602,42 @@ class AssetsRepositoryImpl @Inject constructor(
                 unbonding = BigDecimal.ZERO,
                 visibility = false,
             )
-            val (balance, xorBalance) = refreshed ?: return@mapIndexed local
-            if (assetTokenLocal.token.id == SubstrateOptionsProvider.feeAssetId) {
-                local.copy(
-                    free = mapBalance(xorBalance.free, assetTokenLocal.token.precision),
-                    reserved = mapBalance(xorBalance.reserved, assetTokenLocal.token.precision),
-                    miscFrozen = mapBalance(xorBalance.miscFrozen, assetTokenLocal.token.precision),
-                    feeFrozen = mapBalance(xorBalance.feeFrozen, assetTokenLocal.token.precision),
-                    bonded = mapBalance(xorBalance.bonded, assetTokenLocal.token.precision),
-                    redeemable = mapBalance(xorBalance.redeemable, assetTokenLocal.token.precision),
-                    unbonding = mapBalance(xorBalance.unbonding, assetTokenLocal.token.precision),
-                )
-            } else {
-                local.copy(free = mapBalance(balance[index], assetTokenLocal.token.precision))
+            val precision = assetTokenLocal.token.precision
+            val next = when {
+                refreshed == null -> local
+                local.tokenId == SubstrateOptionsProvider.feeAssetId -> local.withXorAmounts(refreshed.second, precision)
+                else -> {
+                    val free = local.free.updatedAmount(refreshed.first[index], precision)
+                    if (free == local.free) local else local.copy(free = free)
+                }
             }
+            if (next != assetTokenLocal.assetLocal) writes += next
+            next
         }
-        // Without new balances only the missing rows are added: [locals] may be older than what a
-        // refresh saved meanwhile.
-        if (updateBalance) db.assetDao().saveBalances(updated) else db.assetDao().insertMissingAssets(updated)
+        // Both refreshes hold assetsMutex across their read and save. Catalog reads can
+        // overlap them, so only insert absent rows and never replace a concurrent balance.
+        if (writes.isNotEmpty()) {
+            if (updateBalance) db.assetDao().saveBalances(writes) else db.assetDao().insertMissingAssets(writes)
+        }
         return updated
     }
+
+    // Room keeps decimal scale. Equal values such as 1.2500 and 1.25 need no write.
+    private fun BigDecimal.updatedAmount(units: BigInteger, precision: Int): BigDecimal {
+        check(units.signum() >= 0) { "SORA2_ASSET_BALANCE_INVALID" }
+        val amount = if (units.signum() == 0) BigDecimal.ZERO else mapBalance(units, precision)
+        return if (compareTo(amount) == 0) this else amount
+    }
+
+    private fun AssetLocal.withXorAmounts(balance: XorBalanceDto, precision: Int) = copy(
+        free = free.updatedAmount(balance.free, precision),
+        reserved = reserved.updatedAmount(balance.reserved, precision),
+        miscFrozen = miscFrozen.updatedAmount(balance.miscFrozen, precision),
+        feeFrozen = feeFrozen.updatedAmount(balance.feeFrozen, precision),
+        bonded = bonded.updatedAmount(balance.bonded, precision),
+        redeemable = redeemable.updatedAmount(balance.redeemable, precision),
+        unbonding = unbonding.updatedAmount(balance.unbonding, precision),
+    )
 
     private suspend fun fetchBalances(
         address: String,
@@ -678,6 +713,7 @@ class AssetsRepositoryImpl @Inject constructor(
             )
         }
         db.assetDao().insertTokenListIgnore(tokenList)
-        db.assetDao().insertAssets(assetList)
+        // The account may have acquired rows since the last hasWhitelistedAssets check.
+        db.assetDao().insertMissingAssets(assetList)
     }
 }
