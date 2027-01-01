@@ -2,14 +2,28 @@ package jp.co.soramitsu.sora.substrate.substrate
 
 import com.google.gson.Gson
 import io.mockk.*
+import jp.co.soramitsu.sora.substrate.response.StateQueryResponse
 import jp.co.soramitsu.sora.substrate.runtime.RuntimeManager
+import jp.co.soramitsu.sora.substrate.runtime.poolPropertiesKey
+import jp.co.soramitsu.sora.substrate.runtime.poolTotalIssuanceKey
+import jp.co.soramitsu.sora.substrate.runtime.reservesKey
 import jp.co.soramitsu.sora.substrate.testing.TestRuntimeSnapshots
 import jp.co.soramitsu.xcrypto.util.fromHex
+import jp.co.soramitsu.xcrypto.util.toHexString
+import jp.co.soramitsu.xsubstrate.runtime.metadata.module
+import jp.co.soramitsu.xsubstrate.runtime.metadata.storage
+import jp.co.soramitsu.xsubstrate.runtime.metadata.storageKey
+import jp.co.soramitsu.xsubstrate.ss58.SS58Encoder.toAccountId
 import jp.co.soramitsu.xsubstrate.ss58.SS58Encoder.toAddress
 import jp.co.soramitsu.xsubstrate.wsrpc.SocketService
+import jp.co.soramitsu.xsubstrate.wsrpc.exception.RpcException
 import jp.co.soramitsu.xsubstrate.wsrpc.request.runtime.RuntimeRequest
+import jp.co.soramitsu.xsubstrate.wsrpc.response.RpcError
 import jp.co.soramitsu.xsubstrate.wsrpc.response.RpcResponse
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.test.runTest
 import org.junit.*
 import org.junit.Assert.*
@@ -19,6 +33,11 @@ class SubstratePoolReadTest {
     private val socket = mockk<SocketService>()
     private val runtime = mockk<RuntimeManager>()
     private val subject = SubstrateApiImpl(socket, runtime)
+    private val cancellable = mockk<SocketService.Cancellable>(relaxed = true)
+    private val snapshot get() = TestRuntimeSnapshots.mainnet133
+    private val block = "0x" + "ab".repeat(32)
+    private val stored = mutableMapOf<String, String?>()
+    private var nodeError: (RuntimeRequest) -> RpcError? = { null }
     private val requests = mutableListOf<RuntimeRequest>()
     private var reply: (RuntimeRequest) -> Any? = { error("Unexpected RPC ${it.method}") }
     private val xor = "0x02" + "00".repeat(31)
@@ -35,9 +54,13 @@ class SubstratePoolReadTest {
         every { socket.executeRequest(any(), any(), any()) } answers {
             val request = firstArg<RuntimeRequest>(); requests.add(request)
             val callback = thirdArg<SocketService.ResponseListener<RpcResponse>>()
-            try { callback.onNext(RpcResponse("2.0", reply(request), request.id, null)) }
-            catch (error: Throwable) { callback.onError(error) }
-            mockk(relaxed = true)
+            try {
+                val error = nodeError(request)
+                callback.onNext(RpcResponse("2.0", if (error == null) reply(request) else null, request.id, error))
+            } catch (error: Throwable) {
+                callback.onError(error)
+            }
+            cancellable
         }
     }
     private fun u128(value: BigInteger) = (0 until 16).joinToString("") { value.shiftRight(it * 8).and(BigInteger.valueOf(255)).toString(16).padStart(2, '0') }
@@ -67,26 +90,183 @@ class SubstratePoolReadTest {
     @Test fun `pool without issuance remains absent`() = runTest {
         replies(null); assertNull(subject.getPoolTotalIssuances(reserve))
     }
-    @Test fun `user pool joins reserves issuance and providers without changing token order`() = runTest {
-        replies("0x" + u128(first) + u128(second), "0x" + "11".repeat(32) + "33".repeat(32), "0x" + u128(BigInteger.valueOf(100)), "0x" + u128(BigInteger.TEN))
-        val pool = subject.getUserPoolsData(owner, xor, listOf(valId.fromHex())).single()
-        assertEquals(xor, pool.baseAssetId); assertEquals(valId, pool.assetId)
-        assertEquals(first, pool.reservesFirst); assertEquals(second, pool.reservesSecond)
-        assertEquals(BigInteger.valueOf(100), pool.totalIssuance); assertEquals(BigInteger.TEN, pool.poolProvidersBalance)
-        assertEquals(reserve.toAddress(69.toShort()), pool.reservesAccount)
+    private val reservesKey get() = snapshot.reservesKey(xor, valId.fromHex())
+    private val propertiesKey get() = snapshot.poolPropertiesKey(xor, valId.fromHex())
+    private val issuanceKey get() = snapshot.poolTotalIssuanceKey(reserve)
+    private val providerKey get() = providerKey(reserve)
+    private fun providerKey(account: ByteArray) = snapshot.metadata.module("PoolXYK").storage("PoolProviders")
+        .storageKey(snapshot, account, owner.toAccountId())
+
+    private fun addPool(
+        token: ByteArray = valId.fromHex(),
+        account: ByteArray = reserve,
+        amount: BigInteger = first,
+        provider: BigInteger = second,
+    ) {
+        stored[snapshot.reservesKey(xor, token)] = "0x" + u128(amount) + u128(second)
+        stored[snapshot.poolPropertiesKey(xor, token)] = account.toHexString(true) + "33".repeat(32)
+        stored[snapshot.poolTotalIssuanceKey(account)] = "0x" + u128(amount)
+        stored[providerKey(account)] = "0x" + u128(provider)
     }
-    @Test fun `missing provider account means zero ownership of an existing pool`() = runTest {
-        replies("0x" + u128(first) + u128(second), "0x" + "11".repeat(32) + "33".repeat(32), "0x" + u128(BigInteger.valueOf(100)), null)
+
+    private fun keys(request: RuntimeRequest): List<String> {
+        assertEquals("state_queryStorageAt", request.method)
+        return (request.params.first() as List<*>).map { it as String }
+    }
+
+    private fun answer(
+        request: RuntimeRequest,
+        hash: String? = block,
+        transform: (List<List<String?>>) -> List<List<String?>> = { it },
+    ): List<Map<String, Any?>> {
+        val changes = keys(request).reversed().map { listOf(it, stored.getValue(it)) }
+        return listOf(mapOf("block" to hash, "changes" to transform(changes)))
+    }
+
+    @Test fun `pool reads preserve input order duplicates and exact amounts across reversed answers`() = runTest {
+        val max = BigInteger.ONE.shiftLeft(128) - BigInteger.ONE
+        addPool()
+        addPool(reward.fromHex(), "44".repeat(32).fromHex(), max, max)
+        reply = { answer(it) }
+        val pools = subject.getUserPoolsData(owner, xor, listOf(valId.fromHex(), reward.fromHex(), valId.fromHex()))
+        assertEquals(listOf(valId, reward, valId), pools.map { it.assetId })
+        assertEquals(pools[0], pools[2])
+        val pool = pools.first()
+        assertEquals(xor, pool.baseAssetId)
+        assertEquals(first, pool.reservesFirst)
+        assertEquals(second, pool.reservesSecond)
+        assertEquals(first, pool.totalIssuance)
+        assertEquals(second, pool.poolProvidersBalance)
+        assertEquals(reserve.toAddress(69.toShort()), pool.reservesAccount)
+        assertEquals(max, pools[1].reservesFirst)
+        assertEquals(max, pools[1].totalIssuance)
+        assertEquals(max, pools[1].poolProvidersBalance)
+        assertEquals(listOf(4, 2, 2), requests.map { keys(it).size })
+        assertEquals(1, requests.first().params.size)
+        assertTrue(requests.drop(1).all { it.params[1] == block })
+        coVerify(exactly = 1) { runtime.getRuntimeSnapshot() }
+    }
+
+    @Test fun `only an explicit null provider means zero ownership of an existing pool`() = runTest {
+        addPool()
+        stored[providerKey] = null
+        reply = { answer(it) }
         assertEquals(BigInteger.ZERO, subject.getUserPoolsData(owner, xor, listOf(valId.fromHex())).single().poolProvidersBalance)
     }
-    @Test fun `pool without properties is omitted without issuance lookup`() = runTest {
-        replies("0x" + u128(first) + u128(second), null)
-        assertTrue(subject.getUserPoolsData(owner, xor, listOf(valId.fromHex())).isEmpty()); assertEquals(2, requests.size)
+
+    @Test fun `null reserves properties or issuance omit only that pool and preserve lookup dependencies`() = runTest {
+        addPool(reward.fromHex(), "44".repeat(32).fromHex())
+        reply = { answer(it) }
+        for (missing in listOf(reservesKey, propertiesKey, issuanceKey)) {
+            requests.clear()
+            addPool()
+            stored[missing] = null
+            val pools = subject.getUserPoolsData(owner, xor, listOf(valId.fromHex(), reward.fromHex()))
+            assertEquals(reward, pools.single().assetId)
+            val requested = requests.flatMap(::keys)
+            if (missing == propertiesKey) assertFalse(issuanceKey in requested)
+            if (missing != reservesKey) assertFalse(providerKey in requested)
+        }
     }
-    @Test fun `pool without issuance is omitted without provider lookup`() = runTest {
-        replies("0x" + u128(first) + u128(second), "0x" + "11".repeat(32) + "33".repeat(32), null)
-        assertTrue(subject.getUserPoolsData(owner, xor, listOf(valId.fromHex())).isEmpty()); assertEquals(3, requests.size)
+
+    @Test fun `an empty dependent stage makes no RPC calls`() = runTest {
+        reply = { answer(it) }
+        for ((index, missing) in listOf(propertiesKey, issuanceKey).withIndex()) {
+            requests.clear()
+            addPool()
+            stored[missing] = null
+            assertTrue(subject.getUserPoolsData(owner, xor, listOf(valId.fromHex())).isEmpty())
+            assertEquals(index + 1, requests.size)
+        }
     }
+
+    @Test fun `malformed SCALE at any stage fails the entire wallet read`() = runTest {
+        addPool(reward.fromHex(), "44".repeat(32).fromHex())
+        reply = { answer(it) }
+        for (key in listOf(reservesKey, propertiesKey, issuanceKey, providerKey)) {
+            addPool()
+            stored[key] = "0x01"
+            val result = runCatching { subject.getUserPoolsData(owner, xor, listOf(reward.fromHex(), valId.fromHex())) }
+            assertTrue(result.isFailure)
+        }
+    }
+
+    @Test fun `a missing duplicated unexpected or malformed provider row is never zero`() = runTest {
+        addPool()
+        val failures = listOf<(RuntimeRequest) -> Any>(
+            { emptyList<Any>() },
+            { answer(it) + answer(it) },
+            { request -> answer(request) { emptyList() } },
+            { request -> answer(request) { it + it } },
+            { request -> answer(request) { listOf(listOf("unknown", null)) } },
+            { request -> answer(request) { listOf(listOf(providerKey)) } },
+            { answer(it, "0x" + "cd".repeat(32)) },
+        )
+        for (failure in failures) {
+            reply = { if (providerKey in keys(it)) failure(it) else answer(it) }
+            val error = runCatching { subject.getUserPoolsData(owner, xor, listOf(valId.fromHex())) }.exceptionOrNull()
+            assertEquals(StateQueryResponse.STORAGE_ANSWER_INCOMPLETE, error?.message)
+        }
+    }
+
+    @Test fun `an unpinned first answer cannot be joined to another read`() = runTest {
+        addPool()
+        reply = { answer(it, null) }
+        val error = runCatching { subject.getUserPoolsData(owner, xor, listOf(valId.fromHex())) }.exceptionOrNull()
+        assertEquals(StateQueryResponse.STORAGE_ANSWER_INCOMPLETE, error?.message)
+        assertEquals(1, requests.size)
+    }
+
+    @Test fun `node errors transport failures and cancellation propagate without partial pools`() = runTest {
+        addPool()
+        val tokens = listOf(valId.fromHex())
+        reply = { answer(it) }
+        nodeError = { if (providerKey in keys(it)) RpcError(-32000, "state pruned") else null }
+        val error = runCatching { subject.getUserPoolsData(owner, xor, tokens) }.exceptionOrNull()
+        assertTrue(error is RpcException)
+        assertEquals("state pruned", error?.message)
+        nodeError = { null }
+        for (failure in listOf(IllegalStateException("offline"), CancellationException("wallet changed"))) {
+            reply = { if (issuanceKey in keys(it)) throw failure else answer(it) }
+            val result = runCatching { subject.getUserPoolsData(owner, xor, tokens) }
+            assertEquals(failure::class, result.exceptionOrNull()?.let { it::class })
+        }
+    }
+
+    private fun token(index: Int) = index.toString(16).padStart(64, '0').fromHex()
+
+    @Test fun `large wallets page unique keys at one block and restore token order`() = runTest {
+        val tokens = (1..205).map(::token)
+        tokens.forEachIndexed { i, id -> addPool(id, id, provider = i.toBigInteger()) }
+        reply = { answer(it) }
+        val pools = subject.getUserPoolsData(owner, xor, tokens + tokens.first().copyOf())
+        assertEquals((0..204).map { it.toBigInteger() } + BigInteger.ZERO, pools.map { it.poolProvidersBalance })
+        assertEquals(listOf(100, 100, 100, 100, 10, 100, 100, 5, 100, 100, 5), requests.map { keys(it).size })
+        assertTrue(requests.drop(1).all { it.params[1] == block })
+        coVerify(exactly = 1) { runtime.getRuntimeSnapshot() }
+    }
+
+    @Test fun `cancelling a large read cancels outstanding pages and schedules no more`() = runTest {
+        val ready = CompletableDeferred<Unit>()
+        every { socket.executeRequest(any(), any(), any()) } answers {
+            val request = firstArg<RuntimeRequest>()
+            requests += request
+            if (requests.size == 1) {
+                val changes = keys(request).map { listOf(it, null) }
+                val result = listOf(mapOf("block" to block, "changes" to changes))
+                thirdArg<SocketService.ResponseListener<RpcResponse>>().onNext(RpcResponse("2.0", result, request.id, null))
+            }
+            if (requests.size == 5) ready.complete(Unit)
+            cancellable
+        }
+        val read = async { subject.getUserPoolsData(owner, xor, (1..305).map(::token)) }
+        ready.await()
+        read.cancelAndJoin()
+        assertTrue(read.isCancelled)
+        assertEquals(5, requests.size)
+        verify(exactly = 4) { cancellable.cancel() }
+    }
+
     @Test fun `empty requested token list makes no RPC calls`() = runTest {
         assertTrue(subject.getUserPoolsData(owner, xor, emptyList()).isEmpty()); assertTrue(requests.isEmpty())
     }

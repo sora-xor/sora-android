@@ -35,6 +35,7 @@ import jp.co.soramitsu.common_wallet.domain.model.WithDesired
 import jp.co.soramitsu.core_db.AppDatabase
 import jp.co.soramitsu.core_db.model.BasicPoolLocal
 import jp.co.soramitsu.core_db.model.PoolBaseTokenLocal
+import jp.co.soramitsu.core_db.model.TokenBalanceMetadata
 import jp.co.soramitsu.core_db.model.UserPoolJoinedLocal
 import jp.co.soramitsu.core_db.model.UserPoolLocal
 import jp.co.soramitsu.feature_blockexplorer_api.data.BlockExplorerManager
@@ -74,6 +75,8 @@ import jp.co.soramitsu.xsubstrate.wsrpc.request.runtime.storage.GetStorageReques
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
@@ -155,63 +158,59 @@ class PolkaswapSubscriptionRepositoryImpl @Inject constructor(
         val poolsPositionAndFavorite = poolsLocal.associate {
             (it.userPoolLocal.userTokenIdTarget + it.userPoolLocal.userTokenIdBase) to (it.userPoolLocal.sortOrder to it.userPoolLocal.favorite)
         }
+        val context = currentCoroutineContext()
         tokensIds.forEach { pair ->
             val xorPrecision =
                 requireNotNull(db.assetDao().getPrecisionOfToken(pair.first))
 
-            wsConnection.getUserPoolsData(address, pair.first, pair.second)
-                .forEach { poolDataDto ->
-                    if (
-                        ownedPoolKept(
-                            whitelistName = db.assetDao().getWhitelistOfToken(poolDataDto.assetId),
-                            tokenId = poolDataDto.assetId,
-                            blacklist = whitelistTokensManager.blacklistIds,
-                        )
-                    ) {
-                        db.assetDao().getPrecisionOfToken(poolDataDto.assetId)
-                            ?.let { tokenPrecision ->
-                                val basicPoolLocal =
-                                    BasicPoolLocal(
-                                        tokenIdBase = pair.first,
-                                        tokenIdTarget = poolDataDto.assetId,
-                                        reserveBase = mapBalance(
-                                            poolDataDto.reservesFirst,
-                                            xorPrecision
-                                        ),
-                                        reserveTarget = mapBalance(
-                                            poolDataDto.reservesSecond,
-                                            tokenPrecision
-                                        ),
-                                        totalIssuance = mapBalance(
-                                            poolDataDto.totalIssuance,
-                                            xorPrecision
-                                        ),
-                                        reservesAccount = poolDataDto.reservesAccount,
-                                    )
-                                val userPoolLocal =
-                                    UserPoolLocal(
-                                        accountAddress = address,
-                                        userTokenIdBase = pair.first,
-                                        userTokenIdTarget = poolDataDto.assetId,
-                                        poolProvidersBalance = mapBalance(
-                                            poolDataDto.poolProvidersBalance,
-                                            xorPrecision
-                                        ),
-                                        favorite = poolsPositionAndFavorite[poolDataDto.assetId + pair.first]?.second
-                                            ?: true,
-                                        sortOrder = poolsPositionAndFavorite[poolDataDto.assetId + pair.first]?.first
-                                            ?: ++count,
-                                    )
+            val poolData = wsConnection.getUserPoolsData(address, pair.first, pair.second)
+            val targetIds = poolData.mapTo(mutableSetOf()) { it.assetId }
+            val tokens = loadTargetTokens(targetIds)
+            for (poolDataDto in poolData) {
+                context.ensureActive()
+                val token = tokens[poolDataDto.assetId] ?: continue
+                if (!ownedPoolKept(token.whitelistName, poolDataDto.assetId, whitelistTokensManager.blacklistIds)) continue
 
-                                pools.add(
-                                    UserPoolJoinedLocal(
-                                        userPoolLocal = userPoolLocal,
-                                        basicPoolLocal = basicPoolLocal,
-                                    )
-                                )
-                            }
-                    }
-                }
+                val basicPoolLocal =
+                    BasicPoolLocal(
+                        tokenIdBase = pair.first,
+                        tokenIdTarget = poolDataDto.assetId,
+                        reserveBase = mapBalance(
+                            poolDataDto.reservesFirst,
+                            xorPrecision
+                        ),
+                        reserveTarget = mapBalance(
+                            poolDataDto.reservesSecond,
+                            token.precision
+                        ),
+                        totalIssuance = mapBalance(
+                            poolDataDto.totalIssuance,
+                            xorPrecision
+                        ),
+                        reservesAccount = poolDataDto.reservesAccount,
+                    )
+                val userPoolLocal =
+                    UserPoolLocal(
+                        accountAddress = address,
+                        userTokenIdBase = pair.first,
+                        userTokenIdTarget = poolDataDto.assetId,
+                        poolProvidersBalance = mapBalance(
+                            poolDataDto.poolProvidersBalance,
+                            xorPrecision
+                        ),
+                        favorite = poolsPositionAndFavorite[poolDataDto.assetId + pair.first]?.second
+                            ?: true,
+                        sortOrder = poolsPositionAndFavorite[poolDataDto.assetId + pair.first]?.first
+                            ?: ++count,
+                    )
+
+                pools.add(
+                    UserPoolJoinedLocal(
+                        userPoolLocal = userPoolLocal,
+                        basicPoolLocal = basicPoolLocal,
+                    )
+                )
+            }
         }
 
         db.withTransaction {
@@ -227,6 +226,17 @@ class PolkaswapSubscriptionRepositoryImpl @Inject constructor(
                 }
             )
         }
+    }
+
+    private suspend fun loadTargetTokens(targetIds: Set<String>): Map<String, TokenBalanceMetadata> {
+        if (targetIds.isEmpty()) return emptyMap()
+        val dao = db.assetDao()
+        val tokens = HashMap<String, TokenBalanceMetadata>(targetIds.size)
+        // Stay below the 999 bind parameter limit on older SQLite versions.
+        for (batch in targetIds.chunked(900)) {
+            dao.getTokenBalanceMetadataByIds(batch).associateByTo(tokens) { it.id }
+        }
+        return tokens
     }
 
     override suspend fun getRemotePoolReserves(
@@ -306,15 +316,22 @@ class PolkaswapSubscriptionRepositoryImpl @Inject constructor(
     override suspend fun updateBasicPools() {
         val runtime = runtimeManager.getRuntimeSnapshot()
         // Without the DEXes no pool can be asked for, and an empty list would say that there are none.
-        if (db.poolDao().getPoolBaseTokens().isEmpty()) storePoolBaseTokens()
-        val listed = db.poolDao().getPoolBaseTokens().flatMap { base ->
-            substrateCalls.getStateKeys(runtime.reservesKeyToken(base.base.tokenId)).mapNotNull { reservesKey ->
-                val target = reservesKey.assetIdFromKey()
-                if (db.assetDao().getWhitelistOfToken(target).isNullOrEmpty()) return@mapNotNull null
-                db.assetDao().getPrecisionOfToken(target)?.let { precision ->
-                    ListedPool(reservesKey, base.base.tokenId, base.token.precision, target, precision)
-                }
+        val bases = db.poolDao().getPoolBaseTokens().ifEmpty {
+            storePoolBaseTokens()
+            db.poolDao().getPoolBaseTokens()
+        }
+        val candidates = bases.flatMap { base ->
+            substrateCalls.getStateKeys(runtime.reservesKeyToken(base.base.tokenId)).map { key ->
+                Triple(base, key, key.assetIdFromKey())
             }
+        }
+        // A target can occur on multiple DEXes.
+        val targetIds = candidates.mapTo(mutableSetOf()) { it.third }
+        val tokens = loadTargetTokens(targetIds)
+        val listed = candidates.mapNotNull { (base, reservesKey, target) ->
+            val token = tokens[target] ?: return@mapNotNull null
+            if (token.whitelistName.isEmpty()) return@mapNotNull null
+            ListedPool(reservesKey, base.base.tokenId, base.token.precision, target, token.precision)
         }
         val (reserves, properties) = coroutineScope {
             listOf(

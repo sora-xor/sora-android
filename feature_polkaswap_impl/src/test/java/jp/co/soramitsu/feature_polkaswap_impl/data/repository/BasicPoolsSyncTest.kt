@@ -5,6 +5,7 @@ import com.google.gson.Gson
 import io.mockk.*
 import java.math.BigDecimal
 import java.math.BigInteger
+import jp.co.soramitsu.common.data.network.dto.PoolDataDto
 import jp.co.soramitsu.common.domain.WhitelistTokensManager
 import jp.co.soramitsu.core_db.AppDatabase
 import jp.co.soramitsu.core_db.dao.AssetDao
@@ -12,10 +13,14 @@ import jp.co.soramitsu.core_db.dao.PoolDao
 import jp.co.soramitsu.core_db.model.BasePoolWithTokenLocal
 import jp.co.soramitsu.core_db.model.BasicPoolLocal
 import jp.co.soramitsu.core_db.model.PoolBaseTokenLocal
+import jp.co.soramitsu.core_db.model.TokenBalanceMetadata
 import jp.co.soramitsu.core_db.model.TokenLocal
+import jp.co.soramitsu.core_db.model.UserPoolJoinedLocal
+import jp.co.soramitsu.core_db.model.UserPoolLocal
 import jp.co.soramitsu.feature_blockexplorer_api.data.BlockExplorerManager
 import jp.co.soramitsu.feature_polkaswap_impl.data.mappers.SwapMarketMapper
 import jp.co.soramitsu.sora.substrate.runtime.*
+import jp.co.soramitsu.sora.substrate.substrate.SubstrateApi
 import jp.co.soramitsu.sora.substrate.substrate.SubstrateApiImpl
 import jp.co.soramitsu.sora.substrate.substrate.SubstrateCalls
 import jp.co.soramitsu.xcrypto.util.fromHex
@@ -28,6 +33,7 @@ import jp.co.soramitsu.xsubstrate.ss58.SS58Encoder.toAddress
 import jp.co.soramitsu.xsubstrate.wsrpc.SocketService
 import jp.co.soramitsu.xsubstrate.wsrpc.request.runtime.RuntimeRequest
 import jp.co.soramitsu.xsubstrate.wsrpc.response.RpcResponse
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.*
@@ -62,9 +68,8 @@ class BasicPoolsSyncTest {
     private val storedBases = mutableListOf<BasePoolWithTokenLocal>()
     private val stored = linkedMapOf<Pair<String, String>, BasicPoolLocal>()
     private val owned = mutableSetOf<Pair<String, String>>()
-    private val unlisted = mutableSetOf<String>()
-    private val precisions = mutableMapOf<String, Int>()
-    private val withoutPrecision = mutableSetOf<String>()
+    private val tokens = mutableMapOf<String, TokenBalanceMetadata>()
+    private val metadataQueries = mutableListOf<List<String>>()
 
     private fun token(index: Int) = "0xaa" + index.toString(16).padStart(62, '0')
     private fun u128(value: BigInteger) =
@@ -79,7 +84,16 @@ class BasicPoolsSyncTest {
         chain[key] = "0x" + base.drop(2) + xstusd.drop(2) + "01"
     }
 
-    private fun addPool(base: String, target: String, reserveBase: String = "2000000000000000000", reserveTarget: String = "3000000", issuance: String? = "5000000000000000000") {
+    private fun addPool(
+        base: String,
+        target: String,
+        reserveBase: String = "2000000000000000000",
+        reserveTarget: String = "3000000",
+        issuance: String? = "5000000000000000000",
+        precision: Int = 6,
+        whitelistName: String = "SORA",
+    ) {
+        tokens[target] = TokenBalanceMetadata(target, precision, whitelistName)
         val id = account(base, target)
         chain[snapshot.reservesKey(base, target.fromHex())] = "0x" + u128(BigInteger(reserveBase)) + u128(BigInteger(reserveTarget))
         chain[snapshot.poolKey(Storage.PROPERTIES, base.mapCodeToken(), target.fromHex().mapCodeToken())] =
@@ -107,9 +121,11 @@ class BasicPoolsSyncTest {
         every { db.poolDao() } returns pools; every { db.assetDao() } returns assets
         coEvery { runtime.getRuntimeSnapshot() } returns snapshot
         every { runtime.toSoraAddress(any()) } answers { firstArg<ByteArray>().toAddress(69.toShort()) }
-        coEvery { assets.getWhitelistOfToken(any()) } answers { if (firstArg<String>() in unlisted) "" else "SORA" }
-        coEvery { assets.getPrecisionOfToken(any()) } answers {
-            firstArg<String>().let { if (it in withoutPrecision) null else precisions[it] ?: 6 }
+        coEvery { assets.getTokenBalanceMetadataByIds(any()) } answers {
+            val ids = firstArg<List<String>>()
+            metadataQueries += ids
+            // SQL does not guarantee the order of the returned rows.
+            ids.mapNotNull(tokens::get).reversed()
         }
         coEvery { pools.getPoolBaseTokens() } answers { storedBases.toList() }
         coEvery { pools.getBasicPools() } answers { stored.values.toList() }
@@ -142,10 +158,94 @@ class BasicPoolsSyncTest {
 
     private fun assertDecimal(expected: String, actual: BigDecimal) = assertEquals(expected, 0, BigDecimal(expected).compareTo(actual))
 
+    private val userRows = slot<List<UserPoolLocal>>()
+
+    private fun accountRepository(vararg groups: Pair<String, List<String>>, api: SubstrateApi = mockk()): PolkaswapSubscriptionRepositoryImpl {
+        val explorer = mockk<BlockExplorerManager>()
+        coEvery { explorer.updatePoolsSbApy() } just Runs
+        coEvery { pools.getPoolsList("owner") } returns emptyList()
+        coEvery { pools.clearTable("owner") } just Runs
+        coEvery { pools.insertUserPools(capture(userRows)) } just Runs
+        // A requested pool can be absent from the returned data.
+        coEvery { api.getUserPoolsTokenIds("owner") } returns groups.map { (base, ids) ->
+            base to (ids + token(0)).map { it.fromHex() }
+        }
+        groups.forEach { (base, ids) ->
+            coEvery { assets.getPrecisionOfToken(base) } returns if (base == xor) 2 else 3
+            coEvery { api.getUserPoolsData("owner", base, any()) } returns ids.map { id ->
+                PoolDataDto(base, id, 12345.toBigInteger(), 2345678.toBigInteger(), 56789.toBigInteger(), 34560.toBigInteger(), "reserve-$id")
+            }
+        }
+        return PolkaswapSubscriptionRepositoryImpl(db, api, SwapMarketMapper(), mockk(), explorer, runtime, socket, whitelist)
+    }
+
+    @Test fun `account pools query returned targets per base and keep owned liquidity in response order`() = runTest {
+        val listed = token(1)
+        val hidden = token(2)
+        val targets = listOf(hidden, token(3), token(4), token(5), listed, hidden)
+        val repository = accountRepository(xor to targets, xstusd to emptyList(), kusd to listOf(listed))
+        tokens[listed] = TokenBalanceMetadata(listed, 6, "Community")
+        tokens[hidden] = TokenBalanceMetadata(hidden, 0, "")
+        tokens[token(3)] = TokenBalanceMetadata(token(3), 6, "")
+        every { whitelist.blacklistIds } returns setOf(hidden, token(4))
+        val old = UserPoolLocal(xor, listed, "owner", BigDecimal.ZERO, favorite = false, sortOrder = 7)
+        coEvery { pools.getPoolsList("owner") } returns listOf(UserPoolJoinedLocal(old, mockk()))
+
+        repository.updateAccountPools("owner")
+
+        assertEquals(listOf(targets.distinct(), listOf(listed)), metadataQueries)
+        val rows = userRows.captured
+        assertEquals(listOf(xor to hidden, xor to listed, xor to hidden, kusd to listed), rows.map { it.userTokenIdBase to it.userTokenIdTarget })
+        assertEquals(listOf(2, 7, 3, 4), rows.map { it.sortOrder })
+        assertEquals(listOf(true, false, true, true), rows.map { it.favorite })
+        assertTrue(rows.all { it.accountAddress == "owner" })
+        assertDecimal("345.6", rows.first().poolProvidersBalance)
+        assertDecimal("34.56", rows.last().poolProvidersBalance)
+        assertEquals(rows.map { it.userTokenIdBase to it.userTokenIdTarget }.toSet(), stored.keys)
+        assertDecimal("2345678", stored.getValue(xor to hidden).reserveTarget)
+        val pool = stored.getValue(kusd to listed)
+        assertDecimal("12.345", pool.reserveBase)
+        assertDecimal("2.345678", pool.reserveTarget)
+        assertDecimal("56.789", pool.totalIssuance)
+        assertEquals("reserve-$listed", pool.reservesAccount)
+        coVerifyOrder {
+            pools.clearTable("owner")
+            pools.insertBasicPools(any())
+            pools.insertUserPools(any())
+        }
+    }
+
+    @Test fun `account target batches stay within 900 ids and preserve rows across batches`() = runTest {
+        val targets = (1..901).map(::token)
+        targets.forEach { tokens[it] = TokenBalanceMetadata(it, 6, "SORA") }
+        accountRepository(xor to targets).updateAccountPools("owner")
+        assertEquals(targets.chunked(900), metadataQueries)
+        assertEquals(targets, userRows.captured.map { it.userTokenIdTarget })
+    }
+
+    @Test fun `account pool refresh still requires base precision before requesting pools`() = runTest {
+        val api = mockk<SubstrateApi>()
+        val repository = accountRepository(xor to listOf(token(1)), api = api)
+        coEvery { assets.getPrecisionOfToken(xor) } returns null
+        assertTrue(runCatching { repository.updateAccountPools("owner") }.exceptionOrNull() is IllegalArgumentException)
+        coVerify(exactly = 0) { api.getUserPoolsData(any(), any(), any()); pools.clearTable(any()) }
+        assertTrue(metadataQueries.isEmpty())
+    }
+
+    @Test fun `account metadata errors and cancellation propagate without replacing pools`() = runTest {
+        val repository = accountRepository(xor to listOf(token(1)), kusd to listOf(token(2)))
+        tokens[token(1)] = TokenBalanceMetadata(token(1), 6, "SORA")
+        for (failure in listOf(IllegalStateException("database"), CancellationException("cancelled"))) {
+            coEvery { assets.getTokenBalanceMetadataByIds(listOf(token(2))) } throws failure
+            assertSame(failure, runCatching { repository.updateAccountPools("owner") }.exceptionOrNull())
+        }
+        coVerify(exactly = 0) { pools.clearTable(any()); pools.insertBasicPools(any()); pools.insertUserPools(any()) }
+    }
+
     @Test fun `every pool of the four DEXes is stored with its own amounts`() = runTest {
         val targets = listOf(token(1), token(2))
         bases.forEachIndexed { index, base -> targets.forEach { addPool(base, it, reserveBase = "${index + 1}234567890123456789") } }
-        addPool(vxor, kusd, reserveTarget = "7000000000000000000"); precisions[kusd] = 18
+        addPool(vxor, kusd, reserveTarget = "7000000000000000000", precision = 18)
         subject.updateBasicPools()
         assertEquals(bases.flatMap { base -> targets.map { base to it } }.toSet() + (vxor to kusd), stored.keys)
         bases.forEachIndexed { index, base ->
@@ -161,10 +261,21 @@ class BasicPoolsSyncTest {
         bases.zip(listOf(322, 48, 29, 33)).forEach { (base, count) -> repeat(count) { addPool(base, token(it + 1)) } }
         subject.updateBasicPools()
         assertEquals(432, stored.size)
+        assertEquals(322, metadataQueries.single().size)
+        assertEquals(tokens.keys, metadataQueries.single().toSet())
         assertTrue("${requests.size} requests", requests.size <= 4 + 3 * 5)
         requests.filter { it.method == "state_queryStorageAt" }.forEach {
             assertTrue((it.params.first() as List<*>).size <= SubstrateCalls.DEFAULT_ASSETS_PAGE_SIZE)
         }
+    }
+
+    @Test fun `target metadata queries stay within the SQLite parameter limit`() = runTest {
+        repeat(1000) { addPool(xor, token(it + 1)) }
+        subject.updateBasicPools()
+        assertEquals(1000, stored.size)
+        assertEquals(2, metadataQueries.size)
+        assertTrue(metadataQueries.all { it.size <= 999 })
+        assertEquals(tokens.keys, metadataQueries.flatten().toSet())
     }
 
     @Test fun `a page the node does not answer in full changes nothing that is stored`() = runTest {
@@ -198,7 +309,10 @@ class BasicPoolsSyncTest {
     }
 
     @Test fun `a token on no list is never read and cannot be stored`() = runTest {
-        addPool(xor, token(1)); addPool(xor, token(2)); addPool(xor, token(3)); unlisted += token(2); withoutPrecision += token(3)
+        addPool(xor, token(1), whitelistName = "Community")
+        addPool(xor, token(2), whitelistName = "")
+        addPool(xor, token(3))
+        tokens.remove(token(3)) // A missing token has no precision.
         subject.updateBasicPools()
         assertEquals(setOf(xor to token(1)), stored.keys)
         val asked = requests.filter { it.method != "state_getKeys" }.flatMap { it.params }.toString()
@@ -206,7 +320,9 @@ class BasicPoolsSyncTest {
     }
 
     @Test fun `liquidity an account owns in a pair that is not listed survives the refresh`() = runTest {
-        addPool(xor, token(1)); addPool(kusd, token(2)); addPool(vxor, token(2)); unlisted += token(2)
+        addPool(xor, token(1))
+        addPool(kusd, token(2), whitelistName = "")
+        addPool(vxor, token(2), whitelistName = "")
         // Stored by the read of the account's own pools; the other row is a pool nobody here owns.
         listOf(kusd, vxor).forEach { stored[it to token(2)] = BasicPoolLocal(it, token(2), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "") }
         owned += kusd to token(2)
