@@ -15,6 +15,8 @@ import jp.co.soramitsu.xsubstrate.wsrpc.response.RpcError
 import jp.co.soramitsu.xsubstrate.wsrpc.response.RpcResponse
 import jp.co.soramitsu.xsubstrate.wsrpc.subscription.response.SubscriptionChange
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.test.runCurrent
@@ -24,6 +26,7 @@ import org.junit.Assert.*
 import java.math.BigInteger
 import java.util.Collections
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class SubstrateReadFlowTest {
     private val socket = mockk<SocketService>()
     private val runtime = mockk<RuntimeManager>()
@@ -150,6 +153,38 @@ class SubstrateReadFlowTest {
         answer = { request -> listOf(storageChanges((request.params[0] as List<*>).single() as String, "0x01")) }
         try { subject.fetchTransferableBalances(owner, listOf(valId)); fail("Malformed account must fail") } catch (_: Exception) { }
     }
+    @Test fun `spendable balances require one complete reply for the requested keys and block`() = runTest {
+        val other = "0x" + "cd".repeat(32)
+        val amount = tokenBalance(BigInteger.TEN)
+        val replies: List<(String) -> Any> = listOf(
+            { listOf(mapOf("block" to block, "changes" to emptyList<Any>())) },
+            { key -> listOf(storageChanges(key, amount) + ("block" to other)) },
+            { key -> listOf(storageChanges(key, amount), storageChanges(key, null)) },
+            { key -> listOf(mapOf("block" to block, "changes" to listOf(listOf(key, null), listOf(key, amount)))) },
+            { key -> listOf(mapOf("block" to block, "changes" to listOf(listOf(key, amount), listOf("0xother", null)))) },
+        )
+        for ((index, reply) in replies.withIndex()) {
+            answer = { request -> reply((request.params[0] as List<*>).single() as String) }
+            val error = runCatching { subject.fetchTransferableBalances(owner, listOf(valId), block) }.exceptionOrNull()
+            assertEquals("reply $index", "SORA2_STORAGE_ANSWER_INCOMPLETE", error?.message)
+        }
+    }
+    @Test fun `repeated token keys across pages are read once in both balance projections`() = runTest {
+        val ids = (1..100).map { "0x" + it.toString(16).padStart(64, '0') }
+        val ordered = ids + ids[9].removePrefix("0x").uppercase() + ids.first()
+        answer = { request ->
+            val keys = request.params[0] as List<*>
+            val changes = keys.mapIndexed { index, key ->
+                listOf(key, tokenBalance((index + 1).toBigInteger(), BigInteger.ONE))
+            }
+            listOf(mapOf("block" to block, "changes" to changes.reversed()))
+        }
+        val free = (1..100).map { it.toBigInteger() } + BigInteger.TEN + BigInteger.ONE
+        assertEquals(free, subject.fetchBalances(owner, ordered))
+        assertEquals(free.map { it - BigInteger.ONE }, subject.fetchTransferableBalances(owner, ordered))
+        assertEquals(listOf(100, 100), requests.map { (it.params.first() as List<*>).size })
+        coVerify(exactly = 2) { runtime.getRuntimeSnapshot() }
+    }
     @Test fun `large token query is bounded to one hundred accounts per request`() = runTest {
         val ids = (1..205).map { "0x" + it.toString(16).padStart(64, '0') }
         answer = { request ->
@@ -159,6 +194,7 @@ class SubstrateReadFlowTest {
         assertEquals(List(205) { BigInteger.ONE }, subject.fetchTransferableBalances(owner, ids, block))
         assertEquals(listOf(100, 100, 5), requests.map { (it.params[0] as List<*>).size })
         assertTrue(requests.all { it.params[1] == block })
+        coVerify(exactly = 1) { runtime.getRuntimeSnapshot() }
     }
     @Test fun `the pages of a large token read are asked for together and answered in the order asked`() = runTest {
         val ids = (1..205).map { "0x" + it.toString(16).padStart(64, '0') }
@@ -185,6 +221,29 @@ class SubstrateReadFlowTest {
         }
         assertEquals(List(205) { BigInteger.valueOf(it.toLong()) }, read.await())
         assertTrue(requests.all { it.params[1] == block })
+        coVerify(exactly = 1) { runtime.getRuntimeSnapshot() }
+    }
+    @Test fun `large balance reads limit outstanding pages and stop scheduling when cancelled`() = runTest {
+        val ids = (1..605).map { "0x" + it.toString(16).padStart(64, '0') }
+        val held = mutableListOf<Pair<RuntimeRequest, SocketService.ResponseListener<RpcResponse>>>()
+        val replacement = CompletableDeferred<Unit>()
+        every { socket.executeRequest(any(), any(), any()) } answers {
+            held += firstArg<RuntimeRequest>() to thirdArg<SocketService.ResponseListener<RpcResponse>>()
+            if (held.size == 5) replacement.complete(Unit)
+            cancelled
+        }
+        val read = async { subject.fetchBalances(owner, ids) }
+        runCurrent()
+        assertEquals(4, held.size)
+        val (request, listener) = held[2]
+        listener.onNext(RpcResponse("2.0", keyed(request, emptyMap()), request.id, null))
+        replacement.await()
+        assertEquals(5, held.size)
+        read.cancel()
+        read.join()
+        assertEquals(5, held.size)
+        assertTrue(read.isCancelled)
+        verify(exactly = 4) { cancelled.cancel() }
     }
     @Test fun `one page failing fails the whole token read`() = runTest {
         val ids = (1..150).map { "0x" + it.toString(16).padStart(64, '0') }
@@ -198,6 +257,7 @@ class SubstrateReadFlowTest {
     @Test fun `empty token queries do not contact the node`() = runTest {
         assertTrue(subject.fetchBalances(owner, emptyList()).isEmpty()); assertTrue(subject.fetchTransferableBalances(owner, emptyList()).isEmpty())
         assertTrue(requests.isEmpty())
+        coVerify(exactly = 0) { runtime.getRuntimeSnapshot() }
     }
     private val snapshot get() = TestRuntimeSnapshots.mainnet133
     private val accountKey get() = snapshot.metadata.module("System").storage("Account").storageKey(snapshot, publicKey.fromHex())

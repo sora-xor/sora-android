@@ -21,6 +21,7 @@ package jp.co.soramitsu.sora.substrate.substrate
 
 import io.emeraldpay.polkaj.scale.ScaleCodecReader
 import java.math.BigInteger
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 import jp.co.soramitsu.androidfoundation.format.removeHexPrefix
@@ -74,6 +75,8 @@ import jp.co.soramitsu.xsubstrate.wsrpc.subscriptionFlow
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -102,6 +105,7 @@ class SubstrateCalls @Inject constructor(
         const val FINALIZED = "finalized"
         private const val FINALITY_TIMEOUT = "finalityTimeout"
         const val DEFAULT_ASSETS_PAGE_SIZE = 100
+        private const val MAX_TOKEN_PAGES_IN_FLIGHT = 4
     }
 
     fun observeStorage(key: String): Flow<String> {
@@ -187,11 +191,12 @@ class SubstrateCalls @Inject constructor(
         val staking = runtime.metadata.module(Pallete.STAKING.palletName)
         val referral = runtime.metadata.module(Pallete.Referrals.palletName)
             .storage(Storage.REFERRER_BALANCE.storageName)
-        val accountKey = account.storageKey(runtime, accountId.toAccountId())
+        val owner = accountId.toAccountId()
+        val accountKey = account.storageKey(runtime, owner)
         val controllerKey = staking.storage(Storage.BONDED.storageName)
-            .storageKey(runtime, accountId.toAccountId())
+            .storageKey(runtime, owner)
         val eraKey = staking.storage(Storage.ACTIVE_ERA.storageName).storageKey()
-        val referralKey = referral.storageKey(runtime, accountId.toAccountId())
+        val referralKey = referral.storageKey(runtime, owner)
         val keys = listOf(accountKey, controllerKey, eraKey, referralKey)
         val answer = socketService.executeAsyncMapped(
             request = StateQueryStorageAt(listOf(keys)),
@@ -323,106 +328,78 @@ class SubstrateCalls @Inject constructor(
         accountId: String,
         assetIds: List<String>,
         blockHash: String? = null,
-    ): List<BigInteger> = coroutineScope {
-        val chunks = assetIds.chunked(DEFAULT_ASSETS_PAGE_SIZE)
-        val storage = runtimeManager.getRuntimeSnapshot().metadata.module(Pallete.TOKENS.palletName)
-            .storage(Storage.ACCOUNTS.storageName)
+    ): List<BigInteger> = fetchTokenBalances(accountId, assetIds, blockHash, transferable = false)
 
-        // The pages do not depend on each other, so they are asked for together: the whole
-        // whitelist (three pages) takes about one answer from the node instead of three in turn.
-        // Any page failing fails the read, as it did when they were read in turn.
-        chunks.map { chunk ->
-            async {
-                val storageKeys = chunk.map { assetId ->
-                    storage.storageKey(
-                        runtimeManager.getRuntimeSnapshot(),
-                        accountId.toAccountId(),
-                        assetId.mapCodeToken(),
-                    )
-                }
-                // Each key is asked for once, so the answer can be checked key by key.
-                val asked = storageKeys.distinct()
-                val request = StateQueryStorageAt(
-                    if (blockHash == null) listOf(asked) else listOf(asked, blockHash)
-                )
-                // Zero only for a key the node answered with no storage. A key it left out, or
-                // a stored value that does not decode, was not read: the read fails, and whoever
-                // asked keeps the last balance it had instead of showing 0.
-                val stored = socketService.executeAsyncMapped(
-                    request,
-                    mapper = pojoList<StateQueryResponse>().nonNull()
-                ).single().valuesOf(asked, atBlock = blockHash)
-                val free = asked.zip(stored).associate { (storageKey, hex) ->
-                    storageKey to if (hex == null) {
-                        BigInteger.ZERO
-                    } else {
-                        val value =
-                            storage.type.value?.fromHex(
-                                runtimeManager.getRuntimeSnapshot(),
-                                hex
-                            )
-                        value.safeCast<Struct.Instance>()?.get<BigInteger>("free")
-                            ?: throw IllegalStateException("SORA2_TOKEN_BALANCE_INVALID")
-                    }
-                }
-                storageKeys.map { free.getValue(it) }
-            }
-        }.awaitAll().flatten()
-    }
-
-    /**
-     * Reads the spendable portion of each non-XOR Tokens.Accounts balance for a final
-     * pre-transport authorization check. [fetchBalances] intentionally retains its historic
-     * free-balance projection for existing consumers; transfer admission must also honor the
-     * runtime's frozen amount and fail closed when a present account cannot be decoded.
-     */
+    /** Transfer checks need the spendable balance after locks. Display reads retain the full free balance. */
     suspend fun fetchTransferableBalances(
         accountId: String,
         assetIds: List<String>,
         blockHash: String? = null,
+    ): List<BigInteger> = fetchTokenBalances(accountId, assetIds, blockHash, transferable = true)
+
+    private suspend fun fetchTokenBalances(
+        accountId: String,
+        assetIds: List<String>,
+        blockHash: String?,
+        transferable: Boolean,
     ): List<BigInteger> {
-        val chunks = assetIds.chunked(DEFAULT_ASSETS_PAGE_SIZE)
-        val storage = runtimeManager.getRuntimeSnapshot().metadata.module(Pallete.TOKENS.palletName)
-            .storage(Storage.ACCOUNTS.storageName)
+        if (assetIds.isEmpty()) return emptyList()
+        // Capture the order before suspending. Keys and values must use the same runtime metadata.
+        val ids = assetIds.toList()
+        val runtime = runtimeManager.getRuntimeSnapshot()
+        val account = accountId.toAccountId()
+        val storage = runtime.metadata.module(Pallete.TOKENS.palletName).storage(Storage.ACCOUNTS.storageName)
 
-        return chunks.fold(mutableListOf()) { acc, chunk ->
-            val storageKeys = chunk.map { assetId ->
-                storage.storageKey(
-                    runtimeManager.getRuntimeSnapshot(),
-                    accountId.toAccountId(),
-                    assetId.mapCodeToken(),
-                )
-            }
-            val request = StateQueryStorageAt(
-                if (blockHash == null) listOf(storageKeys) else listOf(storageKeys, blockHash)
-            )
-            val chunkValues = socketService.executeAsyncMapped(
-                request,
-                mapper = pojoList<StateQueryResponse>().nonNull()
-            ).first().changesAsMap()
-
-            val results = storageKeys.map { storageKey ->
-                chunkValues[storageKey]?.let { encoded ->
-                    val value = storage.type.value?.fromHex(
-                        runtimeManager.getRuntimeSnapshot(),
-                        encoded,
-                    )
-                    val account = value.safeCast<Struct.Instance>()
-                        ?: throw IllegalStateException("SORA2_TOKEN_BALANCE_INVALID")
-                    calculateSora2TransferableTokenBalance(
-                        free = checkNotNull(account.get<BigInteger>("free")) {
-                            "SORA2_TOKEN_BALANCE_INVALID"
-                        },
-                        frozen = checkNotNull(account.get<BigInteger>("frozen")) {
-                            "SORA2_TOKEN_BALANCE_INVALID"
-                        },
-                    )
-                } ?: BigInteger.ZERO
-            }
-
-            acc.addAll(results)
-            acc
+        // The same key can appear on opposite sides of a page boundary or use different hex casing.
+        val slots = LinkedHashMap<String, Int>(ids.size)
+        val order = IntArray(ids.size)
+        val context = currentCoroutineContext()
+        ids.forEachIndexed { index, id ->
+            context.ensureActive()
+            val key = storage.storageKey(runtime, account, id.mapCodeToken())
+            order[index] = slots.getOrPut(key) { slots.size }
         }
+
+        fun decode(hex: String?): BigInteger {
+            // Only an explicit null for a requested key means the account has no balance.
+            if (hex == null) return BigInteger.ZERO
+            val row = storage.type.value?.fromHex(runtime, hex)?.safeCast<Struct.Instance>()
+                ?: error("SORA2_TOKEN_BALANCE_INVALID")
+            val free = row.get<BigInteger>("free") ?: error("SORA2_TOKEN_BALANCE_INVALID")
+            if (!transferable) return free
+            val frozen = row.get<BigInteger>("frozen") ?: error("SORA2_TOKEN_BALANCE_INVALID")
+            return calculateSora2TransferableTokenBalance(free, frozen)
+        }
+
+        val pages = slots.keys.chunked(DEFAULT_ASSETS_PAGE_SIZE)
+        val amounts = arrayOfNulls<BigInteger>(slots.size)
+        suspend fun readPage(index: Int) {
+            val keys = pages[index]
+            val reply = socketService.executeAsyncMapped(
+                request = StateQueryStorageAt(if (blockHash == null) listOf(keys) else listOf(keys, blockHash)),
+                mapper = pojoList<StateQueryResponse>().nonNull(),
+            ).singleOrNull() ?: error(StateQueryResponse.STORAGE_ANSWER_INCOMPLETE)
+            val offset = index * DEFAULT_ASSETS_PAGE_SIZE
+            reply.valuesOf(keys, atBlock = blockHash).forEachIndexed { i, hex -> amounts[offset + i] = decode(hex) }
+        }
+
+        if (pages.size == 1) {
+            readPage(0)
+        } else coroutineScope {
+            // Keep ordinary whitelists concurrent without starting one socket request per page of a large list.
+            val next = AtomicInteger()
+            List(minOf(MAX_TOKEN_PAGES_IN_FLIGHT, pages.size)) {
+                async {
+                    while (true) {
+                        ensureActive()
+                        val index = next.getAndIncrement()
+                        if (index >= pages.size) break
+                        readPage(index)
+                    }
+                }
+            }.awaitAll()
+        }
+        return order.map { checkNotNull(amounts[it]) }
     }
 
     suspend fun needsMigration(irohaAddress: String): Boolean =
