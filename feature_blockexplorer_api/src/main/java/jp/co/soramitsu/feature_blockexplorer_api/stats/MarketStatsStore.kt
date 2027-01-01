@@ -197,7 +197,7 @@ class MarketStatsStore internal constructor(
 
     private fun priceFile(token: String, range: StatsRange): File {
         val name = MessageDigest.getInstance("SHA-256").digest("$token ${range.key}".toByteArray())
-            .joinToString("") { "%02x".format(it) }
+            .toHexString()
         return File(directory, "$name.json")
     }
 

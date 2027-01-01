@@ -67,6 +67,18 @@ class MarketStatsRepositoryTest {
     }
 
     @Test
+    fun `price charts keep their original cache filenames across restarts`() = runTest {
+        answers("xor")
+        val ids = listOf("xor")
+        val fresh = repository().prices(ids, StatsRange.MONTH)
+
+        // The original %02x formatter kept the leading zero in the digest of "xor 30D".
+        assertThat(directory.listFiles()!!.single().name)
+            .isEqualTo("0fca51aefa51c940d5672b5736112403b7054cc364c6936b8c96c68dd337937a.json")
+        assertThat(repository().savedPrices(ids, StatsRange.MONTH)).isEqualTo(fresh)
+    }
+
+    @Test
     fun `a batch of charts scans the directory once and reads each timestamp once`() = runTest {
         var scans = 0
         var timestamps = 0
