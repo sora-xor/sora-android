@@ -11,7 +11,8 @@ import jp.co.soramitsu.common.nexus.TairaTestnetContract
  * A checked wallet link. Version 1 carries the application key. Version 2, which websites show as a
  * QR code, leaves it out, because an ML-KEM key makes the code too dense to scan well. The launch
  * therefore holds no key for either version: the session takes it from the Open frame, once
- * [bindsAppKey] has shown that it is the key of this session.
+ * [bindsAppKey] has shown that it is the key of this session. Version 2 carries a pairing secret
+ * instead, and the approval proves with it that the wallet read this link.
  */
 data class IrohaConnectLaunch(
     val sid: ByteArray,
@@ -23,6 +24,8 @@ data class IrohaConnectLaunch(
     val networkIdLiteral: String,
     val networkIdBytes: ByteArray,
     val nonce: ByteArray,
+    /** Only a version 2 link has it. It stays in memory: no frame, error or log may hold it. */
+    val pairingSecret: ByteArray?,
     /** The TONSWAP bridge locks XOR and KUSD here, so the wallet signs bridge transfers as well as Uranai orders. */
     val hasBridge: Boolean,
 ) {
@@ -54,6 +57,9 @@ data class IrohaConnectLaunch(
 
     val tokenProtocol: String
         get() = "iroha-connect.token.v1.${IrohaConnectEncoding.base64Url(token.toByteArray())}"
+
+    /** The generated text would show the tokens and every byte of the pairing secret. */
+    override fun toString(): String = "IrohaConnectLaunch(network=$networkIdLiteral, hasBridge=$hasBridge)"
 }
 
 enum class IrohaConnectUriError {
@@ -85,10 +91,11 @@ object IrohaConnectUri {
     const val NETWORK_LITERAL = TairaTestnetContract.NETWORK_LITERAL
     const val TORII_ROOT = TairaTestnetContract.TORII_ROOT
 
-    // The nine v1 fields fit comfortably even when each ASCII byte is percent-escaped.
+    // The nine fields of a version 1 link fit comfortably even when each ASCII byte is percent-escaped.
     private const val MAX_LINK_CHARACTERS = 8_192
     private val schemes = setOf("iroha", "irohaconnect")
     private const val APP_KEY_FIELD = "app_pk"
+    private const val PAIRING_SECRET_FIELD = "s"
     private val requiredFields = setOf(
         "sid",
         "network_id",
@@ -109,12 +116,9 @@ object IrohaConnectUri {
         }
         val uri = try {
             URI(raw)
-        } catch (error: Exception) {
-            throw IrohaConnectUriException(
-                IrohaConnectUriError.INVALID_URI,
-                "IrohaConnect link is invalid",
-                error,
-            )
+        } catch (_: Exception) {
+            // The parser's own error repeats the whole link, so it is not passed on as the cause.
+            throw IrohaConnectUriException(IrohaConnectUriError.INVALID_URI, "IrohaConnect link is invalid")
         }
         if (uri.scheme?.lowercase() !in schemes) {
             fail(IrohaConnectUriError.INVALID_SCHEME, "Unsupported IrohaConnect link scheme")
@@ -130,8 +134,9 @@ object IrohaConnectUri {
         }
 
         val parameters = parseQuery(uri.rawQuery)
-        parameters.keys.firstOrNull { it !in requiredFields && it != APP_KEY_FIELD }?.let {
-            fail(IrohaConnectUriError.UNSUPPORTED_PARAMETER, "Unsupported IrohaConnect parameter: $it")
+        // The name is not repeated: in a broken link, any part of it can stand there.
+        if (parameters.keys.any { it !in requiredFields && it != APP_KEY_FIELD && it != PAIRING_SECRET_FIELD }) {
+            fail(IrohaConnectUriError.UNSUPPORTED_PARAMETER, "Unsupported IrohaConnect parameter")
         }
         requiredFields.firstOrNull { it !in parameters }?.let {
             fail(IrohaConnectUriError.MISSING_PARAMETER, "IrohaConnect link is missing $it")
@@ -150,13 +155,9 @@ object IrohaConnectUri {
             fail(IrohaConnectUriError.INVALID_ROLE, "Open the wallet-role IrohaConnect link")
         }
         val carriesAppKey = APP_KEY_FIELD in parameters
-        when (required(parameters, "v")) {
-            "1" -> if (!carriesAppKey) {
-                fail(IrohaConnectUriError.MISSING_PARAMETER, "IrohaConnect link is missing $APP_KEY_FIELD")
-            }
-            "2" -> if (carriesAppKey) {
-                fail(IrohaConnectUriError.INVALID_VERSION, "A version 2 IrohaConnect link must not carry $APP_KEY_FIELD")
-            }
+        when (val version = required(parameters, "v")) {
+            "1" -> requireOnly(parameters, version, field = APP_KEY_FIELD, other = PAIRING_SECRET_FIELD)
+            "2" -> requireOnly(parameters, version, field = PAIRING_SECRET_FIELD, other = APP_KEY_FIELD)
             else -> fail(IrohaConnectUriError.INVALID_VERSION, "IrohaConnect link version must be 1 or 2")
         }
         val token = required(parameters, "token")
@@ -187,6 +188,11 @@ object IrohaConnectUri {
             null
         }
         val nonce = decodeFixed(parameters, "nonce", 16)
+        val pairingSecret = if (carriesAppKey) {
+            null
+        } else {
+            decodeFixed(parameters, PAIRING_SECRET_FIELD, IrohaConnectApprovalPreimage.PAIRING_SECRET_BYTES)
+        }
         if (appPublicKey?.all { it == 0.toByte() } == true || nonce.all { it == 0.toByte() }) {
             fail(IrohaConnectUriError.INVALID_URI, "IrohaConnect app key and nonce must not be all zero")
         }
@@ -201,6 +207,7 @@ object IrohaConnectUri {
             networkIdLiteral = networkIdLiteral,
             networkIdBytes = networkIdBytes,
             nonce = nonce,
+            pairingSecret = pairingSecret,
             hasBridge = hasBridge,
         )
         if (appPublicKey != null && !launch.bindsAppKey(appPublicKey)) {
@@ -210,6 +217,14 @@ object IrohaConnectUri {
             )
         }
         return launch
+    }
+
+    /** Each link version has one field that the other version must not carry. */
+    private fun requireOnly(parameters: Map<String, String>, version: String, field: String, other: String) {
+        if (other in parameters) {
+            fail(IrohaConnectUriError.INVALID_VERSION, "A version $version IrohaConnect link must not carry $other")
+        }
+        if (field !in parameters) fail(IrohaConnectUriError.MISSING_PARAMETER, "IrohaConnect link is missing $field")
     }
 
     private fun resolveNetwork(networkIdLiteral: String, rawNode: String): NexusNetwork {
@@ -262,7 +277,7 @@ object IrohaConnectUri {
             val key = decodeQueryPart(pair.substring(0, separator))
             val value = decodeQueryPart(pair.substring(separator + 1))
             if (result.put(key, value) != null) {
-                fail(IrohaConnectUriError.DUPLICATE_PARAMETER, "Duplicate IrohaConnect parameter: $key")
+                fail(IrohaConnectUriError.DUPLICATE_PARAMETER, "Duplicate IrohaConnect parameter")
             }
         }
         return result

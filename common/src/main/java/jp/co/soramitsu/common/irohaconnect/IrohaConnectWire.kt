@@ -150,6 +150,7 @@ object IrohaConnectWire {
         accountPublicKey: ByteArray,
         accountId: String,
         permissions: IrohaConnectPermissions?,
+        proof: ByteArray?,
         signature: ByteArray,
     ): ByteArray {
         require(sid.size == 32 && walletCiphertext.size == 1088 && accountPublicKey.size == 32 && signature.size == 64)
@@ -159,7 +160,7 @@ object IrohaConnectWire {
             string(accountId),
             elementVector(byteArrayOf(0) + accountPublicKey),
             option(permissions, ::encodePermissions),
-            option<ByteArray>(null) { it },
+            option(proof) { it },
             signaturePayload,
         )
         return encodeControlFrame(
@@ -761,6 +762,20 @@ object IrohaConnectEnvelopeWire {
 object IrohaConnectApprovalPreimage {
     private val approveDomain = "iroha-connect|approve|v1".toByteArray()
     private val relayDomain = "iroha-connect|relay-auth|v1".toByteArray()
+    private const val PAIRING_DOMAIN = "iroha-connect|pairing|v1"
+    internal const val PAIRING_SECRET_BYTES = 16
+
+    /**
+     * The sign-in proof in the approval of a version 2 link. Its nonce is the HMAC of the approval
+     * preimage without a proof, so it proves that the wallet read this link. The protocol does not
+     * use the other texts here.
+     */
+    fun pairingProof(secret: ByteArray, unprovenPreimage: ByteArray): ByteArray {
+        require(secret.size == PAIRING_SECRET_BYTES) { "INVALID_PAIRING_SECRET" }
+        val tag = IrohaConnectCrypto.hmacSha256(secret, "$PAIRING_DOMAIN|".toByteArray() + unprovenPreimage)
+        val fields = listOf(PAIRING_DOMAIN, "-", "-", "-", IrohaConnectEncoding.base64Url(tag))
+        return IrohaConnectWire.struct(*fields.map(IrohaConnectWire::string).toTypedArray())
+    }
 
     fun modern(
         networkIdBytes: ByteArray,
@@ -771,6 +786,7 @@ object IrohaConnectApprovalPreimage {
         accountId: String,
         relayToken: String,
         permissions: IrohaConnectPermissions?,
+        proof: ByteArray? = null,
     ): ByteArray {
         require(networkIdBytes.size == 32 && sid.size == 32 && appPublicKey.size == 1184 && walletCiphertext.size == 1088 && accountPublicKey.size == 32)
         val fields = mutableListOf(
@@ -790,6 +806,7 @@ object IrohaConnectApprovalPreimage {
         permissions?.let {
             fields += taggedField("permissions", IrohaConnectCrypto.blake2b256(IrohaConnectWire.encodePermissions(it)))
         }
+        proof?.let { fields += taggedField("proof", IrohaConnectCrypto.blake2b256(it)) }
         fields += taggedField(
             "relay_auth",
             IrohaConnectCrypto.sha256(relayDomain + sid + relayToken.toByteArray()),

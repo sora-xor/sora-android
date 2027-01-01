@@ -22,6 +22,18 @@ BLAKE2b-256 of `iroha-connect|sid|ml-kem-768|`, the network, that key and the
 nonce. A relay therefore cannot put in a key of its own, and no approval is
 sent before this check.
 
+A version 2 link must carry `s`, a pairing secret of 16 bytes as unpadded
+base64url. A version 1 link must not. The approval of a version 2 link proves
+that the wallet read this link. The wallet builds the approval preimage as for
+version 1 and takes its HMAC-SHA256 under the secret, with
+`iroha-connect|pairing|v1|` before the preimage. The result goes into the
+sign-in proof of the approval as `nonce`, with `domain`
+`iroha-connect|pairing|v1` and `-` for the other texts. The signed preimage
+then holds the BLAKE2b-256 hash of that proof as `proof`, directly before
+`relay_auth`. The secret stays in memory. No frame, log or error holds it.
+`common/src/test/resources/irohaconnect/pairing_vectors.json` comes from
+Iroha and fixes every byte.
+
 Pairing checks the requested network and node, session ID, Open frame,
 scopes and selected wallet. Each signing action requires a new PIN approval.
 The wallet grants raw requests only alongside `sign_transaction`, with

@@ -221,7 +221,7 @@ class IrohaConnectBridgeTest {
             assertEquals(IrohaConnectUri.TORII_ROOT.replace("https:", "wss:") + "/v1/connect/ws?sid=${launch.sidBase64Url}&role=wallet",
                 launch.webSocketUri.toString())
             assertEquals(IrohaConnectUriError.NETWORK_MISMATCH, refusal(link(version, otherId), hasBridge))
-            for (node in listOf("https://taira.sora.org:9444", "https://minamoto.sora.org", "")) {
+            for (node in listOf("https://taira.sora.org:9444", "https://minamoto.sora.org", "${IrohaConnectUri.TORII_ROOT}0", "")) {
                 assertNotNull(node, refusal(link(version, node = node), hasBridge))
             }
         }
@@ -262,6 +262,25 @@ class IrohaConnectBridgeTest {
         session.signs(keys, 2, buy)
         for ((index, payload) in listOf(transfer, forWallet(transfer), forWallet(vector.payload("kusd"))).withIndex()) {
             session.refuses("$index", keys, 3L + index, payload)
+        }
+    }
+
+    @Test fun `nothing is signed for an empty network id or one that Taira had before`() {
+        val current = IrohaNetworkId.parse(IrohaConnectUri.NETWORK_LITERAL)
+        val earlier = listOf(
+            "hash:82531CE8EAE8BFF6BEECA4698BFD13A3BC8BEC5F0EE0D23D428C97FC17AB0F3B#3E94",
+            "hash:4978D0BD15FC32B834672B27BBD8A03653B1DF060A1EEE7E9374D29AF3886D91#6774",
+        ).map(IrohaNetworkId::parse).filterNot(current::contentEquals)
+        val smallest = ByteArray(32).also { it[31] = 1 }
+        for (version in 1..2) session(version) { session, keys ->
+            var sequence = 2L
+            for ((name, own) in listOf("XOR" to forWallet(transfer), "KUSD" to forWallet(vector.payload("kusd")), "buy" to buy, "sell" to sell)) {
+                for ((index, id) in (listOf(ByteArray(32), smallest) + earlier).withIndex()) {
+                    session.refuses("$name with id $index", keys, sequence++, own.copyOf().also { id.copyInto(it, NETWORK_ID) })
+                }
+                // The same bytes with the id of the wallet's network are signed.
+                session.signs(keys, sequence++, own)
+            }
         }
     }
 
@@ -342,7 +361,8 @@ class IrohaConnectBridgeTest {
         val appKey = if (version == 1) "&app_pk=${IrohaConnectEncoding.base64Url(appKeys.publicKey)}" else ""
         return "iroha://connect?sid=${IrohaConnectEncoding.base64Url(sid)}&network_id=${q(networkId)}$appKey" +
             "&nonce=${IrohaConnectEncoding.base64Url(nonce)}&node=${q(node)}&v=$version&role=wallet" +
-            "&token=${IrohaConnectEncoding.base64Url(ByteArray(32) { 17 })}&relay=${IrohaConnectEncoding.base64Url(ByteArray(32) { 34 })}"
+            "&token=${IrohaConnectEncoding.base64Url(ByteArray(32) { 17 })}&relay=${IrohaConnectEncoding.base64Url(ByteArray(32) { 34 })}" +
+            if (version == 2) "&s=${IrohaConnectEncoding.base64Url(ByteArray(16) { 51 })}" else ""
     }
 
     /** What the bridge page asks for, and what Uranai asks for. */

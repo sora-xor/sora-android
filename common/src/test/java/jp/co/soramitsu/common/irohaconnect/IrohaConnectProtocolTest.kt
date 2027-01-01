@@ -16,11 +16,61 @@ import org.junit.Test
 
 class IrohaConnectProtocolTest {
     @Test
-    fun `a link for the network Taira was before its reset is refused`() {
-        assertEquals(NexusNetworks.taira, IrohaConnectUri.parse(launchFixture("iroha", IrohaConnectUri.TORII_ROOT).uri).network)
-        val old = launchFixture("iroha", IrohaConnectUri.TORII_ROOT, TairaNetworkId.literal).uri
-        val error = runCatching { IrohaConnectUri.parse(old) }.exceptionOrNull() as? IrohaConnectUriException
-        assertEquals(IrohaConnectUriError.NETWORK_MISMATCH, error?.code)
+    fun `a link for a network that Taira was before is refused`() {
+        for (version in 1..2) for (hasBridge in listOf(false, true)) {
+            assertEquals(NexusNetworks.taira, IrohaConnectUri.parse(launchFixture("iroha", IrohaConnectUri.TORII_ROOT, version = version).uri, hasBridge).network)
+            for (earlier in listOf(TairaNetworkId.literal, "hash:4978D0BD15FC32B834672B27BBD8A03653B1DF060A1EEE7E9374D29AF3886D91#6774")) {
+                if (earlier == IrohaConnectUri.NETWORK_LITERAL) continue
+                val link = launchFixture("iroha", IrohaConnectUri.TORII_ROOT, earlier, version).uri
+                val error = assertThrows(IrohaConnectUriException::class.java) { IrohaConnectUri.parse(link, hasBridge) }
+                assertEquals(IrohaConnectUriError.NETWORK_MISMATCH, error.code)
+            }
+        }
+    }
+
+    @Test
+    fun `a link without a network id or with an id of no network is refused`() {
+        for (version in 1..2) for (hasBridge in listOf(false, true)) {
+            val link = launchFixture("iroha", IrohaConnectUri.TORII_ROOT, version = version).uri
+            val id = query(IrohaConnectUri.NETWORK_LITERAL)
+            val zero = "hash:" + "0".repeat(64) + "#D52F"
+            // The second one is the smallest id that is well formed. Its session id is right, too.
+            val smallest = "hash:" + "0".repeat(63) + "1#C50E"
+            for (other in listOf("", "%20", "hash%3A", "hash%3A%23", query(zero), query(smallest), query(IrohaConnectUri.NETWORK_LITERAL.dropLast(1)))) {
+                val error = assertThrows(other, IrohaConnectUriException::class.java) { IrohaConnectUri.parse(link.replace(id, other), hasBridge) }
+                assertTrue("$other: ${error.code}", error.code in setOf(IrohaConnectUriError.MISSING_PARAMETER,
+                    IrohaConnectUriError.INVALID_NETWORK_ID, IrohaConnectUriError.NETWORK_MISMATCH))
+            }
+            val own = launchFixture("iroha", IrohaConnectUri.TORII_ROOT, smallest, version).uri
+            assertEquals(IrohaConnectUriError.NETWORK_MISMATCH,
+                assertThrows(IrohaConnectUriException::class.java) { IrohaConnectUri.parse(own, hasBridge) }.code)
+        }
+    }
+
+    @Test
+    fun `no text about a version 2 link shows its pairing secret`() {
+        val fixture = launchFixture("iroha", IrohaConnectUri.TORII_ROOT, version = 2)
+        val encoded = IrohaConnectEncoding.base64Url(PAIRING_SECRET)
+        val shown = listOf(encoded, encoded.take(12), IrohaConnectEncoding.hex(PAIRING_SECRET), PAIRING_SECRET.contentToString(),
+            PAIRING_SECRET.take(4).joinToString(", "))
+        fun check(text: String) = shown.forEach { assertFalse(text, text.contains(it, ignoreCase = true)) }
+        val launch = IrohaConnectUri.parse(fixture.uri)
+        check(launch.toString())
+        check(IrohaConnectWalletSession(launch, 1_000).use { it.toString() })
+        val broken = listOf(
+            fixture.uri + "&s=$encoded", fixture.uri + "&$encoded=1", fixture.uri + "&$encoded", fixture.uri + "&$encoded=1&$encoded=1",
+            fixture.uri + "&app_pk=1", fixture.uri + " ", fixture.uri + "&x=^", fixture.uri + "#$encoded", fixture.uri.replace("&s=", "&s=A"),
+            fixture.uri.replace("&s=", "&s=%ZZ"), fixture.uri + "==", fixture.uri.replace("&v=2", "&v=1"), fixture.uri.replace("&v=2", "&v=$encoded"),
+            fixture.uri.replace("sid=", "sid=A"), fixture.uri.replace("iroha://connect", "iroha://$encoded"),
+            fixture.uri.replace("iroha://connect", "https://connect"), fixture.uri.replace("&node=", "&node=$encoded"),
+        )
+        for (link in broken) {
+            var error: Throwable? = assertThrows(link, IrohaConnectUriException::class.java) { IrohaConnectUri.parse(link) }
+            while (error != null) {
+                check(error.toString())
+                error = error.cause
+            }
+        }
     }
 
     @Test
@@ -33,12 +83,12 @@ class IrohaConnectProtocolTest {
         assertTrue(parsed.bindsAppKey(fixture.appKeys.publicKey))
         assertArrayEquals(fixture.nonce, parsed.nonce)
         assertEquals(
-            "wss://taira.sora.org/v1/connect/ws?sid=${IrohaConnectEncoding.base64Url(fixture.sid)}&role=wallet",
+            IrohaConnectUri.TORII_ROOT.replace("https:", "wss:") + "/v1/connect/ws?sid=${IrohaConnectEncoding.base64Url(fixture.sid)}&role=wallet",
             parsed.webSocketUri.toString(),
         )
         assertTrue(parsed.tokenProtocol.startsWith("iroha-connect.token.v1."))
         assertThrows(IrohaConnectUriException::class.java) {
-            IrohaConnectUri.parse(fixture.uri.replace(query(IrohaConnectUri.TORII_ROOT), query("http://taira.sora.org")))
+            IrohaConnectUri.parse(fixture.uri.replace(query(IrohaConnectUri.TORII_ROOT), query(IrohaConnectUri.TORII_ROOT.replace("https:", "http:"))))
         }
         assertThrows(IrohaConnectUriException::class.java) {
             IrohaConnectUri.parse(fixture.uri.replace(IrohaConnectEncoding.base64Url(fixture.appKeys.publicKey),
@@ -100,12 +150,14 @@ class IrohaConnectProtocolTest {
     }
 
     @Test
-    fun `only a version 1 link carries the application key`() {
+    fun `a version 1 link carries the application key and a version 2 link the pairing secret`() {
         val full = launchFixture("iroha", IrohaConnectUri.TORII_ROOT)
         val short = launchFixture("iroha", IrohaConnectUri.TORII_ROOT, version = 2)
         try {
             assertFalse("app_pk" in short.uri)
-            assertTrue("${short.uri.length} characters", short.uri.length < 400)
+            assertTrue("${short.uri.length} characters", short.uri.length < 425)
+            assertArrayEquals(null, IrohaConnectUri.parse(full.uri).pairingSecret)
+            assertArrayEquals(PAIRING_SECRET, IrohaConnectUri.parse(short.uri).pairingSecret)
             for (fixture in listOf(full, short)) {
                 val launch = IrohaConnectUri.parse(fixture.uri)
                 assertArrayEquals(fixture.sid, launch.sid)
@@ -115,18 +167,29 @@ class IrohaConnectProtocolTest {
                 assertFalse(launch.bindsAppKey(ByteArray(32) { 9 }))
             }
             val key = "&app_pk=${IrohaConnectEncoding.base64Url(full.appKeys.publicKey)}"
+            val secret = "&s=${IrohaConnectEncoding.base64Url(PAIRING_SECRET)}"
             fun code(uri: String) = assertThrows(IrohaConnectUriException::class.java) { IrohaConnectUri.parse(uri) }.code
             assertEquals(IrohaConnectUriError.MISSING_PARAMETER, code(full.uri.replace(key, "")))
             assertEquals(IrohaConnectUriError.INVALID_VERSION, code(short.uri + key))
             assertEquals(IrohaConnectUriError.INVALID_VERSION, code(short.uri + "&app_pk="))
+            assertEquals(IrohaConnectUriError.INVALID_VERSION, code(short.uri.replace(secret, key)))
+            assertEquals(IrohaConnectUriError.INVALID_VERSION, code(full.uri + secret))
+            assertEquals(IrohaConnectUriError.INVALID_VERSION, code(full.uri + "&s="))
+            assertEquals(IrohaConnectUriError.INVALID_VERSION, code(full.uri.replace(key, secret)))
+            assertEquals(IrohaConnectUriError.DUPLICATE_PARAMETER, code(short.uri + secret))
+            val encoded = IrohaConnectEncoding.base64Url(PAIRING_SECRET)
+            val wrong = listOf("", "%20", "A", encoded.dropLast(1), encoded + "A", encoded.dropLast(1) + "x", "$encoded==", "$encoded%3D%3D",
+                encoded.dropLast(1) + "%2B", IrohaConnectEncoding.base64Url(ByteArray(15) { 1 }), IrohaConnectEncoding.base64Url(ByteArray(17) { 1 }),
+                IrohaConnectEncoding.base64Url(ByteArray(32) { 1 }), IrohaConnectEncoding.hex(PAIRING_SECRET))
+            for (value in wrong) assertEquals("'$value'", IrohaConnectUriError.INVALID_URI, code(short.uri.replace(secret, "&s=$value")))
             for (version in listOf("0", "3", "02", "2.0")) {
                 assertEquals(IrohaConnectUriError.INVALID_VERSION, code(short.uri.replace("&v=2", "&v=$version")))
                 assertEquals(IrohaConnectUriError.INVALID_VERSION, code(full.uri.replace("&v=1", "&v=$version")))
             }
-            for (field in listOf("sid", "network_id", "nonce", "node", "v", "role", "token", "relay")) {
+            for (field in listOf("sid", "network_id", "nonce", "node", "v", "role", "token", "relay", "s")) {
                 val (start, query) = short.uri.split("?")
                 val others = query.split("&").filterNot { it.startsWith("$field=") }
-                assertEquals(7, others.size)
+                assertEquals(8, others.size)
                 assertEquals(field, IrohaConnectUriError.MISSING_PARAMETER, code("$start?${others.joinToString("&")}"))
             }
         } finally { full.appKeys.destroy(); short.appKeys.destroy() }
@@ -144,8 +207,11 @@ class IrohaConnectProtocolTest {
                     session.receive(IrohaConnectWire.encodeOpen(launch.sid, fixture.appKeys.publicKey, launch.networkIdBytes, null, grant), 1_100)
                     val event = session.approvePairing(account.address, account.publicKey, 1_200) { IrohaConnectCrypto.signEd25519(account.privateKeySeed, it) }
                     val approval = (IrohaConnectWire.decodeFrame(event.bytes) as IrohaConnectFrame.Control).control as IrohaConnectControl.Approve
-                    val preimage = IrohaConnectApprovalPreimage.modern(launch.networkIdBytes, launch.sid, fixture.appKeys.publicKey,
-                        approval.walletCiphertext, approval.accountPublicKey, approval.accountId, launch.relayToken, grant)
+                    fun preimage(proof: ByteArray?) = IrohaConnectApprovalPreimage.modern(launch.networkIdBytes, launch.sid, fixture.appKeys.publicKey,
+                        approval.walletCiphertext, approval.accountPublicKey, approval.accountId, launch.relayToken, grant, proof)
+                    val proof = if (version == 1) null else IrohaConnectApprovalPreimage.pairingProof(PAIRING_SECRET, preimage(null))
+                    assertArrayEquals("version $version", proof, approval.proof)
+                    val preimage = preimage(proof)
                     assertTrue("version $version", IrohaConnectCrypto.verifyEd25519(account.publicKey, preimage, approval.signature.signature))
                     val keys = fixture.keys(approval.walletCiphertext)
                     try {
@@ -294,7 +360,7 @@ class IrohaConnectProtocolTest {
 
     @Test
     fun `session binds open approval permission request and signed response`() {
-        val fixture = launchFixture("iroha", "https://taira.sora.org")
+        val fixture = launchFixture("iroha", IrohaConnectUri.TORII_ROOT)
         val launch = IrohaConnectUri.parse(fixture.uri)
         val session = IrohaConnectWalletSession(launch, startedAtMillis = 1_000)
         val permissionDomain = URANAI_SIGNING_DOMAIN
@@ -502,7 +568,7 @@ class IrohaConnectProtocolTest {
             IrohaConnectEnvelopePayload.SignRaw(URANAI_SIGNING_DOMAIN, ByteArray(32) { 65 }),
         ).forEach { payload ->
             val transaction = payload is IrohaConnectEnvelopePayload.SignTransaction
-            val fixture = launchFixture("iroha", "https://taira.sora.org")
+            val fixture = launchFixture("iroha", IrohaConnectUri.TORII_ROOT)
             val launch = IrohaConnectUri.parse(fixture.uri)
             val session = IrohaConnectWalletSession(launch, startedAtMillis = 1_000)
             val account = IrohaKeyDerivation.derive(MNEMONIC, NexusNetworks.taira)
@@ -573,7 +639,7 @@ class IrohaConnectProtocolTest {
             permissions.copy(resources = listOf(URANAI_SIGNING_DOMAIN, "extra")),
             permissions.copy(resources = listOf("other")),
         )
-        val fixture = launchFixture("iroha", "https://taira.sora.org")
+        val fixture = launchFixture("iroha", IrohaConnectUri.TORII_ROOT)
         val launch = IrohaConnectUri.parse(fixture.uri)
         try {
             (invalidMetadata.map { it to permissions } + invalidPermissions.map { metadata to it }).forEach { (meta, scope) ->
@@ -602,7 +668,7 @@ class IrohaConnectProtocolTest {
 
     @Test
     fun `expired launch pairing and failed pairing signatures close the session`() {
-        val fixture = launchFixture("iroha", "https://taira.sora.org")
+        val fixture = launchFixture("iroha", IrohaConnectUri.TORII_ROOT)
         val launch = IrohaConnectUri.parse(fixture.uri)
         val account = IrohaKeyDerivation.derive(MNEMONIC, NexusNetworks.taira)
         val open = IrohaConnectWire.encodeOpen(launch.sid, fixture.appKeys.publicKey, launch.networkIdBytes, null, null)
@@ -735,7 +801,7 @@ class IrohaConnectProtocolTest {
     }
 
     private fun withActiveSession(permissions: IrohaConnectPermissions? = IrohaConnectPermissions(listOf("sign_transaction", "sign_raw"), emptyList(), listOf(URANAI_SIGNING_DOMAIN)), block: (ActivePeer) -> Unit) {
-        val fixture = launchFixture("iroha", "https://taira.sora.org")
+        val fixture = launchFixture("iroha", IrohaConnectUri.TORII_ROOT)
         val launch = IrohaConnectUri.parse(fixture.uri)
         val session = IrohaConnectWalletSession(launch, 1_000)
         val account = IrohaKeyDerivation.derive(MNEMONIC, NexusNetworks.taira)
@@ -786,7 +852,7 @@ class IrohaConnectProtocolTest {
             }
         }
         assertThrows(IllegalArgumentException::class.java) { IrohaConnectEncoding.base64UrlDecode("A".repeat(8192), 32) }
-        val fixture = launchFixture("irohaconnect", "https://taira.sora.org/")
+        val fixture = launchFixture("irohaconnect", IrohaConnectUri.TORII_ROOT + "/")
         try {
             val raw = fixture.uri + "&unknown=" + "a".repeat(8193)
             assertEquals(IrohaConnectUriError.INVALID_URI, assertThrows(IrohaConnectUriException::class.java) {
@@ -849,7 +915,8 @@ class IrohaConnectProtocolTest {
             (if (version == 1) "&app_pk=${IrohaConnectEncoding.base64Url(keys.publicKey)}" else "") +
             "&nonce=${IrohaConnectEncoding.base64Url(nonce)}" +
             "&node=${query(node)}" +
-            "&v=$version&role=wallet&token=$token&relay=$relay"
+            "&v=$version&role=wallet&token=$token&relay=$relay" +
+            (if (version == 2) "&s=${IrohaConnectEncoding.base64Url(PAIRING_SECRET)}" else "")
         return LaunchFixture(uri, sid, nonce, keys)
     }
 
@@ -870,6 +937,7 @@ class IrohaConnectProtocolTest {
     }
 
     private companion object {
+        val PAIRING_SECRET = ByteArray(16) { (0xA0 + it).toByte() }
         fun sidElements(sid: ByteArray): ByteArray = IrohaConnectWire.elementVector(sid).copyOfRange(8, 296)
         const val MNEMONIC =
             "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"

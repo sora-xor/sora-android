@@ -107,7 +107,8 @@ class IrohaConnectViewModelTest {
         withTimeout(10_000) { while (withContext(main) { vm.state.value.phase } != expected) delay(5) }
     }
     private suspend fun start() { withContext(main) { vm.start(uri) }; phase(IrohaConnectUiPhase.CONNECTING) }
-    private fun shortUri() = uri.replace("&app_pk=${IrohaConnectEncoding.base64Url(appKeys.publicKey)}", "").replace("&v=1&", "&v=2&")
+    private fun shortUri() = uri.replace("&app_pk=${IrohaConnectEncoding.base64Url(appKeys.publicKey)}", "").replace("&v=1&", "&v=2&") +
+        "&s=${IrohaConnectEncoding.base64Url(ByteArray(16) { 51 })}"
     private fun open(appPublicKey: ByteArray) = IrohaConnectWire.encodeOpen(launch.sid, appPublicKey, launch.networkIdBytes,
         IrohaConnectAppMetadata("Test application", "https://example.test", null), IrohaConnectPermissions(listOf("sign_transaction", "sign_raw"), emptyList(), listOf(domain)))
     private suspend fun pair() {
@@ -309,7 +310,7 @@ class IrohaConnectViewModelTest {
     }
     @Test fun `every bridge route is reviewed and signed on a network with the bridge`() = runBlocking {
         val short = shortUri()
-        val full = short.replace("&v=2&", "&app_pk=${IrohaConnectEncoding.base64Url(appKeys.publicKey)}&v=1&")
+        val full = uri
         val launches = listOf(short, full).associateWith { IrohaConnectUri.parse(it, hasBridge = true) }
         mockkObject(IrohaConnectUri)
         try {

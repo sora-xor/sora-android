@@ -147,7 +147,7 @@ class IrohaConnectWalletSession(
         return try {
             val encapsulation = IrohaConnectCrypto.encapsulate(launch.sid, appPublicKey)
             directionKeys = encapsulation.keys
-            preimage = IrohaConnectApprovalPreimage.modern(
+            fun approvalPreimage(proof: ByteArray?) = IrohaConnectApprovalPreimage.modern(
                 networkIdBytes = launch.networkIdBytes,
                 sid = launch.sid,
                 appPublicKey = appPublicKey,
@@ -156,7 +156,10 @@ class IrohaConnectWalletSession(
                 accountId = committed,
                 relayToken = launch.relayToken,
                 permissions = pending.open.permissions,
+                proof = proof,
             )
+            val proof = launch.pairingSecret?.let { IrohaConnectApprovalPreimage.pairingProof(it, approvalPreimage(null)) }
+            preimage = approvalPreimage(proof)
             val signingInput = preimage.copyOf()
             signature = try {
                 signer(signingInput)
@@ -175,6 +178,7 @@ class IrohaConnectWalletSession(
                 accountPublicKey = accountPublicKey,
                 accountId = committed,
                 permissions = pending.open.permissions,
+                proof = proof,
                 signature = signature,
             )
             phase = Phase.Active(

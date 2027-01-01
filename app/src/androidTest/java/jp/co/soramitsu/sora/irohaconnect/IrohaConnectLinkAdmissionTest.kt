@@ -35,13 +35,14 @@ class IrohaConnectLinkAdmissionTest {
         }
     }
     @Test fun shortLinkOfAQrCodeLeavesTheAppKeyToTheOpenFrame() {
-        val short = parameters().apply { remove("app_pk"); put("v", "2") }
+        val short = parameters().apply { remove("app_pk"); put("v", "2"); put("s", IrohaConnectEncoding.base64Url(ByteArray(16) { 5 })) }
         for (raw in listOf(uri(short), uri(short).replace("irohaconnect:", "iroha:"))) {
             val launch = IrohaConnectUri.parse(raw)
             assertArrayEquals(sid, launch.sid); assertTrue(launch.bindsAppKey(appKey))
             assertFalse(launch.bindsAppKey(appKey.copyOf().apply { this[0]++ }))
         }
         rejects(uri(parameters().apply { remove("app_pk") }), IrohaConnectUriError.MISSING_PARAMETER)
+        rejects(uri(LinkedHashMap(short).apply { remove("s") }), IrohaConnectUriError.MISSING_PARAMETER)
         rejects(uri(LinkedHashMap(short).apply { put("v", "3") }), IrohaConnectUriError.INVALID_VERSION)
     }
     @Test fun invalidUriShapesAndQueryAmbiguityAreRejectedBeforeSessionConstruction() {
