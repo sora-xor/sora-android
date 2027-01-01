@@ -22,6 +22,7 @@ package jp.co.soramitsu.feature_assets_impl.presentation.fullassetlist
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
 import java.io.IOException
 import java.math.BigDecimal
+import java.util.Locale
 import jp.co.soramitsu.androidfoundation.testing.MainCoroutineRule
 import jp.co.soramitsu.common.account.SoraAccount
 import jp.co.soramitsu.common.domain.Asset
@@ -42,6 +43,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -111,6 +114,120 @@ class FullAssetListViewModelTest {
         assertTrue(toolbar.searchEnabled)
         assertEquals("", toolbar.searchValue)
         verify(assetsInteractor, never()).subscribeAssetsOfAccount(owner, true)
+    }
+
+    @Test
+    fun `one balance change rebuilds just its own card in a large wallet`() = runTest {
+        val assets = List(256) { index ->
+            pricedXor.copy(token = pricedXor.token.copy(id = "coin-$index"))
+        }
+        val rows = MutableStateFlow(assets)
+        val vm = viewModel(visible = rows)
+        advanceUntilIdle()
+        val before = vm.state.value.topList
+        assertEquals(256, before.size)
+        rows.value = assets.mapIndexed { index, asset ->
+            if (index == 123) asset.copy(balance = valAsset.balance) else asset.copy()
+        }
+        advanceUntilIdle()
+        val after = vm.state.value.topList
+        assertEquals(before.map { it.tokenId }, after.map { it.tokenId })
+        assertEquals(1, after.indices.count { before[it] !== after[it] })
+        assertEquals("$2", after[123].assetFiatAmount)
+    }
+
+    @Test
+    fun `a reorder keeps cards in the new order and a locale change reformats them`() = runTest {
+        val original = Locale.getDefault()
+        val display = Locale.getDefault(Locale.Category.DISPLAY)
+        val format = Locale.getDefault(Locale.Category.FORMAT)
+        try {
+            Locale.setDefault(Locale.US)
+            val first = pricedXor.copy(balance = TestAssets.xorAsset(BigDecimal("12345")).balance)
+            val second = first.copy(token = first.token.copy(id = "second"))
+            val rows = MutableSharedFlow<List<Asset>>(replay = 1)
+            rows.emit(listOf(first, second))
+            val vm = viewModel(visible = rows)
+            advanceUntilIdle()
+            val before = vm.state.value.topList
+            rows.emit(listOf(second.copy(), first.copy()))
+            advanceUntilIdle()
+            val reordered = vm.state.value.topList
+            assertSame(before[0], reordered[1])
+            assertSame(before[1], reordered[0])
+            Locale.setDefault(Locale.forLanguageTag("ar"))
+            rows.emit(listOf(second, first))
+            advanceUntilIdle()
+            val reformatted = vm.state.value.topList
+            assertNotSame(reordered[1], reformatted[1])
+            assertEquals(first.printBalance(nf), reformatted[1].assetAmount)
+        } finally {
+            Locale.setDefault(original)
+            Locale.setDefault(Locale.Category.DISPLAY, display)
+            Locale.setDefault(Locale.Category.FORMAT, format)
+        }
+    }
+
+    @Test
+    fun `search reuses common hits and clears stale taps when a token leaves the list`() = runTest {
+        val vm = viewModel()
+        advanceUntilIdle()
+        vm.onToolbarSearch("0x")
+        advanceUntilIdle()
+        val hidden = vm.state.value.bottomList.single()
+        vm.onToolbarSearch("pswap")
+        advanceUntilIdle()
+        assertSame(hidden, vm.state.value.bottomList.single())
+        vm.onAssetClick(valAsset.token.id)
+        verify(router, never()).showAssetDetails(valAsset.token.id)
+        vm.onToolbarSearch("")
+        advanceUntilIdle()
+        vm.onAssetClick(hidden.tokenId)
+        verify(router, never()).showAssetDetails(hidden.tokenId)
+    }
+
+    @Test
+    fun `reused mutable assets cannot publish the old fiat alongside a new balance`() = runTest {
+        val asset = pricedXor.copy()
+        val rows = MutableSharedFlow<List<Asset>>(replay = 1)
+        rows.emit(listOf(asset))
+        val vm = viewModel(visible = rows)
+        advanceUntilIdle()
+        val previous = vm.state.value.topList.single()
+        assertEquals("$20", previous.assetFiatAmount)
+        asset.balance = valAsset.balance
+        rows.emit(listOf(asset))
+        advanceUntilIdle()
+        val now = vm.state.value.topList.single()
+        assertNotSame(previous, now)
+        assertEquals("1 XOR", now.assetAmount)
+        assertEquals("$2", now.assetFiatAmount)
+        assertEquals("$2", vm.state.value.fiatSum)
+    }
+
+    @Test
+    fun `conflicting token ids cannot double count balances or make an unlisted token look listed`() = runTest {
+        val duplicate = pricedXor.copy(balance = valAsset.balance)
+        val blank = pricedXor.copy(token = pricedXor.token.copy(id = " "))
+        val rows = MutableStateFlow(listOf(pricedXor, duplicate, blank, valAsset))
+        val held = MutableStateFlow(emptyList<Asset>())
+        val vm = viewModel(visible = rows, notListed = held)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.topList.isEmpty())
+        assertEquals("", vm.state.value.fiatSum)
+        assertEquals(valAsset.token.id, vm.state.value.bottomList.single().tokenId)
+        rows.value = listOf(pricedXor, valAsset)
+        held.value = listOf(pricedXor, duplicate)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.topList.isEmpty())
+        assertEquals("", vm.state.value.fiatSum)
+        held.value = listOf(pricedXor)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.topList.single().notListed)
+        held.value = emptyList()
+        advanceUntilIdle()
+        assertFalse(vm.state.value.topList.single().notListed)
+        assertEquals("$20", vm.state.value.fiatSum)
     }
 
     @Test

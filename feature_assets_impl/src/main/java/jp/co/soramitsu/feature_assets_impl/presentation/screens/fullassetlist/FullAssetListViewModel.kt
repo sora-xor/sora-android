@@ -34,13 +34,15 @@ package jp.co.soramitsu.feature_assets_impl.presentation.screens.fullassetlist
 
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.util.Locale
 import javax.inject.Inject
 import jp.co.soramitsu.common.account.SoraAccount
 import jp.co.soramitsu.common.domain.Asset
-import jp.co.soramitsu.common.domain.isMatchFilter
+import jp.co.soramitsu.common.domain.AssetHolder
 import jp.co.soramitsu.common.presentation.viewmodel.BaseViewModel
 import jp.co.soramitsu.common.util.NumbersFormatter
-import jp.co.soramitsu.common_wallet.presentation.compose.states.mapAssetsToCardState
+import jp.co.soramitsu.common_wallet.presentation.compose.states.AssetItemCardState
+import jp.co.soramitsu.common_wallet.presentation.compose.states.mapAssetToCardState
 import jp.co.soramitsu.common_wallet.presentation.compose.util.AmountFormat
 import jp.co.soramitsu.feature_assets_api.domain.AssetsInteractor
 import jp.co.soramitsu.feature_assets_api.presentation.AssetsRouter
@@ -108,6 +110,8 @@ class FullAssetListViewModel @Inject constructor(
     private suspend fun observeAccount(account: SoraAccount) = coroutineScope {
         // Creates missing rows for this wallet. Only the live queries below supply displayed balances.
         guarded { assetsInteractor.getWhitelistAssets(account) }
+        val listedCatalog = Catalog(notListed = false)
+        val heldCatalog = Catalog(notListed = true)
         val queries = filter.debounce { if (it.isEmpty()) 0L else 400L }
             .stateIn(this, SharingStarted.Eagerly, filter.value)
         val listed = queries.map { it.isNotEmpty() }.distinctUntilChanged().flatMapLatest { search ->
@@ -117,15 +121,18 @@ class FullAssetListViewModel @Inject constructor(
                     onError(it)
                     emit(emptyList())
                 }
+                .map { listedCatalog.replace(it) }
+                .distinctUntilChanged { old, new -> old === new }
                 .map { search to it }
         }
         val notListed = assetsInteractor.subscribeAssetsNotListedOfAccount(account)
             .onStart { emit(emptyList()) }
             .catch { onError(it) }
-            .distinctUntilChanged()
+            .map { heldCatalog.replace(it) }
+            .distinctUntilChanged { old, new -> old === new }
         combine(listed, notListed, queries) { (search, assets), held, query ->
             // Never retain hidden rows while waiting for the visible-only query (or vice versa).
-            val current = if (search == query.isNotEmpty()) assets else emptyList()
+            val current = if (search == query.isNotEmpty()) assets else emptyMap()
             buildState(current, held, query)
         }.collect { _state.value = it }
     }
@@ -137,48 +144,94 @@ class FullAssetListViewModel @Inject constructor(
         filter.value = value.trim().lowercase()
     }
 
-    private fun buildState(assets: List<Asset>, notListed: List<Asset>, query: String): FullAssetListState {
-        val search = query.isNotEmpty()
-        // Room can briefly emit a token in both queries during a listing change. Keep only its marked row.
-        val unlistedIds = notListed.mapTo(hashSetOf()) { it.token.id }
-        val listed = if (!search && notListed.isEmpty()) assets else assets.filter {
-            it.token.id !in unlistedIds && (!search || it.token.isMatchFilter(query))
+    // Each account owns one catalog per query source. Keep only its latest rows. A null
+    // entry reserves an ambiguous ID so it cannot reappear as a listed token during a transition.
+    private class Catalog(private val notListed: Boolean) {
+        private var rows = emptyMap<String, Row?>()
+        private var locale = Locale.getDefault()
+
+        fun replace(snapshot: List<Asset>): Map<String, Row?> {
+            // Room can invalidate both queries for a single changed balance. Compare in
+            // display order since Map equality would discard a drag that only reorders tokens.
+            val currentLocale = Locale.getDefault()
+            if (rows.size == snapshot.size && locale == currentLocale) {
+                val previous = rows.values.iterator()
+                if (snapshot.all { previous.next()?.asset == it }) return rows
+            }
+            locale = currentLocale
+            val next = LinkedHashMap<String, Row?>(snapshot.size)
+            for (asset in snapshot) {
+                val id = asset.token.id
+                if (id.isBlank()) continue
+                next[id] = when {
+                    id in next || asset.token.precision !in 0..255 -> null
+                    // Asset.balance can change in place, and Asset.fiat is lazy. Freeze both together.
+                    else -> rows[id]?.takeIf { it.asset == asset } ?: Row(asset.copy(), notListed)
+                }
+            }
+            rows = next
+            return next
         }
-        val held = if (search) notListed.filter { it.token.isMatchFilter(query) } else notListed
-        val (top, bottom) = if (search) {
-            // Same visibility rule as AssetDao's visible-only query.
-            listed.partition { it.visibility || !it.token.isHidable }
-        } else {
-            listed.partition { (it.fiat ?: 0.0) >= thresholdBalance }
-        }
-        val marked = mapAssetsToCardState(held, numbersFormatter).map { it.copy(notListed = true) }
-        return FullAssetListState(
-            searchMode = search,
-            topList = mapAssetsToCardState(top, numbersFormatter) + marked,
-            bottomList = mapAssetsToCardState(bottom, numbersFormatter),
-            fiatSum = headerSum(listed, held),
-        )
     }
 
-    /**
-     * The list's total as its rows print values: "<$0.01" for a positive total under a cent, nothing when none of the
-     * listed holdings has a price (never "$0" over rows that show no value). Nothing either when the priced rows are
-     * all empty while a token that is held has no price: that list is not worth "$0", its worth is not known.
-     */
-    private fun headerSum(assets: List<Asset>, alsoShown: List<Asset>): String {
+    private class Row(val asset: Asset, private val notListed: Boolean) {
+        private val fields by lazy(LazyThreadSafetyMode.NONE) {
+            with(asset.token) { arrayOf(name.lowercase(), symbol.lowercase(), id.lowercase()) }
+        }
+        private var card: AssetItemCardState? = null
+        private var locale: Locale? = null
+
+        fun matches(query: String) = query.isEmpty() || fields.any { query in it }
+
+        fun card(formatter: NumbersFormatter, currentLocale: Locale): AssetItemCardState {
+            card?.takeIf { locale == currentLocale }?.let { return it }
+            val formatted = mapAssetToCardState(asset, formatter, AssetHolder.ROUNDING)
+            val result = if (notListed) formatted.copy(notListed = true) else formatted
+            locale = currentLocale
+            card = result
+            return result
+        }
+    }
+
+    private fun buildState(assets: Map<String, Row?>, notListed: Map<String, Row?>, query: String): FullAssetListState {
+        val search = query.isNotEmpty()
+        val locale = Locale.getDefault()
+        val top = mutableListOf<AssetItemCardState>()
+        val bottom = mutableListOf<AssetItemCardState>()
         var sum = 0.0
         var symbol: String? = null
-        for (asset in assets) {
-            val value = asset.fiat ?: continue
-            val currency = asset.token.fiatSymbol.orEmpty()
-            if (symbol != null && symbol != currency) return ""
-            symbol = currency
-            sum += value
+        var mixedCurrencies = false
+        var heldWithoutPrice = false
+        for ((id, row) in assets) {
+            // During a listing change the token can briefly appear in both Room queries.
+            if (row == null || id in notListed || !row.matches(query)) continue
+            val asset = row.asset
+            val value = asset.fiat
+            val onTop = if (search) asset.visibility || !asset.token.isHidable else (value ?: 0.0) >= thresholdBalance
+            val card = row.card(numbersFormatter, locale)
+            if (onTop) top += card else bottom += card
+            if (value == null) {
+                if (asset.heldWithoutPrice()) heldWithoutPrice = true
+            } else {
+                val currency = asset.token.fiatSymbol.orEmpty()
+                if (symbol != null && symbol != currency) mixedCurrencies = true
+                symbol = currency
+                sum += value
+            }
         }
-        if (symbol == null || !sum.isFinite()) return ""
-        // A reserved or frozen balance counts as held even with no transferable amount.
-        if (sum <= 0.0 && (assets.any { it.heldWithoutPrice() } || alsoShown.any { it.heldWithoutPrice() })) return ""
-        return AmountFormat.fiatAtLeastCent(sum, symbol, numbersFormatter)
+        for (row in notListed.values) {
+            if (row == null || !row.matches(query)) continue
+            top += row.card(numbersFormatter, locale)
+            if (row.asset.heldWithoutPrice()) heldWithoutPrice = true
+        }
+        // Only listed holdings contribute. A held token with no price (even all reserved)
+        // makes a zero total misleading. Positive dust uses the same threshold as the rows.
+        val total = if (symbol == null || mixedCurrencies || !sum.isFinite() || (sum <= 0.0 && heldWithoutPrice)) {
+            ""
+        } else {
+            AmountFormat.fiatAtLeastCent(sum, symbol, numbersFormatter)
+        }
+        return FullAssetListState(search, total, top, bottom)
     }
 
     private fun Asset.heldWithoutPrice() =
@@ -189,6 +242,8 @@ class FullAssetListViewModel @Inject constructor(
     }
 
     fun onAssetClick(tokenId: String) {
+        val shown = state.value
+        if (shown.topList.none { it.tokenId == tokenId } && shown.bottomList.none { it.tokenId == tokenId }) return
         assetsRouter.showAssetDetails(tokenId)
     }
 }
