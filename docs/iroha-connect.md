@@ -1,9 +1,12 @@
 # Android Connect on reset Taira
 
 This wallet speaks the Iroha Connect protocol from Iroha revision
-`62e814e6766f34e40692cf2e38c753e23c4ff565`. Except for bridge transfers, Connect uses only
+`62e814e6766f34e40692cf2e38c753e23c4ff565`. Connect uses only
 `https://taira.sora.org` and
 `hash:2536F59628AD89451C8B54A43AD37D59C7A002381D38041A682624624FFAEE5B#21F5`.
+Both come from `TairaTestnetContract` in
+`common/src/main/java/jp/co/soramitsu/common/nexus/NexusNetwork.kt`. A link that
+names another id or another address is refused.
 The local Taira wallet record supplies the verified Ed25519 derivation path,
 key and address. The address is the test I105 spelling of the account's
 50-byte ID, which commits to that key. The wallet's own transfers use the
@@ -74,15 +77,17 @@ minimum proceeds. A purchase still caps the XOR input at 2^53 − 1.
 
 ## Bridge transfers
 
-The TONSWAP bridge locks XOR and KUSD on a second Taira network, planned at
-`https://taira.sora.org:9445`. That network is not founded yet, so `BRIDGE_NETWORK_ID` in
-`common/src/main/java/jp/co/soramitsu/common/irohaconnect/IrohaConnectLedgers.kt`
-is empty and the wallet refuses every link that names it. Set the id there once the
-network exists. The address stands next to it. Nothing else changes: the wallet uses
-its Taira account for both networks, and only Connect knows the second one.
+The TONSWAP bridge will lock XOR and KUSD on the next Taira network, which is not
+founded yet. `HAS_BRIDGE` in `TairaTestnetContract` says whether the wallet's network
+has the bridge. It is `false`, and the wallet refuses every bridge transfer. Set it to
+`true` together with the id and the address of the new network, in the same file.
+Nothing else changes.
 
-On that network the wallet signs bridge transfers and nothing else. On the present
-Taira it never signs one. A site can ask there only for `sign_transaction`.
+With the bridge the wallet signs Uranai orders and bridge transfers on the same network.
+Each has its own reader, which accepts only a whole transaction of its kind: an order is
+a batch of instructions and calls, and a transfer a list with one instruction. Anything
+that is not exactly one of the two is refused, a mixture too. The title of the review
+says which one it is.
 
 A bridge transfer is a transaction with exactly one `RecordSccpMessage`. The route's
 tag decides the token and the destination, so no request can show another one:
@@ -100,7 +105,7 @@ a sponsor, a wrong checksum, any missing or extra byte, an amount that the
 destination cannot count in 10^-9 and a recipient that the bridge cannot pay. The first
 limit of 1,000 for one transfer is only mentioned, because the SORA Parliament can change it.
 `bridge-transfer.json` holds transfers from the website's own encoder with a made-up network id.
-The JVM peer below accepts that id through `-Dbridge.test.id`.
+The JVM peer below signs bridge transfers with `-Dconnect.test.bridge=true`.
 
 ## Local tests
 

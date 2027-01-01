@@ -17,14 +17,14 @@ data class IrohaConnectLaunch(
     val sid: ByteArray,
     val sidBase64Url: String,
     val network: NexusNetwork,
-    /** The network the link names, which decides what the wallet may sign. */
-    val ledger: IrohaConnectLedger,
     val node: URI,
     val token: String,
     val relayToken: String,
     val networkIdLiteral: String,
     val networkIdBytes: ByteArray,
     val nonce: ByteArray,
+    /** The TONSWAP bridge locks XOR and KUSD here, so the wallet signs bridge transfers as well as Uranai orders. */
+    val hasBridge: Boolean,
 ) {
     /**
      * Whether the session id is the hash of the network, this key and the nonce. No other key has
@@ -39,7 +39,7 @@ data class IrohaConnectLaunch(
             )
 
     val networkName: String
-        get() = network.displayName + " · " + ledger.toriiRoot
+        get() = network.displayName + " · " + network.toriiBaseUrl
 
     val webSocketUri: URI
         get() = URI(
@@ -81,8 +81,7 @@ class IrohaConnectUriException(
 ) : IllegalArgumentException(message, cause)
 
 object IrohaConnectUri {
-    // Connect binds the genesis and endpoint that the wallet's own transfers use. Uranai lives
-    // here. [IrohaConnectLedgers] adds the network of the bridge.
+    // Connect binds the genesis and endpoint that the wallet's own transfers use.
     const val NETWORK_LITERAL = TairaTestnetContract.NETWORK_LITERAL
     const val TORII_ROOT = TairaTestnetContract.TORII_ROOT
 
@@ -101,7 +100,7 @@ object IrohaConnectUri {
         "relay",
     )
 
-    fun parse(value: String, ledgers: List<IrohaConnectLedger> = IrohaConnectLedgers.all): IrohaConnectLaunch {
+    fun parse(value: String, hasBridge: Boolean = TairaTestnetContract.HAS_BRIDGE): IrohaConnectLaunch {
         if (value.length > MAX_LINK_CHARACTERS) fail(IrohaConnectUriError.INVALID_URI, "IrohaConnect link is too long")
         val raw = value.trim()
         if (raw.isEmpty()) fail(IrohaConnectUriError.EMPTY, "IrohaConnect link is empty")
@@ -191,18 +190,18 @@ object IrohaConnectUri {
         if (appPublicKey?.all { it == 0.toByte() } == true || nonce.all { it == 0.toByte() }) {
             fail(IrohaConnectUriError.INVALID_URI, "IrohaConnect app key and nonce must not be all zero")
         }
-        val ledger = resolveLedger(networkIdLiteral, parameters.getValue("node"), ledgers)
+        val network = resolveNetwork(networkIdLiteral, parameters.getValue("node"))
         val launch = IrohaConnectLaunch(
             sid = sid,
             sidBase64Url = sidText,
-            network = NexusNetworks.taira,
-            ledger = ledger,
-            node = URI(ledger.toriiRoot),
+            network = network,
+            node = URI(network.toriiBaseUrl),
             token = token,
             relayToken = relayToken,
             networkIdLiteral = networkIdLiteral,
             networkIdBytes = networkIdBytes,
             nonce = nonce,
+            hasBridge = hasBridge,
         )
         if (appPublicKey != null && !launch.bindsAppKey(appPublicKey)) {
             fail(
@@ -213,16 +212,15 @@ object IrohaConnectUri {
         return launch
     }
 
-    private fun resolveLedger(
-        networkIdLiteral: String,
-        rawNode: String,
-        ledgers: List<IrohaConnectLedger>,
-    ): IrohaConnectLedger {
-        val ledger = ledgers.singleOrNull { it.networkIdLiteral == networkIdLiteral } ?: fail(
-            IrohaConnectUriError.NETWORK_MISMATCH,
-            "This wallet does not have a verified account for that Iroha network",
-        )
-        val admitted = URI(ledger.toriiRoot)
+    private fun resolveNetwork(networkIdLiteral: String, rawNode: String): NexusNetwork {
+        val network = when (networkIdLiteral) {
+            NETWORK_LITERAL -> NexusNetworks.taira
+            else -> fail(
+                IrohaConnectUriError.NETWORK_MISMATCH,
+                "This wallet does not have a verified account for that Iroha network",
+            )
+        }
+        val admitted = URI(network.toriiBaseUrl)
         val candidate = try {
             URI(rawNode)
         } catch (error: Exception) {
@@ -248,7 +246,7 @@ object IrohaConnectUri {
         ) {
             fail(IrohaConnectUriError.UNSUPPORTED_NODE, "IrohaConnect node does not match its NetworkId")
         }
-        return ledger
+        return network
     }
 
     private fun parseQuery(rawQuery: String?): Map<String, String> {

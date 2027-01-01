@@ -18,8 +18,8 @@ data class IrohaConnectPairingReview(
     val permissions: IrohaConnectPermissions?,
     val sessionFingerprint: String,
     val expiresAtMillis: Long,
-    /** The app may ask for bridge transfers here, and for nothing else. */
-    val isBridge: Boolean = false,
+    /** A transaction that the app asks for may also be a bridge transfer. */
+    val hasBridge: Boolean = false,
 )
 
 data class IrohaConnectSigningReview(
@@ -32,8 +32,8 @@ data class IrohaConnectSigningReview(
     val readableMessage: String? = null,
     val bridgeTransfer: IrohaConnectBridgeTransfer? = null,
 ) {
-    /** The wallet can show all of what it would sign. Nothing else can be approved. */
-    val isReviewable: Boolean get() = readableMessage != null || bridgeTransfer != null
+    /** The wallet can show all of what it would sign, as exactly one of the two. Nothing else can be approved. */
+    val isReviewable: Boolean get() = (readableMessage != null) != (bridgeTransfer != null)
 }
 
 sealed interface IrohaConnectSessionEvent {
@@ -236,9 +236,7 @@ class IrohaConnectWalletSession(
                     message = "The IrohaConnect signing approval expired",
                 )
             }
-            if (readableMessage(active, request.kind, request.message, nowMillis) == null &&
-                bridgeTransfer(active, request.kind, request.message, nowMillis) == null
-            ) {
+            if (!review(active, request, nowMillis).isReviewable) {
                 return encryptedError(
                     active,
                     code = "UNSUPPORTED_SIGNING_CONTENT",
@@ -396,7 +394,7 @@ class IrohaConnectWalletSession(
                 permissions = open.permissions.copyDeep(),
                 sessionFingerprint = fingerprint,
                 expiresAtMillis = expiresAt,
-                isBridge = launch.ledger.isBridge,
+                hasBridge = launch.hasBridge,
             ),
         )
     }
@@ -534,33 +532,25 @@ class IrohaConnectWalletSession(
             expiresAtMillis = safeDeadline(nowMillis),
         )
         active.request = request
-        return IrohaConnectSessionEvent.SigningRequested(
-            IrohaConnectSigningReview(
-                requestToken = token,
-                kind = kind,
-                domainTag = domainTag,
-                byteLength = input.size,
-                payloadPreviewHex = IrohaConnectEncoding.hex(input.copyOfRange(0, minOf(96, input.size))),
-                expiresAtMillis = request.expiresAtMillis,
-                readableMessage = readableMessage(active, kind, input, nowMillis),
-                bridgeTransfer = bridgeTransfer(active, kind, input, nowMillis),
-            ),
-        )
+        return IrohaConnectSessionEvent.SigningRequested(review(active, request, nowMillis))
     }
 
-    // The bridge's network signs bridge transfers only, and the other network everything but them.
-    private fun readableMessage(active: Phase.Active, kind: IrohaConnectSigningKind, input: ByteArray, nowMillis: Long): String? =
-        if (launch.ledger.isBridge) null
-        else IrohaConnectSigningPresentation.review(kind, input, active.accountPublicKey, nowMillis)
-
-    private fun bridgeTransfer(
-        active: Phase.Active,
-        kind: IrohaConnectSigningKind,
-        input: ByteArray,
-        nowMillis: Long,
-    ): IrohaConnectBridgeTransfer? =
-        if (!launch.ledger.isBridge || kind != IrohaConnectSigningKind.TRANSACTION) null
-        else BridgeTransferReview.review(input, active.accountPublicKey, launch.networkIdBytes, nowMillis)
+    /** Each reader accepts only whole transactions of its own kind, so a mixture of the two has no review. */
+    private fun review(active: Phase.Active, request: PendingRequest, nowMillis: Long): IrohaConnectSigningReview {
+        val input = request.message
+        val mayBeBridgeTransfer = launch.hasBridge && request.kind == IrohaConnectSigningKind.TRANSACTION
+        return IrohaConnectSigningReview(
+            requestToken = request.token,
+            kind = request.kind,
+            domainTag = request.domainTag,
+            byteLength = input.size,
+            payloadPreviewHex = IrohaConnectEncoding.hex(input.copyOfRange(0, minOf(96, input.size))),
+            expiresAtMillis = request.expiresAtMillis,
+            readableMessage = IrohaConnectSigningPresentation.review(request.kind, input, active.accountPublicKey, nowMillis),
+            bridgeTransfer = if (!mayBeBridgeTransfer) null
+            else BridgeTransferReview.review(input, active.accountPublicKey, launch.networkIdBytes, nowMillis),
+        )
+    }
 
     private fun encryptedError(
         active: Phase.Active,
@@ -686,9 +676,6 @@ class IrohaConnectWalletSession(
             ) {
                 throw IrohaConnectSessionException("IrohaConnect resource permission is invalid")
             }
-        }
-        if (launch.ledger.isBridge && METHOD_SIGN_RAW in permissions.methods) {
-            throw IrohaConnectSessionException("The bridge network signs transactions only")
         }
         if (!combinedGrant(permissions) &&
             (METHOD_SIGN_RAW in permissions.methods || permissions.resources != null)

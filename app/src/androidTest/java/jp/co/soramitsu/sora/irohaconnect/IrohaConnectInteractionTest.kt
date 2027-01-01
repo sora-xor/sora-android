@@ -91,12 +91,15 @@ class IrohaConnectInteractionTest {
         compose.onNodeWithText(compose.activity.getString(R.string.wallet_connect_bridge_limit_value, "KUSD")).assertExists()
         compose.onNodeWithTag("approve_signing").performScrollTo().assertIsEnabled()
     }
-    @Test fun pairingWithTheBridgeNetworkOffersBridgeTransfersOnly() {
-        show(mutableStateOf(state(IrohaConnectUiPhase.PAIRING).copy(pairing = review().copy(isBridge = true,
-            permissions = IrohaConnectPermissions(listOf("sign_transaction"), emptyList(), null)))))
-        val access = compose.activity.getString(R.string.wallet_connect_view_address) + "\n" +
-            compose.activity.getString(R.string.wallet_connect_request_bridge)
-        compose.onNodeWithText(access).assertExists()
+    @Test fun pairingNamesBridgeTransfersOnlyWhereTheNetworkHasTheBridge() {
+        val request = review().copy(permissions = IrohaConnectPermissions(listOf("sign_transaction"), emptyList(), null))
+        val current = mutableStateOf(state(IrohaConnectUiPhase.PAIRING).copy(pairing = request))
+        show(current)
+        val orders = compose.activity.getString(R.string.wallet_connect_view_address) + "\n" +
+            compose.activity.getString(R.string.wallet_connect_request_transactions)
+        compose.onNodeWithText(orders).assertExists()
+        compose.runOnIdle { current.value = current.value.copy(pairing = request.copy(hasBridge = true)) }
+        compose.onNodeWithText(orders + "\n" + compose.activity.getString(R.string.wallet_connect_request_bridge)).assertExists()
     }
     @Test fun opaqueTransactionHasNoSigningActionButCanBeRejected() {
         show(mutableStateOf(state(IrohaConnectUiPhase.SIGNING).copy(signing = signing(null, IrohaConnectSigningKind.TRANSACTION))))

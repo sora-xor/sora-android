@@ -5,6 +5,7 @@ import com.google.gson.JsonParser
 import java.math.BigInteger
 import java.net.URLEncoder
 import java.util.Base64
+import jp.co.soramitsu.common.nexus.TairaTestnetContract
 import org.bouncycastle.crypto.kems.MLKEMExtractor
 import org.bouncycastle.crypto.params.MLKEMParameters
 import org.bouncycastle.crypto.params.MLKEMPrivateKeyParameters
@@ -19,16 +20,17 @@ class IrohaConnectBridgeTest {
     private fun JsonObject.text(name: String) = get(name).asString
     private fun JsonObject.payload(name: String = "payload"): ByteArray = Base64.getDecoder().decode(text(name))
     private fun route(name: String) = vector.getAsJsonObject(name)
+    /** An order of the test wallet on its network. The binding inside does not cover the network. */
+    private fun order(name: String) = requireNotNull(javaClass.getResourceAsStream("/irohaconnect/$name")).use { it.readBytes() }
+        .also { IrohaNetworkId.parse(IrohaConnectUri.NETWORK_LITERAL).copyInto(it, NETWORK_ID) }
 
     private val key = Base64.getDecoder().decode(vector.text("publicKey"))
     private val networkId = vector.text("networkIdHex").hexToByteArray()
     private val now = vector.get("created").asLong
     private val transfer = vector.payload()
 
-    // The test id of the fixtures. No network has it.
-    private val testId = "hash:" + "1".repeat(64) + "#4667"
-    private val bridge = IrohaConnectLedgers.bridge(testId)
-    private val withBridge = listOf(IrohaConnectLedgers.taira, bridge)
+    private val buy = order("uranai-buy.bin")
+    private val sell = order("uranai-sell.bin")
     private val appKeys = MLKEMPrivateKeyParameters(MLKEMParameters.ml_kem_768, ByteArray(64) { it.toByte() })
     private val seed = IrohaConnectStdio.seed
     private val walletKey = IrohaConnectCrypto.publicKey(seed)
@@ -124,11 +126,6 @@ class IrohaConnectBridgeTest {
     /** What a target can take is counted in 10^-9: 96 bits on TON, 64 on Solana and 128 on Ethereum. */
     @Test fun `each network has its own largest amount`() {
         fun payload(tag: Int, units: BigInteger, recipient: ByteArray): ByteArray {
-            fun field(bytes: ByteArray): ByteArray {
-                val length = if (bytes.size < 128) byteArrayOf(bytes.size.toByte())
-                else byteArrayOf((bytes.size and 127 or 128).toByte(), (bytes.size shr 7).toByte())
-                return length + bytes
-            }
             fun u32(value: Int) = IrohaConnectWire.u32(value.toLong())
             fun vector(bytes: ByteArray) = IrohaConnectWire.u64(bytes.size.toLong()) + bytes
             val zeros = generateSequence(0) { it + 1 }.first { it == 9 || units.mod(BigInteger.TEN.pow(it + 1)).signum() != 0 }
@@ -214,106 +211,156 @@ class IrohaConnectBridgeTest {
         assertNull(review(transfer, clock = now - 15_001))
     }
 
-    @Test fun `no link is accepted for the bridge network until its id is set`() {
-        for (version in 1..2) {
-            val link = link(bridge, version)
-            // The released wallet has no id, so this and every other id for that address is refused.
-            assertEquals(IrohaConnectUriError.NETWORK_MISMATCH, refusal(link))
-            assertEquals(IrohaConnectUriError.UNSUPPORTED_NODE,
-                refusal(link(IrohaConnectLedgers.taira.copy(toriiRoot = bridge.toriiRoot), version)))
-            val launch = IrohaConnectUri.parse(link, withBridge)
-            assertEquals(bridge, launch.ledger)
-            assertEquals("wss://taira.sora.org:9445/v1/connect/ws?sid=${launch.sidBase64Url}&role=wallet", launch.webSocketUri.toString())
-            assertTrue(launch.networkName.endsWith("https://taira.sora.org:9445"))
-            // Neither network answers at the address of the other one.
-            for (mixed in listOf(bridge.copy(toriiRoot = IrohaConnectUri.TORII_ROOT), IrohaConnectLedgers.taira.copy(toriiRoot = bridge.toriiRoot))) {
-                assertEquals(IrohaConnectUriError.UNSUPPORTED_NODE, refusal(link(mixed, version), withBridge))
+    @Test fun `a link names the network and the address of the wallet and nothing else`() {
+        val otherId = "hash:" + "1".repeat(64) + "#4667" // The id of the fixtures. No network has it.
+        for (version in 1..2) for (hasBridge in listOf(false, true)) {
+            val launch = IrohaConnectUri.parse(link(version), hasBridge)
+            assertEquals(hasBridge, launch.hasBridge)
+            assertEquals(IrohaConnectUri.TORII_ROOT, launch.node.toString())
+            assertTrue(launch.networkName.endsWith(IrohaConnectUri.TORII_ROOT))
+            assertEquals(IrohaConnectUri.TORII_ROOT.replace("https:", "wss:") + "/v1/connect/ws?sid=${launch.sidBase64Url}&role=wallet",
+                launch.webSocketUri.toString())
+            assertEquals(IrohaConnectUriError.NETWORK_MISMATCH, refusal(link(version, otherId), hasBridge))
+            for (node in listOf("https://taira.sora.org:9444", "https://minamoto.sora.org", "")) {
+                assertNotNull(node, refusal(link(version, node = node), hasBridge))
             }
-            assertEquals(IrohaConnectUriError.UNSUPPORTED_NODE,
-                refusal(link(bridge.copy(toriiRoot = "https://taira.sora.org:9444"), version), withBridge))
         }
-        assertNull(IrohaConnectLedgers.BRIDGE_NETWORK_ID)
-        assertEquals(listOf(IrohaConnectLedgers.taira), IrohaConnectLedgers.all)
+    }
+
+    @Test fun `the switch for the bridge belongs to the network`() {
+        for (version in 1..2) assertEquals(TairaTestnetContract.HAS_BRIDGE, IrohaConnectUri.parse(link(version)).hasBridge)
+        // No bridge runs on the network with this id.
+        if (TairaTestnetContract.NETWORK_LITERAL.startsWith("hash:2536F59628AD")) assertFalse(TairaTestnetContract.HAS_BRIDGE)
     }
 
     @Test fun `every route is signed over the reviewed bytes after pairing from both links`() {
-        for (version in 1..2) session(bridge, version) { session, keys ->
-            var sequence = 2L
-            for (original in listOf(transfer, vector.payload("kusd"), route("solana").payload(), route("ethereum").payload())) {
-                val payload = forWallet(original)
-                val request = session.request(keys, sequence++, payload)
+        for (version in 1..2) session(version) { session, keys ->
+            for ((index, original) in listOf(transfer, vector.payload("kusd"), route("solana").payload(), route("ethereum").payload()).withIndex()) {
+                val request = session.signs(keys, 2L + index, forWallet(original))
                 assertNull(request.readableMessage)
                 assertEquals(review(original), request.bridgeTransfer)
-                assertTrue(request.isReviewable)
-                val response = session.approveRequest(request.requestToken, now, null) { IrohaConnectCrypto.signEd25519(seed, it) }
-                assertTrue(response.signed)
-                val result = decrypt(session.launch, keys, response.bytes) as IrohaConnectEnvelopePayload.SignResultOk
-                assertTrue(IrohaConnectCrypto.verifyEd25519(walletKey, IrohaConnectCrypto.transactionDigest(payload), result.signature.signature))
             }
         }
     }
 
-    @Test fun `each network signs only its own kind of transaction`() {
-        val order = requireNotNull(javaClass.getResourceAsStream("/irohaconnect/uranai-buy.bin")).use { it.readBytes() }
-        fun on(ledger: IrohaConnectLedger, payload: ByteArray) = payload.copyOf().also {
-            IrohaNetworkId.parse(ledger.networkIdLiteral).copyInto(it, NETWORK_ID)
-        }
-        for ((ledger, good, bad) in listOf(
-            Triple(bridge, forWallet(transfer), order),
-            Triple(IrohaConnectLedgers.taira, order, forWallet(transfer)),
-        )) session(ledger, 2) { session, keys ->
-            val accepted = session.request(keys, 2, on(ledger, good))
-            assertTrue(accepted.isReviewable)
-            session.rejectRequest(accepted.requestToken, now)
-            // Refused as it was sent, and also when it names the network of this session.
-            for ((index, payload) in listOf(bad, on(ledger, bad), vector.payload("otherRoute")).withIndex()) {
-                val request = session.request(keys, 3L + index, payload)
-                assertFalse(request.isReviewable)
-                val response = session.approveRequest(request.requestToken, now, null) { fail("nothing may be signed"); ByteArray(64) }
-                assertFalse(response.signed)
-                assertTrue(decrypt(session.launch, keys, response.bytes) is IrohaConnectEnvelopePayload.SignResultError)
+    @Test fun `one network signs bridge transfers and Uranai orders and shows which one it is`() {
+        for (permissions in listOf(transactions, withMessages)) session(2, permissions = permissions) { session, keys ->
+            for ((index, payload) in listOf(buy, forWallet(transfer), sell, forWallet(route("solana").payload()), buy).withIndex()) {
+                val request = session.signs(keys, 2L + index, payload)
+                if (index % 2 == 0) {
+                    assertTrue(requireNotNull(request.readableMessage).startsWith(if (payload === sell) "Uranai · Sell" else "Uranai · Buy"))
+                    assertNull(request.bridgeTransfer)
+                } else {
+                    assertNull(request.readableMessage)
+                    assertNotNull(request.bridgeTransfer)
+                }
             }
         }
     }
 
-    @Test fun `the bridge network grants no message signing`() {
-        val launch = IrohaConnectUri.parse(link(bridge, 2), withBridge)
-        IrohaConnectWalletSession(launch, now).use { session ->
-            val grant = IrohaConnectPermissions(listOf("sign_transaction", "sign_raw"), emptyList(), listOf(IrohaConnectSigningPresentation.TORII_DOMAIN))
-            assertThrows(IrohaConnectSessionException::class.java) {
-                session.receive(IrohaConnectWire.encodeOpen(launch.sid, appKeys.publicKey, launch.networkIdBytes, null, grant), now)
-            }
+    @Test fun `no bridge transfer is signed on a network without the bridge`() = session(2, hasBridge = false) { session, keys ->
+        session.signs(keys, 2, buy)
+        for ((index, payload) in listOf(transfer, forWallet(transfer), forWallet(vector.payload("kusd"))).withIndex()) {
+            session.refuses("$index", keys, 3L + index, payload)
         }
     }
 
-    private fun refusal(link: String, ledgers: List<IrohaConnectLedger> = IrohaConnectLedgers.all) =
-        (runCatching { IrohaConnectUri.parse(link, ledgers) }.exceptionOrNull() as? IrohaConnectUriException)?.code
+    @Test fun `a transaction that is not exactly one of the two is refused`() {
+        val order = fields(buy)
+        val sale = fields(sell)
+        val bridge = fields(forWallet(transfer))
+        assertArrayEquals(buy, join(order))
+        // An order is a batch of instructions and calls, and a transfer a list with one instruction.
+        fun batch(vararg items: ByteArray) = IrohaConnectWire.u32(4) + field(IrohaConnectWire.u64(items.size.toLong()) + join(items.toList()))
+        fun list(vararg items: ByteArray) = IrohaConnectWire.u32(0) + field(IrohaConnectWire.u64(items.size.toLong()) + join(items.toList()))
+        fun items(executable: ByteArray) = ConnectNorito.read(executable) {
+            take(4)
+            nested { List(long().toInt()) { field() } }
+        }
+        val (deposit, buyCall) = items(order[EXECUTABLE])
+        val sellCall = items(sale[EXECUTABLE]).single()
+        val record = items(bridge[EXECUTABLE]).single()
+        val depositInstruction = ConnectNorito.read(deposit) { tag(0); field() }
+        val recordInBatch = IrohaConnectWire.u32(0) + field(record)
+        // The same helpers write the two accepted forms.
+        assertArrayEquals(order[EXECUTABLE], batch(deposit, buyCall))
+        assertArrayEquals(bridge[EXECUTABLE], list(record))
 
-    /** The same transfer from the account of the test wallet. */
+        val mixtures = listOf(
+            batch(recordInBatch, deposit, buyCall), batch(deposit, buyCall, recordInBatch), batch(deposit, recordInBatch, buyCall),
+            batch(recordInBatch, buyCall), batch(recordInBatch, sellCall), batch(sellCall, recordInBatch), batch(recordInBatch),
+            batch(deposit, recordInBatch), batch(sellCall, sellCall), batch(deposit, buyCall, sellCall),
+            list(record, depositInstruction), list(depositInstruction, record), list(depositInstruction), list(record, record), list(), batch(),
+        )
+        session(2) { session, keys ->
+            var sequence = 2L
+            session.signs(keys, sequence++, buy)
+            session.signs(keys, sequence++, join(bridge))
+            for ((index, executable) in mixtures.withIndex()) for ((name, rest) in listOf("order" to order, "sale" to sale, "transfer" to bridge)) {
+                val payload = join(rest.toMutableList().also { it[EXECUTABLE] = executable })
+                session.refuses("$index in the envelope of the $name", keys, sequence++, payload)
+            }
+            // Either one in the envelope of the other.
+            session.refuses("order", keys, sequence++, join(bridge.toMutableList().also { it[EXECUTABLE] = order[EXECUTABLE] }))
+            session.refuses("transfer", keys, sequence++, join(order.toMutableList().also { it[EXECUTABLE] = bridge[EXECUTABLE] }))
+            session.refuses("other route", keys, sequence, forWallet(vector.payload("otherRoute")))
+        }
+    }
+
+    @Test fun `a request with two readings cannot be approved`() {
+        val shown = requireNotNull(review(transfer))
+        val review = IrohaConnectSigningReview("token", IrohaConnectSigningKind.TRANSACTION, null, 1, "00", now, "An order", shown)
+        assertFalse(review.isReviewable)
+        assertTrue(review.copy(readableMessage = null).isReviewable)
+        assertTrue(review.copy(bridgeTransfer = null).isReviewable)
+        assertFalse(review.copy(readableMessage = null, bridgeTransfer = null).isReviewable)
+    }
+
+    private fun fields(payload: ByteArray): List<ByteArray> = ConnectNorito.read(payload) { List(FIELDS) { field() } }
+    private fun join(fields: List<ByteArray>) = fields.fold(ByteArray(0)) { all, next -> all + field(next) }
+    private fun field(bytes: ByteArray): ByteArray {
+        val length = if (bytes.size < 128) byteArrayOf(bytes.size.toByte())
+        else byteArrayOf((bytes.size and 127 or 128).toByte(), (bytes.size shr 7).toByte())
+        return length + bytes
+    }
+
+    private fun refusal(link: String, hasBridge: Boolean) =
+        (runCatching { IrohaConnectUri.parse(link, hasBridge) }.exceptionOrNull() as? IrohaConnectUriException)?.code
+
+    /** The same transfer from the account of the test wallet, on its network. */
     private fun forWallet(payload: ByteArray) = payload.copyOf().also {
         val account = IrohaConnectIdentity.account(key)
         assertArrayEquals(account, it.copyOfRange(ACCOUNT, ACCOUNT + account.size))
         IrohaConnectIdentity.account(walletKey).copyInto(it, ACCOUNT)
+        IrohaNetworkId.parse(IrohaConnectUri.NETWORK_LITERAL).copyInto(it, NETWORK_ID)
     }
 
-    private fun link(ledger: IrohaConnectLedger, version: Int): String {
+    private fun link(version: Int, networkId: String = IrohaConnectUri.NETWORK_LITERAL, node: String = IrohaConnectUri.TORII_ROOT): String {
         fun q(value: String) = URLEncoder.encode(value, "UTF-8")
         val nonce = ByteArray(16) { (it + 1).toByte() }
-        val sid = IrohaConnectCrypto.sessionId(IrohaNetworkId.parse(ledger.networkIdLiteral), appKeys.publicKey, nonce)
+        val sid = IrohaConnectCrypto.sessionId(IrohaNetworkId.parse(networkId), appKeys.publicKey, nonce)
         val appKey = if (version == 1) "&app_pk=${IrohaConnectEncoding.base64Url(appKeys.publicKey)}" else ""
-        return "iroha://connect?sid=${IrohaConnectEncoding.base64Url(sid)}&network_id=${q(ledger.networkIdLiteral)}$appKey" +
-            "&nonce=${IrohaConnectEncoding.base64Url(nonce)}&node=${q(ledger.toriiRoot)}&v=$version&role=wallet" +
+        return "iroha://connect?sid=${IrohaConnectEncoding.base64Url(sid)}&network_id=${q(networkId)}$appKey" +
+            "&nonce=${IrohaConnectEncoding.base64Url(nonce)}&node=${q(node)}&v=$version&role=wallet" +
             "&token=${IrohaConnectEncoding.base64Url(ByteArray(32) { 17 })}&relay=${IrohaConnectEncoding.base64Url(ByteArray(32) { 34 })}"
     }
 
-    private fun session(ledger: IrohaConnectLedger, version: Int, block: (IrohaConnectWalletSession, IrohaConnectDirectionKeys) -> Unit) {
-        val launch = IrohaConnectUri.parse(link(ledger, version), withBridge)
+    /** What the bridge page asks for, and what Uranai asks for. */
+    private val transactions = IrohaConnectPermissions(listOf("sign_transaction"), emptyList(), null)
+    private val withMessages = IrohaConnectPermissions(
+        listOf("sign_transaction", "sign_raw"), emptyList(), listOf(IrohaConnectSigningPresentation.TORII_DOMAIN))
+
+    private fun session(
+        version: Int,
+        hasBridge: Boolean = true,
+        permissions: IrohaConnectPermissions = transactions,
+        block: (IrohaConnectWalletSession, IrohaConnectDirectionKeys) -> Unit,
+    ) {
+        val launch = IrohaConnectUri.parse(link(version), hasBridge)
         IrohaConnectWalletSession(launch, now).use { session ->
-            // What the bridge page asks for.
-            val open = IrohaConnectWire.encodeOpen(launch.sid, appKeys.publicKey, launch.networkIdBytes, null,
-                IrohaConnectPermissions(listOf("sign_transaction"), emptyList(), null))
+            val open = IrohaConnectWire.encodeOpen(launch.sid, appKeys.publicKey, launch.networkIdBytes, null, permissions)
             val pairing = (session.receive(open, now) as IrohaConnectSessionEvent.PairingRequested).review
-            assertEquals(ledger.isBridge, pairing.isBridge)
+            assertEquals(hasBridge, pairing.hasBridge)
             assertEquals(launch.networkName, pairing.networkName)
             val address = jp.co.soramitsu.common.nexus.IrohaAddressCodec.encode(walletKey, launch.network.chainDiscriminant)
             val event = session.approvePairing(address, walletKey, now) { IrohaConnectCrypto.signEd25519(seed, it) }
@@ -321,6 +368,26 @@ class IrohaConnectBridgeTest {
             val shared = MLKEMExtractor(appKeys).extractSecret(approval.walletCiphertext)
             block(session, IrohaConnectCrypto.deriveDirectionKeys(launch.sid, shared))
         }
+    }
+
+    private fun IrohaConnectWalletSession.signs(keys: IrohaConnectDirectionKeys, sequence: Long, payload: ByteArray): IrohaConnectSigningReview {
+        val request = request(keys, sequence, payload)
+        assertTrue(request.isReviewable)
+        val response = approveRequest(request.requestToken, now, null) { IrohaConnectCrypto.signEd25519(seed, it) }
+        assertTrue(response.signed)
+        val result = decrypt(launch, keys, response.bytes) as IrohaConnectEnvelopePayload.SignResultOk
+        assertTrue(IrohaConnectCrypto.verifyEd25519(walletKey, IrohaConnectCrypto.transactionDigest(payload), result.signature.signature))
+        return request
+    }
+
+    private fun IrohaConnectWalletSession.refuses(name: String, keys: IrohaConnectDirectionKeys, sequence: Long, payload: ByteArray) {
+        val request = request(keys, sequence, payload)
+        assertNull(name, request.readableMessage)
+        assertNull(name, request.bridgeTransfer)
+        assertFalse(name, request.isReviewable)
+        val response = approveRequest(request.requestToken, now, null) { fail("nothing may be signed: $name"); ByteArray(64) }
+        assertFalse(name, response.signed)
+        assertTrue(name, decrypt(launch, keys, response.bytes) is IrohaConnectEnvelopePayload.SignResultError)
     }
 
     private fun IrohaConnectWalletSession.request(keys: IrohaConnectDirectionKeys, sequence: Long, payload: ByteArray): IrohaConnectSigningReview {
@@ -346,5 +413,8 @@ class IrohaConnectBridgeTest {
         // Offsets inside the transaction.
         const val NETWORK_ID = 6
         const val ACCOUNT = 47
+        // Its fields: network, account, creation time, executable, lifetime, nonce, fees, metadata and attachments.
+        const val FIELDS = 9
+        const val EXECUTABLE = 3
     }
 }

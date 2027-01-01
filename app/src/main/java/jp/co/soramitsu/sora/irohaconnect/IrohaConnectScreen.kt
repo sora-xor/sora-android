@@ -61,10 +61,10 @@ fun IrohaConnectScreen(
                 Detail(stringResource(R.string.wallet_connect_access), buildList {
                     add(stringResource(R.string.wallet_connect_view_address))
                     if ("sign_raw" in methods) add(stringResource(R.string.wallet_connect_request_messages))
-                    if ("sign_transaction" in methods) add(stringResource(
-                        if (review.isBridge) R.string.wallet_connect_request_bridge
-                        else R.string.wallet_connect_request_transactions,
-                    ))
+                    if ("sign_transaction" in methods) {
+                        add(stringResource(R.string.wallet_connect_request_transactions))
+                        if (review.hasBridge) add(stringResource(R.string.wallet_connect_request_bridge))
+                    }
                 }.joinToString("\n"))
                 review.permissions?.resources?.takeIf { it.isNotEmpty() }?.let {
                     Detail(stringResource(R.string.wallet_connect_scopes), it.joinToString("\n"))
@@ -77,8 +77,8 @@ fun IrohaConnectScreen(
                 TextButton(onClick = onRejectPairing, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.wallet_connect_action_decline)) }
             }
             IrohaConnectUiPhase.SIGNING -> state.signing?.let { request ->
-                val readable = request.readableMessage
-                val transfer = request.bridgeTransfer
+                val readable = request.readableMessage.takeIf { request.isReviewable }
+                val transfer = request.bridgeTransfer.takeIf { request.isReviewable }
                 Title(stringResource(when {
                     transfer != null -> R.string.wallet_connect_bridge_title
                     readable == null -> R.string.wallet_connect_unsupported_title

@@ -1,6 +1,7 @@
 package jp.co.soramitsu.common.irohaconnect
 
 import jp.co.soramitsu.common.nexus.IrohaAddressCodec
+import jp.co.soramitsu.common.nexus.TairaTestnetContract
 
 /** Local integration harness for the pinned JS peer. No wallet storage or network calls. */
 object IrohaConnectStdio {
@@ -11,9 +12,8 @@ object IrohaConnectStdio {
     @JvmStatic
     fun main(args: Array<String>) {
         val uri = readlnOrNull() ?: return
-        // A made-up id for the bridge network, as long as the wallet has none.
-        val bridge = System.getProperty("bridge.test.id")?.let(IrohaConnectLedgers::bridge)
-        val launch = IrohaConnectUri.parse(uri, IrohaConnectLedgers.all + listOfNotNull(bridge))
+        // Lets the peer sign bridge transfers before the wallet's network has the bridge.
+        val launch = IrohaConnectUri.parse(uri, TairaTestnetContract.HAS_BRIDGE || System.getProperty("connect.test.bridge") == "true")
         val controller = seed
         val publicKey = IrohaConnectCrypto.publicKey(controller)
         val address = IrohaAddressCodec.encode(publicKey, launch.network.chainDiscriminant)

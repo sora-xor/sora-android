@@ -307,37 +307,30 @@ class IrohaConnectViewModelTest {
             coVerify(exactly = 2) { credentials.retrieveMnemonic(wallet) }
         } finally { keys.destroy() }
     }
-    @Test fun `every bridge route is reviewed and signed on the bridge network only`() = runBlocking {
-        val bridge = IrohaConnectLedgers.bridge("hash:" + "1".repeat(64) + "#4667") // No network has this id.
-        val nonce = ByteArray(16) { (it + 1).toByte() }
-        val sid = IrohaConnectCrypto.sessionId(IrohaNetworkId.parse(bridge.networkIdLiteral), appKeys.publicKey, nonce)
-        fun q(value: String) = URLEncoder.encode(value, "UTF-8")
-        val short = shortUri().replace(q(IrohaConnectUri.NETWORK_LITERAL), q(bridge.networkIdLiteral))
-            .replace(q(IrohaConnectUri.TORII_ROOT), q(bridge.toriiRoot)).replace(launch.sidBase64Url, IrohaConnectEncoding.base64Url(sid))
+    @Test fun `every bridge route is reviewed and signed on a network with the bridge`() = runBlocking {
+        val short = shortUri()
         val full = short.replace("&v=2&", "&app_pk=${IrohaConnectEncoding.base64Url(appKeys.publicKey)}&v=1&")
-        for (link in listOf(short, full)) {
-            withContext(main) { vm.start(link) }; phase(IrohaConnectUiPhase.ERROR) // The id is not set yet.
-        }
-        assertTrue(relays.isEmpty())
-        mockkObject(IrohaConnectLedgers)
+        val launches = listOf(short, full).associateWith { IrohaConnectUri.parse(it, hasBridge = true) }
+        mockkObject(IrohaConnectUri)
         try {
-            every { IrohaConnectLedgers.all } returns listOf(IrohaConnectLedgers.taira, bridge)
+            for ((link, parsed) in launches) every { IrohaConnectUri.parse(link, any()) } returns parsed
             val vector = com.google.gson.JsonParser.parseReader(java.io.File("../common/src/test/resources/irohaconnect/bridge-transfer.json").reader()).asJsonObject
             fun payload(source: com.google.gson.JsonObject, name: String) = java.util.Base64.getDecoder().decode(source.get(name).asString).also {
-                // The same transfer, made now by the account of this wallet. Neither field is inside the instruction.
+                // The same transfer, made now by the account of this wallet on its network. No field of them is inside the instruction.
+                IrohaNetworkId.parse(IrohaConnectUri.NETWORK_LITERAL).copyInto(it, 6)
                 IrohaConnectIdentity.account(derived.publicKey).copyInto(it, 47)
                 java.nio.ByteBuffer.wrap(it).order(java.nio.ByteOrder.LITTLE_ENDIAN).putLong(98, System.currentTimeMillis())
             }
-            for (link in listOf(short, full)) {
+            for ((link, parsed) in launches) {
                 uri = link
-                launch = IrohaConnectUri.parse(link)
+                launch = parsed
                 start(); listeners.last().onConnected(); phase(IrohaConnectUiPhase.WAITING_FOR_APP)
-                assertTrue(vm.state.value.networkName.endsWith("https://taira.sora.org:9445"))
+                assertEquals(parsed.networkName, vm.state.value.networkName)
                 listeners.last().onBinaryMessage(IrohaConnectWire.encodeOpen(launch.sid, appKeys.publicKey, launch.networkIdBytes,
                     IrohaConnectAppMetadata("Test application", "https://example.test", null), IrohaConnectPermissions(listOf("sign_transaction"), emptyList(), null)))
                 phase(IrohaConnectUiPhase.PAIRING)
                 val pairing = requireNotNull(vm.state.value.pairing)
-                assertTrue(pairing.isBridge)
+                assertTrue(pairing.hasBridge)
                 withContext(main) { vm.approvePairing("123456", pairing.sessionFingerprint) }; phase(IrohaConnectUiPhase.CONNECTED)
                 assertNull(vm.state.value.signingPublicKey)
                 val approval = (IrohaConnectWire.decodeFrame(relays.last().frames.single()) as IrohaConnectFrame.Control).control as IrohaConnectControl.Approve
@@ -363,7 +356,7 @@ class IrohaConnectViewModelTest {
                 }
                 keys.destroy()
             }
-        } finally { unmockkObject(IrohaConnectLedgers) }
+        } finally { unmockkObject(IrohaConnectUri) }
     }
     @Test fun `readable signing requires an explicit authenticated approval`() = runBlocking {
         val keys = connect()
