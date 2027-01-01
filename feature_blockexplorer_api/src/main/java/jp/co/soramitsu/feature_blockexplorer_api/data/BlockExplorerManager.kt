@@ -69,8 +69,8 @@ class BlockExplorerManager @Inject constructor(
                 .mapNotNullTo(HashSet()) { row -> row.tokenIdFiat.takeIf { row.fiatPrice.isFinite() && row.fiatPrice > 0 } }
             val requested = tokenIds.filterTo(linkedSetOf(), priced::contains)
             if (requested.isEmpty()) return emptyList()
-            val assets = polkaswapIndexerClient.getAssetsInfo(requested.toList())
-            if (assets.isEmpty()) return emptyList()
+            val quotes = polkaswapIndexerClient.getAssetQuotes(requested.toList())
+            if (quotes.items.isEmpty()) return emptyList()
 
             // Read price and precision together after the request. Reusing an earlier price
             // when writing the day change could restore a removed or superseded quote.
@@ -79,13 +79,15 @@ class BlockExplorerManager @Inject constructor(
             val resultList = mutableListOf<Pair<String, Double>>()
             val fiats = mutableListOf<FiatTokenPriceLocal>()
 
-            assets.forEach { assetInfo ->
+            quotes.items.forEach { assetInfo ->
                 val row = tokens[assetInfo.id] ?: return@forEach
                 val dbValue = row.price?.takeIf { it.fiatPrice.isFinite() && it.fiatPrice > 0 } ?: return@forEach
-                fiats += dbValue.copy(
-                    fiatChange = assetInfo.priceChangeDay?.takeIf(Double::isFinite)?.div(100.0),
-                    fiatPricePrevHTime = yesterdayHour,
-                )
+                // A cached market page can predate the stored quote. Leave the change intact.
+                // Identical changes also need no write or invalidation of every balance query.
+                val change = assetInfo.priceChangeDay?.takeIf(Double::isFinite)?.div(100.0)
+                if (!quotes.hasCachedPage && change != dbValue.fiatChange) {
+                    fiats += dbValue.copy(fiatChange = change, fiatPricePrevHTime = yesterdayHour)
+                }
 
                 val supply = assetInfo.liquidity?.toBigIntegerOrNull()?.takeIf { it.signum() >= 0 }?.let {
                     mapBalance(it, row.token.precision)
@@ -113,8 +115,12 @@ class BlockExplorerManager @Inject constructor(
     suspend fun updateFiat() {
         if (appStateProvider.isForeground) {
             runCatching {
+                // Room already holds the last prices and the time we actually read them.
+                // Replaying an offline answer must neither advance that time nor prune newer rows.
+                val quotes = polkaswapIndexerClient.getFiatQuotes()
+                if (quotes.hasCachedPage) return
                 updateFiatPrices(
-                    fiatData = polkaswapIndexerClient.getFiat().map {
+                    fiatData = quotes.items.map {
                         val price = it.priceUSD?.toDoubleNan()
                         FiatInfo(
                             id = it.id,

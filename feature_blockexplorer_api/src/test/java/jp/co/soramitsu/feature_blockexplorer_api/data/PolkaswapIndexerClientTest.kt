@@ -861,6 +861,36 @@ class PolkaswapIndexerClientTest {
     }
 
     @Test
+    fun `price refresh distinguishes a cached response even when live health is still valid`() = runTest {
+        val checked = qualifiedHistoryClient()
+        restClient.enqueue(healthResponse())
+        restClient.enqueue(assetsPage())
+        val live = checked.getFiatQuotes()
+        assertThat(live.hasCachedPage).isFalse()
+        assertThat(live.items.single().priceUSD).isEqualTo("5.7")
+
+        restClient.enqueueFailure(UnknownHostException("offline"))
+        val cached = checked.getFiatQuotes()
+        assertThat(cached.hasCachedPage).isTrue()
+        assertThat(cached.items).isEqualTo(live.items)
+    }
+
+    @Test
+    fun `a live final batch does not make cached liquidity fresh`() = runTest {
+        val checked = qualifiedHistoryClient()
+        val firstBatch = listOf("xor") + List(99) { "token-$it" }
+        restClient.enqueue(healthResponse())
+        restClient.enqueue(assetsPage())
+        assertThat(checked.getAssetQuotes(firstBatch).hasCachedPage).isFalse()
+
+        restClient.enqueueFailure(UnknownHostException("first batch offline"))
+        restClient.enqueue(assetsPage().replace("xor", "val"))
+        val mixed = checked.getAssetQuotes(firstBatch + "val")
+        assertThat(mixed.hasCachedPage).isTrue()
+        assertThat(mixed.items.map { it.id }).containsExactly("xor", "val").inOrder()
+    }
+
+    @Test
     fun `fiat query walks bounded cursors without truncating prices`() = runTest {
         restClient.enqueue(
             """

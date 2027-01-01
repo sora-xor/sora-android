@@ -45,8 +45,11 @@ class BlockExplorerPresentationDataTest {
         }
         coEvery { dao.insertFiatPrice(any()) } coAnswers { writes += firstArg<List<FiatTokenPriceLocal>>() }
         coEvery { dao.deleteFiatPricesExcept(any(), any()) } coAnswers { kept += secondArg<List<String>>() }
-        coEvery { client.getAssetsInfo(any()) } answers { val ids = firstArg<List<String>>(); response.filter { it.id in ids } }
-        coEvery { client.getFiat() } answers { response }
+        coEvery { client.getAssetQuotes(any()) } answers {
+            val ids = firstArg<List<String>>()
+            AssetQuotes(response.filter { it.id in ids }, hasCachedPage = false)
+        }
+        coEvery { client.getFiatQuotes() } answers { AssetQuotes(response, hasCachedPage = false) }
         coEvery { client.getPoolApys() } returns listOf(IndexerPoolApy("xor-val", "0.125"))
     }
     @After fun cleanup() = unmockkObject(WalletDiagnostics)
@@ -63,10 +66,25 @@ class BlockExplorerPresentationDataTest {
         assertEquals(listOf("xor" to 300.0), manager.getTokensLiquidity(listOf("xor")))
     }
     @Test fun failedLiquidityReadCanBeRetried() = runTest {
-        coEvery { client.getAssetsInfo(any()) } throws IllegalStateException("offline")
+        coEvery { client.getAssetQuotes(any()) } throws IllegalStateException("offline")
         assertTrue(manager.getTokensLiquidity(listOf("xor")).isEmpty())
-        coEvery { client.getAssetsInfo(any()) } returns listOf(info("xor"))
+        coEvery { client.getAssetQuotes(any()) } returns AssetQuotes(listOf(info("xor")), hasCachedPage = false)
         assertEquals(listOf("xor" to 2.0), manager.getTokensLiquidity(listOf("xor")))
+    }
+    @Test fun cachedLiquidityCanBeShownWithoutOverwritingTheDayChange() = runTest {
+        coEvery { client.getAssetQuotes(any()) } returns AssetQuotes(response, hasCachedPage = true)
+        assertEquals(listOf("xor" to 2.0, "val" to 3.0), manager.getTokensLiquidity(listOf("xor", "val")))
+        assertTrue(writes.isEmpty())
+    }
+    @Test fun liquidityOnlyRewritesChangesThatDifferFromTheStoredQuote() = runTest {
+        response = listOf(info("xor", change = 10.0), info("val", change = null))
+        assertEquals(listOf("xor" to 2.0, "val" to 3.0), manager.getTokensLiquidity(listOf("xor", "val")))
+        val updated = writes.single().single()
+        assertEquals("val", updated.tokenIdFiat)
+        assertNull(updated.fiatChange)
+        localPrices = listOf(localPrices.first(), updated)
+        manager.getTokensLiquidity(listOf("xor", "val"))
+        assertEquals(1, writes.size)
     }
     @Test fun refreshedLocalPriceIsUsedForNextLiquidityRead() = runTest {
         manager.getTokensLiquidity(listOf("xor")); localPrices = listOf(price("xor", 7.0))
@@ -86,14 +104,14 @@ class BlockExplorerPresentationDataTest {
         response = listOf(info("val"), info("xor"))
         val ids = listOf("xor", "bad", "unknown", "val", "xor")
         assertEquals(listOf("val" to 3000.0, "xor" to 2.0), manager.getTokensLiquidity(ids))
-        coVerify(exactly = 1) { client.getAssetsInfo(listOf("xor", "val")) }
+        coVerify(exactly = 1) { client.getAssetQuotes(listOf("xor", "val")) }
         coVerify(exactly = 1) { dao.getTokensByList(listOf("xor", "val"), "USD") }
         coVerify(exactly = 0) { dao.getPrecisionOfToken(any()) }
     }
     @Test fun liquidityDoesNotRestoreReplacedOrRemovedPricesAfterIndexerRead() = runTest {
-        coEvery { client.getAssetsInfo(any()) } answers {
+        coEvery { client.getAssetQuotes(any()) } answers {
             localPrices = listOf(price("xor", 7.0))
-            response
+            AssetQuotes(response, hasCachedPage = false)
         }
         assertEquals(listOf("xor" to 7.0), manager.getTokensLiquidity(listOf("xor", "val")))
         assertEquals(7.0, writes.single().single().fiatPrice, 0.0)
@@ -125,7 +143,7 @@ class BlockExplorerPresentationDataTest {
         response = listOf(info("xor", change = null)); manager.getTokensLiquidity(listOf("xor")); assertNull(writes.single().single().fiatChange)
     }
     @Test fun liquidityCancellationIsNeverCachedAsEmpty() = runTest {
-        coEvery { client.getAssetsInfo(any()) } throws CancellationException("fixture")
+        coEvery { client.getAssetQuotes(any()) } throws CancellationException("fixture")
         try { manager.getTokensLiquidity(listOf("xor")); fail("cancellation expected") } catch (_: CancellationException) { }
         assertTrue(writes.isEmpty())
     }
@@ -183,7 +201,18 @@ class BlockExplorerPresentationDataTest {
         assertEquals(1e308, manager.getTempApy("xor-val")!!, 0.0)
     }
     @Test fun backgroundAppDoesNotRefreshPrices() = runTest {
-        every { app.isForeground } returns false; manager.updateFiat(); coVerify(exactly = 0) { client.getFiat() }; assertTrue(writes.isEmpty())
+        every { app.isForeground } returns false; manager.updateFiat(); coVerify(exactly = 0) { client.getFiatQuotes() }; assertTrue(writes.isEmpty())
+    }
+    @Test fun offlineRefreshDoesNotRetimestampOrPrunePricesAndTheNextLiveAnswerStillApplies() = runTest {
+        val cached = AssetQuotes(listOf(info("xor", usd = "1")), hasCachedPage = true)
+        coEvery { client.getFiatQuotes() } returnsMany listOf(cached, cached, AssetQuotes(response, hasCachedPage = false))
+        repeat(2) { manager.updateFiat() }
+        coVerify(exactly = 0) { dao.getTokensByList(any(), any()) }
+        assertTrue(writes.isEmpty())
+        assertTrue(kept.isEmpty())
+        manager.updateFiat()
+        assertEquals(listOf(4.5, 4.5), writes.single().map { it.fiatPrice })
+        assertEquals(listOf("xor", "val"), kept.single())
     }
     @Test fun priceRefreshPreservesHistoryAndInitializesMissingRows() = runTest {
         localPrices = listOf(price("xor", 2.0))
@@ -254,11 +283,11 @@ class BlockExplorerPresentationDataTest {
         coVerify(exactly = 1) { dao.getTokensByList(any(), "USD") }
     }
     @Test fun fiatCancellationPropagatesWithoutWrites() = runTest {
-        coEvery { client.getFiat() } throws CancellationException("fixture")
+        coEvery { client.getFiatQuotes() } throws CancellationException("fixture")
         try { manager.updateFiat(); fail("cancellation expected") } catch (_: CancellationException) { }
         assertTrue(writes.isEmpty())
     }
     @Test fun fiatTransportFailureDoesNotClearStoredRows() = runTest {
-        coEvery { client.getFiat() } throws IllegalStateException("offline"); manager.updateFiat(); assertTrue(writes.isEmpty())
+        coEvery { client.getFiatQuotes() } throws IllegalStateException("offline"); manager.updateFiat(); assertTrue(writes.isEmpty())
     }
 }

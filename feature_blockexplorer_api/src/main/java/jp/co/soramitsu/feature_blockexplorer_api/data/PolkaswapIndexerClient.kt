@@ -160,6 +160,9 @@ data class IndexerAssetInfo(
     val priceChangeDay: Double?,
 )
 
+/** Cached pages are useful for display, but cannot establish the time of a new price read. */
+internal class AssetQuotes(val items: List<IndexerAssetInfo>, val hasCachedPage: Boolean)
+
 data class IndexerPoolApy(
     val id: String,
     val value: String?,
@@ -725,30 +728,33 @@ class PolkaswapIndexerClient private constructor(
         fromCache = fromCache,
     )
 
-    suspend fun getAssetsInfo(tokenIds: List<String>): List<IndexerAssetInfo> {
-        if (tokenIds.isEmpty()) return emptyList()
+    suspend fun getAssetsInfo(tokenIds: List<String>): List<IndexerAssetInfo> =
+        getAssetQuotes(tokenIds).items
+
+    internal suspend fun getAssetQuotes(tokenIds: List<String>): AssetQuotes {
+        if (tokenIds.isEmpty()) return AssetQuotes(emptyList(), hasCachedPage = false)
         require(tokenIds.size <= MAX_ASSET_INFO_IDS) { "PI_INDEXER_ASSET_LIMIT_EXCEEDED" }
         val canonicalTokenIds = tokenIds.map(::validatedIdentifier)
-        val requestedIds = canonicalTokenIds.toSet()
-        require(requestedIds.size == canonicalTokenIds.size) {
+        val remainingIds = canonicalTokenIds.toMutableSet()
+        require(remainingIds.size == canonicalTokenIds.size) {
             "PI_INDEXER_DUPLICATE_ASSET"
         }
         // The indexer rejects filter arrays longer than MAX_FILTER_ARRAY_SIZE ("filter contains
         // an oversized array"), so larger requests are sent as several bounded single-page reads.
+        var hasCachedPage = false
         val assets = canonicalTokenIds.chunked(MAX_FILTER_ARRAY_SIZE).flatMap { chunk ->
-            collectAssetsQualified(
+            val page = collectAssetsQualified(
                 filter = fieldFilter("id", "in", chunk),
                 pageSize = chunk.size,
                 maxPages = 1,
                 expectedTokenIds = chunk.toSet(),
-            ).value
+            )
+            if (page.fromCache) hasCachedPage = true
+            page.value
         }
-        check(
-            assets.size <= canonicalTokenIds.size &&
-                assets.map { it.id }.distinct().size == assets.size &&
-                assets.all { it.id in requestedIds }
-        ) { "PI_INDEXER_ASSET_IDENTITY_MISMATCH" }
-        return assets
+        // Each returned asset must have been requested and can appear only once.
+        check(assets.all { remainingIds.remove(it.id) }) { "PI_INDEXER_ASSET_IDENTITY_MISMATCH" }
+        return AssetQuotes(assets, hasCachedPage)
     }
 
     /**
@@ -759,19 +765,21 @@ class PolkaswapIndexerClient private constructor(
      * catalog rarely reached its end. The walk is still there for an indexer that has no plan
      * for the filter.
      */
-    suspend fun getFiat(): List<IndexerAssetInfo> =
+    suspend fun getFiat(): List<IndexerAssetInfo> = getFiatQuotes().items
+
+    internal suspend fun getFiatQuotes(): AssetQuotes =
         try {
             getAssets(EVERY_PRICED_ASSET)
         } catch (_: PiIndexerSchemaUnsupportedException) {
             getAssets(filter = null)
         }
 
-    private suspend fun getAssets(filter: JsonElement?): List<IndexerAssetInfo> =
+    private suspend fun getAssets(filter: JsonElement?): AssetQuotes =
         collectAssetsQualified(
             filter = filter,
             pageSize = MAX_CURSOR_PAGE_SIZE,
             maxPages = MAX_CURSOR_PAGES,
-        ).value
+        ).let { AssetQuotes(it.value, it.fromCache) }
 
     private suspend fun collectAssetsQualified(
         filter: JsonElement?,
