@@ -24,6 +24,7 @@ import jp.co.soramitsu.common.account.SoraAccount
 import jp.co.soramitsu.feature_account_api.domain.model.WalletBackupMaterial
 import jp.co.soramitsu.feature_account_api.domain.model.WalletDraft
 import jp.co.soramitsu.xsubstrate.encrypt.keypair.substrate.Sr25519Keypair
+import jp.co.soramitsu.xsubstrate.encrypt.keypair.substrate.wipeKeypair
 
 interface CredentialsRepository {
 
@@ -175,4 +176,20 @@ interface CredentialsRepository {
      * 15-, 18- or 21-word phrases eligible for Nexus child derivation.
      */
     fun convertRetainedSoraPassphraseToSeed(mnemonic: String): String
+}
+
+/**
+ * Runs [block] with the signing key of [soraAccount] and wipes it when [block] ends, however it
+ * ends. The key is this call's own decrypted copy; [block] must not keep it.
+ */
+suspend inline fun <T> CredentialsRepository.withKeyPair(
+    soraAccount: SoraAccount,
+    block: (Sr25519Keypair) -> T,
+): T {
+    val keypair = retrieveKeyPair(soraAccount)
+    return try {
+        block(keypair)
+    } finally {
+        wipeKeypair(keypair)
+    }
 }

@@ -1,8 +1,10 @@
 package jp.co.soramitsu.feature_blockexplorer_api.data
 
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 
 typealias PiHistoryBlockHashResolver = suspend (Int) -> String
 
@@ -22,7 +24,7 @@ class PiCanonicalHistoryValidationReceipt internal constructor(
  * The indexer's account filter is an OR across [IndexerHistoryElement.address],
  * [IndexerHistoryElement.dataFrom], and [IndexerHistoryElement.dataTo], so at least one of those
  * exact fields must identify the requested account. Substring and case-insensitive matches are not
- * accepted. RPC checks are de-duplicated by block height and executed in bounded batches.
+ * accepted. RPC checks are de-duplicated by block height and run with bounded concurrency.
  */
 object PiHistoryCheckpointValidator {
     private const val DEFAULT_MAXIMUM_RECORDS = 100
@@ -45,6 +47,8 @@ object PiHistoryCheckpointValidator {
         maximumRecords: Int = DEFAULT_MAXIMUM_RECORDS,
         canonicalBlockHash: PiHistoryBlockHashResolver,
     ): PiCanonicalHistoryValidationReceipt {
+        // Reject oversized inputs before copying nested calls. Check the snapshot again below.
+        validatePageSize(elements.size, maximumRecords)
         val snapshot = elements.map { element ->
             element.copy(
                 data = element.data?.toList(),
@@ -60,26 +64,36 @@ object PiHistoryCheckpointValidator {
             maximumRecords = maximumRecords,
         )
 
-        expectedHashesByHeight.entries
-            .sortedBy { it.key }
-            .chunked(MAXIMUM_CONCURRENT_RPC_CHECKS)
-            .forEach { batch ->
-                coroutineScope {
-                    batch.map { (height, expectedHash) ->
-                        async {
-                            check(
-                                normalizedHash(canonicalBlockHash(height)) == expectedHash
-                            ) { "PI_INDEXER_HISTORY_CHECKPOINT_FORK" }
-                        }
-                    }.awaitAll()
-                }
-            }
+        verifyBlockHashes(expectedHashesByHeight, canonicalBlockHash)
         return PiCanonicalHistoryValidationReceipt(
             elements = snapshot,
             expectedAddress = expectedAddress,
             health = health,
             maximumRecords = maximumRecords,
         )
+    }
+
+    private suspend fun verifyBlockHashes(
+        expectedHashes: Map<Int, String>,
+        canonicalBlockHash: PiHistoryBlockHashResolver,
+    ) {
+        if (expectedHashes.isEmpty()) return
+        val checks = expectedHashes.entries.sortedBy { it.key }
+        val next = AtomicInteger()
+        // Refill each slot as its RPC completes without waiting for slower peers.
+        coroutineScope {
+            List(minOf(checks.size, MAXIMUM_CONCURRENT_RPC_CHECKS)) {
+                async {
+                    while (true) {
+                        ensureActive()
+                        val (height, expectedHash) = checks.getOrNull(next.getAndIncrement()) ?: break
+                        check(normalizedHash(canonicalBlockHash(height)) == expectedHash) {
+                            "PI_INDEXER_HISTORY_CHECKPOINT_FORK"
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
     }
 
     /**
@@ -101,6 +115,13 @@ object PiHistoryCheckpointValidator {
         )
     }
 
+    private fun validatePageSize(size: Int, maximumRecords: Int) {
+        require(maximumRecords in 1..ABSOLUTE_MAXIMUM_RECORDS) {
+            "PI_INDEXER_HISTORY_LIMIT_INVALID"
+        }
+        check(size <= maximumRecords) { "PI_INDEXER_HISTORY_LIMIT_EXCEEDED" }
+    }
+
     private fun validatedExpectedHashes(
         elements: List<IndexerHistoryElement>,
         expectedAddress: String,
@@ -112,10 +133,7 @@ object PiHistoryCheckpointValidator {
                 expectedAddress == expectedAddress.trim() &&
                 expectedAddress.toByteArray(Charsets.UTF_8).size <= MAXIMUM_ADDRESS_BYTES
         ) { "PI_INDEXER_HISTORY_ACCOUNT_INVALID" }
-        require(maximumRecords in 1..ABSOLUTE_MAXIMUM_RECORDS) {
-            "PI_INDEXER_HISTORY_LIMIT_INVALID"
-        }
-        check(elements.size <= maximumRecords) { "PI_INDEXER_HISTORY_LIMIT_EXCEEDED" }
+        validatePageSize(elements.size, maximumRecords)
 
         val indexedCheckpoint = parseCheckpoint(
             health.latestIndexedBlock ?: health.workerLatestIndexedBlock,

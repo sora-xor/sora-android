@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="portfolio_price_changes">हर टोकन के मूल्य में बदलाव</string>
+    <string name="portfolio_missing_history">डैश का मतलब है कि अनुमान में पूरी अवधि के लिए इस टोकन की मौजूदा कीमत का उपयोग किया गया है।</string>
+    <string name="portfolio_repriced">पुराने मूल्यों पर कीमत</string>
+    <string name="explore_compare">तुलना करें</string>
+    <string name="explore_compare_tokens">टोकन की तुलना करें</string>
+    <string name="explore_pick_two">दो टोकन चुनें</string>
+    <string name="swap_price_impact">मूल्य पर असर</string>
+    <string name="swap_price_impact_hint">बिना मूल्य प्रभाव वाले उसी कोट की तुलना में विनिमय दर का अंतर। ऋणात्मक मान का मतलब है कि हर टोकन के बदले कम मिलता है। डैश का मतलब है कि संदर्भ दर उपलब्ध नहीं है।</string>
+    <string name="bridge_wait_sora">SORA पर ट्रांसफ़र की पुष्टि का इंतज़ार है। अभी कुछ करने की ज़रूरत नहीं है।</string>
+    <string name="bridge_wait_approvals">ब्रिज के हस्ताक्षरकर्ता ट्रांसफ़र की जाँच कर रहे हैं। मंज़ूरी के बाद आप Ethereum पर टोकन ले सकते हैं।</string>
+    <string name="bridge_wait_credit">ब्रिज से SORA खाते में राशि आने का इंतज़ार है। कुछ करने की ज़रूरत नहीं है।</string>
+    <string name="bridge_review_claim">Ethereum शुल्क जाँचें और टोकन लेने की पुष्टि करें।</string>
+    <string name="bridge_wait_eth">Ethereum की पुष्टि का इंतज़ार है। नया ट्रांसफ़र शुरू न करें।</string>
+    <string name="bridge_review_deposit">जमा जारी रखने के लिए अगले Ethereum लेनदेन की जाँच करें।</string>
+    <string name="bridge_stopped">ट्रांसफ़र जारी रखने के लिए ब्रिज दोबारा चालू होना चाहिए। दोबारा न भेजें।</string>
+    <string name="bridge_review_failed">यह चरण दोहराने से पहले नीचे दी गई गड़बड़ी जाँचें।</string>
+    <string name="bridge_verify">आगे बढ़ने से पहले ट्रांसफ़र का विवरण जाँचें। दोबारा न भेजें।</string>
+    <string name="bridge_complete">ट्रांसफ़र पूरा हुआ। अब कुछ करने की ज़रूरत नहीं है।</string>
+</resources>

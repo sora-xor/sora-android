@@ -20,6 +20,7 @@ limitations under the License.
 package jp.co.soramitsu.feature_blockexplorer_api.domain
 
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.EventUiModel
+import jp.co.soramitsu.feature_blockexplorer_api.stats.ActivityStats
 
 sealed interface HistoryState {
     object Loading : HistoryState
@@ -30,5 +31,7 @@ sealed interface HistoryState {
         val events: List<EventUiModel>,
         val hasErrorLoadingNew: Boolean = false,
         val pullToRefresh: Boolean = false,
+        /** Counted from the rows loaded so far; null for one token's rows and when 30 days are empty. */
+        val lastDays: ActivityStats? = null,
     ) : HistoryState
 }

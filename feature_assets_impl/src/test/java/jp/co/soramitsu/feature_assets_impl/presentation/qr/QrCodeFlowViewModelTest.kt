@@ -49,6 +49,8 @@ import jp.co.soramitsu.feature_assets_api.domain.QrCodeInteractor
 import jp.co.soramitsu.feature_assets_impl.presentation.screens.receiverequest.QRCodeFlowViewModel
 import jp.co.soramitsu.feature_wallet_api.launcher.WalletRouter
 import jp.co.soramitsu.test_data.TestAssets
+import jp.co.soramitsu.xcrypto.util.toHexString
+import jp.co.soramitsu.xsubstrate.ss58.SS58Encoder.toAddress
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flow
@@ -68,6 +70,8 @@ class QrCodeFlowViewModelTest {
 
     private lateinit var viewModel: QRCodeFlowViewModel
 
+    private val publicKey = ByteArray(32) { 0x11 }
+    private val address = publicKey.toAddress(69.toShort())
     private val mockedUri = mockk<Uri>()
     private val drawable = mockk<PictureDrawable>()
     private val bitmap = mockk<Bitmap>()
@@ -122,7 +126,7 @@ class QrCodeFlowViewModelTest {
         every { coroutineManager.main } returns kotlinx.coroutines.Dispatchers.Main
         every { assetsInteractor.subscribeAssetsActiveOfCurAccount() } returns testAssetsListFlow
         coEvery { assetsInteractor.getCurSoraAccount() } returns testSoraAccount
-        coEvery { assetsInteractor.getPublicKeyHex(any()) } returns "this is sor public hex key"
+        every { assetsInteractor.flowCurSoraAccount() } returns flow { emit(testSoraAccount) }
         every { avatarGenerator.createAvatar(any(), any()) } returns drawable
         coEvery { qrCodeInteractor.createQrInput(any(), any(), any(), any(), any()) } returns "qr string"
         every { qrCodeGenerator.generateQrBitmap(any(), any()) } returns bitmap
@@ -178,8 +182,8 @@ class QrCodeFlowViewModelTest {
 
             coVerify(exactly = 1) {
                 qrCodeInteractor.createQrInput(
-                    userAddress = "this is sora substrate address",
-                    userPublicKey = "this is sor public hex key",
+                    userAddress = address,
+                    userPublicKey = publicKey.toHexString(true),
                     userName = "my account name",
                     tokenId = TestAssets.xorAsset(balance = Big100).token.id,
                     amount = null,
@@ -211,12 +215,12 @@ class QrCodeFlowViewModelTest {
     fun `WHEN user tries to copy user address EXPECT clipboard manager is invoked`() =
         runTest {
             advanceUntilIdle()
-            viewModel.onUserAddressClickInReceiveScreen()
+            viewModel.onUserAddressClickInReceiveScreen(address)
             advanceUntilIdle()
             verify(exactly = 1) { clipboardManager.addToClipboard(any(), any()) }
             viewModel.onLoadRequestConfirmScreenDataAgainClick()
             advanceUntilIdle()
-            viewModel.onUserAddressClickInRequestConfirmScreen()
+            viewModel.onUserAddressClickInRequestConfirmScreen(address)
             advanceUntilIdle()
             verify(exactly = 2) { clipboardManager.addToClipboard(any(), any()) }
         }
@@ -288,7 +292,7 @@ class QrCodeFlowViewModelTest {
         substrateAddress: String? = null,
         accountName: String? = null
     ) = SoraAccount(
-        substrateAddress = substrateAddress ?: "this is sora substrate address",
+        substrateAddress = substrateAddress ?: address,
         accountName = accountName ?: "my account name"
     )
 

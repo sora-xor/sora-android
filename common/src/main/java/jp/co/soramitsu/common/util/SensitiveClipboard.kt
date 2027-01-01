@@ -88,14 +88,16 @@ class SensitiveClipboard @Inject constructor(
 
     private fun clearExpiredOwnedCopy() {
         if (!appState.isForeground) return
-        val token = pending.getString("token", null) ?: return
+        if (!pending.contains("token")) return
         val now = SystemClock.elapsedRealtime()
         // A monotonic-clock reset means the phone restarted: that old copy is already expired.
         if (now >= pending.getLong("issued", 0) && now < pending.getLong("deadline", 0)) return
         runCatching {
             val clipboard = context.getSystemService(ClipboardManager::class.java)
             val description = clipboard.primaryClipDescription ?: return // retry on next foreground
-            if (description.extras?.getString(OWNER_KEY) == token) {
+            // Any copy of ours, not only the last one saved: when the process ended between saving
+            // the marker and replacing the clip, the clip is the copy before, and older still.
+            if (description.extras?.getString(OWNER_KEY) != null) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) clipboard.clearPrimaryClip()
                 else clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
             }

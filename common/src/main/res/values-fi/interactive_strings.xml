@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="portfolio_price_changes">Hintamuutos tokeneittain</string>
+    <string name="portfolio_missing_history">Viiva tarkoittaa, että arviossa käytetään tämän omaisuuserän nykyhintaa koko ajalta.</string>
+    <string name="portfolio_repriced">Arvo aiemmilla hinnoilla</string>
+    <string name="explore_compare">Vertaa</string>
+    <string name="explore_compare_tokens">Vertaa tokeneita</string>
+    <string name="explore_pick_two">Valitse kaksi tokenia</string>
+    <string name="swap_price_impact">Hintavaikutus</string>
+    <string name="swap_price_impact_hint">Kurssimuutos verrattuna samaan tarjoukseen ilman hintavaikutusta. Negatiivinen arvo tarkoittaa, että saat vähemmän tokenia kohden. Viiva tarkoittaa, että vertailukurssi puuttuu.</string>
+    <string name="bridge_wait_sora">Odotetaan SORA-vahvistusta. Sinun ei tarvitse vielä tehdä mitään.</string>
+    <string name="bridge_wait_approvals">Sillan allekirjoittajat tarkistavat siirron. Hyväksynnän jälkeen voit lunastaa tokenit Ethereumissa.</string>
+    <string name="bridge_wait_credit">Odotetaan siirtoa sillalta SORA-tilille. Sinun ei tarvitse tehdä mitään.</string>
+    <string name="bridge_review_claim">Tarkista Ethereum-maksu ja vahvista tokenien lunastus.</string>
+    <string name="bridge_wait_eth">Odotetaan Ethereum-vahvistusta. Älä aloita uutta siirtoa.</string>
+    <string name="bridge_review_deposit">Tarkista seuraava Ethereum-tapahtuma jatkaaksesi talletusta.</string>
+    <string name="bridge_stopped">Siirto voi jatkua, kun silta toimii taas. Älä lähetä uudelleen.</string>
+    <string name="bridge_review_failed">Tarkista alla oleva virhe ennen kuin yrität vaihetta uudelleen.</string>
+    <string name="bridge_verify">Tarkista siirron tiedot ennen jatkamista. Älä lähetä uudelleen.</string>
+    <string name="bridge_complete">Siirto on valmis. Sinun ei tarvitse tehdä muuta.</string>
+</resources>

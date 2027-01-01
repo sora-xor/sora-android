@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="portfolio_price_changes">Prijswijziging per token</string>
+    <string name="portfolio_missing_history">Een streepje betekent dat de schatting voor dit bezit de hele periode de huidige koers gebruikt.</string>
+    <string name="portfolio_repriced">Waarde tegen eerdere prijzen</string>
+    <string name="explore_compare">Vergelijken</string>
+    <string name="explore_compare_tokens">Tokens vergelijken</string>
+    <string name="explore_pick_two">Kies twee tokens</string>
+    <string name="swap_price_impact">Prijsimpact</string>
+    <string name="swap_price_impact_hint">Het koersverschil ten opzichte van dezelfde offerte zonder prijsimpact. Bij een negatieve waarde ontvang je minder per token. Een streepje betekent dat de referentiekoers ontbreekt.</string>
+    <string name="bridge_wait_sora">Wachten op bevestiging door SORA. Je hoeft nu niets te doen.</string>
+    <string name="bridge_wait_approvals">De ondertekenaars van de brug controleren de overdracht. Na goedkeuring kun je je tokens op Ethereum ophalen.</string>
+    <string name="bridge_wait_credit">Wachten tot de brug het bedrag op de SORA-rekening bijschrijft. Je hoeft niets te doen.</string>
+    <string name="bridge_review_claim">Controleer de Ethereum-kosten en bevestig de ontvangst van je tokens.</string>
+    <string name="bridge_wait_eth">Wachten op Ethereum. Start geen nieuwe overdracht.</string>
+    <string name="bridge_review_deposit">Controleer de volgende Ethereum-transactie om de storting voort te zetten.</string>
+    <string name="bridge_stopped">De brug moet weer werken voordat je verder kunt. Verstuur niet opnieuw.</string>
+    <string name="bridge_review_failed">Controleer de fout hieronder voordat je deze stap opnieuw probeert.</string>
+    <string name="bridge_verify">Controleer eerst de overdrachtsgegevens. Verstuur niet opnieuw.</string>
+    <string name="bridge_complete">Overdracht voltooid. Je hoeft niets meer te doen.</string>
+</resources>

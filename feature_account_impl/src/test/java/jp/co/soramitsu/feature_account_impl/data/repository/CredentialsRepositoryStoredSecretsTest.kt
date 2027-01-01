@@ -16,10 +16,12 @@ import jp.co.soramitsu.common.account.StoredSecretHex
 import jp.co.soramitsu.common.account.WalletRecoveryCapabilityGate
 import jp.co.soramitsu.common.domain.ResponseCode
 import jp.co.soramitsu.common.domain.SoraException
-import jp.co.soramitsu.common.logger.FirebaseWrapper
+import jp.co.soramitsu.common.logger.WalletDiagnostics
 import jp.co.soramitsu.common.util.CryptoAssistant
 import jp.co.soramitsu.common.util.json_decoder.JsonAccountsEncoder
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialField
+import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsDatasource
+import jp.co.soramitsu.feature_account_api.domain.interfaces.SigningKeyRead
 import jp.co.soramitsu.feature_account_impl.domain.keys.FakeCredentialsDatasource
 import jp.co.soramitsu.feature_account_impl.domain.keys.FakeStoredKeyCrypto
 import jp.co.soramitsu.feature_account_impl.domain.keys.toHex
@@ -60,13 +62,13 @@ class CredentialsRepositoryStoredSecretsTest {
         // Other test classes in the same JVM mock the phrase and seed libraries; this one runs
         // the real ones.
         unmockkAll()
-        mockkObject(FirebaseWrapper)
-        every { FirebaseWrapper.log(any<FirebaseWrapper.Breadcrumb>()) } just runs
+        mockkObject(WalletDiagnostics)
+        every { WalletDiagnostics.log(any<WalletDiagnostics.Breadcrumb>()) } just runs
     }
 
     @After
     fun release() {
-        unmockkObject(FirebaseWrapper)
+        unmockkObject(WalletDiagnostics)
     }
 
     @Test
@@ -563,6 +565,65 @@ class CredentialsRepositoryStoredSecretsTest {
             assertArrayEquals(ByteArray(32), exported.captured.keypair.privateKey)
             assertEquals(before, store.snapshot())
         }
+
+    @Test
+    fun `JSON export uses the same checked key even when storage changes`() = runTest {
+        val checked = Sr25519Keypair(keys.privateKey.copyOf(), keys.publicKey.copyOf(), keys.nonce.copyOf())
+        val replacement = crypto.generateKeypair(ByteArray(32) { 9 })
+        var reads = 0
+        val changing = object : CredentialsDatasource by store {
+            override suspend fun readSigningKey(address: String): SigningKeyRead? {
+                if (address != account.substrateAddress) return store.readSigningKey(address)
+                reads++
+                return SigningKeyRead(if (reads == 1) checked else replacement, fromLegacy = false)
+            }
+        }
+        val exporter = CredentialsRepositoryImpl(changing, mockk<CryptoAssistant>(), codec, json, crypto)
+        every { json.generate(any<JsonAccountsEncoder.ExportAccount>(), "password", any()) } answers {
+            val exported = firstArg<JsonAccountsEncoder.ExportAccount>()
+            assertTrue(exported.keypair === checked)
+            assertArrayEquals(keys.privateKey, exported.keypair.privateKey)
+            assertArrayEquals(keys.nonce, checked.nonce)
+            "json"
+        }
+        assertEquals("json", exporter.generateJson(listOf(account), "password"))
+        assertEquals(1, reads)
+        assertArrayEquals(ByteArray(32), checked.privateKey)
+        assertArrayEquals(ByteArray(32), checked.nonce)
+    }
+
+    @Test
+    fun `JSON export wipes the checked key and seed if encoding fails`() = runTest {
+        store.putKeys(address, keys)
+        store.put(CredentialField.SEED, address, seedHex)
+        val exported = slot<JsonAccountsEncoder.ExportAccount>()
+        val failure = IllegalStateException("encoder failed")
+        every { json.generate(capture(exported), any(), any()) } throws failure
+        val thrown = runCatching { repository.generateJson(listOf(account), "password") }.exceptionOrNull()
+        assertTrue(thrown is IllegalStateException)
+        assertEquals(failure.message, thrown?.message)
+        val checked = exported.captured.keypair as Sr25519Keypair
+        assertArrayEquals(ByteArray(32), checked.privateKey)
+        assertArrayEquals(ByteArray(32), checked.nonce)
+        assertArrayEquals(ByteArray(32), exported.captured.seed)
+    }
+
+    @Test
+    fun `both JSON export entry points refuse passwords shorter than six characters`() = runTest {
+        store.putKeys(address, keys)
+        val draft = repository.draftFromRawSeed(seedHex, "Draft")
+        try {
+            for (password in listOf("", "12345")) {
+                val stored = runCatching { repository.generateJson(listOf(account), password) }
+                val pending = runCatching { repository.generateJsonForDraft(draft, password) }
+                assertEquals("JSON_EXPORT_PASSWORD", stored.exceptionOrNull()?.message)
+                assertEquals("JSON_EXPORT_PASSWORD", pending.exceptionOrNull()?.message)
+            }
+            verify(exactly = 0) { json.generate(any<JsonAccountsEncoder.ExportAccount>(), any(), any()) }
+        } finally {
+            draft.destroy()
+        }
+    }
 
     @Test
     fun `an account whose stored key does not prove its address is never exported`() = runTest {

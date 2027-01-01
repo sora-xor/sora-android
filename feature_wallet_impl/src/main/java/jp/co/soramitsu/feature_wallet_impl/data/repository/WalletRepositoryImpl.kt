@@ -20,6 +20,7 @@ limitations under the License.
 package jp.co.soramitsu.feature_wallet_impl.data.repository
 
 import javax.inject.Inject
+import jp.co.soramitsu.common.domain.BACKUP_WALLET_HUB_NAME
 import jp.co.soramitsu.common.domain.CardHub
 import jp.co.soramitsu.common.domain.TransactionOutcome
 import jp.co.soramitsu.core_db.AppDatabase
@@ -64,12 +65,12 @@ class WalletRepositoryImpl @Inject constructor(
         emitAll(resultFlow)
     }
 
-    override suspend fun saveMigrationStatus(migrationStatus: MigrationStatus) {
-        return datasource.saveMigrationStatus(migrationStatus)
+    override suspend fun saveMigrationStatus(walletId: String, migrationStatus: MigrationStatus) {
+        return datasource.saveMigrationStatus(walletId, migrationStatus)
     }
 
-    override fun observeMigrationStatus(): Flow<MigrationStatus> {
-        return datasource.observeMigrationStatus()
+    override fun observeMigrationStatus(walletId: String): Flow<MigrationStatus> {
+        return datasource.observeMigrationStatus(walletId)
     }
 
     override suspend fun retrieveClaimBlockAndTxHash(): Pair<String, String> {
@@ -141,10 +142,15 @@ class WalletRepositoryImpl @Inject constructor(
     }
 
     override suspend fun updateCardVisibilityOnCardsHub(cardId: String, visible: Boolean) {
-        db.cardsHubDao().updateCardVisibility(cardId, visible)
+        require(cardId == BACKUP_WALLET_HUB_NAME)
+        db.cardsHubDao().updateCardVisibilityForAllAccounts(cardId, visible)
     }
 
-    override suspend fun updateCardCollapsedState(cardId: String, collapsed: Boolean) {
-        db.cardsHubDao().updateCardCollapsed(cardId, collapsed)
+    override suspend fun updateCardVisibilityForAccount(address: String, cardId: String, visible: Boolean) {
+        db.cardsHubDao().updateCardVisibility(address, cardId, visible)
+    }
+
+    override suspend fun updateCardCollapsedState(address: String, cardId: String, collapsed: Boolean) {
+        db.cardsHubDao().updateCardCollapsed(address, cardId, collapsed)
     }
 }

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="stats_volume">Volyymi</string>
+    <string name="stats_volume_day">Volyymi (24 h)</string>
+    <string name="stats_day_range">24 h vaihteluväli</string>
+    <string name="stats_network_title">SORA-verkko</string>
+    <string name="stats_last_30_days">Viimeiset 30 päivää</string>
+    <string name="stats_transactions">Tapahtumat</string>
+    <string name="stats_transactions_day">Tapahtumat (24 h)</string>
+    <string name="stats_network_fees">Verkkomaksut</string>
+    <string name="stats_liquidity">Likviditeetti</string>
+    <string name="stats_lowest">Alin</string>
+    <string name="stats_highest">Ylin</string>
+    <string name="stats_value_note">Nykyiset tokenisi aiemmilla hinnoilla</string>
+</resources>

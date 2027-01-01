@@ -125,20 +125,23 @@ class BackupJsonViewModel @AssistedInject constructor(
                     descriptionText = confirmationDescText,
                     error = isError
                 ),
-                buttonEnabledState = !isError && it.state.value.text == textFieldValue.text
+                buttonEnabledState = it.state.value.text.isPasswordSecure() &&
+                    !isError && it.state.value.text == textFieldValue.text
             )
         }
     }
 
     fun downloadJsonClicked() {
         val current = _backupJsonScreenState.value ?: return
-        if (current.loading) return
+        if (current.loading || !current.buttonEnabledState) return
+        val password = current.confirmationState.value.text
+        if (!password.isPasswordSecure() || password != current.state.value.text) return
         _backupJsonScreenState.value = current.copy(loading = true)
         viewModelScope.launch {
             try {
                 // The interactor encrypts the file off the main thread.
                 _jsonTextLiveData.value =
-                    interactor.getJsonFileUri(addresses, current.confirmationState.value.text)
+                    interactor.getJsonFileUri(addresses, password)
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (error: MultiaccountInteractor.AccountsNotExportableException) {

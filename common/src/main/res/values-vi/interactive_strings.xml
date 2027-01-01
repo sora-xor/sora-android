@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="portfolio_price_changes">Thay đổi giá theo token</string>
+    <string name="portfolio_missing_history">Dấu gạch ngang cho biết ước tính dùng giá hiện tại của tài sản này cho cả khoảng thời gian.</string>
+    <string name="portfolio_repriced">Giá trị theo giá trước đây</string>
+    <string name="explore_compare">So sánh</string>
+    <string name="explore_compare_tokens">So sánh token</string>
+    <string name="explore_pick_two">Chọn hai token</string>
+    <string name="swap_price_impact">Tác động giá</string>
+    <string name="swap_price_impact_hint">Thay đổi tỷ giá so với cùng báo giá khi không có tác động giá. Giá trị âm nghĩa là bạn nhận được ít hơn trên mỗi token. Dấu gạch ngang nghĩa là thiếu tỷ giá tham chiếu.</string>
+    <string name="bridge_wait_sora">Đang chờ SORA xác nhận giao dịch. Bạn chưa cần thao tác.</string>
+    <string name="bridge_wait_approvals">Các bên ký của cầu nối đang kiểm tra giao dịch. Sau khi được duyệt, bạn có thể nhận token trên Ethereum.</string>
+    <string name="bridge_wait_credit">Đang chờ cầu nối ghi có vào tài khoản SORA. Bạn không cần thao tác.</string>
+    <string name="bridge_review_claim">Kiểm tra phí Ethereum và xác nhận nhận token.</string>
+    <string name="bridge_wait_eth">Đang chờ Ethereum xác nhận. Không khởi tạo giao dịch chuyển mới.</string>
+    <string name="bridge_review_deposit">Kiểm tra giao dịch Ethereum tiếp theo để tiếp tục nạp.</string>
+    <string name="bridge_stopped">Cầu nối phải hoạt động trở lại để tiếp tục. Không gửi lại.</string>
+    <string name="bridge_review_failed">Kiểm tra lỗi bên dưới trước khi thử lại bước này.</string>
+    <string name="bridge_verify">Kiểm tra chi tiết giao dịch trước khi tiếp tục. Không gửi lại.</string>
+    <string name="bridge_complete">Đã chuyển xong. Bạn không cần làm gì thêm.</string>
+</resources>

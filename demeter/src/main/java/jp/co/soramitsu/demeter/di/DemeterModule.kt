@@ -54,7 +54,6 @@ object DemeterFarmingModule {
         soraConfigManager: SoraConfigManager,
         mapper: AssetLocalToAssetMapper,
         db: AppDatabase,
-        assetsRepository: AssetsRepository,
         polkaswapRepository: PolkaswapRepository,
     ): DemeterFarmingRepository =
         DemeterFarmingRepositoryImpl(
@@ -64,7 +63,6 @@ object DemeterFarmingModule {
             soraConfigManager = soraConfigManager,
             assetLocalToAssetMapper = mapper,
             db = db,
-            assetsRepository = assetsRepository,
             polkaswapRepository = polkaswapRepository,
         )
 

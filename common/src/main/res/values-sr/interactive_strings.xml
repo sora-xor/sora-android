@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="portfolio_price_changes">Промена цене по токену</string>
+    <string name="portfolio_missing_history">Цртица значи да се за процену током целог периода користи тренутна цена ове имовине.</string>
+    <string name="portfolio_repriced">Вредност по ранијим ценама</string>
+    <string name="explore_compare">Упореди</string>
+    <string name="explore_compare_tokens">Упореди токене</string>
+    <string name="explore_pick_two">Изаберите два токена</string>
+    <string name="swap_price_impact">Утицај на цену</string>
+    <string name="swap_price_impact_hint">Промена курса у односу на исту понуду без утицаја на цену. Негативна вредност значи да добијате мање по токену. Цртица значи да нема референтног курса.</string>
+    <string name="bridge_wait_sora">Чека се потврда мреже SORA. Засад ништа не морате да радите.</string>
+    <string name="bridge_wait_approvals">Потписници моста проверавају пренос. По одобрењу можете преузети токене на мрежи Ethereum.</string>
+    <string name="bridge_wait_credit">Чека се уплата преко моста на SORA рачун. Ништа не морате да радите.</string>
+    <string name="bridge_review_claim">Проверите Ethereum накнаду и потврдите преузимање токена.</string>
+    <string name="bridge_wait_eth">Чека се потврда мреже Ethereum. Не покрећите нов пренос.</string>
+    <string name="bridge_review_deposit">Проверите следећу Ethereum трансакцију да бисте наставили уплату.</string>
+    <string name="bridge_stopped">Мост мора поново да проради. Не шаљите поново.</string>
+    <string name="bridge_review_failed">Проверите грешку испод пре него што поновите овај корак.</string>
+    <string name="bridge_verify">Проверите детаље преноса пре наставка. Не шаљите поново.</string>
+    <string name="bridge_complete">Пренос је завршен. Нема додатних корака.</string>
+</resources>

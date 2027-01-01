@@ -19,6 +19,7 @@ limitations under the License.
 
 package jp.co.soramitsu.feature_account_impl.data.repository.datasource
 
+import jp.co.soramitsu.common.account.PIN_LOCK_NO_ELAPSED
 import jp.co.soramitsu.common.data.EncryptedPreferences
 import jp.co.soramitsu.common.data.SoraPreferences
 import jp.co.soramitsu.common.data.WalletPreferenceKeys
@@ -37,6 +38,7 @@ class PrefsUserDatasource(
 
         private const val KEY_PIN_TRIES = "key_pin_tries"
         private const val KEY_PIN_START_TIMESTAMP = "key_pin_start_timestamp"
+        private const val KEY_PIN_START_ELAPSED = "key_pin_start_elapsed"
 
         private const val KEY_ACCOUNT_NAME = "key_account_name"
         private const val KEY_PARENT_INVITE_CODE = "invite_code"
@@ -117,6 +119,9 @@ class PrefsUserDatasource(
         return soraPreferences.getBoolean(KEY_NEEDS_MIGRATION + suffixAddress)
     }
 
+    override fun flowNeedsMigration(suffixAddress: String): kotlinx.coroutines.flow.Flow<Boolean> =
+        soraPreferences.getBooleanFlow(KEY_NEEDS_MIGRATION + suffixAddress, false)
+
     override suspend fun saveIsMigrationFetched(it: Boolean, suffixAddress: String) {
         soraPreferences.putBoolean(KEY_IS_MIGRATION_FETCHED + suffixAddress, it)
     }
@@ -130,7 +135,17 @@ class PrefsUserDatasource(
     }
 
     override suspend fun saveTimerStartedTimestamp(timer: Long) {
+        // A start without its uptime runs on the clock: an older uptime must not stay beside it.
+        soraPreferences.clear(KEY_PIN_START_ELAPSED)
         soraPreferences.putLong(KEY_PIN_START_TIMESTAMP, timer)
+    }
+
+    override suspend fun savePinTriesAndTimerStarted(triesUsed: Int, timer: Long, elapsed: Long) {
+        soraPreferences.putIntAndLongs(
+            KEY_PIN_TRIES,
+            triesUsed,
+            mapOf(KEY_PIN_START_TIMESTAMP to timer, KEY_PIN_START_ELAPSED to elapsed),
+        )
     }
 
     override suspend fun retrievePinTriesUsed(): Int {
@@ -141,11 +156,15 @@ class PrefsUserDatasource(
         return soraPreferences.getLong(KEY_PIN_START_TIMESTAMP, 0)
     }
 
+    override suspend fun retrieveTimerStartedElapsed(): Long {
+        return soraPreferences.getLong(KEY_PIN_START_ELAPSED, PIN_LOCK_NO_ELAPSED)
+    }
+
     override suspend fun resetPinTriesUsed() {
         soraPreferences.clear(KEY_PIN_TRIES)
     }
 
     override suspend fun resetTimerStartedTimestamp() {
-        soraPreferences.clear(KEY_PIN_START_TIMESTAMP)
+        soraPreferences.clear(listOf(KEY_PIN_START_TIMESTAMP, KEY_PIN_START_ELAPSED))
     }
 }

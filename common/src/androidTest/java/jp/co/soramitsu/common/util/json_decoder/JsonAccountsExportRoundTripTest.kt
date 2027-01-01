@@ -3,6 +3,7 @@ package jp.co.soramitsu.common.util.json_decoder
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
+import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.ReflectionAccessFilter
 import com.google.gson.ReflectionAccessFilter.FilterResult
@@ -15,6 +16,9 @@ import jp.co.soramitsu.common.util.CryptoAssistant
 import jp.co.soramitsu.common.util.json_decoder.JsonAccountsEncoder.JsonImportException
 import jp.co.soramitsu.crypto.ed25519.Ed25519Sha3
 import jp.co.soramitsu.xcrypto.encryption.sr25519.Sr25519JNI
+import jp.co.soramitsu.xsubstrate.encrypt.EncryptionType
+import jp.co.soramitsu.xsubstrate.encrypt.MultiChainEncryption
+import jp.co.soramitsu.xsubstrate.encrypt.SignWrapper
 import jp.co.soramitsu.xsubstrate.encrypt.json.JsonSeedEncoder
 import jp.co.soramitsu.xsubstrate.encrypt.keypair.substrate.Sr25519Keypair
 import org.junit.Assert.assertArrayEquals
@@ -79,6 +83,9 @@ class JsonAccountsExportRoundTripTest {
         val json = encoder.generate(account(keys, "Main"), PASSWORD, GENESIS)
 
         assertTrue(encoder.looksLikeExport(json))
+        val root = gson.fromJson(json, JsonObject::class.java)
+        assertEquals(account(keys, "Main").address, root.get("address").asString)
+        assertEquals("Main", root.getAsJsonObject("meta").get("name").asString)
         val restored = encoder.decode(json, PASSWORD).single()
         assertArrayEquals(keys.privateKey, restored.keypair.privateKey)
         assertArrayEquals(keys.nonce, restored.keypair.nonce)
@@ -99,9 +106,10 @@ class JsonAccountsExportRoundTripTest {
         )
 
         assertTrue(encoder.looksLikeExport(json))
-        // The file itself: every key of the polkadot.js batch format, by name.
         val root = gson.fromJson(json, JsonObject::class.java)
         assertEquals(setOf("accounts", "encoded", "encoding"), root.keySet())
+        assertEquals(JsonArray(), root.get("accounts"))
+        assertEquals(setOf("content", "type", "version"), root.getAsJsonObject("encoding").keySet())
         assertEquals(
             listOf("batch-pkcs8"),
             root.getAsJsonObject("encoding").getAsJsonArray("content").map { it.asString },
@@ -111,15 +119,36 @@ class JsonAccountsExportRoundTripTest {
             root.getAsJsonObject("encoding").getAsJsonArray("type").map { it.asString },
         )
         assertEquals("3", root.getAsJsonObject("encoding").get("version").asString)
-        val listed = root.getAsJsonArray("accounts").map { it.asJsonObject }
-        val names = listed.map { account -> account.getAsJsonObject("meta").get("name").asString }
-        assertEquals(listOf("First", "Second"), names)
-        listed.forEach { account ->
-            assertEquals("cnTon6cV8Ze8ATHT1tZdHregCc3wBc8vfg7P5o2TtwdUoRf4m", account.get("address").asString)
-            assertEquals(GENESIS, account.getAsJsonObject("meta").get("genesisHash").asString)
-            assertTrue(account.getAsJsonObject("meta").get("whenCreated").asLong > 0)
-        }
+        assertBatchRestores(json, first, second)
+    }
 
+    @Test
+    fun legacyBatchRestoresTheSealedOrderAndNamesEvenWithStalePublicLabels() {
+        val first = keys(2)
+        val second = keys(3)
+        val entries = listOf(account(first, "First"), account(second, "Second"))
+        // Older versions added this list beside the same encrypted array of complete exports.
+        val root = gson.fromJson(encoder.generate(entries, PASSWORD, GENESIS), JsonObject::class.java)
+        val listed = JsonArray()
+        entries.forEach { entry ->
+            listed.add(JsonObject().apply {
+                addProperty("address", entry.address)
+                add("meta", JsonObject().apply {
+                    addProperty("name", entry.name)
+                    addProperty("genesisHash", GENESIS)
+                    addProperty("whenCreated", 1L)
+                })
+            })
+        }
+        root.add("accounts", listed)
+        assertBatchRestores(gson.toJson(root), first, second)
+        listed[0].asJsonObject.getAsJsonObject("meta").addProperty("name", "Stale")
+        listed[1].asJsonObject.addProperty("address", "stale-address")
+        assertBatchRestores(gson.toJson(root), first, second)
+    }
+
+    private fun assertBatchRestores(json: String, first: Sr25519Keypair, second: Sr25519Keypair) {
+        assertTrue(encoder.looksLikeExport(json))
         val restored = encoder.decode(json, PASSWORD)
         assertEquals(listOf("First", "Second"), restored.map { it.name })
         listOf(first, second).zip(restored).forEach { (expected, actual) ->
@@ -127,8 +156,37 @@ class JsonAccountsExportRoundTripTest {
             assertArrayEquals(expected.nonce, actual.keypair.nonce)
             assertArrayEquals(expected.publicKey, actual.keypair.publicKey)
         }
-
         assertTrue(runCatching { encoder.decode(json, "another password") }.exceptionOrNull() is JsonImportException.WrongPassword)
+    }
+
+    @Test
+    fun batchRestoresAndSignsWhenNonceContainsThePkcs8Divider() {
+        val first = keys(5)
+        val second = keys(6)
+        // A divider inside the nonce and a partial match just before the real divider.
+        byteArrayOf(0xa1.toByte(), 0x23, 3, 0x21, 0).copyInto(second.nonce, 4)
+        second.nonce[31] = 0xa1.toByte()
+        val json = encoder.generate(
+            listOf(account(first, "First"), account(second, "Second")),
+            PASSWORD,
+            GENESIS,
+        )
+        val restored = encoder.decode(json, PASSWORD)
+        assertEquals(2, restored.size)
+        val message = "Restored key check".encodeToByteArray()
+        listOf(first, second).zip(restored).forEach { (expected, actual) ->
+            val recovered = actual.keypair
+            assertArrayEquals(expected.privateKey, recovered.privateKey)
+            assertArrayEquals(expected.nonce, recovered.nonce)
+            assertArrayEquals(expected.publicKey, recovered.publicKey)
+            val signature = SignWrapper.sign(
+                MultiChainEncryption.Substrate(EncryptionType.SR25519),
+                message,
+                recovered,
+            ).signature
+            assertTrue(Sr25519JNI.verify(signature, message, expected.publicKey))
+            assertTrue(!Sr25519JNI.verify(signature, message + 1.toByte(), expected.publicKey))
+        }
     }
 
     @Test

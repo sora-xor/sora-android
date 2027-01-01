@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="portfolio_price_changes">Prisendring per token</string>
+    <string name="portfolio_missing_history">En strek betyr at anslaget bruker dagens kurs for denne beholdningen i hele perioden.</string>
+    <string name="portfolio_repriced">Verdi ved tidligere priser</string>
+    <string name="explore_compare">Sammenlign</string>
+    <string name="explore_compare_tokens">Sammenlign tokener</string>
+    <string name="explore_pick_two">Velg to tokener</string>
+    <string name="swap_price_impact">Prispåvirkning</string>
+    <string name="swap_price_impact_hint">Kursendring fra samme tilbud uten prispåvirkning. En negativ verdi betyr at du får mindre per token. En strek betyr at referansekursen mangler.</string>
+    <string name="bridge_wait_sora">Venter på at SORA bekrefter overføringen. Du trenger ikke gjøre noe ennå.</string>
+    <string name="bridge_wait_approvals">Broens signatarer kontrollerer overføringen. Når den er godkjent, kan du hente tokenene på Ethereum.</string>
+    <string name="bridge_wait_credit">Venter på at broen godskriver SORA-kontoen. Du trenger ikke gjøre noe.</string>
+    <string name="bridge_review_claim">Sjekk Ethereum-gebyret og bekreft mottaket av tokenene.</string>
+    <string name="bridge_wait_eth">Venter på bekreftelse fra Ethereum. Ikke start en ny overføring.</string>
+    <string name="bridge_review_deposit">Sjekk neste Ethereum-transaksjon for å fortsette innskuddet.</string>
+    <string name="bridge_stopped">Broen må være i drift igjen før overføringen kan fortsette. Ikke send på nytt.</string>
+    <string name="bridge_review_failed">Sjekk feilen nedenfor før du prøver dette trinnet igjen.</string>
+    <string name="bridge_verify">Sjekk overføringsdetaljene før du fortsetter. Ikke send på nytt.</string>
+    <string name="bridge_complete">Overføringen er fullført. Du trenger ikke gjøre mer.</string>
+</resources>

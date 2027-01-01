@@ -24,6 +24,7 @@ import javax.inject.Inject
 import jp.co.soramitsu.common.account.SoraAccount
 import jp.co.soramitsu.common.domain.PoolDex
 import jp.co.soramitsu.common.domain.Token
+import jp.co.soramitsu.common.domain.WhitelistTokensManager
 import jp.co.soramitsu.common.util.StringPair
 import jp.co.soramitsu.common_wallet.data.AssetLocalToAssetMapper
 import jp.co.soramitsu.common_wallet.domain.model.BasicPoolData
@@ -32,6 +33,7 @@ import jp.co.soramitsu.common_wallet.domain.model.CommonUserPoolData
 import jp.co.soramitsu.common_wallet.domain.model.LiquidityData
 import jp.co.soramitsu.common_wallet.presentation.compose.util.PolkaswapFormulas.calculatePooledValue
 import jp.co.soramitsu.core_db.AppDatabase
+import jp.co.soramitsu.core_db.model.BasicPoolLocal
 import jp.co.soramitsu.core_db.model.UserPoolJoinedLocal
 import jp.co.soramitsu.core_db.model.UserPoolJoinedLocalNullable
 import jp.co.soramitsu.feature_blockexplorer_api.data.BlockExplorerManager
@@ -47,6 +49,9 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
+// Leave room for the currency parameter under the 999-bind limit on older phones.
+private const val POOL_TOKEN_BATCH_SIZE = 900
+
 @ExperimentalCoroutinesApi
 class PolkaswapRepositoryImpl @Inject constructor(
     private val datasource: WalletDatasource,
@@ -55,11 +60,18 @@ class PolkaswapRepositoryImpl @Inject constructor(
     blockExplorerManager: BlockExplorerManager,
     private val soraConfigManager: SoraConfigManager,
     private val substrateCalls: SubstrateCalls,
+    private val whitelistTokensManager: WhitelistTokensManager,
 ) : PolkaswapRepository, PolkaswapBasicRepositoryImpl(db, blockExplorerManager) {
 
+    /**
+     * The pools Explore lists and searches. A pair with a token Polkaswap's blacklist hides is left
+     * out. The list is read again whenever the token table changes, which is when a new blacklist
+     * has been applied, so an open list follows it.
+     */
     override fun subscribeBasicPools(): Flow<List<BasicPoolData>> {
         return db.poolDao().subscribeBasicPoolsWithToken().map { list ->
-            list.map { local ->
+            val hidden = whitelistTokensManager.blacklistIds
+            list.filter { it.basicPoolLocal.isDiscoverable(hidden) }.map { local ->
                 PoolLocalMapper.mapBasicPoolTokenFiatLocal(
                     local,
                     assetLocalToAssetMapper,
@@ -68,13 +80,9 @@ class PolkaswapRepositoryImpl @Inject constructor(
         }.distinctUntilChanged()
     }
 
-    override suspend fun getBasicPool(b: String, t: String): BasicPoolData? = db.poolDao().getBasicPool(b, t)?.let {
-        PoolLocalMapper.mapBasicToPoolData(
-            basicPoolLocal = it,
-            baseToken = getToken(it.tokenIdBase),
-            token = getToken(it.tokenIdTarget),
-            apy = getPoolStrategicBonusAPY(it.reservesAccount),
-        )
+    override suspend fun getBasicPool(b: String, t: String): BasicPoolData? {
+        val pool = db.poolDao().getBasicPool(b, t) ?: return null
+        return pool.toPoolData(loadPoolTokens(sequenceOf(pool)))
     }
 
     override suspend fun poolFavoriteOn(ids: StringPair, account: SoraAccount) {
@@ -96,15 +104,16 @@ class PolkaswapRepositoryImpl @Inject constructor(
     }
 
     override suspend fun getBasicPools(): List<BasicPoolData> {
-        return db.poolDao().getBasicPools().map {
-            PoolLocalMapper.mapBasicToPoolData(
-                basicPoolLocal = it,
-                baseToken = getToken(it.tokenIdBase),
-                token = getToken(it.tokenIdTarget),
-                apy = getPoolStrategicBonusAPY(it.reservesAccount)
-            )
-        }
+        val stored = db.poolDao().getBasicPools()
+        val hidden = whitelistTokensManager.blacklistIds
+        val pools = stored.filter { it.isDiscoverable(hidden) }
+        val tokens = loadPoolTokens(pools.asSequence())
+        return pools.map { it.toPoolData(tokens) }
     }
+
+    // Only discovery hides these pairs. An owner must still be able to withdraw liquidity.
+    private fun BasicPoolLocal.isDiscoverable(hidden: Set<String>) =
+        tokenIdBase !in hidden && tokenIdTarget !in hidden
 
     override suspend fun getPoolBaseTokens(): List<PoolDex> {
         return db.poolDao().getPoolBaseTokens().map {
@@ -128,66 +137,66 @@ class PolkaswapRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun getPoolsCacheOfAccount(address: String): List<CommonUserPoolData> {
-        val poolsLocal = db.poolDao().getPoolsList(address)
-        return poolsLocal.map { poolLocal ->
-            mapPoolLocalToUserData(poolLocal)
-        }
-    }
+    override suspend fun getPoolsCacheOfAccount(address: String): List<CommonUserPoolData> =
+        mapUserPools(db.poolDao().getPoolsList(address))
 
     @OptIn(FlowPreview::class)
-    override fun subscribePools(address: String): Flow<List<CommonUserPoolData>> {
-        return db.poolDao().subscribePoolsList(address).map { pools ->
-            pools.map { poolLocal ->
-                mapPoolLocalToUserData(poolLocal)
-            }
-        }.debounce(500)
+    override fun subscribePools(address: String): Flow<List<CommonUserPoolData>> =
+        db.poolDao().subscribePoolsList(address).debounce(500).map { mapUserPools(it) }
+
+    private suspend fun mapUserPools(pools: List<UserPoolJoinedLocal>): List<CommonUserPoolData> {
+        val tokens = loadPoolTokens(pools.asSequence().map { it.basicPoolLocal })
+        return pools.map { it.toPoolData(tokens) }
     }
 
     private suspend fun mapPoolLocalToData(
         poolLocal: UserPoolJoinedLocalNullable?,
     ): CommonPoolData? {
         if (poolLocal == null) return null
-        val userLocal = poolLocal.userPoolLocal
-        val basic = PoolLocalMapper.mapBasicToPoolData(
-            poolLocal.basicPoolLocal,
-            getToken(poolLocal.basicPoolLocal.tokenIdBase),
-            getToken(poolLocal.basicPoolLocal.tokenIdTarget),
-            getPoolStrategicBonusAPY(poolLocal.basicPoolLocal.reservesAccount),
+        val pool = poolLocal.basicPoolLocal
+        val tokens = loadPoolTokens(sequenceOf(pool))
+        val position = poolLocal.userPoolLocal ?: return CommonPoolData(pool.toPoolData(tokens), null)
+        val data = UserPoolJoinedLocal(position, pool).toPoolData(tokens)
+        return CommonPoolData(data.basic, data.user)
+    }
+
+    private fun BasicPoolLocal.toPoolData(tokens: Map<String, Token>) =
+        PoolLocalMapper.mapBasicToPoolData(
+            this,
+            tokens.getValue(tokenIdBase),
+            tokens.getValue(tokenIdTarget),
+            getPoolStrategicBonusAPY(reservesAccount),
         )
-        return if (userLocal == null) {
-            CommonPoolData(
-                basic, null,
-            )
-        } else {
-            val userPoolData = mapPoolLocalToUserData(
-                UserPoolJoinedLocal(userLocal, poolLocal.basicPoolLocal),
-            )
-            CommonPoolData(
-                basic,
-                userPoolData.user,
-            )
+
+    private fun UserPoolJoinedLocal.toPoolData(tokens: Map<String, Token>) =
+        PoolLocalMapper.mapLocal(
+            this,
+            tokens.getValue(basicPoolLocal.tokenIdBase),
+            tokens.getValue(basicPoolLocal.tokenIdTarget),
+            getPoolStrategicBonusAPY(basicPoolLocal.reservesAccount),
+        )
+
+    /** Resolve shared tokens once per emission. SQL IN results have no guaranteed order. */
+    private suspend fun loadPoolTokens(pools: Sequence<BasicPoolLocal>): Map<String, Token> {
+        val ids = buildSet {
+            for (pool in pools) {
+                add(pool.tokenIdBase)
+                add(pool.tokenIdTarget)
+            }
         }
-    }
-
-    private suspend fun mapPoolLocalToUserData(
-        poolLocal: UserPoolJoinedLocal,
-    ): CommonUserPoolData {
-        val token = getToken(poolLocal.userPoolLocal.userTokenIdTarget)
-        val baseToken = getToken(poolLocal.userPoolLocal.userTokenIdBase)
-        return PoolLocalMapper.mapLocal(
-            poolLocal = poolLocal,
-            baseToken = baseToken,
-            token = token,
-            apy = getPoolStrategicBonusAPY(poolLocal.basicPoolLocal.reservesAccount),
-        )
-    }
-
-    private suspend fun getToken(tokenId: String): Token {
-        val selectedCurrency = soraConfigManager.getSelectedCurrency()
-        return assetLocalToAssetMapper.map(
-            db.assetDao().getToken(tokenId, selectedCurrency.code),
-        )
+        if (ids.isEmpty()) return emptyMap()
+        val currency = soraConfigManager.getSelectedCurrency()
+        val dao = db.assetDao()
+        val tokens = HashMap<String, Token>(ids.size)
+        for (batch in ids.chunked(POOL_TOKEN_BATCH_SIZE)) {
+            for (row in dao.getTokensByList(batch, currency.code)) {
+                val id = row.token.id
+                check(id in ids && id !in tokens) { "Unexpected pool token metadata" }
+                tokens[id] = assetLocalToAssetMapper.map(row)
+            }
+        }
+        check(tokens.size == ids.size) { "Incomplete pool token metadata" }
+        return tokens
     }
 
     override fun subscribeLocalPoolReserves(

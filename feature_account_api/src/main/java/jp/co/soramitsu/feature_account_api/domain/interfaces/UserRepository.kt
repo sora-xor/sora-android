@@ -20,6 +20,8 @@ limitations under the License.
 package jp.co.soramitsu.feature_account_api.domain.interfaces
 
 import jp.co.soramitsu.common.account.SoraAccount
+import jp.co.soramitsu.common.nexus.NexusKeyAlgorithm
+import jp.co.soramitsu.common.nexus.WalletNetworkId
 import jp.co.soramitsu.common.resourses.Language
 import jp.co.soramitsu.feature_account_api.domain.model.OnboardingState
 import jp.co.soramitsu.common.account.SelectedAccountSigning
@@ -55,7 +57,27 @@ interface UserRepository {
 
     suspend fun setCurSoraAccount(soraAccount: SoraAccount)
 
+    /** Derive a public address locally, without recording a choice or contacting a network. */
+    suspend fun previewNexusKey(
+        walletId: String,
+        networkId: WalletNetworkId,
+        expectedAddress: String,
+        algorithm: NexusKeyAlgorithm,
+    ): String
+
+    /** Switch one selected wallet's child account only if both addresses match its preview. */
+    suspend fun selectNexusKey(
+        walletId: String,
+        networkId: WalletNetworkId,
+        expectedAddress: String,
+        algorithm: NexusKeyAlgorithm,
+        previewAddress: String,
+    )
+
     fun flowCurSoraAccount(): Flow<SoraAccount>
+
+    /** The selected account if it is already in memory. Reads nothing, so it can never wait. */
+    fun curSoraAccountIfLoaded(): SoraAccount? = null
 
     fun flowSoraAccountsList(): Flow<List<SoraAccount>>
 
@@ -67,7 +89,23 @@ interface UserRepository {
 
     suspend fun getRegistrationState(): OnboardingState
 
-    suspend fun savePin(pin: String)
+    /**
+     * Saves the app PIN. In place of a stored PIN that cannot be read while accounts are on the
+     * phone, a phone with a screen lock saves it only with a fresh [screenLock] confirmation
+     * from the system prompt and otherwise throws
+     * [jp.co.soramitsu.feature_account_api.domain.ScreenLockConfirmationRequiredException].
+     */
+    suspend fun savePin(
+        pin: String,
+        screenLock: jp.co.soramitsu.feature_account_api.domain.ScreenLockConfirmation? = null,
+    )
+
+    /**
+     * True when a new PIN can be saved only after the phone's screen lock was passed: a PIN is
+     * stored but cannot be read, accounts are on the phone, and the phone has a screen lock.
+     * Throws when the stored PIN or the accounts cannot be looked at right now.
+     */
+    suspend fun newPinNeedsScreenLock(): Boolean
 
     suspend fun retrievePin(): String
 
@@ -105,9 +143,28 @@ interface UserRepository {
 
     suspend fun getAccountNameForMigration(): String
 
+    /**
+     * Saves what a claim check found for [soraAccount]. "Pending" is not saved once the account's
+     * claim was confirmed ([markClaimConfirmed]): a check that read the network before the
+     * confirmation and answers after it cannot bring the claim back.
+     */
     suspend fun saveNeedsMigration(it: Boolean, soraAccount: SoraAccount)
 
+    /**
+     * The network confirmed [soraAccount]'s claim (or already had it). Done for good: a claim is
+     * made once. Its flag is cleared and stays cleared, whatever an older check saves later.
+     */
+    suspend fun markClaimConfirmed(soraAccount: SoraAccount)
+
     suspend fun needsMigration(soraAccount: SoraAccount): Boolean
+
+    /**
+     * Whether a claim of an older SORA balance is known on this phone for the selected account:
+     * the last check found one and it is not done yet. Follows the selected account and every
+     * change of the saved answer (a check that finishes, a claim that completes). Reads the
+     * phone only.
+     */
+    fun flowClaimPending(): Flow<Boolean>
 
     suspend fun saveIsMigrationFetched(it: Boolean, soraAccount: SoraAccount)
 
@@ -119,9 +176,20 @@ interface UserRepository {
 
     suspend fun saveTimerStartedTimestamp(timestamp: Long)
 
+    /**
+     * Saves a wrong-entry count that locks PIN entry together with the start of that lock, in
+     * one preferences edit. A stop between two separate saves could leave the count without its
+     * start time, and the PIN screen starts its timer only from a start time. [timestamp] is the
+     * clock and [elapsed] the phone's uptime at that start (see pinLockRemaining).
+     */
+    suspend fun savePinTriesAndTimerStarted(triesUsed: Int, timestamp: Long, elapsed: Long)
+
     suspend fun retrievePinTriesUsed(): Int
 
     suspend fun retrieveTimerStartedTimestamp(): Long
+
+    /** The uptime at the start of the lock, or PIN_LOCK_NO_ELAPSED for a start saved without it. */
+    suspend fun retrieveTimerStartedElapsed(): Long
 
     suspend fun resetTriesUsed()
 

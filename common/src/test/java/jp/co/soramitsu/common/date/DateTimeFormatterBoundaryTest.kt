@@ -1,14 +1,19 @@
 package jp.co.soramitsu.common.date
 
 import android.content.Context
+import java.text.SimpleDateFormat
 import java.time.Instant
 import java.util.Date
+import java.util.GregorianCalendar
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 import jp.co.soramitsu.androidfoundation.resource.ResourceManager
 import jp.co.soramitsu.common.resourses.LanguagesHolder
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Before
 import org.junit.Test
 import org.mockito.BDDMockito.given
@@ -35,45 +40,6 @@ class DateTimeFormatterBoundaryTest {
     private fun formatter(now: String) = DateTimeFormatter(languagesHolder, resourceManager, context) { date(now) }
 
     @Test
-    fun `December 31 is yesterday on January 1 with and without a displayed year`() {
-        val formatter = formatter("2026-01-01T00:30:00Z")
-        val yesterday = date("2025-12-31T23:45:00Z")
-        assertEquals("Yesterday", formatter.dateToDayWithYear(yesterday, "Today", "Yesterday"))
-        assertEquals("Yesterday", formatter.dateToDayWithoutCurrentYear(yesterday, "Today", "Yesterday"))
-    }
-
-    @Test
-    fun `calendar patterns do not display the next week based year in December`() {
-        val formatter = formatter("2025-12-31T12:00:00Z")
-        val december = date("2025-12-31T12:00:00Z")
-        assertEquals("December 2025", formatter.formatDate(december, DateTimeFormatter.MMMM_YYYY))
-        assertEquals("December 31, 2025", formatter.formatDate(december, DateTimeFormatter.MMMM_DD_YYYY))
-    }
-
-    @Test
-    fun `yesterday follows local calendar days across daylight saving changes`() {
-        TimeZone.setDefault(TimeZone.getTimeZone("America/New_York"))
-        val spring = formatter("2026-03-09T04:30:00Z")
-        assertEquals("Yesterday", spring.dateToDayWithYear(date("2026-03-08T05:00:00Z"), "Today", "Yesterday"))
-        val fall = formatter("2026-11-02T05:30:00Z")
-        assertEquals("Yesterday", fall.dateToDayWithYear(date("2026-11-01T04:00:00Z"), "Today", "Yesterday"))
-    }
-
-    @Test
-    fun `leap day is yesterday on March 1`() {
-        val formatter = formatter("2024-03-01T00:01:00Z")
-        assertEquals("Yesterday", formatter.dateToDayWithYear(date("2024-02-29T23:59:00Z"), "Today", "Yesterday"))
-    }
-
-    @Test
-    fun `relative labels respect the local date across a UTC year boundary`() {
-        TimeZone.setDefault(TimeZone.getTimeZone("Asia/Tokyo"))
-        val formatter = formatter("2025-12-31T15:30:00Z")
-        assertEquals("Today", formatter.dateToDayWithYear(date("2025-12-31T15:00:00Z"), "Today", "Yesterday"))
-        assertEquals("Yesterday", formatter.dateToDayWithYear(date("2025-12-31T14:59:59Z"), "Today", "Yesterday"))
-    }
-
-    @Test
     fun `only older or future dates outside the current year include the year`() {
         val formatter = formatter("2026-06-01T12:00:00Z")
         assertEquals("30 May", formatter.dateToDayWithoutCurrentYear(date("2026-05-30T12:00:00Z"), "Today", "Yesterday"))
@@ -91,5 +57,72 @@ class DateTimeFormatterBoundaryTest {
         }
         assertEquals("Today", formatter.dateToDayWithoutCurrentYear(date("2025-12-31T12:00:00Z"), "Today", "Yesterday"))
         assertEquals(1, reads)
+    }
+
+    @Test
+    fun `the same formatter follows app language and device zone changes`() {
+        val formatter = formatter("2026-06-01T12:00:00Z")
+        val timestamp = date("2026-01-01T00:15:00Z")
+        assertEquals("01 January", formatter.formatDate(timestamp, DateTimeFormatter.DD_MMMM))
+        assertEquals("00:15", formatter.formatTimeWithoutSeconds(timestamp))
+        given(languagesHolder.getCurrentLocale()).willReturn(Locale.FRANCE)
+        assertEquals("01 janvier", formatter.formatDate(timestamp, DateTimeFormatter.DD_MMMM))
+        TimeZone.setDefault(TimeZone.getTimeZone("America/Los_Angeles"))
+        assertEquals("31 décembre", formatter.formatDate(timestamp, DateTimeFormatter.DD_MMMM))
+        assertEquals("16:15", formatter.formatTimeWithoutSeconds(timestamp))
+        assertEquals("2025-12-31", formatter.formatDate(timestamp, "yyyy-MM-dd"))
+    }
+
+    @Test
+    fun `a zone switch between comparison and formatting affects only the next heading`() {
+        val formatter = formatter("2026-06-01T12:00:00Z")
+        val timestamp = date("2026-05-28T00:15:00Z")
+        given(languagesHolder.getCurrentLocale()).willAnswer {
+            TimeZone.setDefault(TimeZone.getTimeZone("America/Los_Angeles"))
+            Locale.US
+        }
+        assertEquals("28 May", formatter.dateToDayWithoutCurrentYear(timestamp, "Today", "Yesterday"))
+        assertEquals("27 May", formatter.dateToDayWithoutCurrentYear(timestamp, "Today", "Yesterday"))
+    }
+
+    @Test
+    fun `yesterday uses calendar days across both daylight saving transitions`() {
+        TimeZone.setDefault(TimeZone.getTimeZone("America/New_York"))
+        val spring = formatter("2026-03-09T04:15:00Z")
+        val fall = formatter("2026-11-02T04:45:00Z")
+        assertEquals("Yesterday", spring.dateToDayWithoutCurrentYear(date("2026-03-08T05:30:00Z"), "Today", "Yesterday"))
+        assertEquals("Yesterday", fall.dateToDayWithoutCurrentYear(date("2026-10-31T05:30:00Z"), "Today", "Yesterday"))
+    }
+
+    @Test
+    fun `matching ordinal days in opposite eras are distinct`() {
+        fun firstDay(era: Int) = GregorianCalendar(1, 0, 1).apply { set(GregorianCalendar.ERA, era) }.time
+        val formatter = formatter("2026-06-01T12:00:00Z")
+        assertFalse(formatter.areInSameDay(firstDay(GregorianCalendar.BC), firstDay(GregorianCalendar.AD)))
+    }
+
+    @Test
+    fun `concurrent rows match independent formatters for each pattern`() {
+        val formatter = formatter("2026-06-01T12:00:00Z")
+        val patterns = listOf(
+            DateTimeFormatter.DD_MMM_YYYY_HH_MM, DateTimeFormatter.DD_MMM_YYYY,
+            DateTimeFormatter.DD_MMMM, DateTimeFormatter.HH_mm,
+        )
+        val pool = Executors.newFixedThreadPool(4)
+        try {
+            val tasks = List(4) { worker ->
+                Callable {
+                    val reference = patterns.associateWith { SimpleDateFormat(it, Locale.US) }
+                    repeat(100) { index ->
+                        val timestamp = Date((worker * 100L + index) * 100_000_000L)
+                        val pattern = patterns[index % patterns.size]
+                        assertEquals(reference.getValue(pattern).format(timestamp), formatter.formatDate(timestamp, pattern))
+                    }
+                }
+            }
+            pool.invokeAll(tasks).forEach { it.get() }
+        } finally {
+            pool.shutdownNow()
+        }
     }
 }

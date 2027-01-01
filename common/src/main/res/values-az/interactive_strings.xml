@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="portfolio_price_changes">Token üzrə qiymət dəyişikliyi</string>
+    <string name="portfolio_missing_history">Tire bu aktivin cari qiymətinin hesablamada sabit saxlanıldığını göstərir.</string>
+    <string name="portfolio_repriced">Əvvəlki qiymətlərlə dəyər</string>
+    <string name="explore_compare">Müqayisə et</string>
+    <string name="explore_compare_tokens">Tokenləri müqayisə et</string>
+    <string name="explore_pick_two">İki token seçin</string>
+    <string name="swap_price_impact">Qiymətə təsir</string>
+    <string name="swap_price_impact_hint">Qiymətə təsir olmadan eyni təklifə nisbətən məzənnə dəyişikliyi. Mənfi dəyər hər token üçün daha az alacağınızı göstərir. Tire istinad məzənnəsinin olmadığını bildirir.</string>
+    <string name="bridge_wait_sora">SORA təsdiqi gözlənilir. Hələlik heç nə etmək lazım deyil.</string>
+    <string name="bridge_wait_approvals">Körpünün imzaçıları köçürməni yoxlayır. Təsdiqdən sonra tokenləri Ethereum şəbəkəsində ala bilərsiniz.</string>
+    <string name="bridge_wait_credit">Körpünün vəsaiti SORA hesabına köçürməsi gözlənilir. Heç nə etmək lazım deyil.</string>
+    <string name="bridge_review_claim">Ethereum komissiyasını yoxlayıb tokenlərin alınmasını təsdiqləyin.</string>
+    <string name="bridge_wait_eth">Ethereum təsdiqi gözlənilir. Yeni köçürmə başlatmayın.</string>
+    <string name="bridge_review_deposit">Depozitə davam etmək üçün növbəti Ethereum əməliyyatını yoxlayın.</string>
+    <string name="bridge_stopped">Körpü yenidən işləməlidir. Təkrar göndərməyin.</string>
+    <string name="bridge_review_failed">Bu addımı təkrar yoxlamazdan əvvəl aşağıdakı xətanı nəzərdən keçirin.</string>
+    <string name="bridge_verify">Davam etməzdən əvvəl köçürmənin təfərrüatlarını yoxlayın. Təkrar göndərməyin.</string>
+    <string name="bridge_complete">Köçürmə tamamlandı. Əlavə əməliyyat tələb olunmur.</string>
+</resources>

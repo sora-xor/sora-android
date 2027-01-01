@@ -59,6 +59,21 @@ class FileSora2SubmissionDetailsStoreTest {
     }
 
     @Test
+    fun `a removed account's details are deleted from the file and the others kept`() = runTest {
+        val store = store()
+        store.recordActivity(wallet, hash, swap)
+        store.recordActivity("cnRemoved", hash, swap)
+
+        store.retainWallets(setOf(wallet, "cnWithoutDetails"))
+
+        assertEquals(swap, store().get(wallet, hash)?.activity)
+        assertEquals(emptyList<Sora2SubmissionDetails>(), store().list("cnRemoved"))
+        assertEquals(false, file().readText().contains("cnRemoved"))
+        store.retainWallets(emptySet())
+        assertEquals(false, file().readText().contains(wallet))
+    }
+
+    @Test
     fun `a refusal and a chain failure are added to the same entry`() = runTest {
         val store = store()
         store.recordActivity(wallet, hash, swap)

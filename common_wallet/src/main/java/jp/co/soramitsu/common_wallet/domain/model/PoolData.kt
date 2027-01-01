@@ -38,8 +38,15 @@ data class BasicPoolData(
     val sbapy: Double?,
 ) {
     val fiatSymbol = baseToken.fiatSymbol
-    val tvl: BigDecimal?
-        get() = baseToken.fiatPrice?.times(2)?.toBigDecimal()?.multiply(baseReserves)
+    // A pool snapshot is immutable. Ranking, searching and drawing the row can share its valuation.
+    val tvl: BigDecimal? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val price = baseToken.fiatPrice ?: return@lazy null
+        if (!price.isFinite() || price < 0.0 || baseReserves.signum() < 0 || targetReserves.signum() < 0) return@lazy null
+        val doubled = price * 2
+        // Keep the existing decimal representation where possible, even at the ranking threshold.
+        val rate = if (doubled.isFinite()) doubled.toBigDecimal() else price.toBigDecimal().multiply(BigDecimal(2))
+        rate.multiply(baseReserves)
+    }
 }
 
 val List<BasicPoolData>.fiatSymbol: String

@@ -2,6 +2,8 @@ package jp.co.soramitsu.feature_blockexplorer_api.data
 
 import com.google.common.truth.Truth.assertThat
 import java.io.File
+import java.io.RandomAccessFile
+import java.nio.file.Files
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.junit.Rule
@@ -205,6 +207,132 @@ class PiIndexerResponseCacheTest {
         assertThat(directory.listFiles().orEmpty()).isEmpty()
     }
 
+    @Test
+    fun `empty and oversized files do not evict the oldest usable response`() = runTest {
+        val now = 1_800_000_000_000L
+        val directory = temporaryFolder.newFolder()
+        val cache = cache(directory) { now }
+        val response = entry(now, "{}")
+        cache.store(KEY, response)
+        repeat(63) { index -> cacheFile(directory, index, now + 1_000, 2) }
+        val empty = cacheFile(directory, 63, now + 2_000, 0)
+        val oversized = cacheFile(directory, 64, now + 2_000, 8L * 1_024 * 1_024 + 1)
+
+        assertThat(cache.load(KEY, ONE_DAY_MILLIS)).isEqualTo(response)
+        assertThat(directory.list().orEmpty()).hasLength(64)
+        assertThat(empty.exists()).isFalse()
+        assertThat(oversized.exists()).isFalse()
+    }
+
+    @Test
+    fun `the byte budget keeps the newest files and then any older response that fits`() = runTest {
+        val now = 1_800_000_000_000L
+        val directory = temporaryFolder.newFolder()
+        val limit = 8L * 1_024 * 1_024
+        val oldest = cacheFile(directory, 0, now - 3_000, 32)
+        val tooLarge = cacheFile(directory, 1, now - 2_000, 33)
+        val newer = cacheFile(directory, 2, now - 1_000, limit - 32)
+        repeat(3) { index -> cacheFile(directory, 3 + index, now, limit) }
+
+        assertThat(cache(directory) { now }.load(KEY, ONE_DAY_MILLIS)).isNull()
+        assertThat(directory.listFiles().orEmpty().sumOf { it.length() }).isEqualTo(4 * limit)
+        assertThat(oldest.exists()).isTrue()
+        assertThat(tooLarge.exists()).isFalse()
+        assertThat(newer.exists()).isTrue()
+    }
+
+    @Test
+    fun `account cleanup only reads retained regular entries from its first listing`() = runTest {
+        val now = 1_800_000_000_000L
+        val directory = object : File(temporaryFolder.newFolder().path) {
+            var listings = 0
+            override fun listFiles(): Array<File>? {
+                listings++
+                return super.listFiles()
+            }
+        }
+        val cache = cache(directory) { now }
+        val outside = temporaryFolder.newFile().apply { writeText("outside") }
+        val link = File(directory, "0".repeat(64) + ".json")
+        Files.createSymbolicLink(link.toPath(), outside.toPath())
+        cache.store(KEY, entry(now, "{}").copy(accounts = listOf(REMOVED)))
+
+        directory.listings = 0
+        cache.retainAccounts(setOf(KEPT))
+        assertThat(directory.listings).isEqualTo(1)
+        assertThat(File(directory, "$KEY.json").exists()).isFalse()
+        assertThat(Files.isSymbolicLink(link.toPath())).isTrue()
+        assertThat(outside.readText()).isEqualTo("outside")
+    }
+
+    @Test
+    fun `removing a response cannot traverse a linked cache directory`() = runTest {
+        val directory = temporaryFolder.newFolder()
+        val outside = File(directory, "$KEY.json").apply { writeText("outside") }
+        val link = File(temporaryFolder.root, "cache-link")
+        Files.createSymbolicLink(link.toPath(), directory.toPath())
+
+        cache(link) { 1_800_000_000_000L }.remove(KEY)
+        assertThat(outside.exists()).isTrue()
+        assertThat(outside.readText()).isEqualTo("outside")
+    }
+
+    @Test
+    fun `only what was read about removed accounts is deleted`() = runTest {
+        var now = 1_800_000_000_000L
+        val directory = temporaryFolder.newFolder("removed-accounts")
+        val cache = cache(directory) { now }
+        suspend fun store(digit: Char, response: String, accounts: List<String>?) {
+            val key = digit.toString().repeat(64)
+            cache.store(key, entry(now, response).copy(requestKey = key, accounts = accounts))
+        }
+        store('0', """{"data":"history of the removed account, paid to $KEPT"}""", listOf(REMOVED))
+        store('1', """{"data":"history of the kept account, paid to $REMOVED"}""", listOf(KEPT))
+        store('2', """{"data":"a market created by $REMOVED"}""", emptyList())
+        // Files of earlier builds do not say which account they are about.
+        store('3', """{"data":"$REMOVED"}""", null)
+        store('4', """{"data":"$KEPT"}""", null)
+        store('5', """{"data":"prices"}""", null)
+
+        cache.retainAccounts(setOf(KEPT))
+
+        assertThat(directory.list().orEmpty().map { it.first() }.sorted()).isEqualTo("1245".toList())
+        // Nothing is kept past its age, and a listing with no account left empties the history.
+        now += ONE_DAY_MILLIS + 1
+        store('6', """{"data":"$KEPT"}""", listOf(KEPT))
+        cache.retainAccounts(setOf(KEPT))
+        assertThat(directory.list().orEmpty().map { it.first() }).containsExactly('6')
+        cache.retainAccounts(emptySet())
+        assertThat(directory.list().orEmpty()).isEmpty()
+    }
+
+    @Test
+    fun `an answer that was still on its way when its account was removed is not saved`() = runTest {
+        var now = 1_800_000_000_000L
+        val directory = temporaryFolder.newFolder("late-answer")
+        val cache = cache(directory) { now }
+        suspend fun store(digit: Char, accounts: List<String>) {
+            val key = digit.toString().repeat(64)
+            cache.store(key, entry(now, "{}").copy(requestKey = key, accounts = accounts))
+        }
+        cache.retainAccounts(setOf(KEPT))
+        now += AccountRemoval.LATE_ANSWER_MILLIS - 1
+        store('0', listOf(REMOVED))
+        store('1', listOf(KEPT))
+        store('2', emptyList())
+        store('3', listOf(REMOVED, KEPT))
+        assertThat(directory.list().orEmpty().map { it.first() }.sorted()).isEqualTo("123".toList())
+        now += 1
+        store('4', listOf(REMOVED))
+        assertThat(directory.list().orEmpty()).hasLength(4)
+    }
+
+    private fun cacheFile(directory: File, index: Int, modified: Long, bytes: Long): File =
+        File(directory, index.toString(16).padStart(64, '0') + ".json").apply {
+            RandomAccessFile(this, "rw").use { it.setLength(bytes) }
+            check(setLastModified(modified))
+        }
+
     private fun cache(
         directory: File,
         now: () -> Long,
@@ -260,6 +388,8 @@ class PiIndexerResponseCacheTest {
     )
 
     private companion object {
+        const val KEPT = "cnVkoGs3rEMqLqY27c2nfVXJRGdzNJk2ns78DcqtppaSRe8qm"
+        const val REMOVED = "cnRemoved3rEMqLqY27c2nfVXJRGdzNJk2ns78DcqtppaSRe8"
         const val KEY =
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         const val ONE_DAY_MILLIS = 24L * 60 * 60 * 1_000

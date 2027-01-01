@@ -50,4 +50,29 @@ class WalletRecoveryCapabilityGateTest {
             }.isFailure
         )
     }
+
+    @Test
+    fun `one recovery mode determines every access decision`() {
+        fun checkMode(database: Boolean, guarded: Boolean, migration: Boolean, mutation: Boolean) {
+            with(WalletRecoveryCapabilityGate) {
+                assertEquals(database, runCatching { requireDatabaseAccessAllowed() }.isSuccess)
+                assertEquals(guarded, requiresWalletWriteGuards())
+                assertEquals(migration, runCatching { requireMigrationWriteAllowed() }.isSuccess)
+                assertEquals(mutation, runCatching { requireUserMutationAllowed() }.isSuccess)
+            }
+        }
+
+        with(WalletRecoveryCapabilityGate) {
+            enterBlocked()
+            checkMode(database = false, guarded = false, migration = false, mutation = false)
+            enterInspectedRecovery()
+            checkMode(database = true, guarded = true, migration = false, mutation = false)
+            enterLegacyReadOnly()
+            checkMode(database = true, guarded = true, migration = false, mutation = false)
+            authorizeMigrationRetry()
+            checkMode(database = true, guarded = false, migration = true, mutation = false)
+            enterNormal()
+            checkMode(database = true, guarded = false, migration = true, mutation = true)
+        }
+    }
 }

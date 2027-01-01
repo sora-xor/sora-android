@@ -8,6 +8,7 @@ import androidx.room.Transaction
 import jp.co.soramitsu.common.data.WalletPreferenceIntegrity
 import jp.co.soramitsu.common.data.network.dto.PolkamarktPendingAssetId
 import jp.co.soramitsu.common.nexus.NexusAssetDefinitionIdentity
+import jp.co.soramitsu.common.nexus.IrohaAddressCodec
 import jp.co.soramitsu.common.nexus.NexusQuantityContract
 import jp.co.soramitsu.common.nexus.NexusTransactionHash
 import jp.co.soramitsu.common.nexus.TairaTestnetContract
@@ -23,6 +24,59 @@ import jp.co.soramitsu.core_db.model.WalletDeletionTargetLocal
 import jp.co.soramitsu.core_db.model.WalletIdentityLocal
 import jp.co.soramitsu.core_db.model.WalletMigrationJournalLocal
 import kotlinx.coroutines.flow.Flow
+
+private const val ENABLED_NETWORK_ACCOUNTS = """
+    select networkAccounts.* from networkAccounts
+    inner join walletIdentities
+        on walletIdentities.walletId = networkAccounts.walletId
+    where networkAccounts.enabled = 1
+        and walletIdentities.migrationState = 'VERIFIED'
+        and not exists (
+            select 1 from walletMigrationJournal
+            where migrationId = 'wallet-network-v1'
+                and state != 'VERIFIED'
+        )
+        and not exists (select 1 from walletDeletionOperations)
+"""
+
+/**
+ * A row that names a Taira network other than the current one. A reset starts Taira from another
+ * genesis, and a transaction signed for the old one can never enter the new one, so the row is
+ * history: it is kept as written, but holds back no send and no account removal. A row that does
+ * not name its network proves nothing and still blocks.
+ * [WalletIdentityDao.isClosedTestnetHistoryForBinding] is the same rule.
+ */
+private const val CLOSED_TESTNET_HISTORY = """(
+    networkId = 'taira'
+    and ifnull(chainId, '') = :tairaChainId
+    and length(localId) > 71
+    and substr(localId, 1, 6) = 'taira:'
+    and substr(localId, 71, 1) = ':'
+    and substr(localId, 7, 64) not glob '*[^0-9a-f]*'
+    and substr(localId, 1, length(:tairaPendingJournalPrefix)) != :tairaPendingJournalPrefix
+)"""
+
+private const val WALLET_PENDING_TRANSACTIONS = """
+    select * from pendingNetworkTransactions
+    where walletId = :walletId
+        and not """ + CLOSED_TESTNET_HISTORY + """
+        and (
+            state not in ('FINALIZED', 'REJECTED')
+            or chainId is null
+            or not (
+                (networkId = 'sora2' and chainId =
+                    '0x7e4e32d0feafd4f9c9414b0be86373f9a1efa904809b683453a9af6856d38ad5')
+                or (networkId = 'minamoto' and chainId =
+                    '00000000-0000-0000-0000-000000000753')
+                or (
+                    networkId = 'taira'
+                    and chainId = :tairaChainId
+                    and substr(localId, 1, length(:tairaPendingJournalPrefix)) =
+                        :tairaPendingJournalPrefix
+                )
+            )
+        )
+"""
 
 @Dao
 interface WalletIdentityDao {
@@ -133,23 +187,11 @@ interface WalletIdentityDao {
         accounts.forEach { upsertNetworkAccount(it) }
     }
 
-    @Query(
-        """
-        select networkAccounts.* from networkAccounts
-        inner join walletIdentities
-            on walletIdentities.walletId = networkAccounts.walletId
-        where networkAccounts.enabled = 1
-            and walletIdentities.migrationState = 'VERIFIED'
-            and not exists (
-                select 1 from walletMigrationJournal
-                where migrationId = 'wallet-network-v1'
-                    and state != 'VERIFIED'
-            )
-            and not exists (select 1 from walletDeletionOperations)
-        order by networkAccounts.networkId
-        """
-    )
+    @Query(ENABLED_NETWORK_ACCOUNTS + " order by networkAccounts.networkId")
     fun observeEnabledNetworkAccounts(): Flow<List<NetworkAccountLocal>>
+
+    @Query(ENABLED_NETWORK_ACCOUNTS + " and networkAccounts.walletId = :walletId order by networkAccounts.networkId")
+    fun observeEnabledNetworkAccounts(walletId: String): Flow<List<NetworkAccountLocal>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMigrationJournal(journal: WalletMigrationJournalLocal)
@@ -443,6 +485,12 @@ interface WalletIdentityDao {
     @Query("delete from walletDeletionOperations where operationId = :operationId")
     suspend fun deleteDeletionOperation(operationId: String): Int
 
+    /** Cancels a removal that has not removed anything yet; a later phase is never cancelled. */
+    @Query(
+        "delete from walletDeletionOperations where operationId = :operationId and phase = 'CONFIRMED'"
+    )
+    suspend fun cancelConfirmedDeletionOperation(operationId: String): Int
+
     @Query(
         """
         select count(*) from pendingNetworkTransactions
@@ -490,7 +538,8 @@ interface WalletIdentityDao {
         val sora2Submissions = getSora2PendingSubmissionsForJournal(walletIds)
         sora2Submissions.forEach(::validateSora2PendingSubmission)
         return transactions.count {
-            it.state !in TERMINAL_PENDING_STATES || !hasCurrentChainIdentity(it)
+            !isClosedTestnetHistory(it) &&
+                (it.state !in TERMINAL_PENDING_STATES || !hasCurrentChainIdentity(it))
         } +
             sora2Submissions.count { !it.isAuthoritativelyTerminal }
     }
@@ -538,17 +587,22 @@ interface WalletIdentityDao {
     suspend fun insertPendingTransactionInternal(transaction: PendingNetworkTransactionLocal)
 
     @Query(
-        """
-        select count(*) from pendingNetworkTransactions
-        where state not in ('FINALIZED', 'REJECTED')
-        """
+        "select count(*) from pendingNetworkTransactions " +
+            "where state not in ('FINALIZED', 'REJECTED') and not " + CLOSED_TESTNET_HISTORY
     )
-    suspend fun countUnresolvedTransactions(): Int
+    suspend fun countUnresolvedTransactionsForChain(
+        tairaChainId: String,
+        tairaPendingJournalPrefix: String,
+    ): Int
+
+    suspend fun countUnresolvedTransactions(): Int = countUnresolvedTransactionsForChain(
+        TairaTestnetContract.CHAIN_ID,
+        TairaTestnetContract.PENDING_JOURNAL_PREFIX,
+    )
 
     @Query(
-        """
-        select count(*) from pendingNetworkTransactions
-        where chainId is null or not (
+        "select count(*) from pendingNetworkTransactions where not " + CLOSED_TESTNET_HISTORY + """
+        and (chainId is null or not (
             (networkId = 'sora2' and chainId =
                 '0x7e4e32d0feafd4f9c9414b0be86373f9a1efa904809b683453a9af6856d38ad5')
             or (networkId = 'minamoto' and chainId =
@@ -559,7 +613,7 @@ interface WalletIdentityDao {
                 and substr(localId, 1, length(:tairaPendingJournalPrefix)) =
                     :tairaPendingJournalPrefix
             )
-        )
+        ))
         """
     )
     suspend fun countPendingTransactionsRequiringChainRecoveryForChain(
@@ -708,29 +762,7 @@ interface WalletIdentityDao {
         pruneAuthoritativelyTerminalTransactions()
     }
 
-    @Query(
-        """
-        select * from pendingNetworkTransactions
-        where walletId = :walletId
-            and (
-                state not in ('FINALIZED', 'REJECTED')
-                or chainId is null
-                or not (
-                    (networkId = 'sora2' and chainId =
-                        '0x7e4e32d0feafd4f9c9414b0be86373f9a1efa904809b683453a9af6856d38ad5')
-                    or (networkId = 'minamoto' and chainId =
-                        '00000000-0000-0000-0000-000000000753')
-                    or (
-                        networkId = 'taira'
-                        and chainId = :tairaChainId
-                        and substr(localId, 1, length(:tairaPendingJournalPrefix)) =
-                            :tairaPendingJournalPrefix
-                    )
-                )
-            )
-        order by createdAt desc
-        """
-    )
+    @Query(WALLET_PENDING_TRANSACTIONS + " order by createdAt desc")
     fun observePendingTransactionsForChain(
         walletId: String,
         tairaChainId: String,
@@ -744,10 +776,28 @@ interface WalletIdentityDao {
             TairaTestnetContract.PENDING_JOURNAL_PREFIX,
         )
 
+    // At the first row past the cap the portfolio requires recovery and displays no journal rows.
+    // OFFSET 0 keeps SQLite from moving the sort inside the limited subquery.
     @Query(
-        """
-        select * from pendingNetworkTransactions
-        where state not in ('FINALIZED', 'REJECTED')
+        "select * from (" + WALLET_PENDING_TRANSACTIONS +
+            " limit $PORTFOLIO_PENDING_READ_LIMIT offset 0) order by createdAt desc"
+    )
+    fun observePortfolioPendingTransactionsForChain(
+        walletId: String,
+        tairaChainId: String,
+        tairaPendingJournalPrefix: String,
+    ): Flow<List<PendingNetworkTransactionLocal>>
+
+    fun observePortfolioPendingTransactions(walletId: String): Flow<List<PendingNetworkTransactionLocal>> =
+        observePortfolioPendingTransactionsForChain(
+            walletId,
+            TairaTestnetContract.CHAIN_ID,
+            TairaTestnetContract.PENDING_JOURNAL_PREFIX,
+        )
+
+    @Query(
+        "select * from pendingNetworkTransactions where not " + CLOSED_TESTNET_HISTORY + """
+        and (state not in ('FINALIZED', 'REJECTED')
             or chainId is null
             or not (
                 (networkId = 'sora2' and chainId =
@@ -760,7 +810,7 @@ interface WalletIdentityDao {
                     and substr(localId, 1, length(:tairaPendingJournalPrefix)) =
                         :tairaPendingJournalPrefix
                 )
-            )
+            ))
         order by createdAt
         limit :limit
         """
@@ -1169,6 +1219,8 @@ interface WalletIdentityDao {
 
     companion object {
         private const val MAX_ACTIVE_PENDING_TRANSACTIONS = 500
+        const val MAX_PORTFOLIO_PENDING_TRANSACTIONS = MAX_ACTIVE_PENDING_TRANSACTIONS
+        private const val PORTFOLIO_PENDING_READ_LIMIT = MAX_PORTFOLIO_PENDING_TRANSACTIONS + 1
         private const val MAX_RETAINED_TERMINAL_TRANSACTIONS = 500
         private const val MAX_ACTIVE_SORA2_PENDING_SUBMISSIONS = 500
         private const val MAX_RETAINED_TERMINAL_SORA2_SUBMISSIONS = 500
@@ -1189,6 +1241,8 @@ interface WalletIdentityDao {
         private val TERMINAL_PENDING_STATES = setOf("FINALIZED", "REJECTED")
         private val LOWER_HEX_64 = Regex("^[0-9a-f]{64}$")
         private val CANONICAL_HASH = Regex("^0x[0-9a-f]{64}$")
+        /** `taira:`, the network ID in 64 digits, `:` and the row's own part. */
+        private val TAIRA_JOURNAL_ID = Regex("^taira:[0-9a-f]{64}:.+$", RegexOption.DOT_MATCHES_ALL)
 
         fun validatePendingTransaction(transaction: PendingNetworkTransactionLocal) {
             check(
@@ -1214,7 +1268,13 @@ interface WalletIdentityDao {
             ) { "PENDING_TRANSACTION_AMOUNT_INVALID" }
             check(
                 transaction.recipient.isNotBlank() &&
-                    transaction.recipient.length <= MAX_RECIPIENT_LENGTH
+                    (transaction.recipient.length <= MAX_RECIPIENT_LENGTH ||
+                        (transaction.networkId == "taira" &&
+                            transaction.recipient.length <= IrohaAddressCodec.MAX_ADDRESS_CHARACTERS &&
+                            runCatching {
+                                // A row from before 2026-12-11 can hold a long address with the whole key in it.
+                                IrohaAddressCodec.replacementForRetired(transaction.recipient) != null
+                            }.getOrDefault(false)))
             ) { "PENDING_TRANSACTION_RECIPIENT_INVALID" }
             check(transaction.state in STATES) { "PENDING_TRANSACTION_STATE_INVALID" }
             check(
@@ -1269,6 +1329,24 @@ interface WalletIdentityDao {
                     transaction.localId.startsWith(tairaPendingJournalPrefix)
             null -> false
         }
+
+        /** Signed for a Taira network that a testnet reset has replaced. */
+        fun isClosedTestnetHistory(transaction: PendingNetworkTransactionLocal): Boolean =
+            isClosedTestnetHistoryForBinding(
+                transaction = transaction,
+                tairaChainId = TairaTestnetContract.CHAIN_ID,
+                tairaPendingJournalPrefix = TairaTestnetContract.PENDING_JOURNAL_PREFIX,
+            )
+
+        /** The rule of the journal queries: the row names a network ID, and it is not the current one. */
+        fun isClosedTestnetHistoryForBinding(
+            transaction: PendingNetworkTransactionLocal,
+            tairaChainId: String,
+            tairaPendingJournalPrefix: String,
+        ): Boolean = transaction.networkId == WalletNetworkId.TAIRA.wireId &&
+            transaction.chainId == tairaChainId &&
+            TAIRA_JOURNAL_ID.matches(transaction.localId) &&
+            !transaction.localId.startsWith(tairaPendingJournalPrefix)
 
         fun validateSora2PendingSubmission(submission: Sora2PendingSubmissionLocal) {
             check(

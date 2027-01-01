@@ -17,8 +17,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -100,21 +98,4 @@ private object AnimatorScale {
         ValueAnimator.registerDurationScaleChangeListener(listener)
         return { ValueAnimator.unregisterDurationScaleChangeListener(listener) }
     }
-}
-
-/**
- * One parallax layer: opposite to the input, nearer layers move more. [rotateDeg] rotates with the
- * horizontal deflection. Read in the draw phase, so no recomposition.
- */
-fun Modifier.tiltLayer(
-    state: TiltState,
-    depthXdp: Float,
-    depthYdp: Float,
-    rotateDeg: Float = 0f,
-): Modifier = graphicsLayer {
-    val offset =
-        layerOffset(state.x.toDouble(), state.y.toDouble(), depthXdp.toDouble(), depthYdp.toDouble(), 1.0)
-    translationX = offset.dx.toFloat() * density
-    translationY = offset.dy.toFloat() * density
-    rotationZ = state.x * rotateDeg
 }

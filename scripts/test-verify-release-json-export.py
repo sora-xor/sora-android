@@ -13,17 +13,13 @@ from pathlib import Path
 CHECKER = Path(__file__).with_name("verify-release-json-export.py")
 KEYS = [
     "accounts",
-    "address",
-    "meta",
-    "name",
-    "genesisHash",
-    "whenCreated",
     "encoded",
     "encoding",
     "content",
     "type",
     "version",
 ]
+METADATA = ["address", "meta", "name", "whenCreated"]
 
 
 def uleb128(value: int) -> bytes:
@@ -141,11 +137,41 @@ class BatchJsonExportGateTest(unittest.TestCase):
     def test_a_build_without_one_of_the_key_names_fails(self):
         # What a minified build that serialises a model class looks like: the field names are
         # gone from the string table.
-        strings = [key for key in KEYS if key != "whenCreated"]
-        writer = code_item(load(range(len(strings))))
-        result = self.check({"classes.dex": dex(strings, [writer])})
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("{}", result.stderr)
+        for missing in KEYS:
+            with self.subTest(missing=missing):
+                strings = [key for key in KEYS if key != missing]
+                writer = code_item(load(range(len(strings))))
+                result = self.check({"classes.dex": dex(strings, [writer])})
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("{}", result.stderr)
+
+    def test_metadata_in_another_method_and_kotlin_parameter_names_are_allowed(self):
+        strings = KEYS + ["password", "genesisHash"] + METADATA
+        batch = code_item(load(range(len(KEYS) + 2)))
+        single = code_item(load(range(1, len(strings))))
+        result = self.check({"classes.dex": dex(strings, [batch, single])})
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_each_old_metadata_key_in_the_batch_writer_fails(self):
+        for key in METADATA:
+            with self.subTest(leaked=key):
+                strings = KEYS + [key]
+                writer = code_item(load(range(len(strings)), jumbo=True))
+                result = self.check({"classes.dex": dex(strings, [writer])})
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("batch writer loads account metadata keys: " + key, result.stderr)
+
+    def test_clean_writer_cannot_mask_the_previous_writer(self):
+        strings = KEYS + METADATA + ["genesisHash"]
+        clean = code_item(load(range(len(KEYS))))
+        old = code_item(load(range(len(strings))))
+        for files in (
+            {"classes.dex": dex(strings, [clean, old])},
+            {"classes.dex": dex(strings, [clean]), "classes2.dex": dex(strings, [old])},
+        ):
+            result = self.check(files)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("batch writer loads account metadata keys", result.stderr)
 
     def test_an_artifact_without_dex_files_fails(self):
         result = self.check({"resources.arsc": b"none"})

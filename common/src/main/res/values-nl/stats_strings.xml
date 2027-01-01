@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="stats_volume">Volume</string>
+    <string name="stats_volume_day">Volume (24 u)</string>
+    <string name="stats_day_range">24-uursbereik</string>
+    <string name="stats_network_title">SORA-netwerk</string>
+    <string name="stats_last_30_days">Laatste 30 dagen</string>
+    <string name="stats_transactions">Transacties</string>
+    <string name="stats_transactions_day">Transacties (24 u)</string>
+    <string name="stats_network_fees">Netwerkkosten</string>
+    <string name="stats_liquidity">Liquiditeit</string>
+    <string name="stats_lowest">Laagste</string>
+    <string name="stats_highest">Hoogste</string>
+    <string name="stats_value_note">Je huidige tokens, tegen prijzen van toen</string>
+</resources>

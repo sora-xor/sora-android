@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="stats_volume">Обим</string>
+    <string name="stats_volume_day">Обим (24 ч)</string>
+    <string name="stats_day_range">Распон за 24 ч</string>
+    <string name="stats_network_title">SORA мрежа</string>
+    <string name="stats_last_30_days">Последњих 30 дана</string>
+    <string name="stats_transactions">Трансакције</string>
+    <string name="stats_transactions_day">Трансакције (24 ч)</string>
+    <string name="stats_network_fees">Мрежне накнаде</string>
+    <string name="stats_liquidity">Ликвидност</string>
+    <string name="stats_lowest">Најнижа</string>
+    <string name="stats_highest">Највиша</string>
+    <string name="stats_value_note">Ваши садашњи токени по ранијим ценама</string>
+</resources>

@@ -25,7 +25,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
@@ -64,16 +64,6 @@ data class BasicPoolListItemState(
     val text3: String,
 )
 
-val basicPoolListItemStateEmpty = BasicPoolListItemState(
-    ids = "" to "",
-    number = "",
-    token1Icon = DEFAULT_ICON_URI,
-    token2Icon = DEFAULT_ICON_URI,
-    text1 = "",
-    text2 = "",
-    text3 = "",
-)
-
 val previewBasicPoolListItemState = listOf(
     BasicPoolListItemState(
         ids = "0" to "1",
@@ -95,6 +85,9 @@ val previewBasicPoolListItemState = listOf(
     ),
 )
 
+/** The column of a row's rank number. Without a number the row starts closer to the edge, under its card's title. */
+internal fun rankWidth(number: String) = if (number.isBlank()) Dimens.x3 - Dimens.x1_2 else Dimens.x4
+
 @Composable
 fun BasicPoolListItem(
     modifier: Modifier = Modifier,
@@ -111,7 +104,7 @@ fun BasicPoolListItem(
         Text(
             modifier = Modifier
                 .wrapContentHeight()
-                .width(Dimens.x4),
+                .width(rankWidth(state.number)),
             text = state.number,
             maxLines = 1,
             textAlign = TextAlign.Center,
@@ -143,7 +136,7 @@ fun BasicPoolListItem(
         }
         Column(
             modifier = Modifier
-                .height(40.dp)
+                .heightIn(min = 40.dp)
                 .weight(1f)
                 .padding(start = Dimens.x1, end = Dimens.x1),
             verticalArrangement = Arrangement.SpaceBetween,
@@ -165,19 +158,21 @@ fun BasicPoolListItem(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Text(
-            text = "%s %s".format(state.text3, stringResource(id = R.string.polkaswap_apy)),
-            modifier = Modifier
-                .background(
-                    color = MaterialTheme.customColors.bgSurfaceVariant,
-                    shape = CircleShape,
-                )
-                .padding(all = Dimens.x1),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.customTypography.textSBold,
-            color = MaterialTheme.customColors.accentSecondary,
-        )
+        if (state.text3.isNotBlank()) {
+            Text(
+                text = "%s %s".format(state.text3, stringResource(id = R.string.polkaswap_apy)),
+                modifier = Modifier
+                    .background(
+                        color = MaterialTheme.customColors.bgSurfaceVariant,
+                        shape = CircleShape,
+                    )
+                    .padding(all = Dimens.x1),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.customTypography.textSBold,
+                color = MaterialTheme.customColors.accentSecondary,
+            )
+        }
     }
 }
 

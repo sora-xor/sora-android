@@ -116,6 +116,13 @@ or production qualification, and removal/upgrade remains part of the dependency 
 
 The [Bouncy Castle/KYC compatibility qualification](qualification/android-bouncycastle-kyc-compatibility-2026-09-25.md) records the reproduced ASN.1 linkage failures and bounded fix. The card dependency boundary now constrains bcprov and bcutil to 1.78.1, JMRTD to 0.7.42, and Scuba smartcards to 0.0.20. All 565 production Release configurations were resolved with strict verification and only these four coordinates unlocked. The three new JAR/POM pairs were hashed from both official Maven Central endpoints and checked against publisher checksum sidecars. Production review remains pending.
 
+`org.bouncycastle:bctls-jdk18on:1.86` (JAR SHA-256
+`418e46d6ffd27c3226268533b6321daec899129b1ec8ede35331c7d78e11e535`) was added on 2026-12-31. It
+gives Android 8 and 9 the TLS 1.3 that Taira's node requires. It is the same publisher and version
+as the bcprov and bcutil already in use, pure Java, and is handed directly to the connections to
+Taira; it is never registered as a security provider. The bytes matched Maven Central's SHA-256
+sidecars for the JAR and the POM.
+
 ## Gate and remaining review
 
 Run the isolated dependency gate without invoking Gradle:

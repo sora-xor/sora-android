@@ -41,4 +41,6 @@ data class FarmDetailsState(
     val poolIds: StringPair? = null,
     val poolTitle: String? = null,
     val apyText: String? = null,
+    /** The farm ended: a stake can be taken out and its rewards claimed, and nothing can be added. */
+    val isRemoved: Boolean = false,
 )

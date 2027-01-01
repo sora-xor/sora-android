@@ -48,6 +48,7 @@ import jp.co.soramitsu.core_db.model.NetworkAccountLocal
 import jp.co.soramitsu.core_db.model.SoraAccountLocal
 import jp.co.soramitsu.core_db.model.WalletIdentityLocal
 import jp.co.soramitsu.core_db.model.WalletMigrationIds
+import jp.co.soramitsu.feature_account_api.domain.PhoneScreenLock
 import jp.co.soramitsu.feature_account_api.domain.model.OnboardingState
 import jp.co.soramitsu.feature_account_impl.data.repository.CredentialsRepositoryImpl
 import jp.co.soramitsu.feature_account_impl.data.repository.UserRepositoryImpl
@@ -252,7 +253,7 @@ class MigrationManagerProductionPathQualificationTest {
             keys.privateKey.fill(0)
             keys.nonce.fill(0)
         }
-        assertTrue(ciphertext.values.all { it.isNotEmpty() && !it.startsWith("v2:") })
+        assertTrue(ciphertext.values.all { it.isNotEmpty() && ':' !in it })
         val oldPreferences = context.getSharedPreferences(SORA_PREFERENCES, Context.MODE_PRIVATE)
         assertTrue(oldPreferences.edit().apply {
             putString(WalletPreferenceKeys.REGISTRATION_STATE, "REGISTRATION_FINISHED")
@@ -327,7 +328,8 @@ class MigrationManagerProductionPathQualificationTest {
             if (!restarted) assertEquals("", userDatasource.getCurAccountAddress())
             val journalBefore = database.walletIdentityDao().getMigrationJournal(WalletMigrationIds.NETWORK_ACCOUNTS_V1)
             val userRepository = UserRepositoryImpl(userDatasource, credentialsDatasource, database,
-                coroutineManager, LanguagesHolder(), codec, UserRepositorySr25519Crypto())
+                coroutineManager, LanguagesHolder(), codec, UserRepositorySr25519Crypto(),
+                PhoneScreenLock({ false }, { 0L }), mockk(relaxed = true))
             awaitRepositoryInitialization(repositoryJob, initializationFailure)
             assertNull(initializationFailure.get())
             assertEquals(SoraAccount(PINNED_TWELVE_WORD_ADDRESS, PRE_MULTIACCOUNT_NAME), userRepository.getCurSoraAccount())
@@ -577,6 +579,8 @@ class MigrationManagerProductionPathQualificationTest {
                 languagesHolder = LanguagesHolder(),
                 sora2AddressCodec = sora2AddressCodec,
                 userRepositorySr25519Crypto = UserRepositorySr25519Crypto(),
+                phoneScreenLock = PhoneScreenLock({ false }, { 0L }),
+                fileManager = mockk(relaxed = true),
             )
             verify(exactly = 1) { coroutineManager.applicationScope }
             awaitRepositoryInitialization(
@@ -1333,7 +1337,7 @@ class MigrationManagerProductionPathQualificationTest {
         const val KEYSTORE_PROVIDER = "AndroidKeyStore"
         const val KEY_ALIAS = "key_alias"
         const val WRAPPED_AES_KEY = "secret_key"
-        const val AUTHENTICATED_ENVELOPE_PREFIX = "v2:"
+        const val AUTHENTICATED_ENVELOPE_PREFIX = "v3:"
         const val DERIVATION_VERSION = 1
         val RETAINED_SORA_MNEMONIC_WORD_COUNTS = setOf(15, 18, 21)
         const val REPOSITORY_INITIALIZATION_TIMEOUT_MILLIS = 30_000L

@@ -50,6 +50,12 @@ class CardsHubInteractorImpl @Inject constructor(
         return total to (total - readOnly).coerceAtLeast(0)
     }
 
+    /**
+     * True while a claim of an older SORA balance is known on this phone for the selected
+     * account. The wallet home then shows its "Claim" entry.
+     */
+    fun flowClaimPending(): Flow<Boolean> = userRepository.flowClaimPending()
+
     fun subscribeVisibleCardsHubList(): Flow<Pair<SoraAccount, List<CardHub>>> {
         // The shared current-account stream emits identity changes only. Resolve display
         // metadata separately so renaming the selected wallet refreshes its existing header.
@@ -71,7 +77,7 @@ class CardsHubInteractorImpl @Inject constructor(
             }
     }
 
-    suspend fun updateCardVisibilityOnCardHub(cardId: String, visible: Boolean) {
+    suspend fun updateCardVisibilityOnCardHub(address: String, cardId: String, visible: Boolean) {
         when (cardId) {
             CardHubType.REFERRAL_SYSTEM.hubName -> {
                 walletRepository.updateCardVisibilityOnGlobalCardsHub(
@@ -79,8 +85,10 @@ class CardsHubInteractorImpl @Inject constructor(
                     visible = visible,
                 )
             }
+            CardHubType.ASSETS.hubName,
             CardHubType.POOLS.hubName -> {
-                walletRepository.updateCardVisibilityOnCardsHub(
+                walletRepository.updateCardVisibilityForAccount(
+                    address = address,
                     cardId = cardId,
                     visible = visible,
                 )
@@ -88,7 +96,7 @@ class CardsHubInteractorImpl @Inject constructor(
         }
     }
 
-    suspend fun updateCardCollapsedStateOnCardHub(cardId: String, collapsed: Boolean) {
-        walletRepository.updateCardCollapsedState(cardId, collapsed)
+    suspend fun updateCardCollapsedStateOnCardHub(address: String, cardId: String, collapsed: Boolean) {
+        walletRepository.updateCardCollapsedState(address, cardId, collapsed)
     }
 }

@@ -36,7 +36,9 @@ import jp.co.soramitsu.feature_wallet_api.data.NetworkActivityRepository
 import jp.co.soramitsu.test_data.TestAccounts
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -82,6 +84,83 @@ class ActivitiesViewModelTest {
         advanceUntilIdle()
         coVerify(exactly = 3) { handler.refreshHistoryEvents() }
         verify { networkRepository.refresh() }
+    }
+
+    @Test
+    fun `refresh retains rows and waits for the live subscription even when history has not changed`() = runTest {
+        val updates = MutableSharedFlow<List<NetworkAccountActivity>>()
+        every { networkRepository.observeCurrentWallet() } returns flow {
+            // The portfolio clears a previous wallet's rows at the start of each subscription.
+            emit(emptyList())
+            emit(networks.value)
+            updates.collect { emit(it) }
+        }
+        val model = viewModel()
+        advanceUntilIdle()
+
+        model.refresh()
+        advanceUntilIdle()
+        assertTrue(model.networkActivity.value.loading)
+        assertEquals(networks.value, model.networkActivity.value.accounts)
+        model.loadMoreNetworkHistory(network())
+        verify(exactly = 0) { networkRepository.loadMore(any(), any()) }
+
+        updates.emit(networks.value)
+        advanceUntilIdle()
+        assertFalse(model.networkActivity.value.loading)
+        model.refresh()
+        val latest = listOf(network().copy(hasMore = false))
+        updates.emit(latest)
+        advanceUntilIdle()
+        assertEquals(latest, model.networkActivity.value.accounts)
+        verify(exactly = 1) { networkRepository.observeCurrentWallet() }
+        verify(exactly = 2) { networkRepository.refresh() }
+    }
+
+    @Test
+    fun `a wallet switch during refresh clears the old rows and starts a new subscription`() = runTest {
+        val model = viewModel()
+        advanceUntilIdle()
+        model.refresh()
+        advanceUntilIdle()
+        accounts.value = TestAccounts.soraAccount2
+        advanceUntilIdle()
+        assertTrue(model.networkActivity.value.accounts.isEmpty())
+        networks.value = listOf(network().copy(address = "late"))
+        advanceUntilIdle()
+        assertTrue(model.networkActivity.value.accounts.isEmpty())
+        networks.value = listOf(network().copy(walletId = TestAccounts.soraAccount2.substrateAddress))
+        advanceUntilIdle()
+        assertEquals(networks.value, model.networkActivity.value.accounts)
+        verify(exactly = 2) { networkRepository.observeCurrentWallet() }
+    }
+
+    @Test
+    fun `refresh can recover when an account initially has no verified networks`() = runTest {
+        every { networkRepository.observeCurrentWallet() } returns
+            MutableStateFlow(emptyList<NetworkAccountActivity>()) andThen networks
+        val model = viewModel()
+        advanceUntilIdle()
+        assertTrue(model.networkActivity.value.accounts.isEmpty())
+        model.refresh()
+        advanceUntilIdle()
+        assertEquals(networks.value, model.networkActivity.value.accounts)
+    }
+
+    @Test
+    fun `a completed subscription restarts and a missing response ends loading with a retryable error`() = runTest {
+        every { networkRepository.observeCurrentWallet() } returns flowOf(networks.value) andThen
+            emptyFlow() andThen networks
+        val model = viewModel()
+        advanceUntilIdle()
+        model.refresh()
+        advanceUntilIdle()
+        assertFalse(model.networkActivity.value.loading)
+        assertTrue(model.networkActivity.value.error)
+        model.refresh()
+        advanceUntilIdle()
+        assertFalse(model.networkActivity.value.error)
+        assertEquals(networks.value, model.networkActivity.value.accounts)
     }
 
     @Test

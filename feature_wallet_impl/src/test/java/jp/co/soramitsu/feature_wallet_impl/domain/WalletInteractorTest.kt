@@ -33,14 +33,12 @@ import jp.co.soramitsu.common.domain.TransactionOutcome
 import jp.co.soramitsu.feature_account_api.domain.interfaces.CredentialsRepository
 import jp.co.soramitsu.feature_account_api.domain.interfaces.UserRepository
 import jp.co.soramitsu.feature_assets_api.data.AssetsRepository
-import jp.co.soramitsu.feature_blockexplorer_api.data.TransactionHistoryRepository
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.TransactionBuilder
 import jp.co.soramitsu.feature_wallet_api.domain.interfaces.WalletInteractor
 import jp.co.soramitsu.feature_wallet_api.domain.interfaces.WalletRepository
 import jp.co.soramitsu.sora.substrate.models.BlockEntry
 import jp.co.soramitsu.sora.substrate.models.BlockResponse
 import jp.co.soramitsu.sora.substrate.models.ExtrinsicSubmitStatus
-import jp.co.soramitsu.sora.substrate.runtime.RuntimeManager
 import jp.co.soramitsu.sora.substrate.substrate.extrinsicHash
 import jp.co.soramitsu.test_data.TestAssets
 import jp.co.soramitsu.xsubstrate.encrypt.keypair.substrate.Sr25519Keypair
@@ -75,16 +73,10 @@ class WalletInteractorTest {
     private lateinit var walletRepository: WalletRepository
 
     @Mock
-    private lateinit var transactionHistoryRepository: TransactionHistoryRepository
-
-    @Mock
     private lateinit var userRepository: UserRepository
 
     @Mock
     private lateinit var credentialsRepository: CredentialsRepository
-
-    @Mock
-    private lateinit var runtimeManager: RuntimeManager
 
     @Mock
     private lateinit var builder: TransactionBuilder
@@ -106,10 +98,8 @@ class WalletInteractorTest {
         interactor = WalletInteractorImpl(
             assetsRepository,
             walletRepository,
-            transactionHistoryRepository,
             userRepository,
             credentialsRepository,
-            runtimeManager,
         )
     }
 
@@ -131,23 +121,6 @@ class WalletInteractorTest {
         given(walletRepository.checkSubmittedClaim("address", "0xhash")).willReturn(outcome)
 
         assertEquals(outcome, interactor.checkSubmittedClaim("0xhash"))
-    }
-
-    @Test
-    fun `find other users`() = runTest {
-        given(runtimeManager.isAddressOk(anyString())).willReturn(true)
-        given(
-            transactionHistoryRepository.getContacts(
-                soraAccount.substrateAddress,
-                "use",
-            )
-        ).willReturn(
-            setOf(
-                "contact1",
-                "contact2"
-            )
-        )
-        assertEquals(accountList(), interactor.getContacts("use"))
     }
 
     @Test
@@ -188,6 +161,50 @@ class WalletInteractorTest {
         assertEquals(true, kp.nonce.all { it == 0.toByte() })
     }
 
+    // Codex review 6: a confirmed claim is no longer pending for the account that sent it, so the
+    // wallet home's Claim entry goes, even when another account was selected meanwhile.
+    @Test
+    fun `a confirmed claim clears the pending claim of the account that sent it`() = runTest {
+        val other = SoraAccount("other", "other")
+        var selected = soraAccount
+        given(userRepository.getCurSoraAccount()).willAnswer { selected }
+        given(credentialsRepository.getIrohaData(soraAccount)).willReturn(irohaData)
+        given(walletRepository.needsMigration(irohaData.address)).willReturn(true)
+        given(credentialsRepository.retrieveKeyPair(soraAccount)).willReturn(
+            Sr25519Keypair(ByteArray(32) { 1 }, ByteArray(32) { 2 }, ByteArray(32) { 3 })
+        )
+        given(walletRepository.migrate(anyString(), anyString(), anyString(), any(), anyString())).willAnswer {
+            // The person switched accounts while the claim was on its way.
+            selected = other
+            ExtrinsicSubmitStatus(true, "", "")
+        }
+
+        assertEquals(TransactionOutcome.Confirmed("", ""), interactor.migrate())
+
+        verify(userRepository).markClaimConfirmed(soraAccount)
+        verify(userRepository, never()).markClaimConfirmed(other)
+    }
+
+    @Test
+    fun `a claim that is still waiting stays pending`() = runTest {
+        given(walletRepository.checkSubmittedClaim("address", "0xhash"))
+            .willReturn(TransactionOutcome.Waiting(txHash = "0xhash", acceptedByNode = true))
+
+        interactor.checkSubmittedClaim("0xhash")
+
+        verify(userRepository, never()).markClaimConfirmed(any())
+    }
+
+    @Test
+    fun `a claim the network confirmed later clears the pending claim of its account`() = runTest {
+        given(walletRepository.checkSubmittedClaim("address", "0xhash"))
+            .willReturn(TransactionOutcome.Confirmed(txHash = "0xhash", blockHash = "0xblock"))
+
+        interactor.checkSubmittedClaim("0xhash")
+
+        verify(userRepository).markClaimConfirmed(soraAccount)
+    }
+
     @Test
     fun `migrate rechecks authoritative account state before loading the signing key`() = runTest {
         given(credentialsRepository.getIrohaData(soraAccount)).willReturn(irohaData)
@@ -196,7 +213,7 @@ class WalletInteractorTest {
         // Nothing to send: the network already has the claim.
         assertEquals(null, interactor.migrate())
 
-        verify(userRepository).saveNeedsMigration(false, soraAccount)
+        verify(userRepository).markClaimConfirmed(soraAccount)
         verify(credentialsRepository, never()).retrieveKeyPair(soraAccount)
         verify(walletRepository, never()).migrate(
             anyString(),
@@ -206,10 +223,6 @@ class WalletInteractorTest {
             anyString(),
         )
     }
-
-    private fun accountList() = listOf(
-        "use", "contact1", "contact2",
-    )
 
     private fun assetList() = listOf(
         Asset(oneToken(), true, 1, TestAssets.balance(BigDecimal.ONE), true),

@@ -1,0 +1,17 @@
+# The sources are Iroha's crates/iroha_aigis, unchanged. Only this file differs: it stands alone.
+[package]
+name = "iroha_aigis"
+description = "Portable Aigis-Sig2 signatures with PQMagic's SM3 transcript"
+version = "2.0.0-rc.2.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[features]
+default = ["crypto"]
+crypto = ["dep:sm3", "dep:zeroize"]
+simd = []
+
+[dependencies]
+sm3 = { version = "0.5.0", features = ["zeroize"], optional = true }
+zeroize = { version = "1.8.2", features = ["derive"], optional = true }

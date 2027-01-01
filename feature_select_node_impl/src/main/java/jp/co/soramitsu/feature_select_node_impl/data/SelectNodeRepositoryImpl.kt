@@ -30,6 +30,7 @@ import jp.co.soramitsu.feature_blockexplorer_api.data.SoraConfigManager
 import jp.co.soramitsu.feature_select_node_api.data.SelectNodeRepository
 import jp.co.soramitsu.feature_select_node_impl.compareWithUrl
 import jp.co.soramitsu.sora.substrate.substrate.SubstrateCalls
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -43,43 +44,58 @@ internal class SelectNodeRepositoryImpl @Inject constructor(
     override suspend fun fetchDefaultNodes(): List<ChainNode> {
         // Remote configuration can consume its full transport deadline. Keep that wait outside
         // Room, then re-read the current selection and custom nodes in the publishing transaction.
-        val remoteNodes = runCatching {
+        val remoteNodes = try {
             soraConfigManager.getNodes()
-        }.getOrNull() ?: return emptyList()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        val defaults = remoteNodes.mapNotNull { node ->
+            if (!SoraNodeEndpointPolicy.isAllowed(node.address)) return@mapNotNull null
+            NodeLocal(
+                address = "${node.address.trimEnd('/')}/",
+                chain = node.chain,
+                name = node.name,
+                isDefault = true,
+                isSelected = false,
+            )
+        }.ifEmpty {
+            listOf(
+                NodeLocal(
+                    address = FlavorOptionsProvider.wsHostUrl,
+                    chain = "SORA",
+                    name = "SORA",
+                    isDefault = true,
+                    isSelected = false,
+                )
+            )
+        }
 
         return db.withTransaction {
-            val selectedNodeAddress =
-                db.nodeDao().getSelectedNode()?.address?.takeIf(SoraNodeEndpointPolicy::isAllowed)
-                    ?: FlavorOptionsProvider.wsHostUrl
-            val customNodes = db.nodeDao().getNodes().filter { !it.isDefault }.map {
-                if (SoraNodeEndpointPolicy.isAllowed(it.address)) it else it.copy(isSelected = false)
+            val dao = db.nodeDao()
+            val saved = dao.getNodes()
+            val previous = saved.firstOrNull { it.isSelected && SoraNodeEndpointPolicy.isAllowed(it.address) }
+            val selectedAddress = if (previous != null && !previous.isDefault) {
+                previous.address
+            } else {
+                val preferred = previous?.address ?: FlavorOptionsProvider.wsHostUrl
+                defaults.firstOrNull { it.address.compareWithUrl(preferred) }?.address ?: defaults.first().address
             }
-            val defaultNodes = remoteNodes.filter { SoraNodeEndpointPolicy.isAllowed(it.address) }.map { nodeInfo ->
-                NodeLocal(
-                    address = "${nodeInfo.address.trimEnd('/')}/",
-                    chain = nodeInfo.chain,
-                    name = nodeInfo.name,
-                    isDefault = true,
-                    isSelected = selectedNodeAddress.compareWithUrl(nodeInfo.address)
-                )
+            // Match Room's address primary key and REPLACE behavior. A saved custom entry wins a collision.
+            val byAddress = defaults.associateByTo(linkedMapOf()) { it.address }
+            for (node in saved) {
+                if (!node.isDefault) byAddress[node.address] = node
             }
-            val eligibleDefaults = defaultNodes.ifEmpty {
-                listOf(NodeLocal(
-                    address = FlavorOptionsProvider.wsHostUrl, chain = "SORA", name = "SORA",
-                    isDefault = true, isSelected = selectedNodeAddress.compareWithUrl(FlavorOptionsProvider.wsHostUrl),
-                ))
+            val nodes = byAddress.values.map { node ->
+                val selected = node.address == selectedAddress
+                if (node.isSelected == selected) node else node.copy(isSelected = selected)
             }
-            val nodes = eligibleDefaults + customNodes
-            val noneSelected = nodes.none { it.isSelected }
-            db.nodeDao().clearTable()
-            db.nodeDao().insertNodes(nodes)
-            if (noneSelected) {
-                nodes.getOrNull(0)?.address?.let { db.nodeDao().selectNode(it) }
+            if (nodes != saved) {
+                dao.clearTable()
+                dao.insertNodes(nodes)
             }
-
-            eligibleDefaults.map {
-                converter.convert(it)
-            }
+            nodes.mapNotNull { if (it.isDefault) converter.convert(it) else null }
         }
     }
 

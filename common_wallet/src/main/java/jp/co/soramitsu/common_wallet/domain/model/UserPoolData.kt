@@ -21,14 +21,16 @@ package jp.co.soramitsu.common_wallet.domain.model
 
 import java.math.BigDecimal
 import jp.co.soramitsu.common.domain.OptionsProvider
+import jp.co.soramitsu.common.domain.Token
 import jp.co.soramitsu.common.domain.calcAmount
-import jp.co.soramitsu.common.domain.calcFiat
 import jp.co.soramitsu.common.domain.fiatChange
 
 data class CommonUserPoolData(
     val basic: BasicPoolData,
     val user: UserPoolData,
 ) {
+    internal fun currentFiat(): Double? = currentFiat(basic, user)
+
     fun printFiat(): Pair<Double, Double>? = printFiatInternal(basic, user)
 }
 
@@ -53,16 +55,21 @@ val List<CommonUserPoolData>.fiatSymbol: String
         return getOrNull(0)?.basic?.fiatSymbol ?: OptionsProvider.fiatSymbol
     }
 
+private fun currentFiat(basic: BasicPoolData, user: UserPoolData): Double? {
+    val basePrice = basic.baseToken.fiatPrice ?: return null
+    val targetPrice = basic.targetToken.fiatPrice ?: return null
+    if (basePrice < 0 || targetPrice < 0 || user.basePooled.signum() < 0 || user.targetPooled.signum() < 0) return null
+    val value = calcAmount(basePrice, user.basePooled) + calcAmount(targetPrice, user.targetPooled)
+    return value.takeIf(Double::isFinite)
+}
+
 private fun printFiatInternal(basic: BasicPoolData, user: UserPoolData?): Pair<Double, Double>? {
     if (user == null) return null
-    val f1 = basic.baseToken.calcFiat(user.basePooled)
-    val f2 = basic.targetToken.calcFiat(user.targetPooled)
-    if (f1 == null || f2 == null) return null
+    val newPoolFiat = currentFiat(basic, user) ?: return null
     val change1 = basic.baseToken.fiatPriceChange ?: 0.0
     val change2 = basic.targetToken.fiatPriceChange ?: 0.0
     val price1 = basic.baseToken.fiatPrice ?: return null
     val price2 = basic.targetToken.fiatPrice ?: return null
-    val newPoolFiat = f1 + f2
     val oldPoolFiat = calcAmount(price1 / (1 + change1), user.basePooled) +
         calcAmount(price2 / (1 + change2), user.targetPooled)
     val changePool = fiatChange(oldPoolFiat, newPoolFiat)
@@ -70,11 +77,11 @@ private fun printFiatInternal(basic: BasicPoolData, user: UserPoolData?): Pair<D
 }
 
 fun BasicPoolData.isFilterMatch(filter: String): Boolean {
-    val t1 = targetToken.name.lowercase().contains(filter.lowercase()) ||
-        targetToken.symbol.lowercase().contains(filter.lowercase()) ||
-        targetToken.id.lowercase().contains(filter.lowercase())
-    val t2 = baseToken.name.lowercase().contains(filter.lowercase()) ||
-        baseToken.symbol.lowercase().contains(filter.lowercase()) ||
-        baseToken.id.lowercase().contains(filter.lowercase())
-    return t1 || t2
+    if (filter.isEmpty()) return true
+    val query = filter.lowercase()
+    fun matches(token: Token) = query in token.name.lowercase() ||
+        query in token.symbol.lowercase() ||
+        query in token.id.lowercase()
+
+    return matches(targetToken) || matches(baseToken)
 }

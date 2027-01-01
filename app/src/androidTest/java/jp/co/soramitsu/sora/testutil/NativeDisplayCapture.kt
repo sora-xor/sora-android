@@ -10,7 +10,11 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.inspector.WindowInspector
 import androidx.annotation.RequiresApi
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.captureToImage
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.platform.graphics.HardwareRendererCompat
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
@@ -129,5 +133,15 @@ internal object NativeDisplayCapture {
             for (index in 0 until view.childCount) invalidateSubtree(view.getChildAt(index))
         }
         view.invalidate()
+    }
+}
+
+/** Capture just the Compose node, with rendering enabled even on automated test devices. */
+internal fun SemanticsNodeInteraction.captureDrawnBitmap(): Bitmap = NativeDisplayCapture.capture {
+    try {
+        captureToImage().asAndroidBitmap()
+    } catch (_: ComposeTimeoutException) {
+        // Retry only frame acquisition, within the same bounded deadline as a native capture.
+        null
     }
 }

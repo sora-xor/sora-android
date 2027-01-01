@@ -23,11 +23,14 @@ import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import dagger.multibindings.IntoSet
 import javax.inject.Singleton
+import jp.co.soramitsu.feature_account_api.domain.interfaces.WalletRemovalListener
 import jp.co.soramitsu.feature_blockexplorer_api.data.TransactionHistoryRepository
 import jp.co.soramitsu.feature_blockexplorer_api.domain.TransactionHistoryHandler
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.TransactionBuilder
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.TransactionMappers
+import jp.co.soramitsu.feature_blockexplorer_impl.data.ActivityRemovalListener
 import jp.co.soramitsu.feature_blockexplorer_impl.data.TransactionHistoryRepositoryImpl
 import jp.co.soramitsu.feature_blockexplorer_impl.domain.TransactionBuilderImpl
 import jp.co.soramitsu.feature_blockexplorer_impl.domain.TransactionHistoryHandlerImpl
@@ -51,6 +54,10 @@ class FeatureBlockExplorerModule {
     ): TransactionHistoryHandler {
         return impl
     }
+
+    @Provides
+    @IntoSet
+    fun provideWalletRemovalListener(impl: ActivityRemovalListener): WalletRemovalListener = impl
 
     @Singleton
     @Provides

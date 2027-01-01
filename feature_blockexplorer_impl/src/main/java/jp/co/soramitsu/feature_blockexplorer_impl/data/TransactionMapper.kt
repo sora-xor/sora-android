@@ -21,10 +21,10 @@ package jp.co.soramitsu.feature_blockexplorer_impl.data
 
 import java.math.BigDecimal
 import java.math.BigInteger
+import jp.co.soramitsu.common.domain.AssetHolder
 import jp.co.soramitsu.common.domain.Market
 import jp.co.soramitsu.common.domain.OptionsProvider
 import jp.co.soramitsu.common.domain.Token
-import jp.co.soramitsu.common.domain.getByIdOrEmpty
 import jp.co.soramitsu.common.util.BuildUtils
 import jp.co.soramitsu.common.util.ext.snakeCaseToCamelCase
 import jp.co.soramitsu.common.util.mapBalance
@@ -40,27 +40,59 @@ import jp.co.soramitsu.sora.substrate.runtime.Method
 import jp.co.soramitsu.sora.substrate.runtime.Pallete
 import jp.co.soramitsu.sora.substrate.runtime.SubstrateOptionsProvider
 
+private val HISTORY_HASH = Regex("(?:0[xX])?([0-9a-fA-F]{64})")
+
+/** Only full transaction hashes have aliases. Other indexer event IDs are case-sensitive. */
+internal fun canonicalTransactionHashOrNull(value: String): String? {
+    val payload = HISTORY_HASH.matchEntire(value)?.groupValues?.get(1) ?: return null
+    if (payload.all { it == '0' }) return null
+    return "0x${payload.lowercase()}"
+}
+
 fun mapHistoryItemsToTransactions(
     txs: List<IndexerHistoryElement>,
     myAddress: String,
     tokens: List<Token>,
 ): List<Transaction> {
-    val feePrecision = tokens.find {
-        it.id == SubstrateOptionsProvider.feeAssetId
-    }?.precision ?: OptionsProvider.defaultScale
+    if (txs.isEmpty()) return emptyList()
+    val catalog = HistoryTokens(tokens, txs.size)
+    val feePrecision = catalog.find(SubstrateOptionsProvider.feeAssetId)?.precision ?: OptionsProvider.defaultScale
+    check(feePrecision in 0..255) { "PI_INDEXER_HISTORY_FEE_PRECISION_INVALID" }
     return txs.mapNotNull {
-        mapHistoryItemToTransaction(it, myAddress, tokens, feePrecision)
+        mapHistoryItemToTransaction(it, myAddress, catalog, feePrecision)
     }
+}
+
+// Detail and asset previews need at most five rows. Avoid a catalog-sized map for those reads.
+private const val DIRECT_LOOKUP_LIMIT = 5
+
+/** Index only the prefix needed by this page, keeping the first entry for each ID. */
+private class HistoryTokens(private val tokens: List<Token>, pageSize: Int) {
+    private val byId = if (pageSize > DIRECT_LOOKUP_LIMIT) HashMap<String, Token>() else null
+    private val remaining = tokens.iterator()
+
+    fun find(id: String): Token? {
+        val index = byId ?: return tokens.firstOrNull { it.id == id }
+        index[id]?.let { return it }
+        while (remaining.hasNext()) {
+            val token = remaining.next()
+            index.putIfAbsent(token.id, token)
+            if (token.id == id) return token
+        }
+        return null
+    }
+
+    fun getByIdOrEmpty(id: String): Token = find(id) ?: AssetHolder.emptyToken
 }
 
 private fun mapHistoryItemToTransaction(
     tx: IndexerHistoryElement,
     myAddress: String,
-    tokens: List<Token>,
+    tokens: HistoryTokens,
     feePrecision: Int,
 ): Transaction? {
     val transactionBase = TransactionBase(
-        txHash = tx.id,
+        txHash = canonicalTransactionHashOrNull(tx.id) ?: tx.id,
         blockHash = tx.blockHash,
         fee = mapBalance(tx.networkFee.toNonNegativeBigInteger(), feePrecision),
         status = tx.getSuccess(),

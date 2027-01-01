@@ -36,7 +36,9 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 
 @HiltViewModel
@@ -52,6 +54,7 @@ class ActivitiesViewModel @Inject constructor(
     private val _networkActivity = MutableStateFlow(NetworkActivityState())
     val networkActivity = _networkActivity.asStateFlow()
     private val networkRetries = MutableStateFlow(0L)
+    private var observingNetworks = false
 
     init {
         viewModelScope.launch {
@@ -72,6 +75,8 @@ class ActivitiesViewModel @Inject constructor(
                         }
                         networkRetries.collectLatest {
                             networkActivityRepository.observeCurrentWallet()
+                                .onStart { observingNetworks = true }
+                                .onCompletion { observingNetworks = false }
                                 .catch {
                                     _networkActivity.value = NetworkActivityState(
                                         walletId = walletId,
@@ -86,6 +91,9 @@ class ActivitiesViewModel @Inject constructor(
                                         loading = false,
                                     )
                                 }
+                            // A stream that ended without answering must leave refresh available.
+                            val last = _networkActivity.value
+                            if (last.loading) _networkActivity.value = last.copy(loading = false, error = true)
                         }
                     }
                 }
@@ -110,9 +118,12 @@ class ActivitiesViewModel @Inject constructor(
 
     fun refresh() {
         val previous = _networkActivity.value
+        // A live subscription reads the new generation on refresh. Restarting it also clears
+        // the visible rows and starts a second read. An empty wallet may still need verification.
+        val restart = !observingNetworks || previous.accounts.isEmpty()
         _networkActivity.value = previous.copy(loading = true)
         networkActivityRepository.refresh()
-        networkRetries.value++
+        if (restart) networkRetries.value++
         viewModelScope.launch {
             transactionHistoryHandler.refreshHistoryEvents()
         }

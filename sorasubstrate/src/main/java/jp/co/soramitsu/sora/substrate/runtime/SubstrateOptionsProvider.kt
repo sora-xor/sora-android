@@ -42,10 +42,7 @@ object SubstrateOptionsProvider {
     val existentialDeposit: BigInteger = BigInteger.ZERO
     const val feeAssetId = "0x0200000000000000000000000000000000000000000000000000000000000000"
     const val pswapAssetId = "0x0200050000000000000000000000000000000000000000000000000000000000"
-    const val xstTokenId = "0x0200090000000000000000000000000000000000000000000000000000000000"
-    const val xstusdTokenId = "0x0200080000000000000000000000000000000000000000000000000000000000"
     const val ethTokenId = "0x0200070000000000000000000000000000000000000000000000000000000000"
-    const val kxorTokenId = "0x02000e0000000000000000000000000000000000000000000000000000000000"
     const val kusdAssetId = "0x02000c0000000000000000000000000000000000000000000000000000000000"
 }
 
@@ -105,6 +102,20 @@ fun RuntimeSnapshot.reservesKey(baseTokenId: String, tokenId: ByteArray): String
             baseTokenId.mapCodeToken(),
             tokenId.mapCodeToken(),
         )
+
+fun RuntimeSnapshot.poolPropertiesKey(baseTokenId: String, tokenId: ByteArray): String =
+    this.metadata.module(Pallete.POOL_XYK.palletName)
+        .storage(Storage.PROPERTIES.storageName)
+        .storageKey(
+            this,
+            baseTokenId.mapCodeToken(),
+            tokenId.mapCodeToken(),
+        )
+
+fun RuntimeSnapshot.poolTotalIssuanceKey(reservesAccountId: ByteArray): String =
+    this.metadata.module(Pallete.POOL_XYK.palletName)
+        .storage(Storage.TOTAL_ISSUANCES.storageName)
+        .storageKey(this, reservesAccountId)
 
 fun RuntimeSnapshot.reservesKeyToken(baseTokenId: String): String =
     this.metadata.module(Pallete.POOL_XYK.palletName)

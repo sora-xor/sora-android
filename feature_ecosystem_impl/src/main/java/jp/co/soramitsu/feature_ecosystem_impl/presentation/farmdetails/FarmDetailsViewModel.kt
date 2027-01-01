@@ -35,6 +35,7 @@ import jp.co.soramitsu.common.util.StringPair
 import jp.co.soramitsu.common.util.StringTriple
 import jp.co.soramitsu.common_wallet.presentation.compose.util.PolkaswapFormulas
 import jp.co.soramitsu.demeter.domain.DemeterFarmingInteractor
+import jp.co.soramitsu.demeter.domain.endedFarm
 import jp.co.soramitsu.feature_ecosystem_impl.presentation.farmdetails.model.FarmDetailsState
 import jp.co.soramitsu.feature_polkaswap_api.domain.interfaces.PoolsInteractor
 import jp.co.soramitsu.feature_polkaswap_api.launcher.PolkaswapRouter
@@ -102,19 +103,22 @@ class FarmDetailsViewModel @AssistedInject constructor(
                 val userPoolData = poolsInteractor.getPoolOfCurAccount(poolIds)
                 val basicPoolData = poolsInteractor.getBasicPool(poolIds)
 
-                demeterFarmingInteractor.getFarmedBasicPools()
+                val farmPool = demeterFarmingInteractor.getFarmedPool(ids = farmIds)
+                val listed = demeterFarmingInteractor.getFarmedBasicPools()
                     .firstOrNull {
                         StringTriple(it.tokenBase.id, it.tokenTarget.id, it.tokenReward.id) == farmIds
-                    }?.let { basicFarmPool ->
-                        val farmPool = demeterFarmingInteractor.getFarmedPool(ids = farmIds)
+                    }
+                (listed ?: farmPool?.endedFarm())
+                    ?.let { basicFarmPool ->
                         var farmDetailsState = FarmDetailsState(
                             farmIds = farmIds,
                             title = resourceManager.getString(
                                 R.string.polkaswap_farm_title_template,
                                 "%s-%s".format(basicFarmPool.tokenBase.symbol, basicFarmPool.tokenTarget.symbol)
                             ),
-                            tvlSubtitle = basicFarmPool.tokenBase.printFiat(basicFarmPool.tvl.formatFiatSuffix()).orEmpty(),
-                            apr = basicFarmPool.apr.let { "%s%%".format(numbersFormatter.format(it, 2)) },
+                            // What the farm list would have said is not known without it.
+                            tvlSubtitle = listed?.let { it.tokenBase.printFiat(it.tvl.formatFiatSuffix()) }.orEmpty(),
+                            apr = listed?.apr?.let { "%s%%".format(numbersFormatter.format(it, 2)) }.orEmpty(),
                             token1Icon = basicFarmPool.tokenBase.iconUri(),
                             token2Icon = basicFarmPool.tokenTarget.iconUri(),
                             rewardsTokenIcon = basicFarmPool.tokenReward.iconUri(),
@@ -130,7 +134,8 @@ class FarmDetailsViewModel @AssistedInject constructor(
                                         2,
                                     )
                                 )
-                            } ?: ""
+                            } ?: "",
+                            isRemoved = basicFarmPool.isRemoved,
                         )
 
                         farmPool?.let {

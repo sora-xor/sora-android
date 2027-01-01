@@ -13,6 +13,8 @@ import jp.co.soramitsu.feature_polkaswap_api.domain.interfaces.PoolsInteractor
 import jp.co.soramitsu.feature_polkaswap_api.launcher.PolkaswapRouter
 import jp.co.soramitsu.feature_polkaswap_impl.presentation.screens.fullpoolsettings.FullPoolSettingsViewModel
 import jp.co.soramitsu.feature_wallet_api.launcher.WalletRouter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
@@ -80,6 +82,26 @@ class PoolPresentationViewModelTest {
         assertEquals(listOf(Triple("xor", "val", "pswap"), Triple("xor", "val", "deo")), vm.detailsState.availableDemeterFarms!!.map { it.ids })
         assertEquals(listOf("1", "2"), vm.detailsState.availableDemeterFarms!!.map { it.number })
     }
+    @Test fun `an ended farm is not offered but a stake in it opens from the pool`() = runTest {
+        val open = DemeterFarmingBasicPool(token("xor"), token("val"), token("deo"), 12.5, BigDecimal("1000"), 0.1)
+        coEvery { farms.getFarmedBasicPools() } returns listOf(open, open.copy(tokenReward = token("pswap"), isRemoved = true))
+        coEvery { farms.getFarmedPools() } returns listOf(farm("pswap", "5"))
+        val vm = details()
+        assertEquals(listOf(Triple("xor", "val", "deo")), vm.detailsState.availableDemeterFarms!!.map { it.ids })
+        assertEquals(Triple("xor", "val", "pswap"), vm.detailsState.demeterPools!!.single().ids)
+    }
+    @Test fun `farms that could not be read leave the pool and its actions`() = runTest {
+        coEvery { farms.getFarmedBasicPools() } throws java.io.IOException("socket closed")
+        val vm = details()
+        assertEquals("2 XOR", vm.detailsState.pooled1)
+        assertTrue(vm.detailsState.addEnabled); assertTrue(vm.detailsState.removeEnabled)
+        assertTrue(vm.detailsState.availableDemeterFarms.isNullOrEmpty())
+        // The next change of the pool reads them again.
+        val open = DemeterFarmingBasicPool(token("xor"), token("val"), token("deo"), 12.5, BigDecimal("1000"), 0.1)
+        coEvery { farms.getFarmedBasicPools() } returns listOf(open)
+        flow.value = CommonPoolData(basic(), user().copy(poolProvidersBalance = BigDecimal("5"))); runCurrent()
+        assertEquals(1, vm.detailsState.availableDemeterFarms!!.size)
+    }
     @Test fun `fully staked pool disables removal and shows each user farm`() = runTest {
         coEvery { farms.getFarmedPools() } returns listOf(farm("pswap", "10"))
         val vm = details()
@@ -121,6 +143,38 @@ class PoolPresentationViewModelTest {
         coEvery { pools.getPoolsCacheOfCurAccount() } returns emptyList()
         val vm = settings()
         assertTrue(vm.poolsEmptyState.value); assertEquals("", vm.fiatSum.value)
+    }
+    @Test fun `settings reports a failed read without offering an empty or editable wallet`() = runTest {
+        coEvery { pools.getPoolsCacheOfCurAccount() } throws IllegalStateException("Incomplete pool token metadata")
+        val vm = settings()
+        assertNotNull(vm.errorFromResourceLiveData.value)
+        vm.onToolbarSearch("xor")
+        vm.onToolbarSearch("")
+        assertNull(vm.settingsState.value)
+        assertFalse(vm.poolsEmptyState.value)
+        assertFalse(vm.assetPositionChanged(0, 1))
+        vm.onAction()
+        runCurrent()
+        coVerify(exactly = 0) { pools.updatePoolPosition(any()) }
+    }
+    @Test fun `settings cancellation leaves the list unresolved without an error`() = runTest {
+        coEvery { pools.getPoolsCacheOfCurAccount() } throws CancellationException("screen closed")
+        val vm = settings()
+        assertNull(vm.errorFromResourceLiveData.value)
+        assertNull(vm.settingsState.value)
+        assertFalse(vm.poolsEmptyState.value)
+    }
+    @Test fun `settings applies a pending search only after the positions arrive`() = runTest {
+        val result = CompletableDeferred<List<CommonUserPoolData>>()
+        coEvery { pools.getPoolsCacheOfCurAccount() } coAnswers { result.await() }
+        val vm = settings()
+        vm.onToolbarSearch("ETH")
+        assertNull(vm.settingsState.value)
+        assertFalse(vm.poolsEmptyState.value)
+        result.complete(listOf(CommonUserPoolData(basic(), user()), CommonUserPoolData(basic("eth"), user())))
+        runCurrent()
+        assertEquals(listOf("xor" to "eth"), vm.settingsState.value!!.map { it.id })
+        assertFalse(vm.assetPositionChanged(0, 1))
     }
     @Test fun `settings favorite updates the selected pool and repository`() = runTest {
         val vm = settings(); val first = vm.settingsState.value!!.first()

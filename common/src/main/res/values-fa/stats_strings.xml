@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="stats_volume">حجم معاملات</string>
+    <string name="stats_volume_day">حجم معاملات (۲۴ ساعت)</string>
+    <string name="stats_day_range">بازه ۲۴ ساعته</string>
+    <string name="stats_network_title">شبکه SORA</string>
+    <string name="stats_last_30_days">۳۰ روز گذشته</string>
+    <string name="stats_transactions">تراکنش‌ها</string>
+    <string name="stats_transactions_day">تراکنش‌ها (۲۴ ساعت)</string>
+    <string name="stats_network_fees">هزینه‌های شبکه</string>
+    <string name="stats_liquidity">نقدینگی</string>
+    <string name="stats_lowest">کمترین</string>
+    <string name="stats_highest">بیشترین</string>
+    <string name="stats_value_note">توکن‌های فعلی شما با قیمت‌های گذشته</string>
+</resources>

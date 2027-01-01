@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="portfolio_price_changes">Variação de preço por token</string>
+    <string name="portfolio_missing_history">Um traço indica que a estimativa usa o preço atual deste ativo durante todo o período.</string>
+    <string name="portfolio_repriced">Valor a preços anteriores</string>
+    <string name="explore_compare">Comparar</string>
+    <string name="explore_compare_tokens">Comparar tokens</string>
+    <string name="explore_pick_two">Selecione dois tokens</string>
+    <string name="swap_price_impact">Impacto no preço</string>
+    <string name="swap_price_impact_hint">Variação da taxa de câmbio em relação à mesma cotação sem impacto. Se for negativa, você recebe menos por token. Um traço indica que falta a taxa de referência.</string>
+    <string name="bridge_wait_sora">Aguardando a confirmação da SORA. Nenhuma ação necessária por enquanto.</string>
+    <string name="bridge_wait_approvals">Os signatários da ponte estão verificando a transferência. Após a aprovação, você poderá resgatar os tokens na Ethereum.</string>
+    <string name="bridge_wait_credit">Aguardando o crédito da ponte na conta SORA. Nenhuma ação necessária.</string>
+    <string name="bridge_review_claim">Confira a taxa da Ethereum e confirme o resgate dos tokens.</string>
+    <string name="bridge_wait_eth">Aguardando a confirmação da Ethereum. Não inicie outra transferência.</string>
+    <string name="bridge_review_deposit">Confira a próxima transação da Ethereum para continuar o depósito.</string>
+    <string name="bridge_stopped">A ponte precisa voltar a funcionar. Não reenvie os fundos.</string>
+    <string name="bridge_review_failed">Verifique o erro abaixo antes de tentar esta etapa novamente.</string>
+    <string name="bridge_verify">Confira os detalhes da transferência antes de continuar. Não reenvie os fundos.</string>
+    <string name="bridge_complete">Transferência concluída. Nenhuma outra ação necessária.</string>
+</resources>

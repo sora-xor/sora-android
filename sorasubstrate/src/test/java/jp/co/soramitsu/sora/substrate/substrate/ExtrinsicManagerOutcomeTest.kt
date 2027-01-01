@@ -356,6 +356,57 @@ class ExtrinsicManagerOutcomeTest {
     }
 
     @Test
+    fun `a call the node says would fail is refused with its reason and never sent`() = runTest {
+        val rpc = mockk<Sora2BoundedRuntimeRpcClient>()
+        val fixture = fixture(ACCEPTED, rpc)
+        // Ok(Err(DispatchError::Module { index: 9, error: 3 }))
+        coEvery { rpc.applyWithoutImporting(ENCODED) } returns "0x0001030903000000"
+        val outcome = sora2TransactionOutcome {
+            fixture.manager.submitUnlessCallFailsAndWatchExtrinsic(WALLET_ID, fixture.keypair, SWAP) {}
+        }
+        outcome as TransactionOutcome.RefusedByNode
+        assertEquals(fixture.transactionHash, outcome.txHash)
+        assertEquals(TransactionNodeRefusal.NOT_VALID, outcome.reason)
+        assertEquals("Module(9, 3)", outcome.nodeMessage)
+        assertEquals("Module(9, 3)", fixture.recordedRefusal.captured.message)
+        coVerify(exactly = 0) { rpc.submitExtrinsicOnce(any()) }
+    }
+
+    @Test
+    fun `without a definite failure of the call the node decides as always`() = runTest {
+        val answers = listOf<() -> String>(
+            { "0x0000" },
+            // Err(Invalid(Payment)): the transaction is what the node objects to, not the call.
+            { "0x010001" },
+            { "0x" + "ff".repeat(4) },
+            { throw IOException("BOUNDED_HTTP_IO") },
+        )
+        for (answer in answers) {
+            val rpc = mockk<Sora2BoundedRuntimeRpcClient>()
+            val fixture = fixture(ACCEPTED, rpc)
+            coEvery { rpc.applyWithoutImporting(ENCODED) } answers { answer() }
+            coEvery { rpc.submitExtrinsicOnce(ENCODED) } returns fixture.transactionHash
+            val terminal = ExtrinsicSubmitStatus(true, fixture.transactionHash, "0x" + "22".repeat(32))
+            coEvery { fixture.coordinator.awaitTerminalStatus(any(), any()) } returns terminal
+            assertEquals(terminal, fixture.manager.submitUnlessCallFailsAndWatchExtrinsic(WALLET_ID, fixture.keypair, SWAP) {})
+            coVerify(exactly = 1) { rpc.submitExtrinsicOnce(ENCODED) }
+        }
+    }
+
+    @Test
+    fun `leaving while the call is tried is definitely not sent`() = runTest {
+        val rpc = mockk<Sora2BoundedRuntimeRpcClient>()
+        val fixture = fixture(ACCEPTED, rpc)
+        coEvery { rpc.applyWithoutImporting(ENCODED) } throws kotlinx.coroutines.CancellationException("left")
+        val error = captureFailure {
+            fixture.manager.submitUnlessCallFailsAndWatchExtrinsic(WALLET_ID, fixture.keypair, SWAP) {}
+        }
+        assertTrue(error is DefinitelyNotSubmitted)
+        coVerify(exactly = 0) { fixture.coordinator.armForTransport(any()) }
+        coVerify(exactly = 0) { rpc.submitExtrinsicOnce(any()) }
+    }
+
+    @Test
     fun `fee qualified submission validates exact signed bytes then sends once`() = runTest {
         val rpc = mockk<Sora2BoundedRuntimeRpcClient>()
         val fixture = fixture(ACCEPTED, rpc)
@@ -585,7 +636,7 @@ class ExtrinsicManagerOutcomeTest {
     }
 
     private fun mutationContext() = Sora2MutationRuntimeContext(
-        snapshot = mockk<RuntimeSnapshot>(),
+        snapshot = mockk<RuntimeSnapshot>().also { every { it.metadata.modules } returns emptyMap() },
         runtimeVersion = mockk<RuntimeVersion>().also { version ->
             every { version.specVersion } returns 133
             every { version.transactionVersion } returns 131

@@ -33,15 +33,19 @@ import jp.co.soramitsu.androidfoundation.fragment.trigger
 import jp.co.soramitsu.androidfoundation.resource.ResourceManager
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.base.ConfirmDialogData
-import jp.co.soramitsu.common.domain.Asset
 import jp.co.soramitsu.common.domain.AssetAmountInputState
+import jp.co.soramitsu.common.domain.AssetBalance
 import jp.co.soramitsu.common.domain.DuplicateWaitingTransactionException
 import jp.co.soramitsu.common.domain.LiquidityDetails
 import jp.co.soramitsu.common.domain.NetworkFeeUnavailable
 import jp.co.soramitsu.common.domain.SoraException
+import jp.co.soramitsu.common.domain.Token
 import jp.co.soramitsu.common.domain.TransactionOutcome
+import jp.co.soramitsu.common.domain.calcFiat
+import jp.co.soramitsu.common.domain.formatFiatOrEmpty
+import jp.co.soramitsu.common.domain.payableAsFee
 import jp.co.soramitsu.common.domain.printFiat
-import jp.co.soramitsu.common.logger.FirebaseWrapper
+import jp.co.soramitsu.common.logger.WalletDiagnostics
 import jp.co.soramitsu.common.presentation.compose.states.ButtonState
 import jp.co.soramitsu.common.presentation.transaction.TransactionResultBadge
 import jp.co.soramitsu.common.presentation.transaction.badge
@@ -74,6 +78,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
@@ -82,8 +87,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -135,19 +140,30 @@ class LiquidityAddViewModel @AssistedInject constructor(
     private var amountFrom: BigDecimal = BigDecimal.ZERO
     private var amountTo: BigDecimal = BigDecimal.ZERO
     private var desired: WithDesired = WithDesired.INPUT
+    private var focused: WithDesired = WithDesired.INPUT
     private var liquidityData: LiquidityData = LiquidityData()
     private var liquidityDataSubscriptionJob: Job? = null
     private var pairEnabledJob: Job? = null
     private var pairPresentedJob: Job? = null
     private var liquidityDetails: LiquidityDetails? = null
-    private val assets = mutableListOf<Asset>()
+    private data class PoolAsset(val token: Token, val balance: AssetBalance)
+    private data class Picker(val first: Boolean, val dexByToken: Map<String, Int>)
+
+    private var assetsById: Map<String, PoolAsset> = emptyMap()
+    private var picker: Picker? = null
+    private var pickerJob: Job? = null
+    private var catalogJob: Job? = null
+    private var estimateVersion = 0
     private var hasXorReminderWarningBeenChecked = false
 
     private val amount1Flow = MutableStateFlow(BigDecimal.ZERO)
-    private val amount2Flow = MutableStateFlow(BigDecimal.ZERO)
 
-    private var pairEnabled: Boolean = true
-    private var pairPresented: Boolean = true
+    /**
+     * What the network says of the chosen pair, null until it was read. A failed read leaves them
+     * null: nothing is estimated or signed as if the pair had a pool, or had none.
+     */
+    private var pairEnabled: Boolean? = null
+    private var pairPresented: Boolean? = null
 
     /**
      * The reserves of the chosen pair are known (from the local cache or from the network; zero
@@ -157,6 +173,15 @@ class LiquidityAddViewModel @AssistedInject constructor(
      * also simply take long, for example while the connection is being restored.
      */
     private var reservesReady = false
+
+    private val poolKnown: Boolean
+        get() = reservesReady && pairEnabled != null && pairPresented != null
+
+    /**
+     * A share of the XOR balance taken before the network fee was known, with its side. The fee is
+     * left out of it as soon as the first estimate brings it.
+     */
+    private var shareBeforeFee: Pair<WithDesired, Int>? = null
 
     /**
      * True from a tapped Confirm until it is known that nothing reached the network, so the
@@ -178,10 +203,11 @@ class LiquidityAddViewModel @AssistedInject constructor(
      */
     private var estimatedAmounts: Pair<BigDecimal, BigDecimal>? = null
 
-    private val _searchTokenFilter = MutableStateFlow(emptySearchTokenFilter)
+    private val _searchTokenFilter = MutableStateFlow(emptySearchTokenFilter.copy(restrictToTokenIds = true))
     val searchTokenFilter = _searchTokenFilter.asStateFlow()
 
     private val _stateSlippage = MutableStateFlow(0.5)
+    private var finiteSlippage = true
     val stateSlippage = _stateSlippage.asStateFlow()
 
     private val _addState = MutableStateFlow(
@@ -222,6 +248,7 @@ class LiquidityAddViewModel @AssistedInject constructor(
         )
     )
     val addState = _addState.asStateFlow()
+    private val emptyForm = _addState.value
 
     override fun startScreen(): String = LiquidityAddRoutes.start
 
@@ -249,62 +276,108 @@ class LiquidityAddViewModel @AssistedInject constructor(
             }
             .launchIn(viewModelScope)
 
-        viewModelScope.launch {
-            assetsInteractor.subscribeAssetsActiveOfCurAccount()
-                .catch { onError(it) }
-                .distinctUntilChanged()
-                .collectLatest {
-                    guarded {
-                        assets.clear()
-                        assets.addAll(it)
-                        if (_addState.value.assetState1 == null) {
-                            val a = assets.first { t -> t.token.id == token1Id }
-                            _addState.value = _addState.value.copy(
-                                assetState1 = buildInitialAssetState(a),
-                            )
-                        }
-                        if (_addState.value.assetState2 == null && token2Id != null) {
-                            val a = assets.first { t -> t.token.id == token2Id }
-                            _addState.value = _addState.value.copy(
-                                assetState2 = buildInitialAssetState(a),
-                            )
-                        }
-                        setTokensFromArgs()
-                    }
-                }
-        }
+        observeCatalog()
         viewModelScope.launch {
             amount1Flow
                 .drop(1)
                 .debounce(ViewHelper.debounce)
-                .onEach { amount ->
-                    amountFrom = amount
-                    desired = WithDesired.INPUT
-                    // The earlier estimate was made for another amount: Supply is off until
-                    // the new one is there.
-                    updateButtonState()
-                    onChangedProperty.set(false)
-                }.filter {
-                    _addState.value.assetState1?.token?.id == SubstrateOptionsProvider.feeAssetId ||
-                        !hasXorReminderWarningBeenChecked
-                }.onEach {
-                    guarded {
-                        updateTransactionReminderWarningVisibility()
-                        hasXorReminderWarningBeenChecked = true
+                .collectLatest {
+                    // Losing a selection clears the amount. A refreshed catalog may arrive
+                    // during the debounce, while the replacement form is still empty.
+                    if (it.signum() <= 0) {
+                        hasXorReminderWarningBeenChecked = false
+                        _addState.value = _addState.value.copy(shouldTransactionReminderInsufficientWarningBeShown = false)
+                        return@collectLatest
                     }
-                }.collect()
-        }
-        viewModelScope.launch {
-            amount2Flow
-                .drop(1)
-                .debounce(ViewHelper.debounce)
-                .collectLatest { amount ->
-                    amountTo = amount
-                    desired = WithDesired.OUTPUT
-                    updateButtonState()
-                    onChangedProperty.set(false)
+                    if (addToken1 == SubstrateOptionsProvider.feeAssetId || !hasXorReminderWarningBeenChecked) {
+                        guarded {
+                            updateTransactionReminderWarningVisibility()
+                        }
+                    }
                 }
         }
+    }
+
+    /** Invalidate synchronously. Only the network request waits for the amount to settle. */
+    private fun requestEstimate() {
+        estimateVersion++
+        estimatedAmounts = null
+        if (!validDeposits()) clearEstimate()
+        setButtonLoading(false)
+        updateButtonState()
+        onChangedProperty.set(false)
+    }
+
+    private fun observeCatalog() {
+        catalogJob?.cancel()
+        catalogJob = viewModelScope.launch {
+            try {
+                assetsInteractor.subscribeAssetsActiveOfCurAccount()
+                    // Asset.balance is mutable. Compare what the pool uses at each emission,
+                    // including fee restrictions, independently of wallet preferences.
+                    .map { assets -> assets.map { PoolAsset(it.token, it.balance) } }
+                    .distinctUntilChanged()
+                    .collect(::updateCatalog)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                WalletDiagnostics.recordException(failure)
+                updateCatalog(emptyList())
+            }
+        }
+    }
+
+    fun retryAssets() {
+        if (_addState.value.refreshingAssets) return
+        _addState.value = _addState.value.copy(refreshingAssets = true)
+        observeCatalog()
+        viewModelScope.launch {
+            try {
+                assetsInteractor.updateBalanceVisibleAssets()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                WalletDiagnostics.recordException(failure)
+            } finally {
+                _addState.value = _addState.value.copy(refreshingAssets = false)
+            }
+        }
+    }
+
+    private fun updateCatalog(available: List<PoolAsset>) {
+        val byId = available.associateBy { it.token.id }
+        // A duplicate ID leaves both the displayed balance and the spendable amount ambiguous.
+        assetsById = if (byId.size == available.size) byId else emptyMap()
+        val previous = _addState.value
+        val first = previous.assetState1?.token?.id ?: token1Id
+        val second = previous.assetState2?.token?.id ?: token2Id
+        // If an argument becomes available late, keep any explicit selection on the other side.
+        val firstAsset = assetsById[first]?.takeUnless { it.token.id == previous.assetState2?.token?.id }
+        val secondAsset = assetsById[second]?.takeUnless { it.token.id == firstAsset?.token?.id }
+        val lostSelection = (previous.assetState1 != null && firstAsset == null) ||
+            (previous.assetState2 != null && secondAsset == null)
+
+        if (assetsById.isEmpty() || lostSelection) {
+            estimateVersion++
+            cleanUpSubscriptions()
+            amountFrom = BigDecimal.ZERO
+            amountTo = BigDecimal.ZERO
+            amount1Flow.value = BigDecimal.ZERO
+            balance1 = BigDecimal.ZERO
+            balance2 = BigDecimal.ZERO
+            balanceFee = BigDecimal.ZERO
+            networkFee = BigDecimal.ZERO
+            hasXorReminderWarningBeenChecked = false
+            if (assetsById.isEmpty()) closePicker()
+            _addState.value = emptyForm.copy(
+                assetCatalogUnavailable = assetsById.isEmpty(),
+                refreshingAssets = previous.refreshingAssets,
+                confirm = previous.confirm.copy(btnState = previous.confirm.btnState.copy(enabled = false)),
+            )
+        }
+
+        setTokens(firstAsset, secondAsset)
+        updatePicker()
     }
 
     override fun onToolbarSearch(value: String) {
@@ -318,6 +391,7 @@ class LiquidityAddViewModel @AssistedInject constructor(
     }
 
     override fun onCurrentDestinationChanged(curDest: String) {
+        if (curDest != LiquidityAddRoutes.selectToken && pickerJob != null) closePicker()
         _toolbarState.value?.let { state ->
             _toolbarState.value = state.copy(
                 basic = state.basic.copy(
@@ -368,15 +442,27 @@ class LiquidityAddViewModel @AssistedInject constructor(
         )
     }
 
-    private fun updateButtonState() {
-        val balanceCheckResult = if (amountTo > balance2) {
-            false
-        } else if (amountFrom > balance1) {
-            false
-        } else !(SubstrateOptionsProvider.feeAssetId == addToken1 && (amountFrom + networkFee) > balance1)
+    private fun validDeposit(amount: BigDecimal, precision: Int): Boolean =
+        finiteSlippage && PolkaswapFormulas.poolExactUnits(amount, precision) != null &&
+            PolkaswapFormulas.poolMinimum(amount, _stateSlippage.value, precision) != null
 
+    private fun validDeposits(): Boolean {
+        val first = _addState.value.assetState1 ?: return false
+        val second = _addState.value.assetState2 ?: return false
+        return validDeposit(amountFrom, first.token.precision) && validDeposit(amountTo, second.token.precision)
+    }
+
+    private fun balancesAllowSupply(): Boolean {
+        val xor = SubstrateOptionsProvider.feeAssetId
+        val first = if (addToken1 == xor) amountFrom + networkFee else amountFrom
+        val second = if (addToken2 == xor) amountTo + networkFee else amountTo
+        return first <= balance1 && second <= balance2 && networkFee <= balanceFee
+    }
+
+    private fun updateButtonState() {
+        val balanceCheckResult = balancesAllowSupply()
         val (text, enabled) = when {
-            (_addState.value.assetState2?.token == null) -> {
+            (_addState.value.assetState1 == null || _addState.value.assetState2 == null) -> {
                 resourceManager.getString(R.string.choose_tokens) to false
             }
 
@@ -384,16 +470,12 @@ class LiquidityAddViewModel @AssistedInject constructor(
                 resourceManager.getString(R.string.tx_outcome_pool_unavailable_title) to false
             }
 
-            (_addState.value.assetState1?.token != null && amountFrom <= BigDecimal.ZERO) -> {
+            !validDeposits() -> {
                 resourceManager.getString(R.string.common_enter_amount) to false
             }
 
-            (_addState.value.assetState2?.token != null && amountTo <= BigDecimal.ZERO) -> {
-                resourceManager.getString(R.string.common_enter_amount) to false
-            }
-
-            // Still being read: Supply is shown and stays off until the reserves are there.
-            !reservesReady -> {
+            // Still being read: Supply is shown and stays off until the pool is known.
+            !poolKnown -> {
                 resourceManager.getString(R.string.common_supply) to false
             }
 
@@ -420,11 +502,30 @@ class LiquidityAddViewModel @AssistedInject constructor(
             }
         }
 
-        _addState.value = _addState.value.copy(
-            btnState = _addState.value.btnState.copy(
+        val state = _addState.value
+        // Every trade in the pool asks for a new estimate. Confirm waits for it, rather than
+        // answering a tap in that second with "Not sent".
+        val estimating = !estimateReady() && state.estimateUnavailable == null &&
+            poolKnown && validDeposits()
+        _addState.value = state.copy(
+            btnState = state.btnState.copy(
                 text = text,
                 enabled = enabled,
-            )
+            ),
+            // A balance update may arrive while the review is open. Keep its own loading
+            // state during submission and its existing retry path after an estimate error.
+            confirm = when {
+                confirmLocked -> state.confirm
+                estimating -> state.confirm.copy(btnState = state.confirm.btnState.copy(loading = true))
+                !estimateReady() -> state.confirm.copy(btnState = state.confirm.btnState.copy(loading = false))
+                else -> state.confirm.copy(
+                    btnState = state.confirm.btnState.copy(
+                        text = if (enabled) resourceManager.getString(R.string.common_confirm) else text,
+                        enabled = enabled,
+                        loading = false,
+                    ),
+                )
+            },
         )
     }
 
@@ -436,15 +537,25 @@ class LiquidityAddViewModel @AssistedInject constructor(
 
         if (basedAmount.isZero() && targetAmount.isZero()) {
             // Nothing to estimate, so there is nothing to try again either.
-            clearEstimateNotice()
+            clearEstimate()
             return
         }
         if (tokenFrom == null || tokenTo == null || basedAmount < BigDecimal.ZERO || targetAmount < BigDecimal.ZERO) {
             return
         }
         // Nothing is estimated against reserves that were never read.
-        if (!reservesReady) return
+        val enabled = pairEnabled
+        val presented = pairPresented
+        if (!reservesReady || enabled == null || presented == null) return
 
+        // On existing pairs only the edited side is known until the pool ratio is applied.
+        val fixed = if (desired == WithDesired.INPUT) tokenFrom else tokenTo
+        if (!validDeposit(basedAmount, fixed.precision) || (!presented && !validDeposits())) {
+            clearEstimate()
+            return
+        }
+
+        val version = estimateVersion
         setButtonLoading(true)
         try {
             val details = poolsInteractor.calcLiquidityDetails(
@@ -457,12 +568,11 @@ class LiquidityAddViewModel @AssistedInject constructor(
                 targetAmount,
                 desired,
                 _stateSlippage.value,
-                pairEnabled,
-                pairPresented
+                enabled,
+                presented
             )
 
-            networkFee = details.networkFee
-            liquidityDetails = details
+            if (version != estimateVersion) return
             details.targetAmount.let {
                 if (desired == WithDesired.INPUT) {
                     _addState.value = _addState.value.copy(
@@ -491,16 +601,34 @@ class LiquidityAddViewModel @AssistedInject constructor(
                 }
             }
 
-            updateLiquidityDetails(details)
+            // A valid input can still produce a counterpart whose minimum rounds to zero.
+            if (!validDeposits()) {
+                clearEstimate()
+                return
+            }
+            updateLiquidityDetails(details, version)
+            if (version != estimateVersion) return
+            networkFee = details.networkFee
+            liquidityDetails = details
             estimatedAmounts = amountFrom to amountTo
             clearEstimateNotice()
+            settleShare()
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (t: Throwable) {
-            onEstimateUnavailable(t)
+            if (version == estimateVersion) onEstimateUnavailable(t)
         } finally {
-            setButtonLoading(false)
+            if (version == estimateVersion) setButtonLoading(false)
         }
+    }
+
+    /** Leaves the fee, now that it is known, out of a share of XOR that was taken before it was. */
+    private fun settleShare() {
+        val (side, percent) = shareBeforeFee ?: return
+        shareBeforeFee = null
+        val amount = shareAmount(side, percent) ?: return
+        // A balance the fee does not fit in is said by the button; it is no amount of zero.
+        if (amount.signum() > 0 && networkFee.signum() > 0) enterAmount(side, amount)
     }
 
     /** True when the amounts on screen are the ones the last successful estimate was made for. */
@@ -521,15 +649,20 @@ class LiquidityAddViewModel @AssistedInject constructor(
             // A business error names its own reason.
             onError(error)
         } else {
-            FirebaseWrapper.recordException(error)
+            WalletDiagnostics.recordException(error)
         }
+        clearEstimate(NetworkFeeUnavailable.from(error))
+    }
+
+    private fun clearEstimate(unavailable: NetworkFeeUnavailable? = null) {
         liquidityDetails = null
         estimatedAmounts = null
-        _addState.value = _addState.value.copy(
-            estimateUnavailable = NetworkFeeUnavailable.from(error),
-            // What an earlier estimate said no longer belongs to the amounts on screen.
-            estimated = _addState.value.estimated.copy(shareOfPool = ""),
-            prices = _addState.value.prices.copy(pair1Value = "", pair2Value = "", fee = ""),
+        // MAX still reserves the last known fee. The edited amounts have no quoted fee.
+        val state = _addState.value
+        _addState.value = state.copy(
+            estimateUnavailable = unavailable,
+            estimated = emptyForm.estimated,
+            prices = state.prices.copy(pair1Value = "", pair2Value = "", fee = ""),
         )
     }
 
@@ -549,7 +682,7 @@ class LiquidityAddViewModel @AssistedInject constructor(
         }
     }
 
-    private suspend fun updateLiquidityDetails(details: LiquidityDetails) {
+    private suspend fun updateLiquidityDetails(details: LiquidityDetails, version: Int) {
         val tokenFrom = _addState.value.assetState1?.token
         val tokenTo = _addState.value.assetState2?.token
 
@@ -557,6 +690,8 @@ class LiquidityAddViewModel @AssistedInject constructor(
             return
         }
 
+        val feeSymbol = feeToken().symbol
+        if (version != estimateVersion) return
         _addState.value = _addState.value.copy(
             estimated = _addState.value.estimated.copy(
                 token1 = tokenFrom.symbol,
@@ -592,7 +727,7 @@ class LiquidityAddViewModel @AssistedInject constructor(
                         details.networkFee,
                         NETWORK_FEE_PRECISION
                     ),
-                    feeToken().symbol,
+                    feeSymbol,
                 ),
                 apy = liquidityData.sbApy?.let { d ->
                     PERCENT_FORMAT.format(
@@ -608,143 +743,109 @@ class LiquidityAddViewModel @AssistedInject constructor(
 
     private suspend fun updateTransactionReminderWarningVisibility() =
         with(_addState.value) {
-            if (assetState1 == null)
-                return@with
+            if (assetState1?.amount == null) return@with
 
             val result = assetsInteractor.isNotEnoughXorLeftAfterTransaction(
                 networkFeeInXor = networkFee,
                 xorChange = if (assetState1.token.id == SubstrateOptionsProvider.feeAssetId) assetState1.amount else null,
             )
 
+            if (assetState1 != _addState.value.assetState1 || assetState2?.token?.id != addToken2) return@with
+            hasXorReminderWarningBeenChecked = true
             _addState.value = _addState.value.copy(
                 shouldTransactionReminderInsufficientWarningBeShown = result,
             )
         }
 
-    fun onToken1Click() {
-        if (assets.isNotEmpty()) {
-            viewModelScope.launch {
-                guarded {
-                    val bases = poolsInteractor.getPoolDexList().map { it.tokenId }
-                    val list = assets.filter { it.token.id in bases && it.token.id != addToken2 }
-                    _addState.value = _addState.value.copy(
-                        assetState1 = _addState.value.assetState1?.copy(
-                            amount = _addState.value.assetState1?.amount?.nullZero()
-                        ),
-                        assetState2 = _addState.value.assetState2?.copy(
-                            amount = _addState.value.assetState2?.amount?.nullZero()
-                        ),
-                    )
-                    _searchTokenFilter.value = _searchTokenFilter.value.copy(
-                        tokenIds = list.map { it.token.id },
-                    )
-                }
+    fun onToken1Click() = openPicker(first = true)
+
+    fun onToken2Click() = openPicker(first = false)
+
+    private fun closePicker() {
+        pickerJob?.cancel()
+        pickerJob = null
+        picker = null
+        _searchTokenFilter.value = _searchTokenFilter.value.copy(tokenIds = emptyList(), restrictToTokenIds = true)
+    }
+
+    private fun openPicker(first: Boolean) {
+        closePicker()
+        if (assetsById.isEmpty()) return
+        pickerJob = viewModelScope.launch {
+            guarded {
+                // Pool sync can change the DEX list between openings. Keep its original
+                // first match for each base and filter the current catalog in its own order.
+                val bases = poolsInteractor.getPoolDexList()
+                ensureActive()
+                val dexByToken = HashMap<String, Int>()
+                for (base in bases) dexByToken.putIfAbsent(base.tokenId, base.dexId)
+                picker = Picker(first, dexByToken)
+                val state = _addState.value
+                _addState.value = state.copy(
+                    assetState1 = state.assetState1?.copy(amount = state.assetState1.amount?.nullZero()),
+                    assetState2 = state.assetState2?.copy(amount = state.assetState2.amount?.nullZero()),
+                )
+                updatePicker()
             }
         }
     }
 
-    fun onToken2Click() {
-        if (assets.isNotEmpty()) {
-            viewModelScope.launch {
-                guarded {
-                    val bases = poolsInteractor.getPoolDexList()
-                    val curBase = bases.find { it.tokenId == addToken1 }
-                    val list = assets
-                        .filter { asset ->
-                            val inBases = bases.find { it.tokenId == asset.token.id }
-                            if (inBases != null && curBase != null) {
-                                inBases.dexId > curBase.dexId
-                            } else {
-                                asset.token.id != addToken1
-                            }
-                        }
-                    _addState.value = _addState.value.copy(
-                        assetState1 = _addState.value.assetState1?.copy(
-                            amount = _addState.value.assetState1?.amount?.nullZero()
-                        ),
-                        assetState2 = _addState.value.assetState2?.copy(
-                            amount = _addState.value.assetState2?.amount?.nullZero()
-                        ),
-                    )
-                    _searchTokenFilter.value = _searchTokenFilter.value.copy(
-                        tokenIds = list.map { it.token.id },
-                    )
-                }
+    private fun updatePicker() {
+        val open = picker ?: return
+        val currentDex = open.dexByToken[addToken1]
+        val ids = assetsById.keys.filter { id ->
+            val dex = open.dexByToken[id]
+            if (open.first) {
+                id != addToken2 && dex != null
+            } else {
+                id != addToken1 && (currentDex == null || dex == null || dex > currentDex)
             }
         }
+        _searchTokenFilter.value = _searchTokenFilter.value.copy(tokenIds = ids, restrictToTokenIds = true)
     }
 
     fun onToken1Change(id: String) {
-        if (id == _addState.value.assetState1?.token?.id) return
-        _addState.value.assetState1?.let { state ->
-            val a = assets.first { t -> t.token.id == id }
-            _addState.value = _addState.value.copy(
-                assetState1 = state.copy(
-                    token = a.token,
-                    balance = getAssetBalanceText(a),
-                    amountFiat = a.token.printFiat(state.amount.orZero(), numbersFormatter)
-                ),
-            )
-            hasXorReminderWarningBeenChecked = false
-        }
-        setTokensFromArgs()
+        if (id == addToken1 || id == addToken2) return
+        val asset = assetsById[id] ?: return
+        closePicker()
+        hasXorReminderWarningBeenChecked = false
+        setTokens(asset, assetsById[addToken2])
     }
 
     fun onToken2Change(id: String) {
-        if (id == _addState.value.assetState2?.token?.id) return
-        val a = assets.first { t -> t.token.id == id }
-        val state = _addState.value.assetState2
-        _addState.value = _addState.value.copy(
-            assetState2 = state?.copy(
-                token = a.token,
-                balance = getAssetBalanceText(a),
-                amountFiat = a.token.printFiat(state.amount.orZero(), numbersFormatter)
-            )
-                ?: buildInitialAssetState(a),
-        )
-        setTokensFromArgs()
+        if (id == addToken1 || id == addToken2) return
+        val asset = assetsById[id] ?: return
+        closePicker()
+        setTokens(assetsById[addToken1], asset)
     }
 
-    private fun setTokensFromArgs() {
-        val token1State = _addState.value.assetState1?.token
-        val token2State = _addState.value.assetState2?.token
-        val pairChanged = token1State?.id != addToken1 || token2State?.id != addToken2
-        if (pairChanged) {
-            cleanUpSubscriptions()
-        }
-        addToken1 = token1State?.id
-        addToken2 = token2State?.id
-
-        assets.find { it.token.id == SubstrateOptionsProvider.feeAssetId }?.let {
-            balanceFee = it.balance.transferable
-        }
-
-        assets.find { it.token.id == addToken1 }?.let { asset ->
-            balance1 = asset.balance.transferable
-            _addState.value = _addState.value.copy(
-                assetState1 = _addState.value.assetState1?.copy(
-                    balance = getAssetBalanceText(asset),
-                    token = asset.token
-                )
-            )
-        }
-        assets.find { it.token.id == addToken2 }?.let { asset ->
-            balance2 = asset.balance.transferable
-            _addState.value = _addState.value.copy(
-                assetState2 = _addState.value.assetState2?.copy(
-                    balance = getAssetBalanceText(asset),
-                    token = asset.token,
-                )
-            )
-        }
-        if (token1State != null && token2State != null) {
-            subscribePoolChanges(token1State.id, token2State.id)
-            subscribeReserves(token1State.id, token2State.id)
+    private fun setTokens(first: PoolAsset?, second: PoolAsset?) {
+        val previous = _addState.value
+        val pairChanged = first?.token?.id != addToken1 || second?.token?.id != addToken2 ||
+            first?.token?.precision != previous.assetState1?.token?.precision ||
+            second?.token?.precision != previous.assetState2?.token?.precision
+        if (pairChanged) cleanUpSubscriptions()
+        addToken1 = first?.token?.id
+        addToken2 = second?.token?.id
+        balanceFee = assetsById[SubstrateOptionsProvider.feeAssetId]?.balance?.let {
+            it.transferable.min(it.payableAsFee)
+        }.orZero()
+        balance1 = first?.balance?.transferable.orZero()
+        balance2 = second?.balance?.transferable.orZero()
+        val state = _addState.value
+        _addState.value = state.copy(
+            assetCatalogUnavailable = assetsById.isEmpty(),
+            assetState1 = first?.inputState(state.assetState1),
+            assetState2 = second?.inputState(state.assetState2),
+        )
+        if (first != null && second != null) {
+            subscribePoolChanges(first.token.id, second.token.id)
+            subscribeReserves(first.token.id, second.token.id)
             // The reserves of a newly chosen pair can take long to arrive (or not arrive while
             // offline), and the button must not keep the text of the previous state.
-            if (pairChanged) onChangedProperty.set(false)
+            if (pairChanged) requestEstimate() else updateButtonState()
         } else {
-            onChangedProperty.set(false)
+            requestEstimate()
         }
     }
 
@@ -755,10 +856,11 @@ class LiquidityAddViewModel @AssistedInject constructor(
         liquidityData = LiquidityData()
         reservesReady = false
         reservesUnavailable = false
+        pairEnabled = null
+        pairPresented = null
+        shareBeforeFee = null
         // An estimate belongs to the pair it was made for.
-        liquidityDetails = null
-        estimatedAmounts = null
-        clearEstimateNotice()
+        clearEstimate()
     }
 
     private fun subscribePoolChanges(tokenFromId: String, tokenToId: String) {
@@ -767,12 +869,12 @@ class LiquidityAddViewModel @AssistedInject constructor(
         ) {
             pairEnabledJob = poolsInteractor.isPairEnabled(tokenFromId, tokenToId)
                 .catch {
-                    onError(it)
+                    onReservesUnavailable(it)
                 }
                 .distinctUntilChanged()
                 .onEach {
                     pairEnabled = it
-                    onChangedProperty.set(false)
+                    requestEstimate()
                 }
                 .launchIn(viewModelScope)
         }
@@ -782,12 +884,12 @@ class LiquidityAddViewModel @AssistedInject constructor(
         ) {
             pairPresentedJob = poolsInteractor.isPairPresentedInNetwork(tokenFromId, tokenToId)
                 .catch {
-                    onError(it)
+                    onReservesUnavailable(it)
                 }
                 .distinctUntilChanged()
                 .onEach {
                     pairPresented = it
-                    onChangedProperty.set(false)
+                    requestEstimate()
                 }
                 .launchIn(viewModelScope)
         }
@@ -817,7 +919,7 @@ class LiquidityAddViewModel @AssistedInject constructor(
                                 )
                             }
                         }
-                        onChangedProperty.set(false)
+                        requestEstimate()
                     }
                     .launchIn(viewModelScope)
         }
@@ -839,7 +941,9 @@ class LiquidityAddViewModel @AssistedInject constructor(
 
         val fetched = try {
             withContext(coroutineManager.io) {
-                poolsInteractor.getLiquidityData(tokenFrom, tokenTo, pairEnabled, pairPresented)
+                poolsInteractor.getLiquidityData(
+                    tokenFrom, tokenTo, pairEnabled != false, pairPresented != false,
+                )
             }
         } catch (cancellation: CancellationException) {
             throw cancellation
@@ -858,7 +962,7 @@ class LiquidityAddViewModel @AssistedInject constructor(
     }
 
     private fun onReservesUnavailable(error: Throwable) {
-        FirebaseWrapper.recordException(error)
+        WalletDiagnostics.recordException(error)
         reservesReady = false
         reservesUnavailable = true
         liquidityDetails = null
@@ -875,18 +979,22 @@ class LiquidityAddViewModel @AssistedInject constructor(
         )
     }
 
-    /** Try again on the pool notice: reads the reserves of the chosen pair once more. */
+    /** Try again on the pool notice: reads what failed of the chosen pair once more. */
     private fun retryReserves() {
         viewModelScope.launch {
             guarded {
                 setButtonLoading(true)
                 try {
+                    val from = addToken1
+                    val to = addToken2
+                    // Starts only the reads that ended.
+                    if (from != null && to != null) subscribePoolChanges(from, to)
                     fetchLiquidityData()
                 } finally {
                     setButtonLoading(false)
                 }
             }
-            onChangedProperty.set(false)
+            requestEstimate()
         }
     }
 
@@ -902,8 +1010,10 @@ class LiquidityAddViewModel @AssistedInject constructor(
     }
 
     fun slippageChanged(slippageTolerance: Double) {
-        _stateSlippage.value = slippageTolerance
-        onChangedProperty.set(false)
+        // The editor converts its display value to BigDecimal when reopened.
+        finiteSlippage = slippageTolerance.isFinite()
+        if (finiteSlippage) _stateSlippage.value = slippageTolerance
+        requestEstimate()
     }
 
     fun onAmount1Change(value: BigDecimal) {
@@ -916,7 +1026,12 @@ class LiquidityAddViewModel @AssistedInject constructor(
                 ).orEmpty(),
             ),
         )
+        amountFrom = value
+        shareBeforeFee = null
+        desired = WithDesired.INPUT
+        focused = desired
         amount1Flow.value = value
+        requestEstimate()
     }
 
     fun onAmount2Change(value: BigDecimal) {
@@ -929,58 +1044,44 @@ class LiquidityAddViewModel @AssistedInject constructor(
                 ).orEmpty(),
             )
         )
-        amount2Flow.value = value
+        amountTo = value
+        shareBeforeFee = null
+        desired = WithDesired.OUTPUT
+        focused = desired
+        requestEstimate()
     }
 
     fun onAmount1Focused() {
-        if (desired != WithDesired.INPUT) {
-            desired = WithDesired.INPUT
-        }
+        focused = WithDesired.INPUT
     }
 
     fun onAmount2Focused() {
-        if (desired != WithDesired.OUTPUT) {
-            desired = WithDesired.OUTPUT
-        }
+        focused = WithDesired.OUTPUT
     }
 
     fun optionSelected(percent: Int) {
-        val tokenFrom = _addState.value.assetState1?.token
-        val tokenTo = _addState.value.assetState2?.token
-
-        if (desired == WithDesired.INPUT && tokenFrom != null) {
-            val availableBalance = if (tokenFrom.id == SubstrateOptionsProvider.feeAssetId) {
-                (balance1 - networkFee).max(BigDecimal.ZERO)
-            } else {
-                balance1
-            }
-            val amount = PolkaswapFormulas.calculateAmountByPercentage(
-                availableBalance,
-                percent.toDouble(), tokenFrom.precision
-            )
-            _addState.value = _addState.value.copy(
-                assetState1 = _addState.value.assetState1?.copy(
-                    amountFiat = tokenFrom.printFiat(amount, numbersFormatter),
-                    amount = amount,
-                )
-            )
-            amount1Flow.value = amount
-        } else if (desired == WithDesired.OUTPUT && tokenTo != null) {
-            val amount =
-                PolkaswapFormulas.calculateAmountByPercentage(
-                    balance2,
-                    percent.toDouble(),
-                    tokenTo.precision
-                )
-            _addState.value = _addState.value.copy(
-                assetState2 = _addState.value.assetState2?.copy(
-                    amountFiat = tokenTo.printFiat(amount, numbersFormatter),
-                    amount = amount,
-                )
-            )
-            amount2Flow.value = amount
-        }
+        if (percent !in 0..100) return
+        val side = focused
+        val amount = shareAmount(side, percent) ?: return
+        enterAmount(side, amount)
+        val token = if (side == WithDesired.INPUT) addToken1 else addToken2
+        if (token == SubstrateOptionsProvider.feeAssetId && networkFee.isZero()) shareBeforeFee = side to percent
     }
+
+    /** [percent] of what can be supplied: the fee is paid from the same balance when that is XOR. */
+    private fun shareAmount(side: WithDesired, percent: Int): BigDecimal? {
+        val state = _addState.value
+        val first = side == WithDesired.INPUT
+        val token = (if (first) state.assetState1 else state.assetState2)?.token ?: return null
+        val balance = if (first) balance1 else balance2
+        val available = if (token.id == SubstrateOptionsProvider.feeAssetId) {
+            (balance - networkFee).max(BigDecimal.ZERO)
+        } else balance
+        return PolkaswapFormulas.calculateAmountByPercentage(available, percent.toDouble(), token.precision)
+    }
+
+    private fun enterAmount(side: WithDesired, amount: BigDecimal) =
+        if (side == WithDesired.INPUT) onAmount1Change(amount) else onAmount2Change(amount)
 
     fun onConfirmClick() = confirmAddLiquidity(confirmedDuplicate = false)
 
@@ -1005,10 +1106,17 @@ class LiquidityAddViewModel @AssistedInject constructor(
         val state1 = _addState.value.assetState1 ?: return
         val state2 = _addState.value.assetState2 ?: return
         // Never sign amounts that were not checked against the pool's reserves.
-        if (!reservesReady || !estimateReady()) {
+        val enabled = pairEnabled
+        val presented = pairPresented
+        if (!reservesReady || enabled == null || presented == null || !estimateReady()) {
             showAmountsNotChecked()
             return
         }
+        if (!balancesAllowSupply() || !validDeposits() || !_addState.value.btnState.enabled) return
+        val reviewedVersion = estimateVersion
+        val from = amountFrom
+        val to = amountTo
+        val slippage = _stateSlippage.value
         confirmLocked = true
         viewModelScope.launch {
             setConfirmButton(enabled = false, loading = true)
@@ -1018,11 +1126,11 @@ class LiquidityAddViewModel @AssistedInject constructor(
                 outcome = poolsInteractor.observeAddLiquidity(
                     state1.token,
                     state2.token,
-                    amountFrom,
-                    amountTo,
-                    pairEnabled,
-                    pairPresented,
-                    _stateSlippage.value,
+                    from,
+                    to,
+                    enabled,
+                    presented,
+                    slippage,
                     confirmedDuplicate,
                 )
             } catch (cancellation: CancellationException) {
@@ -1030,8 +1138,10 @@ class LiquidityAddViewModel @AssistedInject constructor(
             } catch (_: DuplicateWaitingTransactionException) {
                 confirmLocked = false
                 setConfirmButton(enabled = true, loading = false)
-                askBeforeSendingAgain(resourceManager) {
-                    confirmAddLiquidity(confirmedDuplicate = true)
+                if (reviewedVersion == estimateVersion) {
+                    askBeforeSendingAgain(resourceManager) {
+                        if (reviewedVersion == estimateVersion) confirmAddLiquidity(confirmedDuplicate = true)
+                    }
                 }
                 return@launch
             } catch (t: Throwable) {
@@ -1107,16 +1217,15 @@ class LiquidityAddViewModel @AssistedInject constructor(
                 )
             )
         )
+        if (enabled) updateButtonState()
     }
 
-    fun onReviewClick() {
+    fun onReviewClick(): Boolean {
         // Nothing new is reviewed while a Confirm is on its way or its result waits to be shown.
-        if (confirmLocked || resultHeld) return
+        if (confirmLocked || resultHeld || !_addState.value.btnState.enabled || !validDeposits()) return false
         val tokenFrom = _addState.value.assetState1?.token
         val tokenTo = _addState.value.assetState2?.token
-        if (tokenFrom == null || tokenTo == null) {
-            return
-        }
+        if (tokenFrom == null || tokenTo == null) return false
         _addState.value = _addState.value.copy(
             confirm = _addState.value.confirm.copy(
                 text = resourceManager.getString(R.string.remove_pool_confirmation_description)
@@ -1128,16 +1237,18 @@ class LiquidityAddViewModel @AssistedInject constructor(
                 ),
             )
         )
+        return true
     }
 
-    private fun buildInitialAssetState(a: Asset) = AssetAmountInputState(
-        token = a.token,
-        balance = getAssetBalanceText(a),
-        amount = null,
-        amountFiat = "",
-        enabled = true,
-    )
-
-    private fun getAssetBalanceText(asset: Asset) =
-        AmountFormat.getAssetBalanceText(asset, numbersFormatter, DEFAULT_PRECISION)
+    private fun PoolAsset.inputState(previous: AssetAmountInputState?): AssetAmountInputState {
+        val text = AmountFormat.withFiat(
+            numbersFormatter.formatBigDecimal(balance.transferable, DEFAULT_PRECISION),
+            token.formatFiatOrEmpty(token.calcFiat(balance.transferable), numbersFormatter),
+        )
+        return previous?.copy(
+            token = token,
+            balance = text,
+            amountFiat = previous.amount?.let { token.printFiat(it, numbersFormatter) }.orEmpty(),
+        ) ?: AssetAmountInputState(token = token, balance = text, amountFiat = "", enabled = true)
+    }
 }

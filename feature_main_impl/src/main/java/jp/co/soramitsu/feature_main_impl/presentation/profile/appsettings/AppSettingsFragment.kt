@@ -89,16 +89,16 @@ class AppSettingsFragment : SoraBaseFragment<AppSettingsViewModel>() {
                     testNetworksAvailable = state.testNetworksAvailable,
                     checkedTestNetworks = state.testNetworksChecked,
                     onSystemToggle = {
-                        requireActivity().intent.action = MainActivity.ACTION_DARK_THEME_TOGGLED
+                        MainActivity.expectRestartForTheme(requireActivity())
                         viewModel.toggleSystemAppearance(it)
                     },
                     onDarkToggle = {
-                        requireActivity().intent.action = MainActivity.ACTION_DARK_THEME_TOGGLED
+                        MainActivity.expectRestartForTheme(requireActivity())
                         viewModel.toggleDarkMode(it)
                     },
                     onTestNetworksToggle = viewModel::toggleTestNetworks,
-                    checkedReduceEffects = state.reduceEffectsChecked,
-                    onReduceEffectsToggle = viewModel::toggleReduceEffects,
+                    checkedSendSound = state.sendSoundChecked,
+                    onSendSoundToggle = viewModel::toggleSendSound,
                 )
             }
         }

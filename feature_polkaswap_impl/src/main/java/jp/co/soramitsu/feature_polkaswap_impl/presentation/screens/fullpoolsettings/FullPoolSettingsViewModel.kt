@@ -86,42 +86,43 @@ class FullPoolSettingsViewModel @Inject constructor(
             ),
         )
         viewModelScope.launch {
-            val pools: List<CommonUserPoolData> = poolsInteractor.getPoolsCacheOfCurAccount()
+            guarded {
+                val pools: List<CommonUserPoolData> = poolsInteractor.getPoolsCacheOfCurAccount()
 
-            curPoolList.clear()
-            symbol = pools.fiatSymbol
-            val mapped = pools.map { poolData ->
-                PoolSettingsState(
-                    id = poolData.basic.baseToken.id to poolData.basic.targetToken.id,
-                    token1Icon = poolData.basic.baseToken.iconUri(),
-                    token2Icon = poolData.basic.targetToken.iconUri(),
-                    tokenName = "%s-%s".format(
-                        poolData.basic.baseToken.name,
-                        poolData.basic.targetToken.name,
-                    ),
-                    tokenSymbol = "%s-%s".format(
-                        poolData.basic.baseToken.symbol,
-                        poolData.basic.targetToken.symbol,
-                    ),
-                    assetAmount = "%s - %s".format(
-                        poolData.basic.baseToken.printBalance(
-                            poolData.user.basePooled,
-                            numbersFormatter,
-                            AssetHolder.ACTIVITY_LIST_ROUNDING
+                symbol = pools.fiatSymbol
+                val mapped = pools.map { poolData ->
+                    PoolSettingsState(
+                        id = poolData.basic.baseToken.id to poolData.basic.targetToken.id,
+                        token1Icon = poolData.basic.baseToken.iconUri(),
+                        token2Icon = poolData.basic.targetToken.iconUri(),
+                        tokenName = "%s-%s".format(
+                            poolData.basic.baseToken.name,
+                            poolData.basic.targetToken.name,
                         ),
-                        poolData.basic.targetToken.printBalance(
-                            poolData.user.targetPooled,
-                            numbersFormatter,
-                            AssetHolder.ACTIVITY_LIST_ROUNDING
+                        tokenSymbol = "%s-%s".format(
+                            poolData.basic.baseToken.symbol,
+                            poolData.basic.targetToken.symbol,
                         ),
-                    ),
-                    favorite = poolData.user.favorite,
-                    fiat = poolData.printFiat()?.first ?: 0.0
-                )
+                        assetAmount = "%s - %s".format(
+                            poolData.basic.baseToken.printBalance(
+                                poolData.user.basePooled,
+                                numbersFormatter,
+                                AssetHolder.ACTIVITY_LIST_ROUNDING
+                            ),
+                            poolData.basic.targetToken.printBalance(
+                                poolData.user.targetPooled,
+                                numbersFormatter,
+                                AssetHolder.ACTIVITY_LIST_ROUNDING
+                            ),
+                        ),
+                        favorite = poolData.user.favorite,
+                        fiat = poolData.printFiat()?.first ?: 0.0
+                    )
+                }
+                curPoolList.addAll(mapped)
+                positions.addAll(curPoolList.map { p -> p.id })
+                filterAndUpdateAssetsList()
             }
-            curPoolList.addAll(mapped)
-            positions.addAll(curPoolList.map { p -> p.id })
-            filterAndUpdateAssetsList()
         }
     }
 
@@ -160,7 +161,8 @@ class FullPoolSettingsViewModel @Inject constructor(
 
         _dragList.value = value.isBlank()
         curFilter = value
-        filterAndUpdateAssetsList()
+        // Keep the search term without showing an empty wallet while awaiting a successful read.
+        if (_settingsState.value != null) filterAndUpdateAssetsList()
     }
 
     fun onFavoriteClick(asset: PoolSettingsState) {

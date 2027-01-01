@@ -19,6 +19,7 @@ limitations under the License.
 
 package jp.co.soramitsu.feature_blockexplorer_impl.presentation.txhistory
 
+import jp.co.soramitsu.common.util.WalletDisplayFormat
 import java.util.Date
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -152,18 +153,8 @@ class TransactionMappersImpl @Inject constructor(
                     tx.base.txHash,
                     tx.tokenFrom.iconUri(),
                     tx.tokenTo.iconUri(),
-                    "%s -> ".format(
-                        tx.tokenFrom.printBalance(
-                            tx.amountFrom,
-                            numbersFormatter,
-                            AssetHolder.ACTIVITY_LIST_ROUNDING
-                        )
-                    ),
-                    tx.tokenTo.printBalance(
-                        tx.amountTo,
-                        numbersFormatter,
-                        AssetHolder.ACTIVITY_LIST_ROUNDING
-                    ),
+                    "${WalletDisplayFormat.amount(tx.amountFrom, AssetHolder.ACTIVITY_LIST_ROUNDING)} ${tx.tokenFrom.symbol} → ",
+                    "${WalletDisplayFormat.amount(tx.amountTo, AssetHolder.ACTIVITY_LIST_ROUNDING)} ${tx.tokenTo.symbol}",
                     tx.tokenFrom.symbol,
                     tx.tokenTo.symbol,
                     "",

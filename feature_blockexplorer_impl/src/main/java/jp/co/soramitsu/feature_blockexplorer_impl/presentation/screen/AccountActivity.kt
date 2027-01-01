@@ -3,6 +3,8 @@ package jp.co.soramitsu.feature_blockexplorer_impl.presentation.screen
 import jp.co.soramitsu.common.nexus.NexusTransferHistoryItem
 import jp.co.soramitsu.feature_blockexplorer_api.domain.HistoryState
 import jp.co.soramitsu.feature_blockexplorer_api.presentation.txhistory.EventUiModel
+import jp.co.soramitsu.feature_blockexplorer_api.stats.ActivityFilter
+import jp.co.soramitsu.feature_blockexplorer_api.stats.ActivityStats
 import jp.co.soramitsu.feature_wallet_api.data.NetworkAccountActivity
 import jp.co.soramitsu.feature_wallet_api.data.NetworkPendingActivity
 
@@ -43,3 +45,13 @@ internal fun accountActivityEntries(
         }
     }
 }.sortedByDescending { it.timestamp }
+
+/** Other networks can have the same transaction hash. Only SORA2 contributed to this chart. */
+internal fun List<AccountActivityEntry>.matching(
+    stats: ActivityStats?,
+    filter: ActivityFilter,
+): List<AccountActivityEntry> {
+    if (!filter.active || stats == null) return this
+    val matches = stats.matching(filter).mapTo(hashSetOf()) { it.hash }
+    return filter { it is AccountActivityEntry.Sora2 && it.event.txHash in matches }
+}

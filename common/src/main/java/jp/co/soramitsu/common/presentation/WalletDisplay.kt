@@ -7,13 +7,14 @@ import java.time.format.FormatStyle
 import java.util.Locale
 
 enum class WalletIssue {
-    RECOVERY, ADDRESS, AMOUNT, BALANCE, QUOTE, UNAVAILABLE, CONNECTION,
+    RECOVERY, ADDRESS, AMOUNT, BALANCE, BALANCE_UNAVAILABLE, QUOTE, UNAVAILABLE, CONNECTION,
 }
 
 /** Stable categories keep transport and validation details out of the main UI. */
 fun walletIssue(code: String): WalletIssue = when {
     "RECOVERY" in code || "AMBIGUOUS" in code || "ALREADY_SUBMITTED" in code || "HASH_MISMATCH" in code -> WalletIssue.RECOVERY
     "ADDRESS" in code || "RECIPIENT" in code -> WalletIssue.ADDRESS
+    "BALANCE_UNAVAILABLE" in code -> WalletIssue.BALANCE_UNAVAILABLE
     "INSUFFICIENT" in code || "BALANCE" in code -> WalletIssue.BALANCE
     "AMOUNT" in code || "QUANTITY" in code -> WalletIssue.AMOUNT
     "QUOTE" in code || "SLIPPAGE" in code || "STALE" in code -> WalletIssue.QUOTE
@@ -23,9 +24,14 @@ fun walletIssue(code: String): WalletIssue = when {
 
 enum class WalletTransactionStatus { CONFIRMED, FAILED, PENDING, CHECKING }
 
+/**
+ * A transfer the network has applied is done: the proofs its journal row still waits for
+ * (COMMITTED_PENDING_RECONCILIATION) can never turn it into a failure.
+ */
 fun walletTransactionStatus(state: String, ambiguous: Boolean = false): WalletTransactionStatus = when {
     ambiguous -> WalletTransactionStatus.CHECKING
-    state.uppercase(Locale.ROOT) in setOf("COMMITTED", "FINALIZED", "CONFIRMED", "SUCCESS") ->
+    state.uppercase(Locale.ROOT) in
+        setOf("COMMITTED", "COMMITTED_PENDING_RECONCILIATION", "FINALIZED", "CONFIRMED", "SUCCESS") ->
         WalletTransactionStatus.CONFIRMED
     state.uppercase(Locale.ROOT) in setOf("REJECTED", "FAILED", "EXPIRED") -> WalletTransactionStatus.FAILED
     state.uppercase(Locale.ROOT) in setOf("PREPARED", "STAGED", "SUBMITTED", "PENDING", "QUEUED", "SUBMITTING") ->

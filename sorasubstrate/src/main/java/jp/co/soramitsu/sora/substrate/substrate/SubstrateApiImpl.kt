@@ -22,7 +22,7 @@ package jp.co.soramitsu.sora.substrate.substrate
 import java.math.BigInteger
 import javax.inject.Inject
 import jp.co.soramitsu.common.data.network.dto.PoolDataDto
-import jp.co.soramitsu.common.logger.FirebaseWrapper
+import jp.co.soramitsu.common.logger.WalletDiagnostics
 import jp.co.soramitsu.sora.substrate.request.IsPairEnabledRequest
 import jp.co.soramitsu.sora.substrate.request.StateKeys
 import jp.co.soramitsu.sora.substrate.runtime.Pallete
@@ -31,7 +31,8 @@ import jp.co.soramitsu.sora.substrate.runtime.Storage
 import jp.co.soramitsu.sora.substrate.runtime.accountPoolsKey
 import jp.co.soramitsu.sora.substrate.runtime.assetIdFromKey
 import jp.co.soramitsu.sora.substrate.runtime.getTokenId
-import jp.co.soramitsu.sora.substrate.runtime.mapCodeToken
+import jp.co.soramitsu.sora.substrate.runtime.poolPropertiesKey
+import jp.co.soramitsu.sora.substrate.runtime.poolTotalIssuanceKey
 import jp.co.soramitsu.sora.substrate.runtime.reservesKey
 import jp.co.soramitsu.xcrypto.util.fromHex
 import jp.co.soramitsu.xcrypto.util.toHexString
@@ -49,6 +50,8 @@ import jp.co.soramitsu.xsubstrate.wsrpc.mappers.pojoList
 import jp.co.soramitsu.xsubstrate.wsrpc.mappers.scale
 import jp.co.soramitsu.xsubstrate.wsrpc.request.runtime.RuntimeRequest
 import jp.co.soramitsu.xsubstrate.wsrpc.request.runtime.storage.GetStorageRequest
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 class SubstrateApiImpl @Inject constructor(
     private val socketService: SocketService,
@@ -63,7 +66,7 @@ class SubstrateApiImpl @Inject constructor(
                 mapper = pojoList<String>().nonNull()
             )
         }.onFailure(
-            FirebaseWrapper::recordException
+            WalletDiagnostics::recordException
         ).getOrThrow()
     }
 
@@ -95,7 +98,7 @@ class SubstrateApiImpl @Inject constructor(
                     }
             }
         }.onFailure(
-            FirebaseWrapper::recordException
+            WalletDiagnostics::recordException
         ).getOrThrow()
     }
 
@@ -104,35 +107,62 @@ class SubstrateApiImpl @Inject constructor(
         baseTokenId: String,
         tokensId: List<ByteArray>
     ): List<PoolDataDto> {
-        return tokensId.mapNotNull { tokenId ->
-            getUserPoolData(address, baseTokenId, tokenId)
+        if (tokensId.isEmpty()) return emptyList()
+        val context = currentCoroutineContext()
+        val runtime = runtimeManager.getRuntimeSnapshot()
+        val assetIds = tokensId.map { it.toHexString(true) }
+        val pairKeys = tokensId.flatMap { tokenId ->
+            context.ensureActive()
+            listOf(runtime.reservesKey(baseTokenId, tokenId), runtime.poolPropertiesKey(baseTokenId, tokenId))
+        }
+
+        // Properties supply the reserve account. Only an issued pool has a provider lookup.
+        val (block, pairs) = socketService.readStoragePages(pairKeys)
+        val pools = pairs.chunked(2).mapIndexedNotNull { index, (reservesHex, propertiesHex) ->
+            context.ensureActive()
+            val reserves = reservesHex?.let { ReservesResponse.read(it) }
+            val account = propertiesHex?.let { PoolPropertiesResponse.read(it)[PoolPropertiesResponse.first] }
+                ?: return@mapIndexedNotNull null
+            UserPool(assetIds[index], account, reserves?.let { it[ReservesResponse.first] to it[ReservesResponse.second] })
+        }
+        if (pools.isEmpty()) return emptyList()
+
+        val issuanceKeys = pools.map { runtime.poolTotalIssuanceKey(it.account) }
+        val issuances = socketService.readStoragePages(issuanceKeys, block).values
+        val issued = pools.mapIndexedNotNull { index, pool ->
+            issuances[index]?.let { pool to TotalIssuance.read(it)[TotalIssuance.totalIssuance] }
+        }
+        if (issued.isEmpty()) return emptyList()
+
+        val owner = address.toAccountId()
+        val providers = runtime.metadata.module(Pallete.POOL_XYK.palletName).storage(Storage.POOL_PROVIDERS.storageName)
+        val providerKeys = issued.map { (pool, _) -> providers.storageKey(runtime, pool.account, owner) }
+        val balances = runCatching {
+            socketService.readStoragePages(providerKeys, block).values.map { hex ->
+                hex?.let { PoolProviders.read(it)[PoolProviders.poolProviders] } ?: BigInteger.ZERO
+            }
+        }.onFailure(WalletDiagnostics::recordException).getOrThrow()
+
+        return issued.mapIndexedNotNull { index, (pool, issuance) ->
+            context.ensureActive()
+            val reserves = pool.reserves ?: return@mapIndexedNotNull null
+            PoolDataDto(
+                baseTokenId,
+                pool.assetId,
+                reserves.first,
+                reserves.second,
+                issuance,
+                balances[index],
+                runtimeManager.toSoraAddress(pool.account),
+            )
         }
     }
 
-    private suspend fun getUserPoolData(
-        address: String,
-        baseTokenId: String,
-        tokenId: ByteArray
-    ): PoolDataDto? {
-        val reserves = getPairWithXorReserves(baseTokenId, tokenId)
-        val totalIssuanceAndProperties =
-            getPoolTotalIssuanceAndProperties(baseTokenId, tokenId, address)
-
-        if (reserves == null || totalIssuanceAndProperties == null) {
-            return null
-        }
-        val reservesAccount = runtimeManager.toSoraAddress(totalIssuanceAndProperties.third)
-
-        return PoolDataDto(
-            baseTokenId,
-            tokenId.toHexString(true),
-            reserves.first,
-            reserves.second,
-            totalIssuanceAndProperties.first,
-            totalIssuanceAndProperties.second,
-            reservesAccount,
-        )
-    }
+    private data class UserPool(
+        val assetId: String,
+        val account: ByteArray,
+        val reserves: Pair<BigInteger, BigInteger>?,
+    )
 
     private suspend fun getPairWithXorReserves(
         baseTokenId: String,
@@ -154,13 +184,7 @@ class SubstrateApiImpl @Inject constructor(
         baseTokenId: String,
         tokenId: ByteArray
     ): ByteArray? {
-        val storageKey =
-            runtimeManager.getRuntimeSnapshot().metadata.module(Pallete.POOL_XYK.palletName)
-                .storage(Storage.PROPERTIES.storageName).storageKey(
-                    runtimeManager.getRuntimeSnapshot(),
-                    baseTokenId.mapCodeToken(),
-                    tokenId.mapCodeToken(),
-                )
+        val storageKey = runtimeManager.getRuntimeSnapshot().poolPropertiesKey(baseTokenId, tokenId)
         return socketService.executeAsyncMapped(
             request = GetStorageRequest(listOf(storageKey)),
             mapper = scale(PoolPropertiesResponse),
@@ -178,31 +202,10 @@ class SubstrateApiImpl @Inject constructor(
         return getPairWithXorReserves(baseTokenId, tokenId.fromHex())
     }
 
-    private suspend fun getPoolTotalIssuanceAndProperties(
-        baseTokenId: String,
-        tokenId: ByteArray,
-        address: String
-    ): Triple<BigInteger, BigInteger, ByteArray>? {
-        return getPoolReserveAccount(baseTokenId, tokenId)?.let { account ->
-            getPoolTotalIssuances(
-                account
-            )?.let {
-                val provider = getPoolProviders(
-                    account,
-                    address
-                )
-                Triple(it, provider, account)
-            }
-        }
-    }
-
     override suspend fun getPoolTotalIssuances(
         reservesAccountId: ByteArray,
     ): BigInteger? {
-        val storageKey =
-            runtimeManager.getRuntimeSnapshot().metadata.module(Pallete.POOL_XYK.palletName)
-                .storage(Storage.TOTAL_ISSUANCES.storageName)
-                .storageKey(runtimeManager.getRuntimeSnapshot(), reservesAccountId)
+        val storageKey = runtimeManager.getRuntimeSnapshot().poolTotalIssuanceKey(reservesAccountId)
         return socketService.executeAsyncMapped(
             request = GetStorageRequest(listOf(storageKey)),
             mapper = scale(TotalIssuance),
@@ -211,33 +214,6 @@ class SubstrateApiImpl @Inject constructor(
             ?.let { storage ->
                 storage[storage.schema.totalIssuance]
             }
-    }
-
-    private suspend fun getPoolProviders(
-        reservesAccountId: ByteArray,
-        currentAddress: String
-    ): BigInteger {
-        val storageKey =
-            runtimeManager.getRuntimeSnapshot().metadata.module(Pallete.POOL_XYK.palletName)
-                .storage(Storage.POOL_PROVIDERS.storageName).storageKey(
-                    runtimeManager.getRuntimeSnapshot(),
-                    reservesAccountId,
-                    currentAddress.toAccountId()
-                )
-        return runCatching {
-            socketService.executeAsyncMapped(
-                request = GetStorageRequest(listOf(storageKey)),
-                mapper = scale(PoolProviders),
-            )
-                .let { storage ->
-                    storage.result?.let {
-                        it[it.schema.poolProviders]
-                    } ?: BigInteger.ZERO
-                }
-        }.getOrElse {
-            FirebaseWrapper.recordException(it)
-            throw it
-        }
     }
 
     override suspend fun isSwapAvailable(tokenId1: String, tokenId2: String, dexId: Int): Boolean =

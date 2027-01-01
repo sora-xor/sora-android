@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="portfolio_price_changes">Token başına fiyat değişimi</string>
+    <string name="portfolio_missing_history">Çizgi, bu varlık için tahminde tüm dönem boyunca güncel fiyatın kullanıldığını belirtir.</string>
+    <string name="portfolio_repriced">Geçmiş fiyatlarla değer</string>
+    <string name="explore_compare">Karşılaştır</string>
+    <string name="explore_compare_tokens">Tokenleri karşılaştır</string>
+    <string name="explore_pick_two">İki token seçin</string>
+    <string name="swap_price_impact">Fiyat etkisi</string>
+    <string name="swap_price_impact_hint">Fiyat etkisi olmayan aynı teklife göre kur değişimi. Negatif değer, token başına daha az alacağınız anlamına gelir. Çizgi, referans kur olmadığını gösterir.</string>
+    <string name="bridge_wait_sora">SORA onayı bekleniyor. Şimdilik işlem yapmanız gerekmiyor.</string>
+    <string name="bridge_wait_approvals">Köprü imzacıları transferi inceliyor. Onaydan sonra tokenlerinizi Ethereum üzerinde alabilirsiniz.</string>
+    <string name="bridge_wait_credit">Köprünün SORA hesabına ödeme yapması bekleniyor. İşlem gerekmiyor.</string>
+    <string name="bridge_review_claim">Ethereum ücretini kontrol edip tokenlerinizi almayı onaylayın.</string>
+    <string name="bridge_wait_eth">Ethereum onayı bekleniyor. Yeni transfer başlatmayın.</string>
+    <string name="bridge_review_deposit">Yatırmaya devam etmek için sıradaki Ethereum işlemini inceleyin.</string>
+    <string name="bridge_stopped">Transferin devamı için köprü yeniden çalışmalı. Tekrar göndermeyin.</string>
+    <string name="bridge_review_failed">Bu adımı yeniden denemeden önce aşağıdaki hatayı kontrol edin.</string>
+    <string name="bridge_verify">Devam etmeden önce transfer bilgilerini kontrol edin. Tekrar göndermeyin.</string>
+    <string name="bridge_complete">Transfer tamamlandı. Başka işlem gerekmiyor.</string>
+</resources>

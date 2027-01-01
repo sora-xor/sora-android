@@ -46,6 +46,10 @@ class InMemorySora2SubmissionDetailsStore : Sora2SubmissionDetailsStore {
         }
     }
 
+    override suspend fun retainWallets(walletIds: Set<String>) {
+        entries.values.removeAll { it.walletId !in walletIds }
+    }
+
     private fun update(
         walletId: String,
         transactionHash: String,

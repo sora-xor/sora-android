@@ -48,7 +48,7 @@ class ActivityRowContractTest {
     @Test fun `swap keeps distinct input and output amounts and token identities`() {
         val row = subject.mapTransaction(Transaction.Swap(base, xor, valToken, BigDecimal("2"), BigDecimal("3.25"), Market.XYK), "me") as EventLiquiditySwapUiModel
         checkIdentity(row); assertEquals("xor-icon", row.iconFrom); assertEquals("val-icon", row.iconTo)
-        assertEquals("2 XOR -> ", row.amountFrom); assertEquals("3.25 VAL", row.amountTo)
+        assertEquals("2 XOR → ", row.amountFrom); assertEquals("3.25 VAL", row.amountTo)
         assertEquals("XOR", row.tickerFrom); assertEquals("VAL", row.tickerTo); assertEquals("12:56", row.dateTime)
     }
     @Test fun `liquidity deposit does not reverse token amounts or imply received balances`() {

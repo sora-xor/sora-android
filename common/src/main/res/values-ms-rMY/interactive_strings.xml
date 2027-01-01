@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="portfolio_price_changes">Perubahan harga setiap token</string>
+    <string name="portfolio_missing_history">Tanda sengkang bermakna anggaran menggunakan harga semasa aset ini sepanjang tempoh tersebut.</string>
+    <string name="portfolio_repriced">Nilai pada harga dahulu</string>
+    <string name="explore_compare">Bandingkan</string>
+    <string name="explore_compare_tokens">Bandingkan token</string>
+    <string name="explore_pick_two">Pilih dua token</string>
+    <string name="swap_price_impact">Kesan harga</string>
+    <string name="swap_price_impact_hint">Perubahan kadar tukaran berbanding sebut harga yang sama tanpa kesan harga. Nilai negatif bermakna anda menerima kurang bagi setiap token. Sengkang bermakna kadar rujukan tiada.</string>
+    <string name="bridge_wait_sora">Menunggu pengesahan SORA. Belum perlu bertindak.</string>
+    <string name="bridge_wait_approvals">Penandatangan jambatan sedang menyemak pindahan. Selepas diluluskan, anda boleh menuntut token di Ethereum.</string>
+    <string name="bridge_wait_credit">Menunggu jambatan mengkreditkan akaun SORA. Tiada tindakan diperlukan.</string>
+    <string name="bridge_review_claim">Semak fi Ethereum dan sahkan tuntutan untuk menerima token.</string>
+    <string name="bridge_wait_eth">Menunggu pengesahan Ethereum. Jangan mulakan pindahan baharu.</string>
+    <string name="bridge_review_deposit">Semak transaksi Ethereum seterusnya untuk meneruskan deposit.</string>
+    <string name="bridge_stopped">Jambatan perlu beroperasi semula. Jangan hantar lagi.</string>
+    <string name="bridge_review_failed">Semak ralat di bawah sebelum mencuba langkah ini lagi.</string>
+    <string name="bridge_verify">Semak butiran pindahan sebelum meneruskan. Jangan hantar lagi.</string>
+    <string name="bridge_complete">Pindahan selesai. Tiada tindakan lanjut diperlukan.</string>
+</resources>

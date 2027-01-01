@@ -75,4 +75,9 @@ interface ReferralRepository {
         from: String,
         token: Token,
     ): BigDecimal?
+
+    suspend fun calcUnbondFee(
+        from: String,
+        token: Token,
+    ): BigDecimal?
 }

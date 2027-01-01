@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="send_paste">چسباندن</string>
+    <string name="send_amount">ارسال %1$s</string>
+    <string name="send_other_network">آدرس %1$s</string>
+    <string name="send_not_enough">%1$s کافی نیست</string>
+    <string name="send_address_invalid">آدرس معتبر نیست</string>
+    <string name="send_checking">در حال بررسی…</string>
+    <string name="send_total">مجموع</string>
+</resources>

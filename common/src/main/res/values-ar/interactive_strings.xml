@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="portfolio_price_changes">تغيّر السعر لكل رمز</string>
+    <string name="portfolio_missing_history">تعني الشرطة أن التقدير يستخدم السعر الحالي لهذا الأصل طوال الفترة.</string>
+    <string name="portfolio_repriced">القيمة بالأسعار السابقة</string>
+    <string name="explore_compare">مقارنة</string>
+    <string name="explore_compare_tokens">مقارنة الرموز</string>
+    <string name="explore_pick_two">اختر رمزين</string>
+    <string name="swap_price_impact">تأثير السعر</string>
+    <string name="swap_price_impact_hint">تغيّر سعر الصرف مقارنة بالعرض نفسه دون تأثير السعر. القيمة السالبة تعني أنك تتلقى أقل مقابل كل رمز. تعني الشرطة عدم توفر سعر مرجعي.</string>
+    <string name="bridge_wait_sora">بانتظار تأكيد التحويل على SORA. لا يلزم اتخاذ إجراء الآن.</string>
+    <string name="bridge_wait_approvals">يراجع موقّعو الجسر التحويل. بعد الموافقة يمكنك استلام الرموز على Ethereum.</string>
+    <string name="bridge_wait_credit">بانتظار إضافة المبلغ إلى حساب SORA عبر الجسر. لا يلزم اتخاذ إجراء.</string>
+    <string name="bridge_review_claim">راجع رسوم Ethereum وأكّد استلام الرموز.</string>
+    <string name="bridge_wait_eth">بانتظار تأكيد Ethereum. لا تبدأ تحويلاً جديدًا.</string>
+    <string name="bridge_review_deposit">راجع معاملة Ethereum التالية لمتابعة الإيداع.</string>
+    <string name="bridge_stopped">يجب أن يستأنف الجسر عمله لمتابعة التحويل. لا تعد الإرسال.</string>
+    <string name="bridge_review_failed">راجع الخطأ أدناه قبل إعادة هذه الخطوة.</string>
+    <string name="bridge_verify">راجع تفاصيل التحويل قبل المتابعة. لا تعد الإرسال.</string>
+    <string name="bridge_complete">اكتمل التحويل. لا يلزم إجراء آخر.</string>
+</resources>

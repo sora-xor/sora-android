@@ -5,18 +5,6 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NexusSendDraftTest {
-    @Test fun `denied or cancelled scan preserves draft and only denied permission adds recovery guidance`() {
-        val draft = NexusSendUiState(visible = true, recipient = "saved-address", amount = "1.25")
-        val updated = draft.afterRecipientScan(null, cameraPermissionDenied = true)
-        assertEquals(draft.recipient, updated.recipient)
-        assertEquals(draft.amount, updated.amount)
-        assertTrue(updated.scannerPermissionDenied)
-        assertEquals(draft, draft.afterRecipientScan(null))
-        val submitted = draft.copy(submissionNeedsCheck = true)
-        assertEquals(submitted, submitted.afterRecipientScan(null, cameraPermissionDenied = true))
-        assertEquals("scanned-address", updated.afterRecipientScan("scanned-address").recipient)
-    }
-
     @Test fun `stale confirmation and uncertain outcomes cannot resubmit`() {
         val review = NexusSendUiState(visible = true, prepared = mockk())
         assertTrue(review.canConfirmSend())

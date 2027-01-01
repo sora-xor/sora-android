@@ -40,6 +40,7 @@ import jp.co.soramitsu.common.util.ext.lazyAsync
 import jp.co.soramitsu.common_wallet.presentation.compose.BasicFarmListItemState
 import jp.co.soramitsu.common_wallet.presentation.compose.BasicUserFarmListItemState
 import jp.co.soramitsu.common_wallet.presentation.compose.util.PolkaswapFormulas
+import jp.co.soramitsu.demeter.domain.DemeterFarmingBasicPool
 import jp.co.soramitsu.demeter.domain.DemeterFarmingInteractor
 import jp.co.soramitsu.feature_polkaswap_api.domain.interfaces.PoolsInteractor
 import jp.co.soramitsu.feature_polkaswap_api.launcher.PolkaswapRouter
@@ -48,6 +49,7 @@ import jp.co.soramitsu.ui_core.component.toolbar.Action
 import jp.co.soramitsu.ui_core.component.toolbar.BasicToolbarState
 import jp.co.soramitsu.ui_core.component.toolbar.SoramitsuToolbarState
 import jp.co.soramitsu.ui_core.component.toolbar.SoramitsuToolbarType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -98,9 +100,21 @@ class PoolDetailsViewModel @AssistedInject constructor(
                         )
                     } else {
                         val userData = data.user
-                        val farms = demeterFarmingInteractor.getFarmedBasicPools()
+                        // The pool comes from the cache. Farms that could not be read must not take
+                        // it, or the app, away; the removal screen reads the stake itself.
+                        val (offered, stakes) = try {
+                            demeterFarmingInteractor.getFarmedBasicPools() to demeterFarmingInteractor.getFarmedPools()
+                        } catch (cancellation: CancellationException) {
+                            throw cancellation
+                        } catch (t: Throwable) {
+                            onBackgroundError(t)
+                            emptyList<DemeterFarmingBasicPool>() to null
+                        }
+                        val farms = offered
                             .filter {
-                                it.tokenBase.id == data.basic.baseToken.id && it.tokenTarget.id == data.basic.targetToken.id
+                                // An ended farm takes no stake. One left in it is listed below.
+                                !it.isRemoved &&
+                                    it.tokenBase.id == data.basic.baseToken.id && it.tokenTarget.id == data.basic.targetToken.id
                             }
                             .mapIndexed { index, farm ->
                                 BasicFarmListItemState(
@@ -120,7 +134,7 @@ class PoolDetailsViewModel @AssistedInject constructor(
 
                         var pools100 = false
 
-                        val pools = demeterFarmingInteractor.getFarmedPools()?.filter { pool ->
+                        val pools = stakes?.filter { pool ->
                             pool.tokenBase.id == token1Id && pool.tokenTarget.id == token2Id
                         }?.map { farming ->
                             val percent = if (userData != null) {

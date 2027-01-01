@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="portfolio_price_changes">Cambios de precio por token</string>
+    <string name="portfolio_missing_history">Un guion indica que el cálculo mantiene el precio actual de este activo durante todo el período.</string>
+    <string name="portfolio_repriced">Valor a precios anteriores</string>
+    <string name="explore_compare">Comparar</string>
+    <string name="explore_compare_tokens">Comparar tokens</string>
+    <string name="explore_pick_two">Elige dos tokens</string>
+    <string name="swap_price_impact">Impacto en el precio</string>
+    <string name="swap_price_impact_hint">Variación del tipo de cambio frente a la misma cotización sin impacto. Un valor negativo significa que recibes menos por token. Un guion indica que falta el tipo de referencia.</string>
+    <string name="bridge_wait_sora">Esperando la confirmación de SORA. Por ahora no tienes que hacer nada.</string>
+    <string name="bridge_wait_approvals">Los firmantes del puente revisan la transferencia. Cuando la aprueben, podrás reclamar tus tokens en Ethereum.</string>
+    <string name="bridge_wait_credit">Esperando a que el puente abone los fondos en la cuenta de SORA. No tienes que hacer nada.</string>
+    <string name="bridge_review_claim">Revisa la comisión de Ethereum y confirma la recepción de tus tokens.</string>
+    <string name="bridge_wait_eth">Esperando la confirmación de Ethereum. No inicies otra transferencia.</string>
+    <string name="bridge_review_deposit">Revisa la siguiente transacción de Ethereum para continuar el depósito.</string>
+    <string name="bridge_stopped">El puente debe reanudar su actividad. No vuelvas a enviar los fondos.</string>
+    <string name="bridge_review_failed">Revisa el error que aparece abajo antes de volver a intentarlo.</string>
+    <string name="bridge_verify">Revisa los detalles de la transferencia antes de continuar. No vuelvas a enviar los fondos.</string>
+    <string name="bridge_complete">Transferencia completada. No tienes que hacer nada más.</string>
+</resources>

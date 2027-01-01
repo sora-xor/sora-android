@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="stats_volume">交易量</string>
+    <string name="stats_volume_day">交易量（24小時）</string>
+    <string name="stats_day_range">24小時區間</string>
+    <string name="stats_network_title">SORA 網路</string>
+    <string name="stats_last_30_days">最近 30 天</string>
+    <string name="stats_transactions">交易</string>
+    <string name="stats_transactions_day">交易（24小時）</string>
+    <string name="stats_network_fees">網路費用</string>
+    <string name="stats_liquidity">流動性</string>
+    <string name="stats_lowest">最低</string>
+    <string name="stats_highest">最高</string>
+    <string name="stats_value_note">您目前的代幣按過往價格計算</string>
+</resources>

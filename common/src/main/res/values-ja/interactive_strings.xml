@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="portfolio_price_changes">トークン別の価格変動</string>
+    <string name="portfolio_missing_history">「—」は、期間を通して現在の価格で評価した保有分を示します。</string>
+    <string name="portfolio_repriced">過去の価格での評価額</string>
+    <string name="explore_compare">比較</string>
+    <string name="explore_compare_tokens">トークンを比較</string>
+    <string name="explore_pick_two">トークンを2つ選択</string>
+    <string name="swap_price_impact">価格への影響</string>
+    <string name="swap_price_impact_hint">価格への影響がない場合と比較した交換レートの変化です。マイナスの場合、トークンあたりの受取額が少なくなります。「—」は基準レートがないことを示します。</string>
+    <string name="bridge_wait_sora">SORAでの送金の確定を待っています。今のところ操作は不要です。</string>
+    <string name="bridge_wait_approvals">ブリッジの署名者が送金を確認しています。承認されるとEthereumで受け取れます。</string>
+    <string name="bridge_wait_credit">SORAアカウントへの入金を待っています。操作は不要です。</string>
+    <string name="bridge_review_claim">Ethereumの手数料を確認し、受け取りを確定してください。</string>
+    <string name="bridge_wait_eth">Ethereumでの確定を待っています。新たに送金しないでください。</string>
+    <string name="bridge_review_deposit">次のEthereum取引を確認して入金を続けてください。</string>
+    <string name="bridge_stopped">処理を続けるにはブリッジの再開が必要です。再送しないでください。</string>
+    <string name="bridge_review_failed">この手順を再試行する前に、以下のエラーを確認してください。</string>
+    <string name="bridge_verify">次の操作を行う前に送金内容を確認してください。再送しないでください。</string>
+    <string name="bridge_complete">送金が完了しました。これ以上の操作は不要です。</string>
+</resources>

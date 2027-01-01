@@ -43,7 +43,7 @@ val emptyTxDetailsState: TxDetailsScreenState = TxDetailsScreenState(
     DEFAULT_ICON_URI,
     DEFAULT_ICON_URI,
     true,
-    txType = TxType.LIQUIDITY
+    txType = null,
 )
 
 data class TxDetailsScreenState(
@@ -55,7 +55,9 @@ data class TxDetailsScreenState(
     val icon2: String? = null,
     val icon3: String? = null,
     val isAmountGreen: Boolean = false,
-    val txType: TxType
+    // A missing transaction has no operation or status to render.
+    val txType: TxType?,
+    val loading: Boolean = false,
 )
 
 enum class TxType {

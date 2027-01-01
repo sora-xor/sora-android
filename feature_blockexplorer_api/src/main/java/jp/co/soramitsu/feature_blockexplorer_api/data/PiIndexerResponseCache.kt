@@ -7,6 +7,10 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.UUID
 import jp.co.soramitsu.common.network.requireStrictJsonDocumentWithoutDuplicateKeys
+import jp.co.soramitsu.feature_blockexplorer_api.data.PiCacheFiles.MAXIMUM_FILE_BYTES
+import jp.co.soramitsu.feature_blockexplorer_api.data.PiCacheFiles.deleteRegularFile
+import jp.co.soramitsu.feature_blockexplorer_api.data.PiCacheFiles.prune
+import jp.co.soramitsu.feature_blockexplorer_api.data.PiCacheFiles.validKey
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -35,7 +39,25 @@ internal data class PiIndexerCacheEntry(
     val savedAtEpochMillis: Long,
     val qualification: PiIndexerCacheQualification,
     val responseJson: String,
+    /** The accounts the request asked about; absent in files of earlier builds. */
+    val accounts: List<String>? = null,
 )
+
+/** A SORA mainnet account address (SS58 prefix 69). */
+internal val SORA_ADDRESS = Regex("\\bcn[1-9A-HJ-NP-Za-km-z]{47}\\b")
+
+/**
+ * The accounts that were left when one was removed. A read that was already running then answers
+ * within [LATE_ANSWER_MILLIS]; what it says about a removed account is not saved again.
+ */
+internal class AccountRemoval(private val left: Set<String>, private val atEpochMillis: Long) {
+    fun dropsAnswer(about: List<String>, nowEpochMillis: Long): Boolean =
+        about.isNotEmpty() && about.none(left::contains) && nowEpochMillis - atEpochMillis < LATE_ANSWER_MILLIS
+
+    companion object {
+        const val LATE_ANSWER_MILLIS = 2L * 60 * 1_000
+    }
+}
 
 internal interface PiIndexerResponseCache {
     suspend fun load(
@@ -49,6 +71,9 @@ internal interface PiIndexerResponseCache {
     )
 
     suspend fun remove(key: String)
+
+    /** Deletes what was read about accounts, unless it is about one of [accounts]. */
+    suspend fun retainAccounts(accounts: Set<String>) = Unit
 }
 
 internal object DisabledPiIndexerResponseCache : PiIndexerResponseCache {
@@ -87,6 +112,7 @@ internal class FilePiIndexerResponseCache private constructor(
     ) : this(directory, json, nowEpochMillis)
 
     private val mutex = Mutex()
+    private var removal: AccountRemoval? = null
 
     override suspend fun load(
         key: String,
@@ -102,7 +128,7 @@ internal class FilePiIndexerResponseCache private constructor(
             ) {
                 return@withLock null
             }
-            prune()
+            prune(directory)
             val file = File(directory, "$key.json")
             if (
                 !file.isFile ||
@@ -197,6 +223,7 @@ internal class FilePiIndexerResponseCache private constructor(
                 return@withLock
             }
             if (encoded.size.toLong() !in 1L..MAXIMUM_FILE_BYTES) return@withLock
+            if (removal?.dropsAnswer(entry.accounts.orEmpty(), now) == true) return@withLock
 
             try {
                 if (!directory.exists() && !directory.mkdirs()) return@withLock
@@ -236,7 +263,7 @@ internal class FilePiIndexerResponseCache private constructor(
                     deleteRegularFile(temporary)
                 }
                 destination.setLastModified(entry.savedAtEpochMillis)
-                prune()
+                prune(directory)
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
@@ -251,42 +278,29 @@ internal class FilePiIndexerResponseCache private constructor(
         }
     }
 
-    private fun prune() {
-        val regularFiles = directory.listFiles()
-            .orEmpty()
-            .filter { it.isFile && !Files.isSymbolicLink(it.toPath()) }
-        val files = regularFiles
-            .filter { file ->
-                file.name.endsWith(".json") &&
-                    validKey(file.name.removeSuffix(".json"))
-            }
-            .sortedByDescending(File::lastModified)
-        regularFiles
-            .filterNot(files::contains)
-            .forEach(::deleteRegularFile)
-        var retainedBytes = 0L
-        files.forEachIndexed { index, file ->
-            val length = file.length()
-            val retain =
-                index < MAXIMUM_ENTRY_COUNT &&
-                    length in 1L..MAXIMUM_FILE_BYTES &&
-                    retainedBytes + length <= MAXIMUM_TOTAL_BYTES
-            if (retain) {
-                retainedBytes += length
-            } else {
-                deleteRegularFile(file)
+    override suspend fun retainAccounts(accounts: Set<String>) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            removal = AccountRemoval(accounts, nowEpochMillis())
+            if (!directory.isDirectory || Files.isSymbolicLink(directory.toPath())) return@withLock
+            prune(directory) { file ->
+                val about = accountsIn(file)
+                if (about == null || (about.isNotEmpty() && about.none(accounts::contains))) {
+                    deleteRegularFile(file)
+                }
             }
         }
     }
 
-    private fun deleteRegularFile(file: File) {
-        if (file.isFile && !Files.isSymbolicLink(file.toPath())) {
-            runCatching { file.delete() }
+    /** The accounts [file] is about (none for market data); null when it is of no use any more. */
+    private fun accountsIn(file: File): List<String>? = try {
+        val entry = json.decodeFromString(PiIndexerCacheEntry.serializer(), file.readText())
+        when {
+            entry.savedAtEpochMillis < nowEpochMillis() - MAXIMUM_CACHE_AGE_MILLIS -> null
+            else -> entry.accounts ?: SORA_ADDRESS.findAll(entry.responseJson).map { it.value }.toList()
         }
+    } catch (_: Exception) {
+        null
     }
-
-    private fun validKey(key: String): Boolean =
-        key.length == SHA_256_HEX_LENGTH && key.all { it in '0'..'9' || it in 'a'..'f' }
 
     private fun timestampsAreValid(
         now: Long,
@@ -324,11 +338,7 @@ internal class FilePiIndexerResponseCache private constructor(
     private companion object {
         const val DIRECTORY_NAME = "pi-indexer-cache-v1"
         const val FORMAT_VERSION = 1
-        const val SHA_256_HEX_LENGTH = 64
-        const val MAXIMUM_ENTRY_COUNT = 64
         const val MAXIMUM_RESPONSE_BYTES = 4 * 1_024 * 1_024
-        const val MAXIMUM_FILE_BYTES = 8L * 1_024 * 1_024
-        const val MAXIMUM_TOTAL_BYTES = 32L * 1_024 * 1_024
         const val MAXIMUM_CACHE_AGE_MILLIS = 24L * 60 * 60 * 1_000
         const val MAXIMUM_HEALTH_TO_RESPONSE_MILLIS = 30_000L
         const val MAXIMUM_FUTURE_SKEW_MILLIS = 30_000L

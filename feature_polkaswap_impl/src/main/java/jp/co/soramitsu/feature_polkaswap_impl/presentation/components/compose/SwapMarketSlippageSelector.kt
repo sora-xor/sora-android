@@ -19,29 +19,39 @@ limitations under the License.
 
 package jp.co.soramitsu.feature_polkaswap_impl.presentation.components.compose
 
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.platform.LocalDensity
+import jp.co.soramitsu.ui_core.lit.litPlate
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.Divider
+import androidx.compose.material.Icon
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
 import jp.co.soramitsu.common.R
-import jp.co.soramitsu.common.util.testTagAsId
 import jp.co.soramitsu.common.presentation.compose.neon.BleachedButton
+import jp.co.soramitsu.common.presentation.compose.theme.neon.neon
+import jp.co.soramitsu.common.util.testTagAsId
 import jp.co.soramitsu.ui_core.component.button.properties.Order
-import jp.co.soramitsu.ui_core.component.button.properties.Size
 import jp.co.soramitsu.ui_core.resources.Dimens
 import jp.co.soramitsu.ui_core.theme.customColors
 import jp.co.soramitsu.ui_core.theme.customTypography
@@ -53,31 +63,50 @@ internal fun SwapMarketSlippageSelector(
     isMarketSelectorEnabled: Boolean,
     onMarketClick: () -> Unit,
     onSlippageClick: () -> Unit,
+    isSlippageSelectorEnabled: Boolean = true,
 ) {
-    Row(
-        modifier = Modifier
-            .wrapContentHeight()
-            .fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().padding(vertical = Dimens.x1).litPlate(Dimens.x2, elevation = 4.dp)
+            .clip(RoundedCornerShape(Dimens.x2)),
     ) {
-        MarketSelector(
-            modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = Dimens.x1_2),
-            value = market,
-            enabled = isMarketSelectorEnabled,
-            description = stringResource(id = R.string.polkaswap_market),
-            onClick = onMarketClick,
+        // A single bar at regular text sizes. Stack the two controls when space is tight.
+        val compact = maxWidth >= 336.dp && LocalDensity.current.fontScale <= 1.1f
+        val controls: @Composable (Modifier) -> Unit = { cell ->
+            SwapSetting(cell, stringResource(R.string.polkaswap_market), market, isMarketSelectorEnabled, onMarketClick)
+            if (!compact) Divider(Modifier.padding(horizontal = Dimens.x2), color = MaterialTheme.neon.hairline)
+            SwapSetting(cell, stringResource(R.string.slippage), slippage, isSlippageSelectorEnabled, onSlippageClick)
+        }
+        if (compact) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { controls(Modifier.weight(1f)) }
+        } else {
+            Column { controls(Modifier.fillMaxWidth()) }
+        }
+    }
+}
+
+@Composable
+private fun SwapSetting(modifier: Modifier, label: String, value: String, enabled: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier.testTagAsId(label)
+            .then(if (enabled) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 12.dp, vertical = Dimens.x1),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.customTypography.textS, color = MaterialTheme.customColors.fgSecondary)
+        Text(
+            value, Modifier.weight(1f, fill = false), style = MaterialTheme.customTypography.textSBold,
+            color = MaterialTheme.customColors.fgPrimary, textAlign = TextAlign.End,
         )
-        MarketSelector(
-            modifier = Modifier
-                .wrapContentHeight()
-                .weight(1f)
-                .padding(horizontal = Dimens.x1_2),
-            value = slippage,
-            description = stringResource(id = R.string.slippage),
-            onClick = onSlippageClick,
-        )
+        if (enabled) {
+            Icon(
+                painterResource(R.drawable.ic_chevron_down_rounded_16),
+                contentDescription = null,
+                tint = MaterialTheme.neon.redText,
+                modifier = Modifier.size(Dimens.x2).rotate(-90f),
+            )
+        }
     }
 }
 
@@ -89,30 +118,27 @@ internal fun MarketSelector(
     description: String,
     onClick: () -> Unit,
 ) {
-    Row(
-        modifier = modifier.wrapContentSize(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
-            modifier = Modifier.weight(1f, false).wrapContentHeight(),
+            modifier = Modifier.fillMaxWidth(),
             text = description,
             textAlign = TextAlign.Center,
             style = MaterialTheme.customTypography.textXSBold,
             color = MaterialTheme.customColors.fgSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
-        Spacer(modifier = Modifier.size(Dimens.x1))
         BleachedButton(
             modifier = Modifier
                 .testTagAsId(description)
-                .wrapContentSize(),
-            size = Size.ExtraSmall,
+                .fillMaxWidth(),
+            size = 48.dp,
             order = Order.SECONDARY,
             text = value,
             enabled = enabled,
-            maxLines = 1,
+            maxLines = 2,
             onClick = onClick,
         )
     }

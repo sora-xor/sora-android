@@ -30,9 +30,21 @@ data class SwapDetails(
     val networkFee: BigDecimal,
     val dex: PoolDex,
     val swapRoute: List<String>? = null,
+    /** Signed percentage change in tokens received per token spent, for display only. */
+    val priceImpactPercent: BigDecimal? = null,
 )
 
 data class SwapQuote(
     val amount: BigDecimal,
     val route: List<String>? = null,
-)
+    val amountWithoutImpact: BigDecimal? = null,
+) {
+    /** With fixed output the quote is the cost, so compare its reciprocal. */
+    fun priceImpactPercent(fixedInput: Boolean): BigDecimal? {
+        val reference = amountWithoutImpact?.takeIf { it.signum() > 0 } ?: return null
+        if (amount.signum() <= 0) return null
+        val rate = if (fixedInput) amount.divide(reference, java.math.MathContext.DECIMAL128)
+            else reference.divide(amount, java.math.MathContext.DECIMAL128)
+        return (rate - BigDecimal.ONE).movePointRight(2)
+    }
+}

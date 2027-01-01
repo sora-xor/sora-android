@@ -19,10 +19,15 @@ limitations under the License.
 
 package jp.co.soramitsu.common.data.network.dto
 
+import com.google.gson.JsonElement
+import com.google.gson.annotations.SerializedName
 import java.math.BigInteger
 import jp.co.soramitsu.common.util.ParseModel
 
 data class SwapFeeDto(
     val amount: BigInteger,
     val route: List<String>? = null,
+    // Optional display metadata. An invalid reference must not invalidate the executable quote.
+    @SerializedName(value = "amountWithoutImpact", alternate = ["amount_without_impact"])
+    val amountWithoutImpact: JsonElement? = null,
 ) : ParseModel()

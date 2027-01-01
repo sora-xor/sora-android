@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="stats_volume">取引高</string>
+    <string name="stats_volume_day">取引高（24時間）</string>
+    <string name="stats_day_range">24時間の値幅</string>
+    <string name="stats_network_title">SORAネットワーク</string>
+    <string name="stats_last_30_days">過去30日間</string>
+    <string name="stats_transactions">取引</string>
+    <string name="stats_transactions_day">取引（24時間）</string>
+    <string name="stats_network_fees">ネットワーク手数料</string>
+    <string name="stats_liquidity">流動性</string>
+    <string name="stats_lowest">最安値</string>
+    <string name="stats_highest">最高値</string>
+    <string name="stats_value_note">現在のトークンを過去の価格で表示</string>
+</resources>

@@ -31,15 +31,18 @@ import jp.co.soramitsu.androidfoundation.resource.ResourceManager
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.domain.Asset
 import jp.co.soramitsu.common.domain.DuplicateWaitingTransactionException
+import jp.co.soramitsu.common.domain.OptionsProvider
 import jp.co.soramitsu.common.domain.TransactionOutcome
 import jp.co.soramitsu.common.presentation.viewmodel.BaseViewModel
 import jp.co.soramitsu.common.util.NumbersFormatter
 import jp.co.soramitsu.common.util.StringPair
 import jp.co.soramitsu.common.util.StringTriple
-import jp.co.soramitsu.common_wallet.domain.model.CommonUserPoolData
-import jp.co.soramitsu.common_wallet.presentation.compose.util.PolkaswapFormulas
 import jp.co.soramitsu.demeter.domain.DemeterFarmingInteractor
-import jp.co.soramitsu.demeter.domain.DemeterFarmingPool
+import jp.co.soramitsu.demeter.domain.FarmChange
+import jp.co.soramitsu.demeter.domain.endedFarm
+import jp.co.soramitsu.demeter.domain.farmChange
+import jp.co.soramitsu.demeter.domain.farmOpeningShare
+import jp.co.soramitsu.demeter.domain.farmTarget
 import jp.co.soramitsu.feature_assets_api.domain.AssetsInteractor
 import jp.co.soramitsu.feature_assets_api.presentation.AssetsRouter
 import jp.co.soramitsu.feature_assets_api.presentation.TransactionScreen
@@ -50,7 +53,6 @@ import jp.co.soramitsu.sora.substrate.runtime.SubstrateOptionsProvider
 import jp.co.soramitsu.ui_core.component.toolbar.BasicToolbarState
 import jp.co.soramitsu.ui_core.component.toolbar.SoramitsuToolbarState
 import jp.co.soramitsu.ui_core.component.toolbar.SoramitsuToolbarType
-import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -91,15 +93,27 @@ class EditFarmViewModel @AssistedInject constructor(
     )
     val state = _state.asStateFlow()
 
-    private var poolData: CommonUserPoolData? = null
-    private var farmedPool: DemeterFarmingPool? = null
-    private var currentStackedPercent: Double = 0.0
-    private var stakingAmount: BigDecimal = BigDecimal.ZERO
-    private var transferableXorBalance: BigDecimal = BigDecimal.ZERO
-    private var stakingNetworkFee: BigDecimal = BigDecimal.ZERO
-    private var unStakingNetworkFee: BigDecimal = BigDecimal.ZERO
-    private var feeAsset: Asset? = null
-    private var stakeFee: BigDecimal = BigDecimal.ZERO
+    private data class Position(
+        val owned: BigDecimal,
+        val staked: BigDecimal,
+        val feeAsset: Asset,
+        val depositFeePercent: BigDecimal,
+        val depositNetworkFee: BigDecimal,
+        val withdrawNetworkFee: BigDecimal,
+        val isRemoved: Boolean,
+        /** The share the slider opened with. It stands for the stake itself. */
+        val opening: Float,
+    )
+
+    private class FarmEdit(
+        val farmIds: StringTriple,
+        val deposit: Boolean,
+        val amount: BigDecimal,
+        val networkFee: BigDecimal,
+    )
+
+    private var position: Position? = null
+    private var selectedEdit: FarmEdit? = null
 
     /**
      * A tapped Confirm is on its way and reports its own result. Set before the coroutine starts,
@@ -151,62 +165,35 @@ class EditFarmViewModel @AssistedInject constructor(
     }
 
     private suspend fun loadFarm(ids: StringTriple) {
-        run {
-            poolData = poolsInteractor.getPoolOfCurAccount(StringPair(ids.first, ids.second))
-            feeAsset = assetsInteractor.getAssetOrThrow(SubstrateOptionsProvider.feeAssetId)
-            transferableXorBalance = feeAsset?.balance?.transferable ?: BigDecimal.ZERO
-
-            poolData?.let { poolData ->
-                demeterFarmingInteractor.getFarmedBasicPool(ids)?.let { basicFarm ->
-                    farmedPool = demeterFarmingInteractor.getFarmedPool(ids)
-
-                    currentStackedPercent = PolkaswapFormulas.calculateShareOfPoolFromAmount(
-                        farmedPool?.amount ?: BigDecimal.ZERO,
-                        poolData.user.poolProvidersBalance,
-                    )
-                    stakeFee = basicFarm.fee.toBigDecimal().divideBy(Big100, 2)
-
-                    recalcFuturePoolShareStacked()
-
-                    stakingNetworkFee = demeterFarmingInteractor.calcDepositDemeterNetworkFee(ids)
-                    unStakingNetworkFee = demeterFarmingInteractor.calcWithdrawDemeterNetworkFee(ids)
-
-                    onSliderChange(currentStackedPercent / 100)
-                    _state.value = _state.value.copy(
-                        poolShareStaked = "${numbersFormatter.format(currentStackedPercent)}%",
-                        fee = "${numbersFormatter.format(basicFarm.fee)}%",
-                        networkFee = "$stakingNetworkFee ${feeAsset?.token?.symbol}",
-                        isCardLoading = false,
-                    )
-                }
-            }
-        }
+        val pool = poolsInteractor.getPoolOfCurAccount(StringPair(ids.first, ids.second)) ?: return
+        val stake = demeterFarmingInteractor.getFarmedPool(ids)
+        val farm = demeterFarmingInteractor.getFarmedBasicPool(ids) ?: stake?.endedFarm() ?: return
+        val owned = pool.user.poolProvidersBalance
+        val staked = stake?.amount ?: BigDecimal.ZERO
+        val current = Position(
+            owned = owned,
+            staked = staked,
+            feeAsset = assetsInteractor.getAssetOrThrow(SubstrateOptionsProvider.feeAssetId),
+            depositFeePercent = farm.fee.toBigDecimal(),
+            depositNetworkFee = demeterFarmingInteractor.calcDepositDemeterNetworkFee(ids),
+            withdrawNetworkFee = demeterFarmingInteractor.calcWithdrawDemeterNetworkFee(ids),
+            isRemoved = farm.isRemoved,
+            opening = farmOpeningShare(staked, owned).toFloat(),
+        )
+        position = current
+        val percent = sharePercent(current.staked, current.owned)
+        _state.value = _state.value.copy(
+            poolShareStaked = "${numbersFormatter.format(percent)}%",
+            sliderMaximum = if (current.isRemoved) current.opening else 1f,
+        )
+        onSliderChange(current.opening.toDouble())
     }
 
-    private fun recalcFuturePoolShareStacked() {
-        poolData?.let { poolData ->
-            val currentStakingAmount = farmedPool?.amount ?: BigDecimal.ZERO
-            stakingAmount =
-                ((poolData.user.poolProvidersBalance * _state.value.sliderProgressState.toBigDecimal()) - currentStakingAmount).abs()
+    // Display only. The scale of a stripped LP balance is not a percentage precision.
+    private fun sharePercent(staked: BigDecimal, owned: BigDecimal): Double =
+        if (owned.signum() > 0) (staked * Big100).divideBy(owned, OptionsProvider.defaultScale).toDouble() else 0.0
 
-            val feeAmount = stakingAmount * stakeFee
-            val stakingAmountWithoutFee = stakingAmount - feeAmount
-            var shareWillBe = PolkaswapFormulas.calculateShareOfPoolFromAmount(
-                stakingAmountWithoutFee + currentStakingAmount,
-                poolData.user.poolProvidersBalance - feeAmount
-            )
-
-            if (_state.value.sliderProgressState * 100 < shareWillBe) {
-                shareWillBe = (_state.value.sliderProgressState * 100).toDouble()
-            }
-
-            _state.value = _state.value.copy(
-                poolShareStakedWillBe = "${numbersFormatter.format(shareWillBe)}%"
-            )
-        }
-    }
-
-    fun onConfirm() = confirm(confirmedDuplicate = false)
+    fun onConfirm() = confirm(retry = null)
 
     /**
      * Stakes or unstakes and shows exactly what is known afterwards. A transaction that reached
@@ -220,15 +207,16 @@ class EditFarmViewModel @AssistedInject constructor(
      * the transaction page opens when it is in front (see [openTransactionPage]), and until
      * then the button stays off.
      */
-    private fun confirm(confirmedDuplicate: Boolean) {
+    private fun confirm(retry: FarmEdit?) {
         // One is on its way, or one reached the network and its page has not opened yet.
-        if (confirmInFlight || resultHeld) return
-        val current = _state.value
-        if (stakingAmount <= BigDecimal.ZERO) return
+        if (confirmInFlight || resultHeld || !_state.value.isButtonActive) return
+        val edit = selectedEdit ?: return
+        // A duplicate warning belongs only to the edit that prompted it.
+        if (retry != null && retry !== edit) return
         confirmInFlight = true
         viewModelScope.launch {
             try {
-                sendAndShowResult(current, confirmedDuplicate)
+                sendAndShowResult(edit, confirmedDuplicate = retry != null)
             } finally {
                 confirmInFlight = false
             }
@@ -236,25 +224,25 @@ class EditFarmViewModel @AssistedInject constructor(
     }
 
     private suspend fun sendAndShowResult(
-        current: EditFarmScreenState,
+        edit: FarmEdit,
         confirmedDuplicate: Boolean,
     ) {
         _state.value = _state.value.copy(isButtonLoading = true)
         var outcome: TransactionOutcome? = null
         var notSent: Throwable? = null
         try {
-            outcome = if (current.sliderProgressState * 100 > currentStackedPercent) {
+            outcome = if (edit.deposit) {
                 demeterFarmingInteractor.depositDemeterFarming(
-                    current.farmIds,
-                    stakingAmount,
-                    stakingNetworkFee,
+                    edit.farmIds,
+                    edit.amount,
+                    edit.networkFee,
                     confirmedDuplicate,
                 )
             } else {
                 demeterFarmingInteractor.withdrawDemeterFarming(
-                    current.farmIds,
-                    stakingAmount,
-                    unStakingNetworkFee,
+                    edit.farmIds,
+                    edit.amount,
+                    edit.networkFee,
                     confirmedDuplicate,
                 )
             }
@@ -262,7 +250,7 @@ class EditFarmViewModel @AssistedInject constructor(
             throw cancellation
         } catch (_: DuplicateWaitingTransactionException) {
             _state.value = _state.value.copy(isButtonLoading = false)
-            askBeforeSendingAgain(resourceManager) { confirm(confirmedDuplicate = true) }
+            askBeforeSendingAgain(resourceManager) { confirm(retry = edit) }
             return
         } catch (t: Throwable) {
             notSent = t
@@ -292,30 +280,46 @@ class EditFarmViewModel @AssistedInject constructor(
     }
 
     fun onSliderChange(value: Double) {
-        val percentage = value * 100
-
-        val networkFee = if (percentage > currentStackedPercent) {
-            stakingNetworkFee
-        } else {
-            unStakingNetworkFee
+        val current = position ?: return
+        if (value !in 0.0..1.0) {
+            selectedEdit = null
+            _state.value = _state.value.copy(isButtonActive = false)
+            return
         }
 
-        val fee = if (percentage > currentStackedPercent) {
-            stakeFee * Big100
-        } else {
-            BigDecimal.ZERO
+        // Use the same LP difference for the preview, fee choice and submitted call.
+        val progress = value.toFloat().coerceAtMost(_state.value.sliderMaximum)
+        val fraction = progress.toBigDecimal()
+        val target = farmTarget(current.opening.toBigDecimal(), fraction, current.staked, current.owned)
+        val change = farmChange(current.isRemoved, current.staked, target)
+        val amount = (target - current.staked).abs()
+        val deposit = change == FarmChange.DEPOSIT
+        val changed = change != null && current.owned.signum() > 0 && current.staked in BigDecimal.ZERO..current.owned
+        val networkFee = when {
+            !changed -> BigDecimal.ZERO
+            deposit -> current.depositNetworkFee
+            else -> current.withdrawNetworkFee
         }
-
-        val isChanged = abs(percentage - currentStackedPercent) > 0.001
-
-        _state.value = state.value.copy(
-            sliderProgressState = value.toFloat(),
+        val fee = if (changed && deposit) current.depositFeePercent else BigDecimal.ZERO
+        val feeAmount = amount * fee.movePointLeft(2)
+        val adjustedOwned = current.owned - feeAmount
+        val percentage = (fraction * Big100).toDouble()
+        val shareWillBe = when {
+            !changed -> sharePercent(current.staked, current.owned)
+            !deposit -> percentage
+            else -> sharePercent(target - feeAmount, adjustedOwned)
+        }
+        val enabled = changed && adjustedOwned.signum() > 0 &&
+            current.feeAsset.balance.transferable >= networkFee && !resultHeld
+        selectedEdit = if (enabled) FarmEdit(_state.value.farmIds, deposit, amount, networkFee) else null
+        _state.value = _state.value.copy(
+            sliderProgressState = progress,
             fee = "${numbersFormatter.formatBigDecimal(fee)}%",
-            networkFee = "$networkFee ${feeAsset?.token?.symbol}",
-            isButtonActive = isChanged && transferableXorBalance >= networkFee && !resultHeld,
+            networkFee = "$networkFee ${current.feeAsset.token.symbol}",
+            isButtonActive = enabled,
+            isCardLoading = false,
             percentageText = "${numbersFormatter.format(percentage)}%",
+            poolShareStakedWillBe = "${numbersFormatter.format(shareWillBe)}%",
         )
-
-        recalcFuturePoolShareStacked()
     }
 }

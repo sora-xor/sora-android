@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="portfolio_price_changes">Variations par jeton</string>
+    <string name="portfolio_missing_history">Un tiret indique que cette estimation utilise le prix actuel de cet actif sur toute la période.</string>
+    <string name="portfolio_repriced">Valeur aux prix passés</string>
+    <string name="explore_compare">Comparer</string>
+    <string name="explore_compare_tokens">Comparer les jetons</string>
+    <string name="explore_pick_two">Sélectionnez deux jetons</string>
+    <string name="swap_price_impact">Impact sur le prix</string>
+    <string name="swap_price_impact_hint">Écart par rapport au même devis sans impact sur le prix. Une valeur négative indique que vous recevez moins par jeton. Un tiret indique un taux de référence indisponible.</string>
+    <string name="bridge_wait_sora">En attente de confirmation par SORA. Aucune action requise pour le moment.</string>
+    <string name="bridge_wait_approvals">Les signataires du pont vérifient le transfert. Une fois approuvé, vous pourrez recevoir vos jetons sur Ethereum.</string>
+    <string name="bridge_wait_credit">En attente du crédit sur le compte SORA par le pont. Aucune action requise.</string>
+    <string name="bridge_review_claim">Vérifiez les frais Ethereum et confirmez la réception de vos jetons.</string>
+    <string name="bridge_wait_eth">En attente de confirmation par Ethereum. Ne lancez pas de nouveau transfert.</string>
+    <string name="bridge_review_deposit">Vérifiez la prochaine transaction Ethereum pour poursuivre le dépôt.</string>
+    <string name="bridge_stopped">Le pont doit reprendre son activité. Ne renvoyez pas les fonds.</string>
+    <string name="bridge_review_failed">Vérifiez l’erreur ci-dessous avant de réessayer cette étape.</string>
+    <string name="bridge_verify">Vérifiez les détails du transfert avant de continuer. Ne renvoyez pas les fonds.</string>
+    <string name="bridge_complete">Transfert terminé. Aucune autre action requise.</string>
+</resources>
