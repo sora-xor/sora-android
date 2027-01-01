@@ -1,10 +1,80 @@
 package jp.co.soramitsu.feature_blockexplorer_api.data
 
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 
 class PiHistoryCheckpointValidatorTest {
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `slow blocks do not stall the next checks or exceed eight concurrent reads`() = runTest {
+        val heights = (1..24).toList()
+        val elements = heights.map { historyElement(id = "tx-$it", blockHeight = it.toLong()) }
+        val slow = setOf(1, 9, 17)
+        val checked = mutableListOf<Int>()
+        var active = 0
+        var peak = 0
+
+        val receipt = PiHistoryCheckpointValidator.validate(elements, ACCOUNT, healthyCheckpoint()) { height ->
+            checked += height
+            active++
+            peak = maxOf(peak, active)
+            delay(if (height in slow) 100L else 10L)
+            active--
+            BLOCK_HASH_A
+        }
+
+        assertThat(checked).containsExactlyElementsIn(heights)
+        assertThat(peak).isEqualTo(8)
+        assertThat(active).isEqualTo(0)
+        // The three slow responses overlap. Waiting for each group of eight would take 300 ms.
+        assertThat(testScheduler.currentTime).isAtMost(120L)
+        assertThat(receipt.elements).isEqualTo(elements)
+    }
+
+    @Test
+    fun `a cancelled resolver stops outstanding checks and cannot issue a receipt`() = runTest {
+        val elements = (1..20).map { historyElement(id = "tx-$it", blockHeight = it.toLong()) }
+        val started = mutableListOf<Int>()
+        var active = 0
+        val error = runCatching {
+            PiHistoryCheckpointValidator.validate(elements, ACCOUNT, healthyCheckpoint()) { height ->
+                started += height
+                active++
+                try {
+                    if (height == 9) throw CancellationException("RPC cancelled")
+                    delay(if (height == 1) 1L else 100L)
+                    BLOCK_HASH_A
+                } finally {
+                    active--
+                }
+            }
+        }.exceptionOrNull()
+
+        assertThat(error).isInstanceOf(CancellationException::class.java)
+        assertThat(started).containsExactlyElementsIn(1..9)
+        assertThat(active).isEqualTo(0)
+    }
+
+    @Test
+    fun `oversized history fails before reading any rows`() = runTest {
+        val elements = object : AbstractList<IndexerHistoryElement>() {
+            override val size = 101
+            override fun get(index: Int): IndexerHistoryElement = error("read row $index")
+        }
+
+        val error = runCatching {
+            PiHistoryCheckpointValidator.validate(elements, ACCOUNT, healthyCheckpoint()) {
+                error("unexpected RPC")
+            }
+        }.exceptionOrNull()
+
+        assertThat(error).hasMessageThat().isEqualTo("PI_INDEXER_HISTORY_LIMIT_EXCEEDED")
+    }
 
     @Test
     fun `history binds exact account and canonical hashes at indexed checkpoint`() = runTest {
