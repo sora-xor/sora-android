@@ -265,7 +265,7 @@ internal fun fittingName(name: String, piece: RingPiece, ring: ChartRing = Chart
 
 /** What the rings' pieces look like: their colours by key, and the tokens whose coins lie on them. */
 @Immutable
-internal class RingLook(
+internal data class RingLook(
     private val groupColors: Map<String, Color>,
     private val networkColors: Map<String, Color>,
     val tokens: Map<String, PortfolioToken>,

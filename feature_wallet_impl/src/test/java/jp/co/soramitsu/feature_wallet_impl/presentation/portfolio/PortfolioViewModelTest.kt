@@ -555,6 +555,49 @@ class PortfolioViewModelTest {
         assertTrue(vm.model.value!!.expanded.isEmpty())
     }
 
+    @Test fun `new amounts and timestamps keep the same row label and ring colours`() = runTest {
+        val fake = source()
+        val vm = viewModel(fake)
+        val before = vm.model.value!!
+        val snapshot = before.snapshot
+        val updated = snapshot.copy(
+            holdings = listOf(mainXor, holding(SAVINGS, xor, "41.25"), mainMinamoto),
+            sync = snapshot.sync + (SAVINGS to WalletSync(2_000L)),
+        )
+        fake.snapshots.value = updated
+        runCurrent()
+
+        val after = vm.model.value!!
+        assertEquals(2_000L, after.snapshot.sync.getValue(SAVINGS).refreshedAtMillis)
+        assertEquals(BigDecimal("148.25"), after.groups.single().amount)
+        assertEquals(before.rowLabel(before.groups.single()), after.rowLabel(after.groups.single()))
+        assertEquals(before.ringLook(false), after.ringLook(false))
+        assertFalse(before.rings == after.rings)
+        assertFalse(after.ringLook(false) == after.ringLook(true))
+    }
+
+    @Test fun `row actions and wallet dots follow the latest holding order and scope`() = runTest {
+        val fake = source()
+        val vm = viewModel(fake)
+        fun label() = vm.model.value!!.run { rowLabel(groups.single()) }
+        val first = label()
+        assertEquals(mainXor.key, first.firstHoldingKey)
+        assertEquals(2, first.walletSlots.size)
+        vm.toggleRow(xor.id)
+        fake.snapshots.value = fake.snapshots.value.copy(
+            holdings = listOf(holding(MAIN, xor, "40"), holding(SAVINGS, xor, "100"), mainMinamoto),
+        )
+        runCurrent()
+        assertEquals(savingsXor.key, label().firstHoldingKey)
+        assertTrue(label().expanded)
+        vm.selectWallet(SAVINGS)
+        runCurrent()
+        assertFalse(label().expandable)
+        assertFalse(label().expanded)
+        assertTrue(label().walletSlots.isEmpty())
+        assertEquals(1, label().networkCount)
+    }
+
     @Test fun `with no saved choice a second wallet opens All wallets`() = runTest {
         val fake = FakeSource(false, PortfolioFixtures.snapshot(listOf(mainXor), wallets = listOf(MAIN)))
         val vm = viewModel(fake)

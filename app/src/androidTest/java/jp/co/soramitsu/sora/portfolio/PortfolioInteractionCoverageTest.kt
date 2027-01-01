@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
@@ -402,6 +403,33 @@ class PortfolioInteractionCoverageTest {
         // The testnet holding: its amount alone, never a value and never a dash.
         compose.onNodeWithText(format.amount(BigDecimal("1000"), "XOR")).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(PortfolioFormat.NO_VALUE).assertDoesNotExist()
+    }
+
+    @Test fun refreshedFiguresAndActionsTrackTheLatestBalancesEvenWhenTheLabelStaysTheSame() {
+        val format = PortfolioFormat(NumbersFormatter(), "$")
+        var current by mutableStateOf(model(holdings = listOf(source, secondary), expanded = false))
+        show { Column(Modifier.verticalScroll(rememberScrollState())) { PortfolioList(current, format, actions) } }
+        val oldAmount = format.amount(BigDecimal("50"), "XOR")
+        val newAmount = format.amount(BigDecimal("51"), "XOR")
+        compose.onNodeWithText(oldAmount).assertExists()
+        compose.runOnIdle {
+            current = model(holdings = listOf(source.copy(total = BigDecimal("21")), secondary), expanded = false)
+        }
+        compose.onNodeWithText(oldAmount).assertDoesNotExist()
+        compose.onNodeWithText(newAmount).assertIsDisplayed()
+        compose.onNodeWithText(format.fiat(102.0)).assertExists()
+
+        // Keep the sum unchanged but switch which holding the row's Move action targets.
+        compose.runOnIdle {
+            current = model(holdings = listOf(source.copy(total = BigDecimal("31")),
+                secondary.copy(total = BigDecimal("20"), transferable = BigDecimal("20"))), expanded = false)
+        }
+        val move = compose.onNodeWithText("SORA").fetchSemanticsNode().config[SemanticsActions.CustomActions]
+            .single { it.label == text(R.string.portfolio_move) }
+        compose.runOnIdle {
+            assertTrue(move.action())
+            assertEquals(listOf("move:${source.key}"), actions.events)
+        }
     }
 
     @Test fun expandedRowsShowTheCurrentWalletNameAfterARosterUpdate() {

@@ -48,6 +48,7 @@ import androidx.compose.material.Text
 import androidx.compose.material.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -72,6 +73,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -107,6 +109,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import jp.co.soramitsu.common.R
+import jp.co.soramitsu.common.nexus.WalletNetworkId
 import jp.co.soramitsu.common.nexus.WalletNetworkTag
 import jp.co.soramitsu.common.presentation.compose.components.LoadingRows
 import jp.co.soramitsu.common.presentation.compose.components.NothingFoundText
@@ -135,6 +138,7 @@ import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioHolding
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioReadiness
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioRings
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioScope
+import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioToken
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.PortfolioWallet
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.Readiness
 import jp.co.soramitsu.feature_wallet_impl.domain.portfolio.WalletFreshness
@@ -287,10 +291,18 @@ internal fun PortfolioHero(
     val dark = isDarkTheme
     val sky = rememberGraphicsLayer()
     val backdrop = remember(sky) { HeroBackdrop(sky) }
+    val scope = model.scope
+    val wallet = model.selectedWallet
+    val walletSlot = wallet?.let { model.walletSlots[it.id] }
+    // An amount change need not change the sky. Keep equal geometry across fresh valuations
+    // and avoid constructing coin and colour maps when there are no pieces to draw.
+    val rings = if (model.empty) PortfolioRings.EMPTY else model.rings
     Box(modifier.fillMaxWidth()) {
         PortfolioSky(
-            rings = if (model.empty) PortfolioRings.EMPTY else model.rings,
-            look = remember(model.groups, model.slots, model.networkSlots, dark) { model.ringLook(dark) },
+            rings = remember(rings) { rings },
+            look = if (rings == PortfolioRings.EMPTY) RingLook.NONE else {
+                remember(model.groups, model.fan, model.slots, model.networkSlots, dark) { model.ringLook(dark) }
+            },
             highlighted = model.highlighted,
             tilt = tilt,
             onPieceTap = actions::onLegend,
@@ -305,7 +317,9 @@ internal fun PortfolioHero(
             total = if (model.totals.known && !model.isReading) format.fiat(model.totals.fiat) else null,
         ) {
             ScopeChip(
-                model = model,
+                scope = scope,
+                wallet = wallet,
+                walletSlot = walletSlot,
                 onClick = actions::onScopeChip,
                 // Up to the scan button and no further: a long wallet name, or "All wallets" in Japanese under
                 // larger text, takes the room the row has before it is cut short.
@@ -315,7 +329,7 @@ internal fun PortfolioHero(
             )
             // The selected wallet cannot sign on this phone: its name carries the Read-only chip,
             // as on the home without the Portfolio view; the notice under the hero says why.
-            if (model.scope == PortfolioScope.SELECTED && LocalSelectedAccountReadOnly.current) {
+            if (scope == PortfolioScope.SELECTED && LocalSelectedAccountReadOnly.current) {
                 ReadOnlyChip(
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -355,10 +369,15 @@ private val SCOPE_CHIP_END = 72.dp
 private val SCOPE_CHIP_WIDEST = 320.dp
 
 @Composable
-private fun ScopeChip(model: PortfolioModel, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun ScopeChip(
+    scope: PortfolioScope,
+    wallet: PortfolioWallet?,
+    walletSlot: Int?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val n = MaterialTheme.neon
-    val all = model.scope == PortfolioScope.ALL
-    val wallet = model.selectedWallet
+    val all = scope == PortfolioScope.ALL
     val title = if (all) stringResource(R.string.portfolio_all_wallets) else wallet?.name.orEmpty()
     val label = stringResource(R.string.portfolio_scope_label, title)
     val shape = RoundedCornerShape(24.dp)
@@ -376,7 +395,7 @@ private fun ScopeChip(model: PortfolioModel, onClick: () -> Unit, modifier: Modi
             if (all || wallet == null) {
                 SoraMark(34.dp)
             } else {
-                WalletAvatar(wallet.name, model.colorOfWallet(wallet.id, isDarkTheme), 34.dp)
+                WalletAvatar(wallet.name, PortfolioPalette.slot(walletSlot, isDarkTheme), 34.dp)
             }
             Spacer(Modifier.width(10.dp))
             // "All wallets" in Japanese under larger text, or a long wallet name, is set a little smaller before
@@ -1202,21 +1221,88 @@ private fun ChangeBadge(change: Double?, format: PortfolioFormat) {
     )
 }
 
+/**
+ * Inputs to a token row apart from its figures and expanded holdings. A rank change can
+ * change the first holding targeted by accessibility actions even when the total is identical.
+ */
+@Immutable
+internal data class TokenRowLabel(
+    val key: String,
+    val firstHoldingKey: String,
+    val token: PortfolioToken,
+    val testnetOnly: Boolean,
+    val network: WalletNetworkId,
+    val networkCount: Int,
+    val walletSlots: List<Int?>,
+    val expandable: Boolean,
+    val expanded: Boolean,
+)
+
+internal fun PortfolioModel.rowLabel(group: PortfolioGroup): TokenRowLabel {
+    val first = group.holdings.first()
+    val mainnet = group.holdings.firstOrNull { !it.network.isTestnet }
+    val expandable = group.holdings.size >= 2
+    return TokenRowLabel(
+        key = group.key,
+        firstHoldingKey = first.key,
+        token = (mainnet ?: first).token,
+        testnetOnly = group.testnetOnly,
+        network = group.networks.first(),
+        networkCount = group.networks.size,
+        walletSlots = if (scope == PortfolioScope.ALL && allWalletsAvailable) {
+            group.walletIds.map { walletSlots[it] }
+        } else emptyList(),
+        expandable = expandable,
+        expanded = expandable && group.key in expanded,
+    )
+}
+
 @Composable
 private fun TokenRow(model: PortfolioModel, group: PortfolioGroup, format: PortfolioFormat, actions: PortfolioHomeActions) {
+    val label = model.rowLabel(group)
+    // Only the figures slot needs to recompose on an amount-only refresh. The open
+    // holdings still follow the current snapshot, including wallet renames and locks.
+    val numbers = remember(format, group.holdings, group.amount, label.token.symbol, LocalConfiguration.current.locales) {
+        format.rowNumbers(group.holdings, group.amount, label.token.symbol)
+    }
+    TokenRowContent(label, format, actions, figures = { RowAmounts(numbers) }) {
+        if (label.expanded) {
+            HoldingsWell {
+                group.holdings.forEachIndexed { index, holding ->
+                    if (index > 0) RowDivider(inset = 12.dp)
+                    HoldingRow(
+                        model = model,
+                        holding = holding,
+                        wallet = model.snapshot.walletForRow(holding.walletId, group.holdings.size),
+                        format = format,
+                        onClick = { actions.onOpenToken(holding.token.id, holding.key) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TokenRowContent(
+    label: TokenRowLabel,
+    format: PortfolioFormat,
+    actions: PortfolioHomeActions,
+    figures: @Composable () -> Unit,
+    holdings: @Composable () -> Unit,
+) {
     val n = MaterialTheme.neon
-    val mainnet = group.holdings.firstOrNull { !it.network.isTestnet }
-    val token = (mainnet ?: group.holdings.first()).token
-    val expandable = group.holdings.size >= 2
-    val expanded = expandable && group.key in model.expanded
+    val token = label.token
+    val expandable = label.expandable
+    val expanded = label.expanded
     // The token's name, as every asset list names it ("XOR" over "SORA"); where it lives is in
     // the row's expansion.
     val subtitle = when {
         token.name.isNotBlank() && token.name != token.symbol -> token.name
-        group.networks.size >= 2 -> pluralStringResource(R.plurals.portfolio_networks, group.networks.size, group.networks.size)
-        model.scope == PortfolioScope.ALL && group.walletIds.size >= 2 ->
-            pluralStringResource(R.plurals.portfolio_wallets, group.walletIds.size, group.walletIds.size)
-        else -> networkName(group.networks.first())
+        label.networkCount >= 2 -> pluralStringResource(R.plurals.portfolio_networks, label.networkCount, label.networkCount)
+        label.walletSlots.size >= 2 ->
+            pluralStringResource(R.plurals.portfolio_wallets, label.walletSlots.size, label.walletSlots.size)
+        else -> networkName(label.network)
     }
     val whereLabel = stringResource(R.string.portfolio_where_it_lives)
     val moveLabel = stringResource(R.string.portfolio_move)
@@ -1224,7 +1310,6 @@ private fun TokenRow(model: PortfolioModel, group: PortfolioGroup, format: Portf
     val expansionState = if (expandable) stringResource(
         if (expanded) R.string.portfolio_row_expanded else R.string.portfolio_row_collapsed
     ) else null
-    val first = group.holdings.first()
     Column(Modifier.animateContentSize()) {
         Row(
             modifier = Modifier
@@ -1232,21 +1317,21 @@ private fun TokenRow(model: PortfolioModel, group: PortfolioGroup, format: Portf
                 .heightIn(min = 72.dp)
                 .clickable(
                     onClickLabel = if (expandable) null else whereLabel,
-                    onClick = { if (expandable) actions.onToggleRow(group.key) else actions.onOpenToken(group.key) },
+                    onClick = { if (expandable) actions.onToggleRow(label.key) else actions.onOpenToken(label.key) },
                 )
                 .semantics {
                     expansionState?.let { stateDescription = it }
                     customActions = listOf(
                         CustomAccessibilityAction(whereLabel) {
-                            actions.onOpenToken(group.key)
+                            actions.onOpenToken(label.key)
                             true
                         },
                         CustomAccessibilityAction(moveLabel) {
-                            actions.onMoveHolding(first.key)
+                            actions.onMoveHolding(label.firstHoldingKey)
                             true
                         },
                         CustomAccessibilityAction(swapLabel) {
-                            actions.onSwapHolding(first.key)
+                            actions.onSwapHolding(label.firstHoldingKey)
                             true
                         },
                     )
@@ -1270,7 +1355,7 @@ private fun TokenRow(model: PortfolioModel, group: PortfolioGroup, format: Portf
                             modifier = Modifier.weight(1f, fill = false),
                         )
                         Spacer(Modifier.width(8.dp))
-                        if (group.testnetOnly) NetworkTagChip(WalletNetworkTag.TESTNET) else ChangeBadge(token.change24h, format)
+                        if (label.testnetOnly) NetworkTagChip(WalletNetworkTag.TESTNET) else ChangeBadge(token.change24h, format)
                     }
                 },
                 below = {
@@ -1283,34 +1368,21 @@ private fun TokenRow(model: PortfolioModel, group: PortfolioGroup, format: Portf
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        if (model.scope == PortfolioScope.ALL && model.allWalletsAvailable) {
+                        if (label.walletSlots.isNotEmpty()) {
                             Spacer(Modifier.width(8.dp))
                             val dark = isDarkTheme
-                            WalletDots(group.walletIds.map { model.colorOfWallet(it, dark) })
+                            WalletDots(label.walletSlots.map { PortfolioPalette.slot(it, dark) })
                         }
                     }
                 },
-                figures = { RowAmounts(format.rowNumbers(group.holdings, group.amount, token.symbol)) },
+                figures = figures,
             )
             if (expandable) {
                 Spacer(Modifier.width(6.dp))
                 ExpandChevron(expanded)
             }
         }
-        if (expanded) {
-            HoldingsWell {
-                group.holdings.forEachIndexed { index, holding ->
-                    if (index > 0) RowDivider(inset = 12.dp)
-                    HoldingRow(
-                        model = model,
-                        holding = holding,
-                        wallet = model.snapshot.walletForRow(holding.walletId, group.holdings.size),
-                        format = format,
-                        onClick = { actions.onOpenToken(holding.token.id, holding.key) },
-                    )
-                }
-            }
-        }
+        holdings()
     }
 }
 
