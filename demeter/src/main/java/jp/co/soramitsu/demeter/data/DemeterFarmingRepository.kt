@@ -31,7 +31,6 @@ import jp.co.soramitsu.common_wallet.data.AssetLocalToAssetMapper
 import jp.co.soramitsu.core_db.AppDatabase
 import jp.co.soramitsu.demeter.domain.DemeterFarmingBasicPool
 import jp.co.soramitsu.demeter.domain.DemeterFarmingPool
-import jp.co.soramitsu.feature_assets_api.data.AssetsRepository
 import jp.co.soramitsu.feature_blockexplorer_api.data.SoraConfigManager
 import jp.co.soramitsu.feature_blockexplorer_api.data.models.SoraCurrency
 import jp.co.soramitsu.feature_polkaswap_api.domain.interfaces.PolkaswapRepository
@@ -174,7 +173,6 @@ internal class DemeterFarmingRepositoryImpl(
     private val soraConfigManager: SoraConfigManager,
     private val assetLocalToAssetMapper: AssetLocalToAssetMapper,
     private val db: AppDatabase,
-    private val assetsRepository: AssetsRepository,
     private val polkaswapRepository: PolkaswapRepository,
 ) : DemeterFarmingRepository {
 
@@ -404,15 +402,30 @@ internal class DemeterFarmingRepositoryImpl(
 
     private data class FarmRows<T>(val pools: List<T>, val complete: Boolean)
 
+    private fun List<FarmAssets>.tokenIds(includeRewards: Boolean): Set<String> = buildSet {
+        for (farm in this@tokenIds) {
+            add(farm.base)
+            add(farm.pool)
+            if (includeRewards) add(farm.reward)
+        }
+    }
+
     private suspend fun <T : FarmAssets> listedFarms(farms: List<T>, requireListedReward: Boolean): FarmRows<T> {
-        val listed = mutableMapOf<String, Boolean>()
+        val ids = farms.tokenIds(includeRewards = requireListedReward)
+        val listed = HashMap<String, Boolean>(ids.size)
+        val dao = db.assetDao()
+        for (batch in ids.chunked(TOKEN_BATCH_SIZE)) {
+            currentCoroutineContext().ensureActive()
+            for (row in dao.getTokenBalanceMetadataByIds(batch)) {
+                listed[row.id] = row.whitelistName.isNotEmpty()
+            }
+        }
+        // An empty name is a known rejection. Only a missing row reached by
+        // the short-circuit checks below should force a retry.
         var known = true
-        suspend fun isListed(id: String) = listed.getOrPut(id) {
-            val accepted = assetsRepository.isWhitelistedToken(id)
-            // Only an empty name confirms a rejection. The row can be missing
-            // or can have become listed between the two reads.
-            if (!accepted && db.assetDao().getWhitelistOfToken(id) != "") known = false
-            accepted
+        fun isListed(id: String) = listed[id] ?: run {
+            known = false
+            false
         }
         val eligible = farms.filter {
             isListed(it.base) && isListed(it.pool) && (!requireListedReward || isListed(it.reward))
@@ -421,13 +434,7 @@ internal class DemeterFarmingRepositoryImpl(
     }
 
     private suspend fun farmTokens(positions: List<FarmAssets>, currency: SoraCurrency): Map<String, Token> {
-        val ids = buildSet {
-            for (position in positions) {
-                add(position.base)
-                add(position.pool)
-                add(position.reward)
-            }
-        }
+        val ids = positions.tokenIds(includeRewards = true)
         val dao = db.assetDao()
         val tokens = HashMap<String, Token>(ids.size)
         for (batch in ids.chunked(TOKEN_BATCH_SIZE)) {
