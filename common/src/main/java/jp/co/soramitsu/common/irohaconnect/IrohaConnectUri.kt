@@ -7,6 +7,13 @@ import jp.co.soramitsu.common.nexus.NexusNetwork
 import jp.co.soramitsu.common.nexus.NexusNetworks
 import jp.co.soramitsu.common.nexus.TairaTestnetContract
 
+/**
+ * A checked wallet link. Version 1 carries the application key. Version 2, which websites show as a
+ * QR code, leaves it out, because an ML-KEM key makes the code too dense to scan well. The launch
+ * therefore holds no key for either version: the session takes it from the Open frame, once
+ * [bindsAppKey] has shown that it is the key of this session. Version 2 carries a pairing secret
+ * instead, and the approval proves with it that the wallet read this link.
+ */
 data class IrohaConnectLaunch(
     val sid: ByteArray,
     val sidBase64Url: String,
@@ -16,9 +23,27 @@ data class IrohaConnectLaunch(
     val relayToken: String,
     val networkIdLiteral: String,
     val networkIdBytes: ByteArray,
-    val appPublicKey: ByteArray,
     val nonce: ByteArray,
+    /** Only a version 2 link has it. It stays in memory: no frame, error or log may hold it. */
+    val pairingSecret: ByteArray?,
+    /** SCCP locks XOR and KUSD here, so the wallet signs SCCP transfers as well as Uranai orders. */
+    val hasBridge: Boolean,
 ) {
+    /**
+     * Whether the session id is the hash of the network, this key and the nonce. No other key has
+     * that hash, so a relay cannot put in one of its own.
+     */
+    fun bindsAppKey(appPublicKey: ByteArray): Boolean =
+        appPublicKey.size == IrohaConnectCrypto.APP_KEY_BYTES &&
+            appPublicKey.any { it != 0.toByte() } &&
+            IrohaConnectCrypto.constantTimeEquals(
+                sid,
+                IrohaConnectCrypto.sessionId(networkIdBytes, appPublicKey, nonce),
+            )
+
+    val networkName: String
+        get() = network.displayName + " · " + network.toriiBaseUrl
+
     val webSocketUri: URI
         get() = URI(
             if (node.scheme == "https") "wss" else "ws",
@@ -32,6 +57,9 @@ data class IrohaConnectLaunch(
 
     val tokenProtocol: String
         get() = "iroha-connect.token.v1.${IrohaConnectEncoding.base64Url(token.toByteArray())}"
+
+    /** The generated text would show the tokens and every byte of the pairing secret. */
+    override fun toString(): String = "IrohaConnectLaunch(network=$networkIdLiteral, hasBridge=$hasBridge)"
 }
 
 enum class IrohaConnectUriError {
@@ -59,13 +87,18 @@ class IrohaConnectUriException(
 ) : IllegalArgumentException(message, cause)
 
 object IrohaConnectUri {
-    // The nine v1 fields fit comfortably even when each ASCII byte is percent-escaped.
+    // Connect binds the genesis and endpoint that the wallet's own transfers use.
+    const val NETWORK_LITERAL = TairaTestnetContract.NETWORK_LITERAL
+    const val TORII_ROOT = TairaTestnetContract.TORII_ROOT
+
+    // The nine fields of a version 1 link fit comfortably even when each ASCII byte is percent-escaped.
     private const val MAX_LINK_CHARACTERS = 8_192
     private val schemes = setOf("iroha", "irohaconnect")
-    private val fields = setOf(
+    private const val APP_KEY_FIELD = "app_pk"
+    private const val PAIRING_SECRET_FIELD = "s"
+    private val requiredFields = setOf(
         "sid",
         "network_id",
-        "app_pk",
         "nonce",
         "node",
         "v",
@@ -74,7 +107,7 @@ object IrohaConnectUri {
         "relay",
     )
 
-    fun parse(value: String): IrohaConnectLaunch {
+    fun parse(value: String, hasBridge: Boolean = TairaTestnetContract.HAS_BRIDGE): IrohaConnectLaunch {
         if (value.length > MAX_LINK_CHARACTERS) fail(IrohaConnectUriError.INVALID_URI, "IrohaConnect link is too long")
         val raw = value.trim()
         if (raw.isEmpty()) fail(IrohaConnectUriError.EMPTY, "IrohaConnect link is empty")
@@ -83,12 +116,9 @@ object IrohaConnectUri {
         }
         val uri = try {
             URI(raw)
-        } catch (error: Exception) {
-            throw IrohaConnectUriException(
-                IrohaConnectUriError.INVALID_URI,
-                "IrohaConnect link is invalid",
-                error,
-            )
+        } catch (_: Exception) {
+            // The parser's own error repeats the whole link, so it is not passed on as the cause.
+            throw IrohaConnectUriException(IrohaConnectUriError.INVALID_URI, "IrohaConnect link is invalid")
         }
         if (uri.scheme?.lowercase() !in schemes) {
             fail(IrohaConnectUriError.INVALID_SCHEME, "Unsupported IrohaConnect link scheme")
@@ -104,10 +134,11 @@ object IrohaConnectUri {
         }
 
         val parameters = parseQuery(uri.rawQuery)
-        parameters.keys.firstOrNull { it !in fields }?.let {
-            fail(IrohaConnectUriError.UNSUPPORTED_PARAMETER, "Unsupported IrohaConnect parameter: $it")
+        // The name is not repeated: in a broken link, any part of it can stand there.
+        if (parameters.keys.any { it !in requiredFields && it != APP_KEY_FIELD && it != PAIRING_SECRET_FIELD }) {
+            fail(IrohaConnectUriError.UNSUPPORTED_PARAMETER, "Unsupported IrohaConnect parameter")
         }
-        fields.firstOrNull { it !in parameters }?.let {
+        requiredFields.firstOrNull { it !in parameters }?.let {
             fail(IrohaConnectUriError.MISSING_PARAMETER, "IrohaConnect link is missing $it")
         }
         val sidText = required(parameters, "sid")
@@ -123,8 +154,11 @@ object IrohaConnectUri {
         if (required(parameters, "role") != "wallet") {
             fail(IrohaConnectUriError.INVALID_ROLE, "Open the wallet-role IrohaConnect link")
         }
-        if (required(parameters, "v") != "1") {
-            fail(IrohaConnectUriError.INVALID_VERSION, "IrohaConnect link version must be 1")
+        val carriesAppKey = APP_KEY_FIELD in parameters
+        when (val version = required(parameters, "v")) {
+            "1" -> requireOnly(parameters, version, field = APP_KEY_FIELD, other = PAIRING_SECRET_FIELD)
+            "2" -> requireOnly(parameters, version, field = PAIRING_SECRET_FIELD, other = APP_KEY_FIELD)
+            else -> fail(IrohaConnectUriError.INVALID_VERSION, "IrohaConnect link version must be 1 or 2")
         }
         val token = required(parameters, "token")
         val relayToken = required(parameters, "relay")
@@ -148,45 +182,60 @@ object IrohaConnectUri {
                 error,
             )
         }
-        val appPublicKey = decodeFixed(parameters, "app_pk", 32)
+        val appPublicKey = if (carriesAppKey) {
+            decodeFixed(parameters, APP_KEY_FIELD, IrohaConnectCrypto.APP_KEY_BYTES)
+        } else {
+            null
+        }
         val nonce = decodeFixed(parameters, "nonce", 16)
-        if (appPublicKey.all { it == 0.toByte() } || nonce.all { it == 0.toByte() }) {
+        val pairingSecret = if (carriesAppKey) {
+            null
+        } else {
+            decodeFixed(parameters, PAIRING_SECRET_FIELD, IrohaConnectApprovalPreimage.PAIRING_SECRET_BYTES)
+        }
+        if (appPublicKey?.all { it == 0.toByte() } == true || nonce.all { it == 0.toByte() }) {
             fail(IrohaConnectUriError.INVALID_URI, "IrohaConnect app key and nonce must not be all zero")
         }
         val network = resolveNetwork(networkIdLiteral, parameters.getValue("node"))
-        val node = URI(network.toriiBaseUrl)
-        val expectedSid = IrohaConnectCrypto.blake2b256(
-            "iroha-connect|sid|".toByteArray() + networkIdBytes + appPublicKey + nonce,
+        val launch = IrohaConnectLaunch(
+            sid = sid,
+            sidBase64Url = sidText,
+            network = network,
+            node = URI(network.toriiBaseUrl),
+            token = token,
+            relayToken = relayToken,
+            networkIdLiteral = networkIdLiteral,
+            networkIdBytes = networkIdBytes,
+            nonce = nonce,
+            pairingSecret = pairingSecret,
+            hasBridge = hasBridge,
         )
-        if (!IrohaConnectCrypto.constantTimeEquals(sid, expectedSid)) {
+        if (appPublicKey != null && !launch.bindsAppKey(appPublicKey)) {
             fail(
                 IrohaConnectUriError.SESSION_ID_MISMATCH,
                 "IrohaConnect session does not bind its network, app key, and nonce",
             )
         }
-        return IrohaConnectLaunch(
-            sid = sid,
-            sidBase64Url = sidText,
-            network = network,
-            node = node,
-            token = token,
-            relayToken = relayToken,
-            networkIdLiteral = networkIdLiteral,
-            networkIdBytes = networkIdBytes,
-            appPublicKey = appPublicKey,
-            nonce = nonce,
-        )
+        return launch
+    }
+
+    /** Each link version has one field that the other version must not carry. */
+    private fun requireOnly(parameters: Map<String, String>, version: String, field: String, other: String) {
+        if (other in parameters) {
+            fail(IrohaConnectUriError.INVALID_VERSION, "A version $version IrohaConnect link must not carry $other")
+        }
+        if (field !in parameters) fail(IrohaConnectUriError.MISSING_PARAMETER, "IrohaConnect link is missing $field")
     }
 
     private fun resolveNetwork(networkIdLiteral: String, rawNode: String): NexusNetwork {
         val network = when (networkIdLiteral) {
-            TairaTestnetContract.NETWORK_LITERAL -> NexusNetworks.taira
+            NETWORK_LITERAL -> NexusNetworks.taira
             else -> fail(
                 IrohaConnectUriError.NETWORK_MISMATCH,
                 "This wallet does not have a verified account for that Iroha network",
             )
         }
-        if (rawNode.isEmpty()) return network
+        val admitted = URI(network.toriiBaseUrl)
         val candidate = try {
             URI(rawNode)
         } catch (error: Exception) {
@@ -201,12 +250,11 @@ object IrohaConnectUri {
             candidate.userInfo != null ||
             candidate.query != null ||
             candidate.fragment != null ||
-            candidate.port != -1 ||
+            candidate.port != admitted.port ||
             (!candidate.path.isNullOrEmpty() && candidate.path != "/")
         ) {
             fail(IrohaConnectUriError.UNSUPPORTED_NODE, "IrohaConnect requires an admitted HTTPS SORA node")
         }
-        val admitted = URI(network.toriiBaseUrl)
         if (
             !candidate.host.equals(admitted.host, ignoreCase = true) ||
             candidate.scheme != admitted.scheme
@@ -229,7 +277,7 @@ object IrohaConnectUri {
             val key = decodeQueryPart(pair.substring(0, separator))
             val value = decodeQueryPart(pair.substring(separator + 1))
             if (result.put(key, value) != null) {
-                fail(IrohaConnectUriError.DUPLICATE_PARAMETER, "Duplicate IrohaConnect parameter: $key")
+                fail(IrohaConnectUriError.DUPLICATE_PARAMETER, "Duplicate IrohaConnect parameter")
             }
         }
         return result

@@ -3,7 +3,6 @@ package jp.co.soramitsu.sora.irohaconnect
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import jp.co.soramitsu.common.irohaconnect.*
 import jp.co.soramitsu.common.nexus.NexusNetworks
-import jp.co.soramitsu.common.nexus.TairaTestnetContract
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -12,13 +11,13 @@ import java.net.URLEncoder
 /** Launch admission on the Android runtime, without constructing a relay or account session. */
 @RunWith(AndroidJUnit4::class)
 class IrohaConnectLinkAdmissionTest {
-    private val network = TairaTestnetContract.NETWORK_LITERAL
-    private val appKey = ByteArray(32) { (it + 1).toByte() }
+    private val network = IrohaConnectUri.NETWORK_LITERAL
+    private val appKey = ByteArray(1184) { (it + 1).toByte() }
     private val nonce = ByteArray(16) { (it + 2).toByte() }
-    private val sid = IrohaConnectCrypto.blake2b256("iroha-connect|sid|".toByteArray() + IrohaNetworkId.parse(network) + appKey + nonce)
+    private val sid = IrohaConnectCrypto.blake2b256("iroha-connect|sid|ml-kem-768|".toByteArray() + IrohaNetworkId.parse(network) + appKey + nonce)
     private fun parameters() = linkedMapOf("sid" to IrohaConnectEncoding.base64Url(sid), "network_id" to network,
         "app_pk" to IrohaConnectEncoding.base64Url(appKey), "nonce" to IrohaConnectEncoding.base64Url(nonce),
-        "node" to NexusNetworks.taira.toriiBaseUrl, "v" to "1", "role" to "wallet",
+        "node" to IrohaConnectUri.TORII_ROOT, "v" to "1", "role" to "wallet",
         "token" to IrohaConnectEncoding.base64Url(ByteArray(32) { 3 }), "relay" to IrohaConnectEncoding.base64Url(ByteArray(32) { 4 }))
     private fun uri(values: Map<String, String> = parameters()) = "irohaconnect://connect?" + values.entries.joinToString("&") { (key, value) -> "$key=${URLEncoder.encode(value, "UTF-8").replace("+", "%20")}" }
     private fun rejects(raw: String, code: IrohaConnectUriError) {
@@ -27,13 +26,24 @@ class IrohaConnectLinkAdmissionTest {
         assertEquals(code, (error as IrohaConnectUriException).code)
     }
     @Test fun canonicalLaunchBindsNetworkAppKeyNonceAndAdmittedRelayEndpoint() {
-        for (raw in listOf(uri(), uri().replace("irohaconnect:", "iroha:"), uri(parameters().apply { put("node", "") }))) {
+        for (raw in listOf(uri(), uri().replace("irohaconnect:", "iroha:"))) {
             val launch = IrohaConnectUri.parse(raw)
-            assertArrayEquals(sid, launch.sid); assertArrayEquals(appKey, launch.appPublicKey); assertArrayEquals(nonce, launch.nonce)
+            assertArrayEquals(sid, launch.sid); assertTrue(launch.bindsAppKey(appKey)); assertArrayEquals(nonce, launch.nonce)
             assertEquals(NexusNetworks.taira, launch.network); assertEquals("wss", launch.webSocketUri.scheme)
             assertEquals("/v1/connect/ws", launch.webSocketUri.path)
             assertTrue(launch.webSocketUri.query.endsWith("&role=wallet")); assertTrue(launch.tokenProtocol.startsWith("iroha-connect.token.v1."))
         }
+    }
+    @Test fun shortLinkOfAQrCodeLeavesTheAppKeyToTheOpenFrame() {
+        val short = parameters().apply { remove("app_pk"); put("v", "2"); put("s", IrohaConnectEncoding.base64Url(ByteArray(16) { 5 })) }
+        for (raw in listOf(uri(short), uri(short).replace("irohaconnect:", "iroha:"))) {
+            val launch = IrohaConnectUri.parse(raw)
+            assertArrayEquals(sid, launch.sid); assertTrue(launch.bindsAppKey(appKey))
+            assertFalse(launch.bindsAppKey(appKey.copyOf().apply { this[0]++ }))
+        }
+        rejects(uri(parameters().apply { remove("app_pk") }), IrohaConnectUriError.MISSING_PARAMETER)
+        rejects(uri(LinkedHashMap(short).apply { remove("s") }), IrohaConnectUriError.MISSING_PARAMETER)
+        rejects(uri(LinkedHashMap(short).apply { put("v", "3") }), IrohaConnectUriError.INVALID_VERSION)
     }
     @Test fun invalidUriShapesAndQueryAmbiguityAreRejectedBeforeSessionConstruction() {
         val cases = listOf("" to IrohaConnectUriError.EMPTY, " " + uri() to IrohaConnectUriError.INVALID_URI,
@@ -65,11 +75,11 @@ class IrohaConnectLinkAdmissionTest {
         rejects(uri(parameters().apply { put("network_id", "invalid") }), IrohaConnectUriError.INVALID_NETWORK_ID)
         for (field in listOf("app_pk", "nonce")) {
             rejects(uri(parameters().apply { put(field, "bad") }), IrohaConnectUriError.INVALID_URI)
-            rejects(uri(parameters().apply { put(field, IrohaConnectEncoding.base64Url(ByteArray(if (field == "nonce") 16 else 32))) }), IrohaConnectUriError.INVALID_URI)
+            rejects(uri(parameters().apply { put(field, IrohaConnectEncoding.base64Url(ByteArray(if (field == "nonce") 16 else 1184))) }), IrohaConnectUriError.INVALID_URI)
         }
     }
     @Test fun onlyTheAdmittedHttpsNodeCanBeUsedByAnOtherwiseValidLaunch() {
-        for (node in listOf("https://[", "http://example.test", "https://example.test", NexusNetworks.taira.toriiBaseUrl + "?redirect=1", "https://user@example.test")) {
+        for (node in listOf("", "https://[", "http://example.test", "https://example.test", IrohaConnectUri.TORII_ROOT + "?redirect=1", "https://user@example.test")) {
             rejects(uri(parameters().apply { put("node", node) }), IrohaConnectUriError.UNSUPPORTED_NODE)
         }
     }

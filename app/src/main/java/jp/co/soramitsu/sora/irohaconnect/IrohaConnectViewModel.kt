@@ -10,6 +10,8 @@ import jp.co.soramitsu.common.account.SoraAccount
 import jp.co.soramitsu.common.account.StoredSecretHex
 import jp.co.soramitsu.common.irohaconnect.IrohaConnectCrypto
 import jp.co.soramitsu.common.irohaconnect.IrohaConnectLaunch
+import jp.co.soramitsu.common.irohaconnect.IrohaConnectIdentity
+import jp.co.soramitsu.common.irohaconnect.IrohaConnectSigningKind
 import jp.co.soramitsu.common.irohaconnect.IrohaConnectPairingReview
 import jp.co.soramitsu.common.irohaconnect.IrohaConnectSessionEvent
 import jp.co.soramitsu.common.irohaconnect.IrohaConnectSigningReview
@@ -57,8 +59,10 @@ data class IrohaConnectUiState(
     val signing: IrohaConnectSigningReview? = null,
     val appName: String = "",
     val message: String = "",
+    val notice: String? = null,
     val error: String? = null,
     val authorizationError: String? = null,
+    val signingPublicKey: String? = null,
 )
 
 @HiltViewModel
@@ -69,6 +73,7 @@ class IrohaConnectViewModel @Inject constructor(
     private val transportFactory: IrohaConnectTransportFactory,
     private val resourceManager: jp.co.soramitsu.androidfoundation.resource.ResourceManager,
     private val pinVerifier: WalletPinVerifier = WalletPinVerifier(userRepository),
+    private val signingKeyLookup: IrohaConnectSigningKeyLookup = IrohaConnectSigningKeyLookup(),
 ) : ViewModel() {
     private class Ed25519Required : IllegalStateException()
 
@@ -92,10 +97,17 @@ class IrohaConnectViewModel @Inject constructor(
     private var expiryJob: Job? = null
 
     fun start(rawUri: String?) {
-        authorizationRevision++
-        val attempt = ++generation
         viewModelScope.launch {
             protocolMutex.withLock {
+                // A later link never takes the place of a request or a connection that the user has in front of them.
+                if (_state.value.phase in openPhases) {
+                    _state.value = _state.value.copy(
+                        notice = resourceManager.getString(jp.co.soramitsu.common.R.string.wallet_connect_busy),
+                    )
+                    return@withLock
+                }
+                authorizationRevision++
+                val attempt = ++generation
                 dispose(sendClose = true)
                 _state.value = IrohaConnectUiState()
                 if (rawUri.isNullOrBlank()) {
@@ -105,28 +117,27 @@ class IrohaConnectViewModel @Inject constructor(
                 try {
                     val parsed = withContext(Dispatchers.Default) { IrohaConnectUri.parse(rawUri) }
                     val account = withContext(Dispatchers.IO) { loadActiveAccount(parsed) }
-                    if (attempt != generation) return@withLock
                     launch = parsed
                     activeAccount = account
                     walletSession = IrohaConnectWalletSession(parsed, System.currentTimeMillis())
                     _state.value = IrohaConnectUiState(
                         phase = IrohaConnectUiPhase.CONNECTING,
                         accountName = account.displayName,
-                        accountAddress = account.networkAccount.address,
-                        networkName = parsed.network.displayName,
+                        accountAddress = IrohaConnectIdentity.address(
+                            normalizeHex(account.networkAccount.publicKey).hexToByteArray(),
+                        ),
+                        networkName = parsed.networkName,
                         message = resourceManager.getString(jp.co.soramitsu.common.R.string.wallet_connect_opening_relay, parsed.network.displayName),
                     )
                     transport = transportFactory.connect(parsed, listenerFor(attempt))
                     watchSelectedAccount(attempt, account.walletId)
                     scheduleExpiry(attempt, OPEN_TTL_MILLIS, IrohaConnectUiPhase.WAITING_FOR_APP)
                 } catch (error: Exception) {
-                    if (attempt == generation) {
-                        dispose(sendClose = false)
-                        fail(resourceManager.getString(
-                            if (error is Ed25519Required) jp.co.soramitsu.common.R.string.nexus_key_connect
-                            else jp.co.soramitsu.common.R.string.wallet_connect_cannot_open
-                        ))
-                    }
+                    dispose(sendClose = false)
+                    fail(resourceManager.getString(
+                        if (error is Ed25519Required) jp.co.soramitsu.common.R.string.nexus_key_connect
+                        else jp.co.soramitsu.common.R.string.wallet_connect_cannot_open
+                    ))
                 }
             }
         }
@@ -149,7 +160,16 @@ class IrohaConnectViewModel @Inject constructor(
                     message = resourceManager.getString(jp.co.soramitsu.common.R.string.wallet_connect_verifying),
                 )
                 try {
-                    val event = withVerifiedDerivedAccount { derived ->
+                    val raw = "sign_raw" in _state.value.pairing?.permissions?.methods.orEmpty()
+                    val (event, publicKey) = withVerifiedDerivedAccount { derived ->
+                        val publicKey = if (raw) {
+                            val seed = IrohaConnectCrypto.deriveOffchainSeed(derived.privateKeySeed, session.launch.networkIdBytes)
+                            try {
+                                "ed0120" + IrohaConnectCrypto.publicKey(seed).toHex().uppercase()
+                            } finally {
+                                seed.fill(0)
+                            }
+                        } else null
                         session.approvePairing(
                             accountId = derived.address,
                             publicKey = derived.publicKey,
@@ -157,13 +177,14 @@ class IrohaConnectViewModel @Inject constructor(
                         ) { message ->
                             check(approval == authorizationRevision) { "APPROVAL_CANCELED" }
                             IrohaConnectCrypto.signEd25519(derived.privateKeySeed, message)
-                        }
+                        } to publicKey
                     }
                     send(event)
                     expiryJob?.cancel()
                     _state.value = _state.value.copy(
                         phase = IrohaConnectUiPhase.CONNECTED,
                         pairing = null,
+                        signingPublicKey = publicKey,
                         message = resourceManager.getString(jp.co.soramitsu.common.R.string.wallet_connect_active),
                     )
                 } catch (_: Exception) {
@@ -199,7 +220,7 @@ class IrohaConnectViewModel @Inject constructor(
                 if (
                     attempt != generation ||
                     _state.value.phase != IrohaConnectUiPhase.SIGNING ||
-                    review == null || review.readableMessage == null || review.requestToken != requestToken
+                    review == null || !review.isReviewable || review.requestToken != requestToken
                 ) {
                     return@withLock
                 }
@@ -210,13 +231,39 @@ class IrohaConnectViewModel @Inject constructor(
                     message = resourceManager.getString(jp.co.soramitsu.common.R.string.wallet_connect_signing),
                 )
                 try {
+                    val raw = review.kind == IrohaConnectSigningKind.RAW
+                    val registration = if (raw) {
+                        val account = requireNotNull(session.approvedAccountId)
+                        withContext(Dispatchers.IO) {
+                            try {
+                                signingKeyLookup.get(account)
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                null
+                            }
+                        }
+                    } else null
+                    if (attempt != generation || approval != authorizationRevision) return@withLock
                     val response = withVerifiedDerivedAccount { derived ->
-                        session.approveRequest(
-                            requestToken = review.requestToken,
-                            nowMillis = System.currentTimeMillis(),
-                        ) { message ->
-                            check(approval == authorizationRevision) { "APPROVAL_CANCELED" }
-                            IrohaConnectCrypto.signEd25519(derived.privateKeySeed, message)
+                        val authSeed = if (raw) {
+                            IrohaConnectCrypto.deriveOffchainSeed(derived.privateKeySeed, session.launch.networkIdBytes)
+                        } else null
+                        try {
+                            val registered = registration?.takeIf {
+                                authSeed != null && it.publicKey.contentEquals(IrohaConnectCrypto.publicKey(authSeed))
+                            }
+                            session.approveRequest(
+                                requestToken = review.requestToken,
+                                nowMillis = System.currentTimeMillis(),
+                                registration = registered,
+                            ) { message ->
+                                check(approval == authorizationRevision) { "APPROVAL_CANCELED" }
+                                val seed = if (raw) requireNotNull(authSeed) else derived.privateKeySeed
+                                IrohaConnectCrypto.signEd25519(seed, message)
+                            }
+                        } finally {
+                            authSeed?.fill(0)
                         }
                     }
                     send(response)
@@ -226,6 +273,8 @@ class IrohaConnectViewModel @Inject constructor(
                         signing = null,
                         message = if (response.signed) {
                             resourceManager.getString(jp.co.soramitsu.common.R.string.wallet_connect_signed)
+                        } else if (raw) {
+                            resourceManager.getString(jp.co.soramitsu.common.R.string.wallet_connect_registration_failed)
                         } else {
                             resourceManager.getString(jp.co.soramitsu.common.R.string.wallet_connect_sign_failed)
                         },
@@ -278,15 +327,15 @@ class IrohaConnectViewModel @Inject constructor(
 
     fun onAppBackgrounded() {
         authorizationRevision++
-        val attempt = generation
         viewModelScope.launch {
             protocolMutex.withLock {
-                if (attempt != generation || walletSession == null) return@withLock
+                if (walletSession == null) return@withLock
                 dispose(sendClose = true)
                 _state.value = _state.value.copy(
                     phase = IrohaConnectUiPhase.CLOSED,
                     pairing = null,
                     signing = null,
+                    signingPublicKey = null,
                     message = resourceManager.getString(jp.co.soramitsu.common.R.string.wallet_connect_background_closed),
                 )
             }
@@ -385,6 +434,7 @@ class IrohaConnectViewModel @Inject constructor(
                 _state.value = _state.value.copy(
                     phase = IrohaConnectUiPhase.SIGNING,
                     authorizationError = null,
+                    notice = null,
                     signing = event.review,
                     message = resourceManager.getString(jp.co.soramitsu.common.R.string.wallet_connect_review_scope),
                 )
@@ -625,5 +675,11 @@ class IrohaConnectViewModel @Inject constructor(
         const val VERIFIED_STATE = "VERIFIED"
         const val DERIVATION_VERSION = 1
         const val OPEN_TTL_MILLIS = 2 * 60_000L
+        val openPhases = setOf(
+            IrohaConnectUiPhase.PAIRING,
+            IrohaConnectUiPhase.AUTHORIZING,
+            IrohaConnectUiPhase.CONNECTED,
+            IrohaConnectUiPhase.SIGNING,
+        )
     }
 }

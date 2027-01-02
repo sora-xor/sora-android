@@ -4,7 +4,9 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import jp.co.soramitsu.common.nexus.IrohaKeyDerivation
 import jp.co.soramitsu.common.nexus.NexusNetworks
-import jp.co.soramitsu.common.nexus.TairaTestnetContract
+import org.bouncycastle.crypto.kems.MLKEMExtractor
+import org.bouncycastle.crypto.params.MLKEMParameters
+import org.bouncycastle.crypto.params.MLKEMPrivateKeyParameters
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -14,27 +16,84 @@ import org.junit.Test
 
 class IrohaConnectProtocolTest {
     @Test
-    fun `a link for the network Taira was before its reset is refused`() {
-        assertEquals(NexusNetworks.taira, IrohaConnectUri.parse(launchFixture("iroha", "").uri).network)
-        val old = launchFixture("iroha", "", TairaNetworkId.literal).uri
-        val error = runCatching { IrohaConnectUri.parse(old) }.exceptionOrNull() as? IrohaConnectUriException
-        assertEquals(IrohaConnectUriError.NETWORK_MISMATCH, error?.code)
+    fun `a link for a network that Taira was before is refused`() {
+        for (version in 1..2) for (hasBridge in listOf(false, true)) {
+            assertEquals(NexusNetworks.taira, IrohaConnectUri.parse(launchFixture("iroha", IrohaConnectUri.TORII_ROOT, version = version).uri, hasBridge).network)
+            for (earlier in listOf(TairaNetworkId.literal, "hash:4978D0BD15FC32B834672B27BBD8A03653B1DF060A1EEE7E9374D29AF3886D91#6774")) {
+                if (earlier == IrohaConnectUri.NETWORK_LITERAL) continue
+                val link = launchFixture("iroha", IrohaConnectUri.TORII_ROOT, earlier, version).uri
+                val error = assertThrows(IrohaConnectUriException::class.java) { IrohaConnectUri.parse(link, hasBridge) }
+                assertEquals(IrohaConnectUriError.NETWORK_MISMATCH, error.code)
+            }
+        }
+    }
+
+    @Test
+    fun `a link without a network id or with an id of no network is refused`() {
+        for (version in 1..2) for (hasBridge in listOf(false, true)) {
+            val link = launchFixture("iroha", IrohaConnectUri.TORII_ROOT, version = version).uri
+            val id = query(IrohaConnectUri.NETWORK_LITERAL)
+            val zero = "hash:" + "0".repeat(64) + "#D52F"
+            // The second one is the smallest id that is well formed. Its session id is right, too.
+            val smallest = "hash:" + "0".repeat(63) + "1#C50E"
+            for (other in listOf("", "%20", "hash%3A", "hash%3A%23", query(zero), query(smallest), query(IrohaConnectUri.NETWORK_LITERAL.dropLast(1)))) {
+                val error = assertThrows(other, IrohaConnectUriException::class.java) { IrohaConnectUri.parse(link.replace(id, other), hasBridge) }
+                assertTrue("$other: ${error.code}", error.code in setOf(IrohaConnectUriError.MISSING_PARAMETER,
+                    IrohaConnectUriError.INVALID_NETWORK_ID, IrohaConnectUriError.NETWORK_MISMATCH))
+            }
+            val own = launchFixture("iroha", IrohaConnectUri.TORII_ROOT, smallest, version).uri
+            assertEquals(IrohaConnectUriError.NETWORK_MISMATCH,
+                assertThrows(IrohaConnectUriException::class.java) { IrohaConnectUri.parse(own, hasBridge) }.code)
+        }
+    }
+
+    @Test
+    fun `no text about a version 2 link shows its pairing secret`() {
+        val fixture = launchFixture("iroha", IrohaConnectUri.TORII_ROOT, version = 2)
+        val encoded = IrohaConnectEncoding.base64Url(PAIRING_SECRET)
+        val shown = listOf(encoded, encoded.take(12), IrohaConnectEncoding.hex(PAIRING_SECRET), PAIRING_SECRET.contentToString(),
+            PAIRING_SECRET.take(4).joinToString(", "))
+        fun check(text: String) = shown.forEach { assertFalse(text, text.contains(it, ignoreCase = true)) }
+        val launch = IrohaConnectUri.parse(fixture.uri)
+        check(launch.toString())
+        check(IrohaConnectWalletSession(launch, 1_000).use { it.toString() })
+        val broken = listOf(
+            fixture.uri + "&s=$encoded", fixture.uri + "&$encoded=1", fixture.uri + "&$encoded", fixture.uri + "&$encoded=1&$encoded=1",
+            fixture.uri + "&app_pk=1", fixture.uri + " ", fixture.uri + "&x=^", fixture.uri + "#$encoded", fixture.uri.replace("&s=", "&s=A"),
+            fixture.uri.replace("&s=", "&s=%ZZ"), fixture.uri + "==", fixture.uri.replace("&v=2", "&v=1"), fixture.uri.replace("&v=2", "&v=$encoded"),
+            fixture.uri.replace("sid=", "sid=A"), fixture.uri.replace("iroha://connect", "iroha://$encoded"),
+            fixture.uri.replace("iroha://connect", "https://connect"), fixture.uri.replace("&node=", "&node=$encoded"),
+        )
+        for (link in broken) {
+            var error: Throwable? = assertThrows(link, IrohaConnectUriException::class.java) { IrohaConnectUri.parse(link) }
+            while (error != null) {
+                check(error.toString())
+                error = error.cause
+            }
+        }
     }
 
     @Test
     fun `launch accepts both schemes but only current network-bound v1 fields`() {
-        val fixture = launchFixture("irohaconnect", "")
+        val fixture = launchFixture("irohaconnect", IrohaConnectUri.TORII_ROOT)
         val parsed = IrohaConnectUri.parse(fixture.uri)
 
         assertEquals(NexusNetworks.taira, parsed.network)
         assertArrayEquals(fixture.sid, parsed.sid)
-        assertArrayEquals(fixture.appKeys.publicKey, parsed.appPublicKey)
+        assertTrue(parsed.bindsAppKey(fixture.appKeys.publicKey))
         assertArrayEquals(fixture.nonce, parsed.nonce)
         assertEquals(
-            "wss://taira.sora.org/v1/connect/ws?sid=${IrohaConnectEncoding.base64Url(fixture.sid)}&role=wallet",
+            IrohaConnectUri.TORII_ROOT.replace("https:", "wss:") + "/v1/connect/ws?sid=${IrohaConnectEncoding.base64Url(fixture.sid)}&role=wallet",
             parsed.webSocketUri.toString(),
         )
         assertTrue(parsed.tokenProtocol.startsWith("iroha-connect.token.v1."))
+        assertThrows(IrohaConnectUriException::class.java) {
+            IrohaConnectUri.parse(fixture.uri.replace(query(IrohaConnectUri.TORII_ROOT), query(IrohaConnectUri.TORII_ROOT.replace("https:", "http:"))))
+        }
+        assertThrows(IrohaConnectUriException::class.java) {
+            IrohaConnectUri.parse(fixture.uri.replace(IrohaConnectEncoding.base64Url(fixture.appKeys.publicKey),
+                IrohaConnectEncoding.base64Url(ByteArray(32) { 9 })))
+        }
 
         assertThrows(IrohaConnectUriException::class.java) {
             IrohaConnectUri.parse(fixture.uri + "&chain_id=fc56984b-2be7-431d-840e-21514d1883f0")
@@ -50,6 +109,9 @@ class IrohaConnectProtocolTest {
             )
         }
         assertThrows(IrohaConnectUriException::class.java) {
+            IrohaConnectUri.parse(fixture.uri.replace("taira.sora.org", "reset.sorafs.taira.sora.org"))
+        }
+        assertThrows(IrohaConnectUriException::class.java) {
             IrohaConnectUri.parse(fixture.uri.replace("sid=", "sid=A"))
         }
         assertThrows(IrohaConnectUriException::class.java) {
@@ -62,131 +124,192 @@ class IrohaConnectProtocolTest {
     }
 
     @Test
-    fun `open frame matches canonical iroha js connect browser vector`() {
-        // Generated by @iroha/iroha-js/connect-browser at Iroha f082ead6cf1409a437132590425dc50ad06a0e82.
-        val sid = IrohaConnectEncoding.base64UrlDecode(
-            "rEMIq7ppuNCm2EXcg5v_UIzNE4IX2g8AeGEtPIPCVhU",
-            32,
-        )
-        val appPublicKey = IrohaConnectEncoding.hexDecode(
-            "07a37cbc142093c8b755dc1b10e86cb426374ad16aa853ed0bdfc0b2b86d1c7c",
-        )
-        val permissions = IrohaConnectPermissions(
-            methods = listOf("sign_raw"),
-            events = emptyList(),
-            resources = listOf("uranai.contract-call.v1"),
-        )
-        val encoded = IrohaConnectWire.encodeOpen(
-            sid = sid,
-            appPublicKey = appPublicKey,
-            networkIdBytes = IrohaNetworkId.parse(TairaNetworkId.literal),
-            appMetadata = IrohaConnectAppMetadata(
-                name = "Uranai",
-                url = "https://uranai.sora.org",
-                iconHash = null,
-            ),
-            permissions = permissions,
-        )
-        val canonical = IrohaConnectEncoding.hexDecode(
-            """
-            2000000000000000ac4308abba69b8d0a6d845dc839bff508ccd138217da0f0078612d3c83c25615
-            04000000000000000000000008000000000000000100000000000000590100000000000000000000
-            4d01000000000000000000004101000000000000200000000000000007a37cbc142093c8b755dc1b
-            10e86cb426374ad16aa853ed0bdfc0b2b86d1c7c5800000000000000014f000000000000000e0000
-            000000000006000000000000005572616e61692800000000000000011f0000000000000017000000
-            0000000068747470733a2f2f7572616e61692e736f72612e6f726701000000000000000028000000
-            00000000200000000000000082531ce8eae8bff6beeca4698bfd13a3bc8bec5f0ee0d23d428c97f
-            c17ab0f3b8100000000000000017800000000000000200000000000000001000000000000001000
-            00000000000008000000000000007369676e5f726177080000000000000000000000000000003800
-            000000000000012f0000000000000001000000000000001f000000000000001700000000000000
-            7572616e61692e636f6e74726163742d63616c6c2e7631
-            """.filterNot(Char::isWhitespace),
-        )
-        assertArrayEquals(canonical, encoded)
-
-        val open = (IrohaConnectWire.decodeFrame(canonical) as IrohaConnectFrame.Control)
-            .control as IrohaConnectControl.Open
-        assertArrayEquals(appPublicKey, open.appPublicKey)
-        assertEquals("Uranai", open.appMetadata?.name)
-        assertEquals(permissions, open.permissions)
+    fun `approval binds both account identity and ciphertext with the scoped permissions`() {
+        val fixture = launchFixture("iroha", IrohaConnectUri.TORII_ROOT)
+        val launch = IrohaConnectUri.parse(fixture.uri)
+        try {
+            IrohaConnectWalletSession(launch, 1_000).use { session ->
+                val grant = IrohaConnectPermissions(listOf("sign_transaction", "sign_raw"), emptyList(), listOf(URANAI_SIGNING_DOMAIN))
+                val open = IrohaConnectWire.encodeOpen(launch.sid, fixture.appKeys.publicKey, launch.networkIdBytes, null, grant)
+                session.receive(open, 1_100)
+                val account = IrohaKeyDerivation.derive(MNEMONIC, NexusNetworks.taira)
+                try {
+                    val event = session.approvePairing(account.address, account.publicKey, 1_200) { IrohaConnectCrypto.signEd25519(account.privateKeySeed, it) }
+                    val approval = (IrohaConnectWire.decodeFrame(event.bytes) as IrohaConnectFrame.Control).control as IrohaConnectControl.Approve
+                    assertEquals(1088, approval.walletCiphertext.size)
+                    assertArrayEquals(account.publicKey, approval.accountPublicKey)
+                    assertEquals(IrohaConnectIdentity.address(account.publicKey), approval.accountId)
+                    val preimage = IrohaConnectApprovalPreimage.modern(launch.networkIdBytes, launch.sid, fixture.appKeys.publicKey,
+                        approval.walletCiphertext, approval.accountPublicKey, approval.accountId, launch.relayToken, grant)
+                    assertTrue(IrohaConnectCrypto.verifyEd25519(account.publicKey, preimage, approval.signature.signature))
+                    preimage[preimage.lastIndex]++
+                    assertFalse(IrohaConnectCrypto.verifyEd25519(account.publicKey, preimage, approval.signature.signature))
+                } finally { account.destroy() }
+            }
+        } finally { fixture.appKeys.destroy() }
     }
 
     @Test
-    fun `approval preimage and signature match the shared Iroha fixture`() {
-        val networkId = ByteArray(32) { 0x41 }
-        val sid = IrohaConnectEncoding.hexDecode(
-            "3585891bdcb97bcf2e82617641940fedd4c2c0be946d21b603c60dbcfa57f4b2",
-        )
-        val appPublicKey = ByteArray(32) { 0x01 }
-        val walletPublicKey = ByteArray(32) { 0x03 }
-        val accountId = "sorauﾛ1Pｺeﾌﾑ8ﾋS8ヰｵhﾉｱGﾍ2u7ﾌ2WFkUﾘbp7aｵoｽﾎヰﾍ3ﾂ5U68ND6"
-        val preimage = IrohaConnectApprovalPreimage.modern(
-            networkId,
-            sid,
-            appPublicKey,
-            walletPublicKey,
-            accountId,
-            "relay-token-vector",
-            null,
-        )
+    fun `a version 1 link carries the application key and a version 2 link the pairing secret`() {
+        val full = launchFixture("iroha", IrohaConnectUri.TORII_ROOT)
+        val short = launchFixture("iroha", IrohaConnectUri.TORII_ROOT, version = 2)
+        try {
+            assertFalse("app_pk" in short.uri)
+            assertTrue("${short.uri.length} characters", short.uri.length < 425)
+            assertArrayEquals(null, IrohaConnectUri.parse(full.uri).pairingSecret)
+            assertArrayEquals(PAIRING_SECRET, IrohaConnectUri.parse(short.uri).pairingSecret)
+            for (fixture in listOf(full, short)) {
+                val launch = IrohaConnectUri.parse(fixture.uri)
+                assertArrayEquals(fixture.sid, launch.sid)
+                assertArrayEquals(fixture.nonce, launch.nonce)
+                assertTrue(launch.bindsAppKey(fixture.appKeys.publicKey))
+                assertFalse(launch.bindsAppKey(otherAppKey()))
+                assertFalse(launch.bindsAppKey(ByteArray(32) { 9 }))
+            }
+            val key = "&app_pk=${IrohaConnectEncoding.base64Url(full.appKeys.publicKey)}"
+            val secret = "&s=${IrohaConnectEncoding.base64Url(PAIRING_SECRET)}"
+            fun code(uri: String) = assertThrows(IrohaConnectUriException::class.java) { IrohaConnectUri.parse(uri) }.code
+            assertEquals(IrohaConnectUriError.MISSING_PARAMETER, code(full.uri.replace(key, "")))
+            assertEquals(IrohaConnectUriError.INVALID_VERSION, code(short.uri + key))
+            assertEquals(IrohaConnectUriError.INVALID_VERSION, code(short.uri + "&app_pk="))
+            assertEquals(IrohaConnectUriError.INVALID_VERSION, code(short.uri.replace(secret, key)))
+            assertEquals(IrohaConnectUriError.INVALID_VERSION, code(full.uri + secret))
+            assertEquals(IrohaConnectUriError.INVALID_VERSION, code(full.uri + "&s="))
+            assertEquals(IrohaConnectUriError.INVALID_VERSION, code(full.uri.replace(key, secret)))
+            assertEquals(IrohaConnectUriError.DUPLICATE_PARAMETER, code(short.uri + secret))
+            val encoded = IrohaConnectEncoding.base64Url(PAIRING_SECRET)
+            val wrong = listOf("", "%20", "A", encoded.dropLast(1), encoded + "A", encoded.dropLast(1) + "x", "$encoded==", "$encoded%3D%3D",
+                encoded.dropLast(1) + "%2B", IrohaConnectEncoding.base64Url(ByteArray(15) { 1 }), IrohaConnectEncoding.base64Url(ByteArray(17) { 1 }),
+                IrohaConnectEncoding.base64Url(ByteArray(32) { 1 }), IrohaConnectEncoding.hex(PAIRING_SECRET))
+            for (value in wrong) assertEquals("'$value'", IrohaConnectUriError.INVALID_URI, code(short.uri.replace(secret, "&s=$value")))
+            for (version in listOf("0", "3", "02", "2.0")) {
+                assertEquals(IrohaConnectUriError.INVALID_VERSION, code(short.uri.replace("&v=2", "&v=$version")))
+                assertEquals(IrohaConnectUriError.INVALID_VERSION, code(full.uri.replace("&v=1", "&v=$version")))
+            }
+            for (field in listOf("sid", "network_id", "nonce", "node", "v", "role", "token", "relay", "s")) {
+                val (start, query) = short.uri.split("?")
+                val others = query.split("&").filterNot { it.startsWith("$field=") }
+                assertEquals(8, others.size)
+                assertEquals(field, IrohaConnectUriError.MISSING_PARAMETER, code("$start?${others.joinToString("&")}"))
+            }
+        } finally { full.appKeys.destroy(); short.appKeys.destroy() }
+    }
 
-        assertEquals(449, preimage.size)
-        assertEquals(
-            "d3188403ad8c059b5c7251817ed6a617b614366565c1ac2a7853b536dbf56de6",
-            IrohaConnectEncoding.hex(IrohaConnectCrypto.sha256(preimage)),
-        )
-        assertEquals(
-            "694564115372e4b89c6c9a58bb144927adc8562498423e7bc3f5c87ae5ea733f" +
-                "0626093446442f78fbc4fdf642bb1dacacbb7220f190705ed041c7bf2ec9240a",
-            IrohaConnectEncoding.hex(
-                IrohaConnectCrypto.signEd25519(ByteArray(32) { 0x44 }, preimage),
-            ),
-        )
+    @Test
+    fun `both links pair with the key of the Open frame and agree on the same session keys`() {
+        for (version in 1..2) {
+            val fixture = launchFixture("iroha", IrohaConnectUri.TORII_ROOT, version = version)
+            val launch = IrohaConnectUri.parse(fixture.uri)
+            val account = IrohaKeyDerivation.derive(MNEMONIC, NexusNetworks.taira)
+            try {
+                IrohaConnectWalletSession(launch, 1_000).use { session ->
+                    val grant = IrohaConnectPermissions(listOf("sign_transaction"), emptyList(), null)
+                    session.receive(IrohaConnectWire.encodeOpen(launch.sid, fixture.appKeys.publicKey, launch.networkIdBytes, null, grant), 1_100)
+                    val event = session.approvePairing(account.address, account.publicKey, 1_200) { IrohaConnectCrypto.signEd25519(account.privateKeySeed, it) }
+                    val approval = (IrohaConnectWire.decodeFrame(event.bytes) as IrohaConnectFrame.Control).control as IrohaConnectControl.Approve
+                    fun preimage(proof: ByteArray?) = IrohaConnectApprovalPreimage.modern(launch.networkIdBytes, launch.sid, fixture.appKeys.publicKey,
+                        approval.walletCiphertext, approval.accountPublicKey, approval.accountId, launch.relayToken, grant, proof)
+                    val proof = if (version == 1) null else IrohaConnectApprovalPreimage.pairingProof(PAIRING_SECRET, preimage(null))
+                    assertArrayEquals("version $version", proof, approval.proof)
+                    val preimage = preimage(proof)
+                    assertTrue("version $version", IrohaConnectCrypto.verifyEd25519(account.publicKey, preimage, approval.signature.signature))
+                    val keys = fixture.keys(approval.walletCiphertext)
+                    try {
+                        val cipher = IrohaConnectCrypto.encrypt(keys.appToWallet, 2,
+                            IrohaConnectWire.associatedData(launch.sid, IrohaConnectDirection.APP_TO_WALLET, 2),
+                            IrohaConnectEnvelopeWire.encode(2, IrohaConnectEnvelopePayload.SignTransaction(ByteArray(32) { 65 })))
+                        val request = session.receive(IrohaConnectWire.encodeCiphertext(launch.sid, 2, cipher,
+                            IrohaConnectDirection.APP_TO_WALLET), 1_300) as IrohaConnectSessionEvent.SigningRequested
+                        val reply = IrohaConnectWire.decodeFrame(session.rejectRequest(request.review.requestToken, 1_400).bytes) as IrohaConnectFrame.Ciphertext
+                        val payload = IrohaConnectEnvelopeWire.decrypt(keys.walletToApp, launch.sid,
+                            IrohaConnectDirection.WALLET_TO_APP, reply.sequence, reply.aead).payload as IrohaConnectEnvelopePayload.SignResultError
+                        assertEquals("USER_REJECTED", payload.code)
+                    } finally { keys.destroy() }
+                }
+            } finally { account.destroy(); fixture.appKeys.destroy() }
+        }
+    }
 
-        val approval = IrohaConnectWire.encodeApproval(
-            sid = sid,
-            sequence = 1,
-            walletPublicKey = walletPublicKey,
-            accountId = accountId,
-            permissions = null,
-            signature = IrohaConnectCrypto.signEd25519(ByteArray(32) { 0x44 }, preimage),
-        )
-        val canonicalApproval = IrohaConnectEncoding.hexDecode(
-            """
-            20000000000000003585891bdcb97bcf2e82617641940fedd4c2c0be946d21b603c60dbcfa57f4b2
-            040000000000000001000000080000000000000001000000000000001b0100000000000000000000
-            0f010000000000000100000003010000000000002000000000000000030303030303030303030303
-            030303030303030303030303030303030303030360000000000000005800000000000000736f7261
-            75efbe9b3150efbdba65efbe8cefbe9138efbe8b5338e383b0efbdb568efbe89efbdb147efbe8d32
-            7537efbe8c3257466b55efbe9862703761efbdb56fefbdbdefbe8ee383b0efbe8d33efbe823555363
-            84e4436010000000000000000010000000000000000590000000000000001000000000000000048
-            000000000000004000000000000000694564115372e4b89c6c9a58bb144927adc8562498423e7bc
-            3f5c87ae5ea733f0626093446442f78fbc4fdf642bb1dacacbb7220f190705ed041c7bf2ec9240a
-            """.filterNot(Char::isWhitespace),
-        )
-        assertArrayEquals(canonicalApproval, approval)
+    @Test
+    fun `an Open frame with another key or network is refused before any approval with both links`() {
+        for (version in 1..2) {
+            val fixture = launchFixture("iroha", IrohaConnectUri.TORII_ROOT, version = version)
+            val launch = IrohaConnectUri.parse(fixture.uri)
+            val account = IrohaKeyDerivation.derive(MNEMONIC, NexusNetworks.taira)
+            val earlier = IrohaNetworkId.parse(TairaNetworkId.literal)
+            val almost = fixture.appKeys.publicKey.apply { this[lastIndex] = (this[lastIndex] + 1).toByte() }
+            try {
+                val refused = listOf(
+                    otherAppKey() to launch.networkIdBytes, almost to launch.networkIdBytes,
+                    ByteArray(1184) to launch.networkIdBytes, fixture.appKeys.publicKey to earlier,
+                )
+                for ((key, network) in refused) IrohaConnectWalletSession(launch, 1_000).use { session ->
+                    val open = IrohaConnectWire.encodeOpen(launch.sid, key, network, null, null)
+                    val error = assertThrows(IrohaConnectSessionException::class.java) { session.receive(open, 1_100) }
+                    assertEquals("IrohaConnect Open does not match the scanned session identity", error.message)
+                    assertThrows(IrohaConnectSessionException::class.java) {
+                        session.approvePairing(account.address, account.publicKey, 1_200) { throw AssertionError("The signer must not run") }
+                    }
+                    assertThrows(IrohaConnectSessionException::class.java) { session.rejectPairing() }
+                    assertEquals(null, session.approvedAccountId)
+                    assertEquals(null, session.closeWithFrame())
+                }
+            } finally { account.destroy(); fixture.appKeys.destroy() }
+        }
+    }
 
-        val scopedPreimage = IrohaConnectApprovalPreimage.modern(
-            networkId,
-            sid,
-            appPublicKey,
-            walletPublicKey,
-            accountId,
-            "relay-token-vector",
-            IrohaConnectPermissions(
-                methods = listOf("sign_raw"),
-                events = emptyList(),
-                resources = listOf(URANAI_SIGNING_DOMAIN),
-            ),
-        )
-        assertEquals(502, scopedPreimage.size)
-        assertEquals(
-            "e632fcbe0087735dd8965eb07594b0d0227bb5de7b7c2accfa73aad60482f172",
-            IrohaConnectEncoding.hex(IrohaConnectCrypto.sha256(scopedPreimage)),
-        )
-        preimage.fill(0)
-        scopedPreimage.fill(0)
-        approval.fill(0)
+    @Test
+    fun `an all-zero key is refused even when the short link's session id is made for it`() {
+        val fixture = launchFixture("iroha", IrohaConnectUri.TORII_ROOT, version = 2)
+        val network = IrohaNetworkId.parse(IrohaConnectUri.NETWORK_LITERAL)
+        try {
+            val sid = IrohaConnectCrypto.sessionId(network, ByteArray(1184), fixture.nonce)
+            val launch = IrohaConnectUri.parse(fixture.uri.replace(IrohaConnectEncoding.base64Url(fixture.sid), IrohaConnectEncoding.base64Url(sid)))
+            IrohaConnectWalletSession(launch, 1_000).use { session ->
+                assertThrows(IrohaConnectSessionException::class.java) {
+                    session.receive(IrohaConnectWire.encodeOpen(sid, ByteArray(1184), network, null, null), 1_100)
+                }
+            }
+        } finally { fixture.appKeys.destroy() }
+    }
+
+    @Test
+    fun `reviewed funded buy signs only the marked digest with the controller key`() {
+        val fixture = launchFixture("iroha", IrohaConnectUri.TORII_ROOT)
+        val launch = IrohaConnectUri.parse(fixture.uri)
+        val now = IrohaConnectStdio.NOW
+        val seed = IrohaConnectStdio.seed
+        val key = IrohaConnectCrypto.publicKey(seed)
+        val payload = requireNotNull(javaClass.getResourceAsStream("/irohaconnect/uranai-buy.bin")).use { it.readBytes() }
+        val address = jp.co.soramitsu.common.nexus.IrohaAddressCodec.encode(key, launch.network.chainDiscriminant)
+        try {
+            IrohaConnectWalletSession(launch, now).use { session ->
+                val grant = IrohaConnectPermissions(listOf("sign_transaction", "sign_raw"), emptyList(), listOf(URANAI_SIGNING_DOMAIN))
+                session.receive(IrohaConnectWire.encodeOpen(launch.sid, fixture.appKeys.publicKey, launch.networkIdBytes, null, grant), now)
+                val event = session.approvePairing(address, key, now) { IrohaConnectCrypto.signEd25519(seed, it) }
+                val approval = (IrohaConnectWire.decodeFrame(event.bytes) as IrohaConnectFrame.Control).control as IrohaConnectControl.Approve
+                val keys = fixture.keys(approval.walletCiphertext)
+                try {
+                    val cipher = IrohaConnectCrypto.encrypt(keys.appToWallet, 2,
+                        IrohaConnectWire.associatedData(launch.sid, IrohaConnectDirection.APP_TO_WALLET, 2),
+                        IrohaConnectEnvelopeWire.encode(2, IrohaConnectEnvelopePayload.SignTransaction(payload)))
+                    val incoming = IrohaConnectWire.encodeCiphertext(launch.sid, 2, cipher, IrohaConnectDirection.APP_TO_WALLET)
+                    val review = (session.receive(incoming, now) as IrohaConnectSessionEvent.SigningRequested).review
+                    assertTrue(review.readableMessage!!.contains("Market test-market"))
+                    val response = session.approveRequest(review.requestToken, now) {
+                        assertArrayEquals(IrohaConnectCrypto.transactionDigest(payload), it)
+                        IrohaConnectCrypto.signEd25519(seed, it)
+                    }
+                    assertTrue(response.signed)
+                    val frame = IrohaConnectWire.decodeFrame(response.bytes) as IrohaConnectFrame.Ciphertext
+                    val result = IrohaConnectEnvelopeWire.decrypt(keys.walletToApp, launch.sid,
+                        IrohaConnectDirection.WALLET_TO_APP, frame.sequence, frame.aead).payload as IrohaConnectEnvelopePayload.SignResultOk
+                    assertTrue(IrohaConnectCrypto.verifyEd25519(key, IrohaConnectCrypto.transactionDigest(payload), result.signature.signature))
+                    assertFalse(IrohaConnectCrypto.verifyEd25519(key, payload, result.signature.signature))
+                    assertThrows(IrohaConnectSessionException::class.java) { session.approveRequest(review.requestToken, now) { error("replay") } }
+                } finally { keys.destroy() }
+            }
+        } finally { fixture.appKeys.destroy(); seed.fill(0) }
     }
 
     @Test
@@ -237,18 +360,18 @@ class IrohaConnectProtocolTest {
 
     @Test
     fun `session binds open approval permission request and signed response`() {
-        val fixture = launchFixture("iroha", "https://taira.sora.org")
+        val fixture = launchFixture("iroha", IrohaConnectUri.TORII_ROOT)
         val launch = IrohaConnectUri.parse(fixture.uri)
         val session = IrohaConnectWalletSession(launch, startedAtMillis = 1_000)
         val permissionDomain = URANAI_SIGNING_DOMAIN
         val permissions = IrohaConnectPermissions(
-            methods = listOf("sign_raw"),
+            methods = listOf("sign_transaction", "sign_raw"),
             events = emptyList(),
             resources = listOf(permissionDomain),
         )
         val open = IrohaConnectWire.encodeOpen(
             sid = launch.sid,
-            appPublicKey = launch.appPublicKey,
+            appPublicKey = fixture.appKeys.publicKey,
             networkIdBytes = launch.networkIdBytes,
             appMetadata = IrohaConnectAppMetadata(
                 name = "Uranai",
@@ -271,16 +394,14 @@ class IrohaConnectProtocolTest {
             assertEquals(1, approval.sequence)
             assertEquals(IrohaConnectDirection.WALLET_TO_APP, approval.direction)
             val approvalControl = approval.control as IrohaConnectControl.Approve
-            assertEquals(account.address, approvalControl.accountId)
+            assertEquals(IrohaConnectIdentity.address(account.publicKey), approvalControl.accountId)
             assertEquals(permissions, approvalControl.permissions)
 
-            val appDirectionKeys = IrohaConnectCrypto.deriveDirectionKeys(
-                sid = launch.sid,
-                appPublicKey = approvalControl.walletPublicKey,
-                walletPrivateKey = fixture.appKeys.privateKey,
-            )
+            val appDirectionKeys = fixture.keys(approvalControl.walletCiphertext)
             try {
-                val message = "sign this contract call".toByteArray()
+                val message = canonicalRequest()
+                val seed = IrohaConnectCrypto.deriveOffchainSeed(account.privateKeySeed, launch.networkIdBytes)
+                val registration = IrohaConnectSigningKey(IrohaConnectCrypto.publicKey(seed), 1)
                 val requestEnvelope = IrohaConnectEnvelopeWire.encode(
                     2,
                     IrohaConnectEnvelopePayload.SignRaw(permissionDomain, message),
@@ -305,7 +426,7 @@ class IrohaConnectProtocolTest {
                     as IrohaConnectSessionEvent.SigningRequested
                 assertEquals(IrohaConnectSigningKind.RAW, request.review.kind)
                 assertEquals(permissionDomain, request.review.domainTag)
-                assertEquals(String(message, Charsets.UTF_8), request.review.readableMessage)
+                assertTrue(request.review.readableMessage!!.contains("/v1/contracts/call"))
 
                 val concurrentEnvelope = IrohaConnectEnvelopeWire.encode(
                     3,
@@ -349,9 +470,10 @@ class IrohaConnectProtocolTest {
                         IrohaConnectCrypto.signEd25519(account.privateKeySeed, it)
                     }
                 }
-                val responseEvent = session.approveRequest(request.review.requestToken, 1_400) {
-                    IrohaConnectCrypto.signEd25519(account.privateKeySeed, it)
+                val responseEvent = session.approveRequest(request.review.requestToken, 1_400, registration) {
+                    IrohaConnectCrypto.signEd25519(seed, it)
                 }
+                seed.fill(0)
                 assertTrue(responseEvent.signed)
                 val response = IrohaConnectWire.decodeFrame(responseEvent.bytes)
                     as IrohaConnectFrame.Ciphertext
@@ -365,8 +487,8 @@ class IrohaConnectProtocolTest {
                 val result = responseEnvelope.payload as IrohaConnectEnvelopePayload.SignResultOk
                 assertTrue(
                     IrohaConnectCrypto.verifyEd25519(
-                        account.publicKey,
-                        message,
+                        registration.publicKey,
+                        IrohaConnectSigningPresentation.signingMessage(request.review.kind, message, account.publicKey, registration),
                         result.signature.signature,
                     ),
                 )
@@ -446,24 +568,24 @@ class IrohaConnectProtocolTest {
             IrohaConnectEnvelopePayload.SignRaw(URANAI_SIGNING_DOMAIN, ByteArray(32) { 65 }),
         ).forEach { payload ->
             val transaction = payload is IrohaConnectEnvelopePayload.SignTransaction
-            val fixture = launchFixture("iroha", "https://taira.sora.org")
+            val fixture = launchFixture("iroha", IrohaConnectUri.TORII_ROOT)
             val launch = IrohaConnectUri.parse(fixture.uri)
             val session = IrohaConnectWalletSession(launch, startedAtMillis = 1_000)
             val account = IrohaKeyDerivation.derive(MNEMONIC, NexusNetworks.taira)
             try {
                 val permissions = IrohaConnectPermissions(
-                    methods = listOf(if (transaction) "sign_transaction" else "sign_raw"),
+                    methods = if (transaction) listOf("sign_transaction") else listOf("sign_transaction", "sign_raw"),
                     events = emptyList(),
                     resources = if (transaction) null else listOf(URANAI_SIGNING_DOMAIN),
                 )
-                val open = IrohaConnectWire.encodeOpen(launch.sid, launch.appPublicKey,
+                val open = IrohaConnectWire.encodeOpen(launch.sid, fixture.appKeys.publicKey,
                     launch.networkIdBytes, IrohaConnectAppMetadata("Example", "https://example.com", null), permissions)
                 session.receive(open, 1_100)
                 val approval = IrohaConnectWire.decodeFrame(session.approvePairing(account.address, account.publicKey, 1_200) {
                     IrohaConnectCrypto.signEd25519(account.privateKeySeed, it)
                 }.bytes) as IrohaConnectFrame.Control
-                val walletKey = (approval.control as IrohaConnectControl.Approve).walletPublicKey
-                val keys = IrohaConnectCrypto.deriveDirectionKeys(launch.sid, walletKey, fixture.appKeys.privateKey)
+                val walletKey = (approval.control as IrohaConnectControl.Approve).walletCiphertext
+                val keys = fixture.keys(walletKey)
                 try {
                     val ciphertext = IrohaConnectCrypto.encrypt(keys.appToWallet, 2,
                         IrohaConnectWire.associatedData(launch.sid, IrohaConnectDirection.APP_TO_WALLET, 2),
@@ -488,22 +610,18 @@ class IrohaConnectProtocolTest {
     }
 
     @Test
-    fun `low order x25519 peer key is rejected`() {
-        assertThrows(IllegalArgumentException::class.java) {
-            IrohaConnectCrypto.deriveDirectionKeys(
-                sid = ByteArray(32) { 1 },
-                appPublicKey = ByteArray(32),
-                walletPrivateKey = ByteArray(32) { 2 },
-            )
-        }
+    fun `retired key width and noncanonical ML-KEM keys are refused`() {
+        assertThrows(IllegalArgumentException::class.java) { IrohaConnectCrypto.encapsulate(ByteArray(32), ByteArray(32)) }
+        assertThrows(IllegalArgumentException::class.java) { IrohaConnectCrypto.encapsulate(ByteArray(32), ByteArray(1184) { -1 }) }
     }
 
     @Test
     fun `pairing rejects invalid metadata and permissions without authorizing`() {
         val metadata = IrohaConnectAppMetadata("Fixture", "https://example.com", "a".repeat(64))
-        val permissions = IrohaConnectPermissions(listOf("sign_raw"), emptyList(), listOf(URANAI_SIGNING_DOMAIN))
+        val permissions = IrohaConnectPermissions(listOf("sign_transaction", "sign_raw"), emptyList(), listOf(URANAI_SIGNING_DOMAIN))
         val invalidMetadata = listOf(
             metadata.copy(name = " "), metadata.copy(name = " leading"), metadata.copy(name = "x".repeat(129)),
+            metadata.copy(name = "app\u202e"), metadata.copy(url = "https://example.test/\u202e"),
             metadata.copy(name = "bad\nname"), metadata.copy(url = "not a uri"), metadata.copy(url = "http://example.com"),
             metadata.copy(url = "https:///path"), metadata.copy(url = "https://user@example.com"), metadata.copy(iconHash = "g".repeat(64)),
         )
@@ -516,20 +634,24 @@ class IrohaConnectProtocolTest {
             permissions.copy(resources = listOf("x".repeat(257))), permissions.copy(resources = listOf("bad\nresource")),
             permissions.copy(resources = null), permissions.copy(resources = emptyList()),
             permissions.copy(methods = listOf("sign_transaction")),
+            permissions.copy(methods = listOf("sign_raw")),
+            permissions.copy(methods = listOf("sign_raw", "sign_transaction")),
+            permissions.copy(resources = listOf(URANAI_SIGNING_DOMAIN, "extra")),
+            permissions.copy(resources = listOf("other")),
         )
-        val fixture = launchFixture("iroha", "https://taira.sora.org")
+        val fixture = launchFixture("iroha", IrohaConnectUri.TORII_ROOT)
         val launch = IrohaConnectUri.parse(fixture.uri)
         try {
             (invalidMetadata.map { it to permissions } + invalidPermissions.map { metadata to it }).forEach { (meta, scope) ->
                 IrohaConnectWalletSession(launch, 1_000).use { session ->
-                    val open = IrohaConnectWire.encodeOpen(launch.sid, launch.appPublicKey, launch.networkIdBytes, meta, scope)
+                    val open = IrohaConnectWire.encodeOpen(launch.sid, fixture.appKeys.publicKey, launch.networkIdBytes, meta, scope)
                     assertThrows(IrohaConnectSessionException::class.java) { session.receive(open, 1_100) }
                     assertEquals(null, session.approvedAccountId)
                     assertThrows(IrohaConnectSessionException::class.java) { session.rejectPairing() }
                 }
             }
             IrohaConnectWalletSession(launch, Long.MAX_VALUE - 1).use { session ->
-                val open = IrohaConnectWire.encodeOpen(launch.sid, launch.appPublicKey, launch.networkIdBytes, null, null)
+                val open = IrohaConnectWire.encodeOpen(launch.sid, fixture.appKeys.publicKey, launch.networkIdBytes, null, null)
                 val review = (session.receive(open, Long.MAX_VALUE) as IrohaConnectSessionEvent.PairingRequested).review
                 assertEquals("Unnamed application", review.appName)
                 assertEquals(Long.MAX_VALUE, review.expiresAtMillis)
@@ -546,10 +668,10 @@ class IrohaConnectProtocolTest {
 
     @Test
     fun `expired launch pairing and failed pairing signatures close the session`() {
-        val fixture = launchFixture("iroha", "https://taira.sora.org")
+        val fixture = launchFixture("iroha", IrohaConnectUri.TORII_ROOT)
         val launch = IrohaConnectUri.parse(fixture.uri)
         val account = IrohaKeyDerivation.derive(MNEMONIC, NexusNetworks.taira)
-        val open = IrohaConnectWire.encodeOpen(launch.sid, launch.appPublicKey, launch.networkIdBytes, null, null)
+        val open = IrohaConnectWire.encodeOpen(launch.sid, fixture.appKeys.publicKey, launch.networkIdBytes, null, null)
         try {
             IrohaConnectWalletSession(launch, 1_000).use { session ->
                 assertThrows(IrohaConnectSessionException::class.java) { session.approvePairing(account.address, account.publicKey, 1_100) { error("not called") } }
@@ -579,7 +701,7 @@ class IrohaConnectProtocolTest {
 
     @Test
     fun `active session processes server events ping display and peer close independently`() = withActiveSession { peer ->
-        assertEquals(peer.account.address, peer.session.approvedAccountId)
+        assertEquals(IrohaConnectIdentity.address(peer.account.publicKey), peer.session.approvedAccountId)
         assertEquals(IrohaConnectSessionEvent.ServerEvent, peer.session.receive(peer.control(1, 6, byteArrayOf(7)), 1_300))
         assertThrows(IrohaConnectSessionException::class.java) { peer.session.receive(peer.control(1, 6, byteArrayOf(7)), 1_300) }
         val pong = peer.session.receive(peer.control(2, 4, IrohaConnectWire.struct(IrohaConnectWire.u64(45))), 1_300) as IrohaConnectSessionEvent.SendFrame
@@ -608,11 +730,11 @@ class IrohaConnectProtocolTest {
     fun `signing expiration failure and user rejection clear the pending request`() {
         listOf("expired", "throws", "wrong-key", "reject", "reject-expired").forEach { outcome ->
             withActiveSession { peer ->
-                val review = (peer.send(2, IrohaConnectEnvelopePayload.SignRaw(URANAI_SIGNING_DOMAIN, "Public signing fixture".toByteArray())) as IrohaConnectSessionEvent.SigningRequested).review
+                val review = (peer.send(2, IrohaConnectEnvelopePayload.SignRaw(URANAI_SIGNING_DOMAIN, canonicalRequest())) as IrohaConnectSessionEvent.SigningRequested).review
                 var called = false
                 var input: ByteArray? = null
                 val result = if (outcome.startsWith("reject")) peer.session.rejectRequest(review.requestToken, if (outcome.endsWith("expired")) review.expiresAtMillis + 1 else 1_400)
-                else peer.session.approveRequest(review.requestToken, if (outcome == "expired") review.expiresAtMillis + 1 else 1_400) {
+                else peer.session.approveRequest(review.requestToken, if (outcome == "expired") review.expiresAtMillis + 1 else 1_400, IrohaConnectSigningKey(ByteArray(32) { 2 }, 1)) {
                     called = true; input = it
                     if (outcome == "throws") error("fixture signer failed") else ByteArray(64)
                 }
@@ -630,7 +752,7 @@ class IrohaConnectProtocolTest {
     fun `empty requests and ungranted methods produce encrypted errors`() {
         withActiveSession { peer ->
             assertEquals("INVALID_REQUEST", (peer.decode(peer.send(2, IrohaConnectEnvelopePayload.SignRaw(URANAI_SIGNING_DOMAIN, byteArrayOf())) as IrohaConnectSessionEvent.SendFrame) as IrohaConnectEnvelopePayload.SignResultError).code)
-            assertEquals("PERMISSION_DENIED", (peer.decode(peer.send(3, IrohaConnectEnvelopePayload.SignTransaction(byteArrayOf(1))) as IrohaConnectSessionEvent.SendFrame) as IrohaConnectEnvelopePayload.SignResultError).code)
+            assertEquals("PERMISSION_DENIED", (peer.decode(peer.send(3, IrohaConnectEnvelopePayload.SignRaw("ungranted", byteArrayOf(1))) as IrohaConnectSessionEvent.SendFrame) as IrohaConnectEnvelopePayload.SignResultError).code)
             assertThrows(IrohaConnectSessionException::class.java) { peer.send(4, IrohaConnectEnvelopePayload.SignResultError("FAIL", "Wallet only")) }
         }
         withActiveSession(null) { peer ->
@@ -641,7 +763,8 @@ class IrohaConnectProtocolTest {
     @Test
     fun `active session rejects foreign directions and tampered ciphertext`() = withActiveSession { peer ->
         val encrypted = peer.frame(2, IrohaConnectEnvelopePayload.Display("Title", "Body"))
-        val foreign = encrypted.copyOf().also { it[8] = (it[8].toInt() xor 1).toByte() }
+        // The outer SID field and each individual byte have their own u64 lengths.
+        val foreign = encrypted.copyOf().also { it[16] = (it[16].toInt() xor 1).toByte() }
         assertThrows(IrohaConnectSessionException::class.java) { peer.session.receive(foreign, 1_300) }
         val wrongDirection = IrohaConnectWire.encodePong(peer.launch.sid, 2, 7)
         assertThrows(IrohaConnectSessionException::class.java) { peer.session.receive(wrongDirection, 1_300) }
@@ -664,7 +787,7 @@ class IrohaConnectProtocolTest {
     }
 
     private class ActivePeer(val session: IrohaConnectWalletSession, val launch: IrohaConnectLaunch, val keys: IrohaConnectDirectionKeys, val account: IrohaKeyDerivation.DerivedAccount) {
-        fun control(sequence: Long, tag: Long, body: ByteArray): ByteArray = IrohaConnectWire.struct(launch.sid, IrohaConnectWire.u32(0), IrohaConnectWire.u64(sequence), IrohaConnectWire.tagged(0, IrohaConnectWire.tagged(tag, body)))
+        fun control(sequence: Long, tag: Long, body: ByteArray): ByteArray = IrohaConnectWire.struct(sidElements(launch.sid), IrohaConnectWire.u32(0), IrohaConnectWire.u64(sequence), IrohaConnectWire.tagged(0, IrohaConnectWire.tagged(tag, body)))
         fun frame(sequence: Long, payload: IrohaConnectEnvelopePayload): ByteArray {
             val cipher = IrohaConnectCrypto.encrypt(keys.appToWallet, sequence, IrohaConnectWire.associatedData(launch.sid, IrohaConnectDirection.APP_TO_WALLET, sequence), IrohaConnectEnvelopeWire.encode(sequence, payload))
             return IrohaConnectWire.encodeCiphertext(launch.sid, sequence, cipher, IrohaConnectDirection.APP_TO_WALLET)
@@ -677,15 +800,15 @@ class IrohaConnectProtocolTest {
         }
     }
 
-    private fun withActiveSession(permissions: IrohaConnectPermissions? = IrohaConnectPermissions(listOf("sign_raw"), emptyList(), listOf(URANAI_SIGNING_DOMAIN)), block: (ActivePeer) -> Unit) {
-        val fixture = launchFixture("iroha", "https://taira.sora.org")
+    private fun withActiveSession(permissions: IrohaConnectPermissions? = IrohaConnectPermissions(listOf("sign_transaction", "sign_raw"), emptyList(), listOf(URANAI_SIGNING_DOMAIN)), block: (ActivePeer) -> Unit) {
+        val fixture = launchFixture("iroha", IrohaConnectUri.TORII_ROOT)
         val launch = IrohaConnectUri.parse(fixture.uri)
         val session = IrohaConnectWalletSession(launch, 1_000)
         val account = IrohaKeyDerivation.derive(MNEMONIC, NexusNetworks.taira)
         try {
-            session.receive(IrohaConnectWire.encodeOpen(launch.sid, launch.appPublicKey, launch.networkIdBytes, null, permissions), 1_100)
+            session.receive(IrohaConnectWire.encodeOpen(launch.sid, fixture.appKeys.publicKey, launch.networkIdBytes, null, permissions), 1_100)
             val approval = IrohaConnectWire.decodeFrame(session.approvePairing(account.address, account.publicKey, 1_200) { IrohaConnectCrypto.signEd25519(account.privateKeySeed, it) }.bytes) as IrohaConnectFrame.Control
-            val keys = IrohaConnectCrypto.deriveDirectionKeys(launch.sid, (approval.control as IrohaConnectControl.Approve).walletPublicKey, fixture.appKeys.privateKey)
+            val keys = fixture.keys((approval.control as IrohaConnectControl.Approve).walletCiphertext)
             try { block(ActivePeer(session, launch, keys, account)) } finally { keys.destroy() }
         } finally { session.close(); account.destroy(); fixture.appKeys.destroy() }
     }
@@ -695,7 +818,7 @@ class IrohaConnectProtocolTest {
         val sid = ByteArray(32) { it.toByte() }
         val sequence = IrohaConnectWire.u64(2)
         fun pong(frameSequence: ByteArray, nonce: ByteArray) = IrohaConnectWire.struct(
-            sid, IrohaConnectWire.u32(0), frameSequence,
+            sidElements(sid), IrohaConnectWire.u32(0), frameSequence,
             IrohaConnectWire.tagged(0, IrohaConnectWire.tagged(5, IrohaConnectWire.struct(nonce))),
         )
         assertThrows(IrohaConnectWireException::class.java) { IrohaConnectWire.decodeFrame(pong(sequence + 0, sequence)) }
@@ -729,7 +852,7 @@ class IrohaConnectProtocolTest {
             }
         }
         assertThrows(IllegalArgumentException::class.java) { IrohaConnectEncoding.base64UrlDecode("A".repeat(8192), 32) }
-        val fixture = launchFixture("irohaconnect", "https://taira.sora.org/")
+        val fixture = launchFixture("irohaconnect", IrohaConnectUri.TORII_ROOT + "/")
         try {
             val raw = fixture.uri + "&unknown=" + "a".repeat(8193)
             assertEquals(IrohaConnectUriError.INVALID_URI, assertThrows(IrohaConnectUriException::class.java) {
@@ -741,13 +864,13 @@ class IrohaConnectProtocolTest {
     @Test
     fun `ciphertext frame matches the reference layout through the maximum complete frame size`() {
         val sid = ByteArray(32) { it.toByte() }
-        val maximum = IrohaConnectWire.MAX_FRAME_BYTES - 116
+        val maximum = IrohaConnectWire.MAX_FRAME_BYTES - 372
         for (direction in IrohaConnectDirection.entries) {
             for (size in listOf(0, 1, 16, 255, 4096, maximum)) {
                 val data = ByteArray(size) { (it * 37).toByte() }
                 val reference = with(IrohaConnectWire) {
                     val body = struct(u32(direction.tag), byteVector(data))
-                    struct(sid, u32(direction.tag), u64(Long.MAX_VALUE), tagged(1, body))
+                    struct(sidElements(sid), u32(direction.tag), u64(Long.MAX_VALUE), tagged(1, body))
                 }
                 val frame = IrohaConnectWire.encodeCiphertext(sid, Long.MAX_VALUE, data, direction)
                 assertArrayEquals(reference, frame)
@@ -764,34 +887,48 @@ class IrohaConnectProtocolTest {
         val uri: String,
         val sid: ByteArray,
         val nonce: ByteArray,
-        val appKeys: IrohaConnectEphemeralKeys,
-    )
+        val appKeys: MLKEMPrivateKeyParameters,
+    ) {
+        fun keys(ciphertext: ByteArray): IrohaConnectDirectionKeys {
+            val shared = MLKEMExtractor(appKeys).extractSecret(ciphertext)
+            return try { IrohaConnectCrypto.deriveDirectionKeys(sid, shared) } finally { shared.fill(0) }
+        }
+    }
 
     private fun launchFixture(
         scheme: String,
         node: String,
-        networkId: String = TairaTestnetContract.NETWORK_LITERAL,
+        networkId: String = IrohaConnectUri.NETWORK_LITERAL,
+        version: Int = 1,
     ): LaunchFixture {
-        val keys = IrohaConnectCrypto.ephemeralX25519()
+        val keys = MLKEMPrivateKeyParameters(MLKEMParameters.ml_kem_768, ByteArray(64) { it.toByte() })
         val nonce = ByteArray(16) { (it + 1).toByte() }
         val networkBytes = IrohaNetworkId.parse(networkId)
         val sid = IrohaConnectCrypto.blake2b256(
-            "iroha-connect|sid|".toByteArray() + networkBytes + keys.publicKey + nonce,
+            "iroha-connect|sid|ml-kem-768|".toByteArray() + networkBytes + keys.publicKey + nonce,
         )
         val token = IrohaConnectEncoding.base64Url(ByteArray(32) { 0x11 })
         val relay = IrohaConnectEncoding.base64Url(ByteArray(32) { 0x22 })
         val uri = "$scheme://connect" +
             "?sid=${IrohaConnectEncoding.base64Url(sid)}" +
             "&network_id=${query(networkId)}" +
-            "&app_pk=${IrohaConnectEncoding.base64Url(keys.publicKey)}" +
+            (if (version == 1) "&app_pk=${IrohaConnectEncoding.base64Url(keys.publicKey)}" else "") +
             "&nonce=${IrohaConnectEncoding.base64Url(nonce)}" +
             "&node=${query(node)}" +
-            "&v=1&role=wallet&token=$token&relay=$relay"
+            "&v=$version&role=wallet&token=$token&relay=$relay" +
+            (if (version == 2) "&s=${IrohaConnectEncoding.base64Url(PAIRING_SECRET)}" else "")
         return LaunchFixture(uri, sid, nonce, keys)
     }
 
+    private fun otherAppKey(): ByteArray =
+        MLKEMPrivateKeyParameters(MLKEMParameters.ml_kem_768, ByteArray(64) { (it + 1).toByte() }).publicKey
+
     private fun query(value: String): String =
         URLEncoder.encode(value, StandardCharsets.UTF_8.name()).replace("+", "%20")
+
+    private fun canonicalRequest() =
+        "iroha.app.request.network.v1\u0000".toByteArray() + IrohaNetworkId.parse(IrohaConnectUri.NETWORK_LITERAL) +
+            ("POST\n/v1/contracts/call\n\n" + "a".repeat(64) + "\n1200\nfixture").toByteArray()
 
     /** The network of the shared Iroha fixture: Taira before its reset of 2026-10-22. */
     private object TairaNetworkId {
@@ -800,9 +937,10 @@ class IrohaConnectProtocolTest {
     }
 
     private companion object {
+        val PAIRING_SECRET = ByteArray(16) { (0xA0 + it).toByte() }
+        fun sidElements(sid: ByteArray): ByteArray = IrohaConnectWire.elementVector(sid).copyOfRange(8, 296)
         const val MNEMONIC =
             "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
-        const val URANAI_SIGNING_DOMAIN =
-            "uranai.irohaconnect.contract-call-signature.v1"
+        const val URANAI_SIGNING_DOMAIN = IrohaConnectSigningPresentation.TORII_DOMAIN
     }
 }

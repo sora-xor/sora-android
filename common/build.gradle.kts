@@ -211,3 +211,11 @@ tasks.withType<Test>().configureEach {
         .withPropertyName("releaseKeepRules")
         .withPathSensitivity(PathSensitivity.NONE)
 }
+
+// Local SDK interop only. The test fixture account and stdio peer never enter the app.
+tasks.register<JavaExec>("connectInterop") {
+    val tests = tasks.named<Test>("testProductionReleaseUnitTest")
+    classpath(tests.map { it.classpath })
+    mainClass.set("jp.co.soramitsu.common.irohaconnect.IrohaConnectStdio")
+    standardInput = System.`in`
+}

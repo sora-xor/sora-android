@@ -18,6 +18,8 @@ data class IrohaConnectPairingReview(
     val permissions: IrohaConnectPermissions?,
     val sessionFingerprint: String,
     val expiresAtMillis: Long,
+    /** A transaction that the app asks for may also be an SCCP transfer. */
+    val hasBridge: Boolean = false,
 )
 
 data class IrohaConnectSigningReview(
@@ -28,7 +30,11 @@ data class IrohaConnectSigningReview(
     val payloadPreviewHex: String,
     val expiresAtMillis: Long,
     val readableMessage: String? = null,
-)
+    val bridgeTransfer: IrohaConnectBridgeTransfer? = null,
+) {
+    /** The wallet can show all of what it would sign, as exactly one of the two. Nothing else can be approved. */
+    val isReviewable: Boolean get() = (readableMessage != null) != (bridgeTransfer != null)
+}
 
 sealed interface IrohaConnectSessionEvent {
     data class PairingRequested(val review: IrohaConnectPairingReview) : IrohaConnectSessionEvent
@@ -56,6 +62,7 @@ class IrohaConnectWalletSession(
 ) : AutoCloseable {
     private sealed interface Phase {
         data class AwaitingOpen(val expiresAtMillis: Long) : Phase
+        /** [open] holds the application key, which [IrohaConnectLaunch.bindsAppKey] has accepted. */
         data class AwaitingPairing(
             val open: IrohaConnectControl.Open,
             val expiresAtMillis: Long,
@@ -129,28 +136,30 @@ class IrohaConnectWalletSession(
             throw IrohaConnectSessionException("The public key does not belong to the selected SORA 3 account")
         }
         val accountPublicKey = publicKey.copyOf()
+        val appPublicKey = pending.open.appPublicKey
         phase = Phase.AuthorizingPairing
 
-        val ephemeral = IrohaConnectCrypto.ephemeralX25519()
+        val committed = IrohaConnectIdentity.address(accountPublicKey)
         var directionKeys: IrohaConnectDirectionKeys? = null
         var preimage: ByteArray? = null
         var signature: ByteArray? = null
         var promoted = false
         return try {
-            directionKeys = IrohaConnectCrypto.deriveDirectionKeys(
-                sid = launch.sid,
-                appPublicKey = launch.appPublicKey,
-                walletPrivateKey = ephemeral.privateKey,
-            )
-            preimage = IrohaConnectApprovalPreimage.modern(
+            val encapsulation = IrohaConnectCrypto.encapsulate(launch.sid, appPublicKey)
+            directionKeys = encapsulation.keys
+            fun approvalPreimage(proof: ByteArray?) = IrohaConnectApprovalPreimage.modern(
                 networkIdBytes = launch.networkIdBytes,
                 sid = launch.sid,
-                appPublicKey = launch.appPublicKey,
-                walletPublicKey = ephemeral.publicKey,
-                accountId = parsedAccount.address,
+                appPublicKey = appPublicKey,
+                walletCiphertext = encapsulation.ciphertext,
+                accountPublicKey = accountPublicKey,
+                accountId = committed,
                 relayToken = launch.relayToken,
                 permissions = pending.open.permissions,
+                proof = proof,
             )
+            val proof = launch.pairingSecret?.let { IrohaConnectApprovalPreimage.pairingProof(it, approvalPreimage(null)) }
+            preimage = approvalPreimage(proof)
             val signingInput = preimage.copyOf()
             signature = try {
                 signer(signingInput)
@@ -165,13 +174,15 @@ class IrohaConnectWalletSession(
             val frame = IrohaConnectWire.encodeApproval(
                 sid = launch.sid,
                 sequence = 1,
-                walletPublicKey = ephemeral.publicKey,
-                accountId = parsedAccount.address,
+                walletCiphertext = encapsulation.ciphertext,
+                accountPublicKey = accountPublicKey,
+                accountId = committed,
                 permissions = pending.open.permissions,
+                proof = proof,
                 signature = signature,
             )
             phase = Phase.Active(
-                accountId = parsedAccount.address,
+                accountId = committed,
                 accountPublicKey = accountPublicKey,
                 permissions = pending.open.permissions.copyDeep(),
                 directionKeys = directionKeys,
@@ -184,7 +195,6 @@ class IrohaConnectWalletSession(
                 IrohaConnectSessionException("Unable to approve IrohaConnect pairing", error)
             }
         } finally {
-            ephemeral.destroy()
             preimage?.fill(0)
             signature?.fill(0)
             if (!promoted) {
@@ -216,6 +226,7 @@ class IrohaConnectWalletSession(
     fun approveRequest(
         requestToken: String,
         nowMillis: Long,
+        registration: IrohaConnectSigningKey? = null,
         signer: (ByteArray) -> ByteArray,
     ): IrohaConnectSessionEvent.SendFrame {
         val active = requireActive()
@@ -229,14 +240,21 @@ class IrohaConnectWalletSession(
                     message = "The IrohaConnect signing approval expired",
                 )
             }
-            if (IrohaConnectSigningPresentation.readableMessage(request.kind, request.message) == null) {
+            if (!review(active, request, nowMillis).isReviewable) {
                 return encryptedError(
                     active,
                     code = "UNSUPPORTED_SIGNING_CONTENT",
                     message = "The wallet cannot interpret this request. Nothing was signed.",
                 )
             }
-            val signingInput = request.message.copyOf()
+            val expected = try {
+                IrohaConnectSigningPresentation.signingMessage(
+                    request.kind, request.message, active.accountPublicKey, registration,
+                )
+            } catch (_: IllegalArgumentException) {
+                return encryptedError(active, "SIGNING_KEY_UNAVAILABLE", "No matching registered signing key")
+            }
+            val signingInput = expected.copyOf()
             val signature = try {
                 signer(signingInput)
             } catch (_: Exception) {
@@ -249,9 +267,13 @@ class IrohaConnectWalletSession(
                 signingInput.fill(0)
             }
             return try {
+                val publicKey = when (request.kind) {
+                    IrohaConnectSigningKind.TRANSACTION -> active.accountPublicKey
+                    IrohaConnectSigningKind.RAW -> requireNotNull(registration).publicKey
+                }
                 if (!IrohaConnectCrypto.verifyEd25519(
-                        active.accountPublicKey,
-                        request.message,
+                        publicKey,
+                        expected,
                         signature,
                     )
                 ) {
@@ -353,8 +375,8 @@ class IrohaConnectWalletSession(
         }
         val open = frame.control
         if (
-            !IrohaConnectCrypto.constantTimeEquals(open.appPublicKey, launch.appPublicKey) ||
-            !IrohaConnectCrypto.constantTimeEquals(open.constraint.bytes, launch.networkIdBytes)
+            !IrohaConnectCrypto.constantTimeEquals(open.constraint.bytes, launch.networkIdBytes) ||
+            !launch.bindsAppKey(open.appPublicKey)
         ) {
             throw IrohaConnectSessionException(
                 "IrohaConnect Open does not match the scanned session identity",
@@ -371,11 +393,12 @@ class IrohaConnectWalletSession(
             IrohaConnectPairingReview(
                 appName = open.appMetadata?.name ?: "Unnamed application",
                 appUrl = open.appMetadata?.url,
-                networkName = launch.network.displayName,
+                networkName = launch.networkName,
                 accountNetworkId = launch.network.id.wireId,
                 permissions = open.permissions.copyDeep(),
                 sessionFingerprint = fingerprint,
                 expiresAtMillis = expiresAt,
+                hasBridge = launch.hasBridge,
             ),
         )
     }
@@ -513,16 +536,23 @@ class IrohaConnectWalletSession(
             expiresAtMillis = safeDeadline(nowMillis),
         )
         active.request = request
-        return IrohaConnectSessionEvent.SigningRequested(
-            IrohaConnectSigningReview(
-                requestToken = token,
-                kind = kind,
-                domainTag = domainTag,
-                byteLength = input.size,
-                payloadPreviewHex = IrohaConnectEncoding.hex(input.copyOfRange(0, minOf(96, input.size))),
-                expiresAtMillis = request.expiresAtMillis,
-                readableMessage = IrohaConnectSigningPresentation.readableMessage(kind, input),
-            ),
+        return IrohaConnectSessionEvent.SigningRequested(review(active, request, nowMillis))
+    }
+
+    /** Each reader accepts only whole transactions of its own kind, so a mixture of the two has no review. */
+    private fun review(active: Phase.Active, request: PendingRequest, nowMillis: Long): IrohaConnectSigningReview {
+        val input = request.message
+        val mayBeBridgeTransfer = launch.hasBridge && request.kind == IrohaConnectSigningKind.TRANSACTION
+        return IrohaConnectSigningReview(
+            requestToken = request.token,
+            kind = request.kind,
+            domainTag = request.domainTag,
+            byteLength = input.size,
+            payloadPreviewHex = IrohaConnectEncoding.hex(input.copyOfRange(0, minOf(96, input.size))),
+            expiresAtMillis = request.expiresAtMillis,
+            readableMessage = IrohaConnectSigningPresentation.review(request.kind, input, active.accountPublicKey, nowMillis),
+            bridgeTransfer = if (!mayBeBridgeTransfer) null
+            else BridgeTransferReview.review(input, active.accountPublicKey, launch.networkIdBytes, nowMillis),
         )
     }
 
@@ -592,13 +622,17 @@ class IrohaConnectWalletSession(
         }
     }
 
+    private fun unsafeMetadata(value: String): Boolean = value.codePoints().anyMatch {
+        Character.isISOControl(it) || Character.getType(it) == Character.FORMAT.toInt() || it == 0x2028 || it == 0x2029
+    }
+
     private fun validateMetadata(metadata: IrohaConnectAppMetadata?) {
         metadata ?: return
         if (
             metadata.name.isBlank() ||
             metadata.name != metadata.name.trim() ||
             metadata.name.toByteArray().size > 128 ||
-            metadata.name.any(Char::isISOControl)
+            unsafeMetadata(metadata.name)
         ) {
             throw IrohaConnectSessionException("IrohaConnect application name is invalid")
         }
@@ -608,7 +642,8 @@ class IrohaConnectWalletSession(
                 uri == null ||
                 uri.scheme != "https" ||
                 uri.host.isNullOrBlank() ||
-                uri.userInfo != null
+                uri.userInfo != null ||
+                raw.length > 2048 || unsafeMetadata(raw)
             ) {
                 throw IrohaConnectSessionException("IrohaConnect application URL is invalid")
             }
@@ -646,15 +681,17 @@ class IrohaConnectWalletSession(
                 throw IrohaConnectSessionException("IrohaConnect resource permission is invalid")
             }
         }
-        if (METHOD_SIGN_RAW in permissions.methods && permissions.resources.isNullOrEmpty()) {
-            throw IrohaConnectSessionException("Raw signing requires explicit domain resources")
-        }
-        if (METHOD_SIGN_TRANSACTION in permissions.methods && permissions.resources != null) {
-            throw IrohaConnectSessionException(
-                "Transaction signing cannot be safely scoped by a resource selector",
-            )
+        if (!combinedGrant(permissions) &&
+            (METHOD_SIGN_RAW in permissions.methods || permissions.resources != null)
+        ) {
+            throw IrohaConnectSessionException("Raw signing requires the exact Torii permission set")
         }
     }
+
+    private fun combinedGrant(permissions: IrohaConnectPermissions): Boolean =
+        permissions.methods == listOf(METHOD_SIGN_TRANSACTION, METHOD_SIGN_RAW) &&
+            permissions.events.isEmpty() &&
+            permissions.resources == listOf(IrohaConnectSigningPresentation.TORII_DOMAIN)
 
     private fun signingPermissionError(
         permissions: IrohaConnectPermissions?,
@@ -662,7 +699,7 @@ class IrohaConnectWalletSession(
         domainTag: String?,
     ): String? = when (kind) {
         IrohaConnectSigningKind.RAW -> when {
-            permissions == null || METHOD_SIGN_RAW !in permissions.methods ->
+            permissions == null || !combinedGrant(permissions) ->
                 "Pairing did not grant raw signing"
             domainTag.isNullOrBlank() || domainTag !in permissions.resources.orEmpty() ->
                 "Pairing did not grant this raw-signing domain"
@@ -671,7 +708,7 @@ class IrohaConnectWalletSession(
         IrohaConnectSigningKind.TRANSACTION -> when {
             permissions == null || METHOD_SIGN_TRANSACTION !in permissions.methods ->
                 "Pairing did not grant transaction signing"
-            permissions.resources != null ->
+            permissions.resources != null && !combinedGrant(permissions) ->
                 "Transaction signing permission has an invalid resource scope"
             else -> null
         }

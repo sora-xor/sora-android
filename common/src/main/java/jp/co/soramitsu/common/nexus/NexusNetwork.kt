@@ -21,6 +21,13 @@ object TairaTestnetContract {
     const val I105_DISCRIMINANT = 369
     const val NETWORK_LITERAL = "hash:2536F59628AD89451C8B54A43AD37D59C7A002381D38041A682624624FFAEE5B#21F5"
     const val NETWORK_HEX = "2536f59628ad89451c8b54a43ad37d59c7a002381d38041a682624624ffaee5b"
+
+    /**
+     * Whether SCCP locks XOR and KUSD on the network above. Connect refuses every SCCP transfer while
+     * this is false. It belongs to the id: set it with the id and the address of a network that has SCCP.
+     */
+    const val HAS_BRIDGE = false
+
     const val MCP_PROTOCOL_VERSION = "2026-07-28"
 
     // The immutable local ID binds every newly signed transaction to its genesis. Existing

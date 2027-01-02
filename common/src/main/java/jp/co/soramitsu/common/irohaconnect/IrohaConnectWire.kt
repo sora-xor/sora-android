@@ -43,7 +43,8 @@ sealed interface IrohaConnectControl {
     ) : IrohaConnectControl
 
     data class Approve(
-        val walletPublicKey: ByteArray,
+        val walletCiphertext: ByteArray,
+        val accountPublicKey: ByteArray,
         val accountId: String,
         val permissions: IrohaConnectPermissions?,
         val proof: ByteArray?,
@@ -86,7 +87,7 @@ object IrohaConnectWire {
     const val MAX_SIGNING_BYTES = 524_288
     private const val MAX_TEXT_BYTES = 16_384
     // Session ID, three u32 tags and nine u64 sizes/sequence in the ciphertext frame layout.
-    private const val CIPHERTEXT_FRAME_OVERHEAD = 32 + 3 * Int.SIZE_BYTES + 9 * Long.SIZE_BYTES
+    private const val CIPHERTEXT_FRAME_OVERHEAD = 32 * 9 + 3 * Int.SIZE_BYTES + 9 * Long.SIZE_BYTES
 
     fun decodeFrame(bytes: ByteArray): IrohaConnectFrame {
         requireBounded(bytes, "IrohaConnect frame")
@@ -120,7 +121,7 @@ object IrohaConnectWire {
         appMetadata: IrohaConnectAppMetadata?,
         permissions: IrohaConnectPermissions?,
     ): ByteArray {
-        require(sid.size == 32 && appPublicKey.size == 32 && networkIdBytes.size == 32)
+        require(sid.size == 32 && appPublicKey.size == 1184 && networkIdBytes.size == 32)
         val body = struct(
             appPublicKey,
             option(appMetadata) { metadata ->
@@ -145,21 +146,21 @@ object IrohaConnectWire {
     fun encodeApproval(
         sid: ByteArray,
         sequence: Long,
-        walletPublicKey: ByteArray,
+        walletCiphertext: ByteArray,
+        accountPublicKey: ByteArray,
         accountId: String,
         permissions: IrohaConnectPermissions?,
+        proof: ByteArray?,
         signature: ByteArray,
     ): ByteArray {
-        require(sid.size == 32 && walletPublicKey.size == 32 && signature.size == 64)
-        val signaturePayload = struct(
-            byteArrayOf(0),
-            byteVector(signature),
-        )
+        require(sid.size == 32 && walletCiphertext.size == 1088 && accountPublicKey.size == 32 && signature.size == 64)
+        val signaturePayload = struct(u32(0), elementVector(signature))
         val body = struct(
-            walletPublicKey,
+            walletCiphertext,
             string(accountId),
+            elementVector(byteArrayOf(0) + accountPublicKey),
             option(permissions, ::encodePermissions),
-            option<ByteArray>(null) { it },
+            option(proof) { it },
             signaturePayload,
         )
         return encodeControlFrame(
@@ -215,7 +216,7 @@ object IrohaConnectWire {
     ): ByteArray {
         require(sid.size == 32 && sequence > 0 && aead.size <= MAX_FRAME_BYTES - CIPHERTEXT_FRAME_OVERHEAD)
         val output = ByteBuffer.allocate(CIPHERTEXT_FRAME_OVERHEAD + aead.size).order(ByteOrder.LITTLE_ENDIAN)
-        output.putField { put(sid) }
+        output.putField { put(elements(sid)) }
         output.putField { putInt(direction.tag.toInt()) }
         output.putField { putLong(sequence) }
         output.putField {
@@ -318,7 +319,7 @@ object IrohaConnectWire {
     }
 
     private fun decodeOpen(reader: Reader): IrohaConnectControl.Open {
-        val appPublicKey = decodeFixed32(reader.fieldReader("open.app_pk"), "open.app_pk")
+        val appPublicKey = reader.field("open.app_pk").also { require(it.size == 1184) }
         val metadata = decodeOption(reader.fieldReader("open.app_meta"), "open.app_meta") { meta ->
             val name = decodeString(meta.fieldReader("app_meta.name"), "app_meta.name")
             val url = decodeOption(meta.fieldReader("app_meta.url"), "app_meta.url") { value ->
@@ -339,8 +340,10 @@ object IrohaConnectWire {
     }
 
     private fun decodeApprove(reader: Reader): IrohaConnectControl.Approve {
-        val walletPublicKey = decodeFixed32(reader.fieldReader("approve.wallet_pk"), "approve.wallet_pk")
+        val walletCiphertext = reader.field("approve.wallet_ct").also { require(it.size == 1088) }
         val accountId = decodeString(reader.fieldReader("approve.account_id"), "approve.account_id")
+        val key = decodeElementVector(reader.fieldReader("approve.account_public_key"), 33)
+        require(key[0] == 0.toByte())
         val permissions = decodeOption(
             reader.fieldReader("approve.permissions"),
             "approve.permissions",
@@ -349,17 +352,18 @@ object IrohaConnectWire {
         val proof = decodeOption(reader.fieldReader("approve.proof"), "approve.proof") { it.bytes(it.remaining, "approve.proof") }
         val signatureReader = reader.fieldReader("approve.sig_wallet")
         val algorithm = signatureReader.field("approve.sig_wallet.algorithm")
-        if (algorithm.size != 1 || algorithm[0].toInt() != 0) {
+        if (!algorithm.contentEquals(IrohaConnectWire.u32(0))) {
             throw IrohaConnectWireException("IrohaConnect approval signature must use Ed25519")
         }
-        val signature = signatureReader.fieldReader("approve.sig_wallet.signature").byteVector("approve.sig_wallet.signature", MAX_FRAME_BYTES)
+        val signature = decodeElementVector(signatureReader.fieldReader("approve.sig_wallet.signature"), 64)
         signatureReader.done("approve.sig_wallet")
         if (signature.size != 64) {
             throw IrohaConnectWireException("IrohaConnect approval signature length is invalid")
         }
         reader.done("approve")
         return IrohaConnectControl.Approve(
-            walletPublicKey,
+            walletCiphertext,
+            key.copyOfRange(1, 33),
             accountId,
             permissions,
             proof,
@@ -420,8 +424,19 @@ object IrohaConnectWire {
     }
 
     private fun decodeFixed32(reader: Reader, label: String): ByteArray {
-        if (reader.remaining != 32) throw IrohaConnectWireException("$label must contain 32 raw bytes")
-        return reader.bytes(32, label)
+        return ByteArray(32) { reader.fieldNumber(label, 1).toByte() }.also { reader.done(label) }
+    }
+
+    private fun elements(value: ByteArray): ByteArray =
+        ByteBuffer.allocate(9 * value.size).order(ByteOrder.LITTLE_ENDIAN).apply {
+            value.forEach { putLong(1).put(it) }
+        }.array()
+
+    internal fun elementVector(value: ByteArray) = u64(value.size.toLong()) + elements(value)
+
+    internal fun decodeElementVector(reader: Reader, size: Int): ByteArray {
+        require(reader.u64("vector.length") == size.toLong())
+        return ByteArray(size) { reader.fieldNumber("vector.element", 1).toByte() }.also { reader.done("vector") }
     }
 
     private fun decodeString(reader: Reader, label: String): String = try {
@@ -440,7 +455,7 @@ object IrohaConnectWire {
         require(sid.size == 32 && sequence > 0)
         val control = tagged(controlTag, controlBody)
         val kind = tagged(0, control)
-        return struct(sid, u32(direction.tag), u64(sequence), kind)
+        return struct(elements(sid), u32(direction.tag), u64(sequence), kind)
     }
 
     private fun requireBounded(bytes: ByteArray, label: String) {
@@ -700,15 +715,15 @@ object IrohaConnectEnvelopeWire {
 
     private fun encodeSignature(signature: IrohaConnectSignature): ByteArray {
         require(signature.algorithmCode == 0 && signature.signature.size == 64)
-        return IrohaConnectWire.struct(byteArrayOf(0), IrohaConnectWire.byteVector(signature.signature))
+        return IrohaConnectWire.struct(IrohaConnectWire.u32(0), IrohaConnectWire.elementVector(signature.signature))
     }
 
     private fun decodeSignature(reader: IrohaConnectWire.Reader): IrohaConnectSignature {
         val algorithm = reader.field("signature.algorithm")
-        if (algorithm.size != 1 || algorithm[0].toInt() != 0) {
+        if (!algorithm.contentEquals(IrohaConnectWire.u32(0))) {
             throw IrohaConnectWireException("IrohaConnect wallet signature must be Ed25519")
         }
-        val signature = reader.fieldReader("signature.bytes").byteVector("signature.bytes", IrohaConnectWire.MAX_SIGNING_BYTES)
+        val signature = IrohaConnectWire.decodeElementVector(reader.fieldReader("signature.bytes"), 64)
         reader.done("signature")
         if (signature.size != 64) throw IrohaConnectWireException("Invalid Ed25519 signature length")
         return IrohaConnectSignature(signature = signature)
@@ -747,29 +762,51 @@ object IrohaConnectEnvelopeWire {
 object IrohaConnectApprovalPreimage {
     private val approveDomain = "iroha-connect|approve|v1".toByteArray()
     private val relayDomain = "iroha-connect|relay-auth|v1".toByteArray()
+    private const val PAIRING_DOMAIN = "iroha-connect|pairing|v1"
+    internal const val PAIRING_SECRET_BYTES = 16
+
+    /**
+     * The sign-in proof in the approval of a version 2 link. Its nonce is the HMAC of the approval
+     * preimage without a proof, so it proves that the wallet read this link. The protocol does not
+     * use the other texts here.
+     */
+    fun pairingProof(secret: ByteArray, unprovenPreimage: ByteArray): ByteArray {
+        require(secret.size == PAIRING_SECRET_BYTES) { "INVALID_PAIRING_SECRET" }
+        val tag = IrohaConnectCrypto.hmacSha256(secret, "$PAIRING_DOMAIN|".toByteArray() + unprovenPreimage)
+        val fields = listOf(PAIRING_DOMAIN, "-", "-", "-", IrohaConnectEncoding.base64Url(tag))
+        return IrohaConnectWire.struct(*fields.map(IrohaConnectWire::string).toTypedArray())
+    }
 
     fun modern(
         networkIdBytes: ByteArray,
         sid: ByteArray,
         appPublicKey: ByteArray,
-        walletPublicKey: ByteArray,
+        walletCiphertext: ByteArray,
+        accountPublicKey: ByteArray,
         accountId: String,
         relayToken: String,
         permissions: IrohaConnectPermissions?,
+        proof: ByteArray? = null,
     ): ByteArray {
-        require(networkIdBytes.size == 32 && sid.size == 32 && appPublicKey.size == 32 && walletPublicKey.size == 32)
+        require(networkIdBytes.size == 32 && sid.size == 32 && appPublicKey.size == 1184 && walletCiphertext.size == 1088 && accountPublicKey.size == 32)
         val fields = mutableListOf(
             taggedField("domain", approveDomain),
+            taggedField("kem", "ml-kem-768".toByteArray()),
             taggedField("network_id", networkIdBytes),
             taggedField("constraints", IrohaConnectCrypto.blake2b256(IrohaConnectWire.encodeConstraint(networkIdBytes))),
             taggedField("sid", sid),
             taggedField("app_pk", appPublicKey),
-            taggedField("wallet_pk", walletPublicKey),
+            taggedField("wallet_ct", walletCiphertext),
             taggedField("account_id", accountId.toByteArray()),
+            taggedField("account_public_key", ConnectNorito.frame(
+                "iroha_crypto::PublicKey",
+                IrohaConnectWire.u64(33) + ConnectNorito.elements(byteArrayOf(0) + accountPublicKey),
+            )),
         )
         permissions?.let {
             fields += taggedField("permissions", IrohaConnectCrypto.blake2b256(IrohaConnectWire.encodePermissions(it)))
         }
+        proof?.let { fields += taggedField("proof", IrohaConnectCrypto.blake2b256(it)) }
         fields += taggedField(
             "relay_auth",
             IrohaConnectCrypto.sha256(relayDomain + sid + relayToken.toByteArray()),

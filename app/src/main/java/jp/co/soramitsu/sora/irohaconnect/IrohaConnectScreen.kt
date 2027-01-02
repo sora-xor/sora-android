@@ -12,9 +12,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import jp.co.soramitsu.common.R
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import jp.co.soramitsu.common.irohaconnect.IrohaConnectBridgeTransfer
 import jp.co.soramitsu.common.irohaconnect.IrohaConnectSigningKind
 import jp.co.soramitsu.common.presentation.compose.neon.FilledButton
 import jp.co.soramitsu.ui_core.component.button.properties.Order
@@ -22,6 +27,7 @@ import jp.co.soramitsu.ui_core.component.button.properties.Size
 import jp.co.soramitsu.ui_core.lit.litContentWidth
 import jp.co.soramitsu.ui_core.theme.customColors
 import jp.co.soramitsu.ui_core.theme.customTypography
+import kotlinx.coroutines.delay
 
 /** Shares the wallet's typography, surfaces, theme preference and action hierarchy. */
 @Composable
@@ -42,6 +48,13 @@ fun IrohaConnectScreen(
     ) {
         Text("SORA · Connect", style = MaterialTheme.customTypography.headline2,
             color = MaterialTheme.customColors.fgPrimary)
+        if (state.phase == IrohaConnectUiPhase.CONNECTED || state.phase == IrohaConnectUiPhase.CLOSED ||
+            state.phase == IrohaConnectUiPhase.ERROR
+        ) {
+            state.signingPublicKey?.let { key ->
+                Detail(stringResource(R.string.wallet_connect_signing_key), key)
+            }
+        }
         when (state.phase) {
             IrohaConnectUiPhase.PAIRING -> state.pairing?.let { review ->
                 Title(stringResource(R.string.wallet_connect_to_app, review.appName))
@@ -53,7 +66,10 @@ fun IrohaConnectScreen(
                 Detail(stringResource(R.string.wallet_connect_access), buildList {
                     add(stringResource(R.string.wallet_connect_view_address))
                     if ("sign_raw" in methods) add(stringResource(R.string.wallet_connect_request_messages))
-                    if ("sign_transaction" in methods) add(stringResource(R.string.wallet_connect_request_transactions))
+                    if ("sign_transaction" in methods) {
+                        add(stringResource(R.string.wallet_connect_request_transactions))
+                        if (review.hasBridge) add(stringResource(R.string.wallet_connect_request_bridge))
+                    }
                 }.joinToString("\n"))
                 review.permissions?.resources?.takeIf { it.isNotEmpty() }?.let {
                     Detail(stringResource(R.string.wallet_connect_scopes), it.joinToString("\n"))
@@ -62,21 +78,30 @@ fun IrohaConnectScreen(
                 var details by remember(review.sessionFingerprint) { mutableStateOf(false) }
                 TextButton(onClick = { details = !details }) { Text(if (details) stringResource(R.string.wallet_connect_hide_session) else stringResource(R.string.wallet_connect_session_details)) }
                 if (details) Detail(stringResource(R.string.wallet_connect_fingerprint), review.sessionFingerprint.chunked(4).joinToString(" "))
-                PrimaryAction(stringResource(R.string.wallet_connect_action_connect), "approve_pairing", onApprovePairing)
+                Approval(stringResource(R.string.wallet_connect_action_connect), "approve_pairing", review.sessionFingerprint, onApprovePairing)
                 TextButton(onClick = onRejectPairing, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.wallet_connect_action_decline)) }
             }
             IrohaConnectUiPhase.SIGNING -> state.signing?.let { request ->
-                val readable = request.readableMessage
-                Title(if (readable != null) stringResource(R.string.wallet_connect_sign_title) else stringResource(R.string.wallet_connect_unsupported_title))
+                val readable = request.readableMessage.takeIf { request.isReviewable }
+                val transfer = request.bridgeTransfer.takeIf { request.isReviewable }
+                Title(stringResource(when {
+                    transfer != null -> R.string.wallet_connect_bridge_title
+                    readable == null -> R.string.wallet_connect_unsupported_title
+                    request.kind == IrohaConnectSigningKind.TRANSACTION -> R.string.wallet_connect_trade_title
+                    else -> R.string.wallet_connect_auth_title
+                }))
                 Detail(stringResource(R.string.wallet_connect_application), state.appName)
                 Detail(stringResource(R.string.wallet_connect_network), state.networkName)
                 Detail(stringResource(R.string.wallet_connect_account), "${state.accountName}\n${state.accountAddress}")
-                if (readable == null) {
+                if (transfer != null) {
+                    BridgeTransfer(transfer)
+                    Approval(stringResource(R.string.wallet_connect_action_sign), "approve_signing", request.requestToken, onApproveSigning)
+                } else if (readable == null) {
                     Body(if (request.kind == IrohaConnectSigningKind.TRANSACTION)
                         stringResource(R.string.wallet_connect_unsupported_transaction)
                     else stringResource(R.string.wallet_connect_unsupported_message))
                 } else {
-                    Detail(stringResource(R.string.wallet_connect_scope), request.domainTag ?: stringResource(R.string.wallet_connect_not_supplied))
+                    request.domainTag?.let { Detail(stringResource(R.string.wallet_connect_scope), it) }
                     Body(stringResource(R.string.wallet_connect_signature_warning))
                     SelectionContainer {
                         Text(readable, modifier = Modifier.fillMaxWidth()
@@ -85,13 +110,14 @@ fun IrohaConnectScreen(
                             color = MaterialTheme.customColors.fgPrimary,
                             fontFamily = FontFamily.Monospace)
                     }
-                    PrimaryAction(stringResource(R.string.wallet_connect_action_sign), "approve_signing", onApproveSigning)
+                    Approval(stringResource(R.string.wallet_connect_action_sign), "approve_signing", request.requestToken, onApproveSigning)
                 }
                 TextButton(onClick = onRejectSigning, modifier = Modifier.fillMaxWidth()
                     .testTag("reject_signing")) { Text(stringResource(R.string.wallet_connect_action_reject)) }
                 var details by remember(request.requestToken) { mutableStateOf(false) }
                 TextButton(onClick = { details = !details }) { Text(if (details) stringResource(R.string.wallet_connect_hide_technical) else stringResource(R.string.wallet_connect_technical)) }
                 if (details) {
+                    transfer?.let { Detail(stringResource(R.string.wallet_connect_bridge_revision), it.routeRevision.toString()) }
                     Detail(stringResource(R.string.wallet_connect_payload_size), stringResource(R.string.wallet_connect_byte_count, request.byteLength))
                     Detail(stringResource(R.string.wallet_connect_payload_hex), request.payloadPreviewHex)
                 }
@@ -117,7 +143,26 @@ fun IrohaConnectScreen(
                     .testTag("close_session")) { Text(stringResource(R.string.wallet_connect_action_close)) }
             }
         }
+        if (state.phase != IrohaConnectUiPhase.ERROR && state.phase != IrohaConnectUiPhase.CLOSED) {
+            // Below the actions, so that it moves none of them.
+            state.notice?.let { Text(it, modifier = Modifier.testTag("connect_notice").semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.customTypography.paragraphM, color = MaterialTheme.customColors.fgPrimary) }
+        }
     }
+}
+
+/** Every value was decoded from the bytes that the wallet signs. */
+@Composable
+private fun BridgeTransfer(transfer: IrohaConnectBridgeTransfer) {
+    Detail(stringResource(R.string.portfolio_amount), "${transfer.amount} ${transfer.symbol}")
+    Detail(stringResource(R.string.wallet_connect_bridge_destination), transfer.destination)
+    Detail(stringResource(R.string.wallet_connect_bridge_recipient), transfer.recipient)
+    Detail(stringResource(R.string.wallet_connect_bridge_fee), "${transfer.maximumFee} XOR")
+    if (transfer.isAboveFirstLimit) {
+        Detail(stringResource(R.string.wallet_connect_bridge_limit),
+            stringResource(R.string.wallet_connect_bridge_limit_value, transfer.symbol))
+    }
+    Body(stringResource(R.string.wallet_connect_signature_warning))
 }
 
 @Composable
@@ -138,10 +183,26 @@ private fun Detail(label: String, value: String) {
     }
 }
 
+/** Is enabled once the request has been in front for [REVIEW_MILLIS]. */
 @Composable
-private fun PrimaryAction(label: String, tag: String, onClick: () -> Unit) {
+private fun Approval(label: String, tag: String, request: String, onClick: () -> Unit) {
+    val inFront = LocalWindowInfo.current.isWindowFocused
+    var isReviewed by remember(request, inFront) { mutableStateOf(false) }
+    LaunchedEffect(request, inFront) {
+        if (inFront) {
+            delay(REVIEW_MILLIS)
+            isReviewed = true
+        }
+    }
+    PrimaryAction(label, tag, onClick, enabled = isReviewed)
+}
+
+private const val REVIEW_MILLIS = 1_000L
+
+@Composable
+private fun PrimaryAction(label: String, tag: String, onClick: () -> Unit, enabled: Boolean = true) {
     FilledButton(modifier = Modifier.fillMaxWidth().testTag(tag), text = label,
-        size = Size.Large, order = Order.PRIMARY, onClick = onClick)
+        size = Size.Large, order = Order.PRIMARY, enabled = enabled, onClick = onClick)
 }
 
 
