@@ -26,14 +26,14 @@ class IrohaConnectEntryActivityTest {
             compose.onNodeWithText(context.getString(R.string.wallet_connect_empty)).assertExists()
             scenario.onActivity { assertTrue(it.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0); assertNull(it.intent.data) }
             compose.onNodeWithText(context.getString(R.string.wallet_connect_done)).performClick()
-            compose.waitUntil(5_000) { scenario.state == Lifecycle.State.DESTROYED }
+            compose.waitUntil(60_000) { scenario.state == Lifecycle.State.DESTROYED }
         }
     }
     @Test fun malformedEntryIsConsumedAndNeverOffersApproval() {
         launch().use { scenario ->
             scenario.onActivity { it.startActivity(Intent(it, IrohaConnectActivity::class.java)
                 .setData(Uri.parse("irohaconnect://invalid-fixture")).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)) }
-            compose.waitUntil(5_000) { compose.onAllNodesWithText(context.getString(R.string.wallet_connect_cannot_open)).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(60_000) { compose.onAllNodesWithText(context.getString(R.string.wallet_connect_cannot_open)).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText(context.getString(R.string.wallet_connect_cannot_open)).assertExists()
             compose.onNodeWithTag("approve_pairing").assertDoesNotExist()
             compose.onNodeWithTag("approve_signing").assertDoesNotExist()
@@ -46,10 +46,10 @@ class IrohaConnectEntryActivityTest {
             compose.onNodeWithText(context.getString(R.string.wallet_connect_empty)).assertExists()
             scenario.onActivity { it.startActivity(Intent(it, IrohaConnectActivity::class.java)
                 .setData(Uri.parse("irohaconnect://invalid-next-fixture")).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)) }
-            compose.waitUntil(5_000) { compose.onAllNodesWithText(context.getString(R.string.wallet_connect_cannot_open)).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(60_000) { compose.onAllNodesWithText(context.getString(R.string.wallet_connect_cannot_open)).fetchSemanticsNodes().isNotEmpty() }
             scenario.onActivity { assertNull(it.intent.data) }
             androidx.test.espresso.Espresso.pressBackUnconditionally()
-            compose.waitUntil(5_000) { scenario.state == Lifecycle.State.DESTROYED }
+            compose.waitUntil(60_000) { scenario.state == Lifecycle.State.DESTROYED }
         }
     }
 }

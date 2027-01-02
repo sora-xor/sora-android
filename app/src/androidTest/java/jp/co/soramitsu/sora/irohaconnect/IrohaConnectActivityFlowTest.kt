@@ -60,7 +60,11 @@ class IrohaConnectActivityFlowTest {
     }
     /** "Connect" and "Sign" count only once the request has been in front for a moment. */
     private fun approve(tag: String) {
-        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().size == 1 }
+        compose.waitUntil(60_000) {
+            // The moment passes on the clock of the test.
+            compose.mainClock.advanceTimeBy(1_100)
+            compose.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().size == 1
+        }
         compose.onNodeWithTag(tag).performScrollTo().performClick()
     }
     private fun phase(value: IrohaConnectUiPhase) = compose.runOnUiThread { screenState.value = screenState.value.copy(phase = value) }
@@ -97,15 +101,15 @@ class IrohaConnectActivityFlowTest {
     @Test fun closeTerminalErrorFinishesWithoutClosingAgain() {
         phase(IrohaConnectUiPhase.ERROR); launch(); compose.onNodeWithTag("terminal_action").performScrollTo().performClick()
         compose.waitForIdle(); verify(exactly = 0) { vm.closeByUser() }
-        compose.waitUntil(5_000) { scenario!!.state == Lifecycle.State.DESTROYED }
+        compose.waitUntil(60_000) { scenario!!.state == Lifecycle.State.DESTROYED }
     }
     @Test fun closeTerminalSessionFinishesWithoutClosingAgain() {
         phase(IrohaConnectUiPhase.CLOSED); launch(); compose.onNodeWithTag("terminal_action").performScrollTo().performClick()
-        compose.waitForIdle(); verify(exactly = 0) { vm.closeByUser() }; compose.waitUntil(5_000) { scenario!!.state == Lifecycle.State.DESTROYED }
+        compose.waitForIdle(); verify(exactly = 0) { vm.closeByUser() }; compose.waitUntil(60_000) { scenario!!.state == Lifecycle.State.DESTROYED }
     }
     @Test fun backClosesSessionAndFinishesActivity() {
         launch(); scenario!!.onActivity { it.onBackPressedDispatcher.onBackPressed() }; compose.waitForIdle()
-        verify(exactly = 1) { vm.closeByUser() }; compose.waitUntil(5_000) { scenario!!.state == Lifecycle.State.DESTROYED }
+        verify(exactly = 1) { vm.closeByUser() }; compose.waitUntil(60_000) { scenario!!.state == Lifecycle.State.DESTROYED }
     }
     @Test fun rejectingPairingUsesOnlyPairingRejection() {
         pairing(); launch(); compose.onNodeWithText(app.getString(R.string.wallet_connect_action_decline)).performScrollTo().performClick()

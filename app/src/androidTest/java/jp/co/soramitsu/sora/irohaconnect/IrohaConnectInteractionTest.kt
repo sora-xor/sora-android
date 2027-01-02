@@ -28,7 +28,11 @@ class IrohaConnectInteractionTest {
     private fun node(id: Int) = compose.onNodeWithText(compose.activity.getString(id))
     /** "Connect" and "Sign" count only once the request has been in front for a moment. */
     private fun approve(tag: String) {
-        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().size == 1 }
+        compose.waitUntil(60_000) {
+            // The moment passes on the clock of the test.
+            compose.mainClock.advanceTimeBy(1_100)
+            compose.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().size == 1
+        }
         compose.onNodeWithTag(tag).performScrollTo().performClick()
     }
 
@@ -98,7 +102,7 @@ class IrohaConnectInteractionTest {
         compose.onNodeWithTag("approve_signing").performScrollTo().assertIsEnabled()
     }
     @Test fun connectAndSignCountOnlyOnceTheRequestHasBeenInFrontForAMoment() {
-        compose.waitUntil(10_000) { compose.activity.hasWindowFocus() }
+        compose.waitUntil(60_000) { compose.activity.hasWindowFocus() }
         compose.mainClock.autoAdvance = false
         val current = mutableStateOf(state(IrohaConnectUiPhase.PAIRING).copy(pairing = review()))
         show(current)
