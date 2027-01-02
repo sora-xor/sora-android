@@ -23,8 +23,8 @@ object TairaTestnetContract {
     const val NETWORK_HEX = "2536f59628ad89451c8b54a43ad37d59c7a002381d38041a682624624ffaee5b"
 
     /**
-     * Whether the TONSWAP bridge locks XOR and KUSD on the network above. Connect refuses every bridge transfer while
-     * this is false. It belongs to the id: set it with the id and the address of a network that has the bridge.
+     * Whether SCCP locks XOR and KUSD on the network above. Connect refuses every SCCP transfer while
+     * this is false. It belongs to the id: set it with the id and the address of a network that has SCCP.
      */
     const val HAS_BRIDGE = false
 

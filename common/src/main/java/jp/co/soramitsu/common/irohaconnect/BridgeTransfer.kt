@@ -7,7 +7,7 @@ import jp.co.soramitsu.common.ethereum.EthAddress
 import jp.co.soramitsu.common.irohaconnect.ConnectNorito.Reader
 import jp.co.soramitsu.common.irohaconnect.ConnectNorito.read
 
-/** One bridge transfer, as decoded from the bytes that the wallet signs. */
+/** One SCCP transfer, as decoded from the bytes that the wallet signs. */
 data class IrohaConnectBridgeTransfer(
     val amount: String,
     val symbol: String,
@@ -19,7 +19,7 @@ data class IrohaConnectBridgeTransfer(
     /** More than the network first takes in one transfer. Its Parliament can change that, so this only informs. */
     val isAboveFirstLimit: Boolean,
     val expiresAtMillis: Long,
-    /** The bridge page gives every transfer a random one, so that two equal transfers stay two transactions. */
+    /** The SCCP page gives every transfer a random one, so that two equal transfers stay two transactions. */
     val nonce: Long?,
 )
 
@@ -32,7 +32,7 @@ private enum class BridgeTarget(val label: String, private val amountBits: Int, 
     fun recipient(units: BigInteger, bytes: ByteArray): String {
         require(units.signum() > 0 && units.bitLength() <= amountBits)
         require(bytes.size == recipientBytes)
-        // TON: the workchain in four bytes, then the account. The bridge pays only accounts of workchain 0.
+        // TON: the workchain in four bytes, then the account. SCCP pays only accounts of workchain 0.
         val account = if (this == TON) bytes.copyOfRange(4, 36).also { require(bytes.take(4).all { byte -> byte == 0.toByte() }) } else bytes
         require(account.any { it != 0.toByte() })
         return when (this) {
@@ -70,7 +70,7 @@ internal object BridgeTransferReview {
     private const val WIRE_ID = "iroha.instruction.v1::sccp::RecordSccpMessage"
     private const val TYPE = "iroha_data_model::isi::sccp::RecordSccpMessage"
     private const val MAX_WIRE_BYTES = 4 * 1024
-    /** The bridge counts every asset in 10^-9. */
+    /** SCCP counts every asset in 10^-9. */
     private const val SCALE = 9
     private val firstLimit = BigDecimal(1_000)
 
@@ -82,7 +82,7 @@ internal object BridgeTransferReview {
         70L -> BridgeTarget.TON to "KUSD"
         71L -> BridgeTarget.SOLANA to "XOR"
         72L -> BridgeTarget.ETHEREUM to "XOR"
-        else -> throw IllegalArgumentException("Unknown bridge route")
+        else -> throw IllegalArgumentException("Unknown SCCP route")
     }
 
     fun review(bytes: ByteArray, publicKey: ByteArray, networkId: ByteArray, now: Long): IrohaConnectBridgeTransfer? = try {

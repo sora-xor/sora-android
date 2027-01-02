@@ -12,7 +12,7 @@ object IrohaConnectStdio {
     @JvmStatic
     fun main(args: Array<String>) {
         val uri = readlnOrNull() ?: return
-        // Lets the peer sign bridge transfers before the wallet's network has the bridge.
+        // Lets the peer sign SCCP transfers before the wallet's network has SCCP.
         val launch = IrohaConnectUri.parse(uri, TairaTestnetContract.HAS_BRIDGE || System.getProperty("connect.test.bridge") == "true")
         val controller = seed
         val publicKey = IrohaConnectCrypto.publicKey(controller)

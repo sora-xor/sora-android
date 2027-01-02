@@ -26,7 +26,7 @@ data class IrohaConnectLaunch(
     val nonce: ByteArray,
     /** Only a version 2 link has it. It stays in memory: no frame, error or log may hold it. */
     val pairingSecret: ByteArray?,
-    /** The TONSWAP bridge locks XOR and KUSD here, so the wallet signs bridge transfers as well as Uranai orders. */
+    /** SCCP locks XOR and KUSD here, so the wallet signs SCCP transfers as well as Uranai orders. */
     val hasBridge: Boolean,
 ) {
     /**

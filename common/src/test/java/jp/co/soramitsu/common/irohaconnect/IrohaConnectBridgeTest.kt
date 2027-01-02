@@ -2,6 +2,7 @@ package jp.co.soramitsu.common.irohaconnect
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import java.io.File
 import java.math.BigInteger
 import java.net.URLEncoder
 import java.util.Base64
@@ -229,8 +230,25 @@ class IrohaConnectBridgeTest {
 
     @Test fun `the switch for the bridge belongs to the network`() {
         for (version in 1..2) assertEquals(TairaTestnetContract.HAS_BRIDGE, IrohaConnectUri.parse(link(version)).hasBridge)
-        // No bridge runs on the network with this id.
+        // No SCCP runs on the network with this id.
         if (TairaTestnetContract.NETWORK_LITERAL.startsWith("hash:2536F59628AD")) assertFalse(TairaTestnetContract.HAS_BRIDGE)
+    }
+
+    @Test fun `the Connect texts say SCCP in every language`() {
+        val named = listOf("request_bridge", "bridge_title", "bridge_limit_value", "bridge_revision").map { "wallet_connect_$it" }
+        // The word for bridge in the languages of the app.
+        val word = Regex("bridge|brücke|puente|köprü|körpü|jembatan|jambatan|silta|ブリッジ|桥|橋|جسر|גשר|ब्रिज|(?<!yêu )cầu" +
+            "|(?<!\\p{L})(мост|(bro(en|ruten)?|brug|ponte?|پل)(?!\\p{L}))", RegexOption.IGNORE_CASE)
+        val entry = Regex("""<string name="(wallet_connect_\w+)"[^>]*>(.*?)</string>""", RegexOption.DOT_MATCHES_ALL)
+        val languages = listOf("main", "nonProduction").flatMap { File("src/$it/res").listFiles().orEmpty().toList() }.associate { dir ->
+            dir.name to dir.listFiles { file -> file.extension == "xml" }.orEmpty()
+                .flatMap { entry.findAll(it.readText()).map { text -> text.groupValues[1] to text.groupValues[2] } }.toMap()
+        }.filterValues { it.isNotEmpty() }
+        assertEquals(24, languages.size)
+        for ((language, texts) in languages) {
+            for (name in named) assertTrue("$language $name", texts.getValue(name).contains("SCCP"))
+            for ((name, text) in texts) assertFalse("$language $name: $text", word.containsMatchIn(text))
+        }
     }
 
     @Test fun `every route is signed over the reviewed bytes after pairing from both links`() {
@@ -365,7 +383,7 @@ class IrohaConnectBridgeTest {
             if (version == 2) "&s=${IrohaConnectEncoding.base64Url(ByteArray(16) { 51 })}" else ""
     }
 
-    /** What the bridge page asks for, and what Uranai asks for. */
+    /** What the SCCP page asks for, and what Uranai asks for. */
     private val transactions = IrohaConnectPermissions(listOf("sign_transaction"), emptyList(), null)
     private val withMessages = IrohaConnectPermissions(
         listOf("sign_transaction", "sign_raw"), emptyList(), listOf(IrohaConnectSigningPresentation.TORII_DOMAIN))

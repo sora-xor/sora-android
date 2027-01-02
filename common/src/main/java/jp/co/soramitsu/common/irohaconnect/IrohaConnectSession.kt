@@ -18,7 +18,7 @@ data class IrohaConnectPairingReview(
     val permissions: IrohaConnectPermissions?,
     val sessionFingerprint: String,
     val expiresAtMillis: Long,
-    /** A transaction that the app asks for may also be a bridge transfer. */
+    /** A transaction that the app asks for may also be an SCCP transfer. */
     val hasBridge: Boolean = false,
 )
 
